@@ -88,30 +88,51 @@ The four takes it came from (ribbon, platter, per file, live swarm):
 Peers show a country flag instead of a country code. Flags are small bundled images (rounded 21×14,
 thin dark outline), not emoji, because Windows does not draw emoji flags.
 
+## Themes
+
+Settings › App › Theme: **Light / Dark / Follow system** (default Follow system). Themes change colours
+only; layout, sizes and type are identical.
+
+| Light | Dark |
+|---|---|
+| ![Light overview](mockups/1-overview.png) | ![Dark overview](mockups/dark/1-overview.png) |
+| ![Light settings](mockups/5-settings-speed-data.png) | ![Dark settings](mockups/dark/5-settings-speed-data.png) |
+
+All dark screens are in `mockups/dark/`. Dark uses neutral greys with no green tint: near-black window,
+slightly lighter panels, a light grey primary button. Green stays only where it carries meaning
+(pieces you have, Seeding, switches and checkboxes).
+
 ## Tokens
 
-| Token | Value | Use |
-|---|---|---|
-| `bg` | `#E9ECE6` | window background |
-| `surface` | `#FBFBF8` | bubbles, dialog |
-| `surface-soft` | `#F2F4EF` | chips, inner rows, icon buttons |
-| `ink` | `#1D2420` | text, primary button |
-| `ink-dim` | `#5A645E` | secondary text, column headers |
-| `line` | `#E2E6DF` | dividers, chart grid |
-| `down` | `#2F62C9` | download speed, active progress |
-| `up` | `#C8641E` | upload speed, stalled |
-| `accent` | `#2E6B4E` | completed / seeding, checkboxes |
-| `mint` / `sky` / `peach` / `lilac` | `#D6EADB` / `#D9E6F5` / `#F5DCCB` / `#E1DEF3` | pastel tiles and status pills |
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `bg` | `#E9ECE6` | `#0E0E0E` | window background |
+| `surface` | `#FBFBF8` | `#181818` | bubbles, dialog |
+| `surface-soft` | `#F2F4EF` | `#242424` | chips, inner rows, icon buttons |
+| `raised` | `#FFFFFF` | `#2E2E2E` | active segment, fields inside tiles |
+| `ink` | `#1D2420` | `#EDEDED` | text, primary button fill |
+| `on-ink` | `#FFFFFF` | `#2E2E2E` | text on the primary button / active chip |
+| `ink-dim` | `#5A645E` | `#A3A3A3` | secondary text, column headers |
+| `line` | `#E2E6DF` | `#2C2C2C` | dividers, chart grid, bar tracks |
+| `down` | `#2F62C9` | `#6E9BF5` | download speed, active progress |
+| `up` | `#C8641E` | `#F0954F` | upload speed, stalled, rare pieces |
+| `accent` | `#2E6B4E` | `#5DBB8A` | completed / seeding, switches, checkboxes |
+| `mint` / `sky` / `peach` / `lilac` | `#D6EADB` / `#D9E6F5` / `#F5DCCB` / `#E1DEF3` | all `#202020` | tiles and status pill fills |
+| `piece-have` / `piece-new` | `#A9C7B3` / `#3FA36D` | `#3E6B52` / `#7EE0A8` | pieces island dots |
+| `piece-missing` | `#FFFFFF` | `#333333` | pieces island dots |
+| `rarity-bar` | `#8FB59D` | `#5E5E5E` | pieces island bars (rare ones use `up`) |
 
-Status pills: Downloading `sky`/`#1F4C9E`, Seeding `mint`/`#24583F`, Paused `#ECECE6`/`#4D5550`,
-Queued `lilac`/`#4A3F92`, Stalled `peach`/`#8A4313`.
+Status pill text, light / dark: Downloading `#1F4C9E` / `#9DBDF7`, Seeding `#24583F` / `#8FD6AE`,
+Paused `#4D5550` / `#BDBDBD`, Queued `#4A3F92` / `#C3BAF7`, Stalled `#8A4313` / `#F2B48A`.
 
-- **Type**: Manrope (400–800), tabular numbers for all figures. Title 24/800, body 13/500–600,
+- **Type**: Figtree (400–800, SIL OFL), tabular numbers for all figures. Title 24/800, body 13/500–600,
   column headers 11/700 uppercase +0.04em.
 - **Radii**: window 28, bubble 24, inner tile 18, input/button 14, row 11–12, pill 99.
 - **Spacing**: 14 px between bubbles, 16–18 px bubble padding, rows ~34 px.
 
 ## Notes for Slint (software renderer, < 40 MB RAM target)
+
+- Themes: keep one `Tokens` global with a `dark` flag and pick each colour from it; nothing else changes.
 
 - Everything is flat fills, rounded rectangles, 1–2 px borders and text: cheap for the software renderer.
 - No blur or glass. The window drop shadow in the mockups is presentation only.
