@@ -6,6 +6,25 @@ A cross-platform BitTorrent client in Rust. Desktop first, with a goal of stayin
 - **UI:** [Slint](https://slint.dev) with the software renderer, in `crates/membrane-app`.
 - **Design:** soft bento look with Console density, see [docs/design](docs/design/README.md).
 
+## Screenshots
+
+These are **design renders** of where the UI is heading, not screenshots of the running app.
+The app is still being built and does not have all of this yet. More screens and the full spec are in
+[docs/design](docs/design/README.md).
+
+| Light | Dark |
+|---|---|
+| ![Overview, light](docs/design/mockups/1-overview.png) | ![Overview, dark](docs/design/mockups/dark/1-overview.png) |
+| Torrent list, Overview tab with speed and live pieces, Add torrent dialog | Same, dark theme |
+| ![Peers, light](docs/design/mockups/3-peers.png) | ![Peers, dark](docs/design/mockups/dark/3-peers.png) |
+| Peers tab with country flags and filter chips | Same, dark theme |
+| ![Settings, light](docs/design/mockups/5-settings-speed-data.png) | ![Settings, dark](docs/design/mockups/dark/5-settings-speed-data.png) |
+| Settings: data cap, speed limits, connections | Same, dark theme |
+
+The current prototype window, for comparison:
+
+![Prototype torrent list](docs/prototype/list.png)
+
 ## Status
 
 Prototype. The window shows the torrent list with live data. Adding torrents from the UI,
