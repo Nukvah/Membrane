@@ -29,6 +29,7 @@ Environment variables for development:
 | `MEMBRANE_RSS_LOG=1` | Print resident memory to stderr every 5 s (Linux). |
 | `MEMBRANE_PEERS=ip:port,...` | Hand these peers to every torrent, for local swarm testing. |
 | `MEMBRANE_DOWN_LIMIT=bytes_per_sec` | Cap the download speed. |
+| `MEMBRANE_UP_LIMIT=bytes_per_sec` | Cap the upload speed. |
 | `RUST_LOG=...` | Log filter (defaults to warnings). |
 
 ### Local swarm for testing

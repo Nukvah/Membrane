@@ -25,6 +25,8 @@ pub struct EngineOptions {
     pub initial_peers: Vec<SocketAddr>,
     /// Global download cap in bytes per second.
     pub download_limit: Option<NonZeroU32>,
+    /// Global upload cap in bytes per second.
+    pub upload_limit: Option<NonZeroU32>,
 }
 
 impl EngineOptions {
@@ -35,6 +37,7 @@ impl EngineOptions {
             enable_dht: true,
             initial_peers: Vec::new(),
             download_limit: None,
+            upload_limit: None,
         }
     }
 }
@@ -117,7 +120,7 @@ impl Engine {
                 runtime_worker_threads: Some(opts.worker_threads.max(1)),
                 ratelimits: LimitsConfig {
                     download_bps: opts.download_limit,
-                    upload_bps: None,
+                    upload_bps: opts.upload_limit,
                 },
                 listen: Some(ListenerOptions {
                     mode: ListenerMode::TcpAndUtp,

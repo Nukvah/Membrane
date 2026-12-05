@@ -3,7 +3,7 @@
 //! Usage: `membrane [--dir DOWNLOAD_DIR] [MAGNET | URL | FILE.torrent]...`
 //! Set `MEMBRANE_RSS_LOG=1` to print resident memory to stderr every 5 seconds.
 //! Set `MEMBRANE_PEERS=ip:port,...` to hand extra peers to every torrent (local swarm testing).
-//! Set `MEMBRANE_DOWN_LIMIT=bytes_per_sec` to cap the download speed.
+//! Set `MEMBRANE_DOWN_LIMIT` / `MEMBRANE_UP_LIMIT` (bytes per second) to cap speeds.
 
 mod format;
 
@@ -43,6 +43,9 @@ fn main() -> anyhow::Result<()> {
             .collect();
     }
     opts.download_limit = std::env::var("MEMBRANE_DOWN_LIMIT")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    opts.upload_limit = std::env::var("MEMBRANE_UP_LIMIT")
         .ok()
         .and_then(|v| v.parse().ok());
     let engine = Rc::new(Engine::start(opts)?);
