@@ -29,6 +29,8 @@ pub struct EngineOptions {
     pub upload_limit: Option<NonZeroU32>,
     /// Most peer connections per torrent. librqbit's own default is 128.
     pub peers_per_torrent: usize,
+    /// Most peer connections across all torrents (enforced by our librqbit patch).
+    pub peers_total: usize,
 }
 
 impl EngineOptions {
@@ -41,6 +43,7 @@ impl EngineOptions {
             download_limit: None,
             upload_limit: None,
             peers_per_torrent: 100,
+            peers_total: 500,
         }
     }
 }
@@ -122,6 +125,7 @@ impl Engine {
                 persistence: None,
                 runtime_worker_threads: Some(opts.worker_threads.max(1)),
                 peer_limit: Some(opts.peers_per_torrent.max(1)),
+                peer_limit_total: Some(opts.peers_total.max(1)),
                 ratelimits: LimitsConfig {
                     download_bps: opts.download_limit,
                     upload_bps: opts.upload_limit,

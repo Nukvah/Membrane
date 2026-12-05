@@ -150,6 +150,8 @@ pub struct Session {
     _disable_upload: bool,
     pub ipv4_only: bool,
     pub peer_limit: Option<usize>,
+    /// Shared by all torrents: limits live peer connections across the session.
+    pub(crate) global_peer_semaphore: Option<Arc<tokio::sync::Semaphore>>,
     client_name_and_version: String,
 }
 
@@ -474,6 +476,9 @@ pub struct SessionOptions {
     /// Default peer limit per torrent.
     pub peer_limit: Option<usize>,
 
+    /// Most live peer connections across all torrents. None means no session-wide limit.
+    pub peer_limit_total: Option<usize>,
+
     #[cfg(feature = "disable-upload")]
     pub disable_upload: bool,
 
@@ -509,6 +514,7 @@ impl Default for SessionOptions {
             allowlist_url: None,
             trackers: HashSet::new(),
             peer_limit: None,
+            peer_limit_total: None,
             #[cfg(feature = "disable-upload")]
             disable_upload: false,
             disable_local_service_discovery: false,
@@ -812,6 +818,9 @@ impl Session {
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
                 peer_limit: opts.peer_limit,
+                global_peer_semaphore: opts
+                    .peer_limit_total
+                    .map(|n| Arc::new(tokio::sync::Semaphore::new(n.max(1)))),
                 client_name_and_version,
 
                 #[cfg(feature = "disable-upload")]

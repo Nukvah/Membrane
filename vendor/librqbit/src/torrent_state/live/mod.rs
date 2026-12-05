@@ -45,7 +45,8 @@ pub mod stats;
 
 use std::{
     borrow::Cow,
-    collections::HashSet,
+    cmp::Reverse,
+    collections::{BinaryHeap, HashSet},
     net::{IpAddr, SocketAddr},
     num::NonZeroU32,
     sync::{
@@ -193,6 +194,14 @@ pub struct TorrentStateLive {
 
     // Limits how many active (occupying network resources) peers there are at a moment in time.
     peer_semaphore: Arc<Semaphore>,
+    // Same, across all torrents of the session (if the session sets a total limit).
+    global_peer_semaphore: Option<Arc<Semaphore>>,
+
+    // Dead peers waiting for their backoff to pass, ordered by when to retry them.
+    // One task drains this queue, instead of one sleeping task per dead peer
+    // (real swarms have thousands of unreachable peers, and each task cost ~2.5 KB).
+    reconnect_queue: Mutex<BinaryHeap<Reverse<(Instant, SocketAddr)>>>,
+    reconnect_notify: Notify,
 
     // The queue for peer manager to connect to them.
     peer_queue_tx: UnboundedSender<SocketAddr>,
@@ -214,6 +223,12 @@ pub struct TorrentStateLive {
         ChunkInfo,
     )>,
     ratelimits: Limits,
+}
+
+/// Held for as long as a peer connection lives.
+pub(crate) struct PeerPermit {
+    _torrent: OwnedSemaphorePermit,
+    _global: Option<OwnedSemaphorePermit>,
 }
 
 impl TorrentStateLive {
@@ -289,6 +304,9 @@ impl TorrentStateLive {
             peer_semaphore: Arc::new(Semaphore::new(
                 paused.shared.options.peer_limit.unwrap_or(128),
             )),
+            global_peer_semaphore: session.global_peer_semaphore.clone(),
+            reconnect_queue: Mutex::new(BinaryHeap::new()),
+            reconnect_notify: Notify::new(),
             new_pieces_notify: Notify::new(),
             peer_queue_tx,
             finished_notify: Notify::new(),
@@ -342,6 +360,12 @@ impl TorrentStateLive {
         );
 
         state.spawn(
+            debug_span!(parent: state.shared.span.clone(), "reconnect_scheduler"),
+            format!("[{}]reconnect_scheduler", state.shared.id),
+            state.clone().task_reconnect_scheduler(),
+        );
+
+        state.spawn(
             debug_span!(parent: state.shared.span.clone(), "upload_scheduler"),
             format!("[{}]upload_scheduler", state.shared.id),
             state.clone().task_upload_scheduler(ratelimit_upload_rx),
@@ -373,9 +397,9 @@ impl TorrentStateLive {
     ) -> anyhow::Result<AddIncomingPeerResult> {
         use dashmap::mapref::entry::Entry;
         let (tx, rx) = unbounded_channel();
-        let permit = match self.peer_semaphore.clone().try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => {
+        let permit = match self.try_acquire_peer_permit() {
+            Some(permit) => permit,
+            None => {
                 debug!("limit of live peers reached, dropping incoming peer");
                 self.peers.with_peer(checked_peer.addr, |p| {
                     atomic_inc(&p.stats.counters.incoming_connections);
@@ -477,7 +501,7 @@ impl TorrentStateLive {
         counters: Arc<AtomicPeerCounters>,
         tx: PeerTx,
         rx: PeerRx,
-        permit: OwnedSemaphorePermit,
+        permit: PeerPermit,
     ) -> crate::Result<()> {
         let handler = PeerHandler {
             addr: checked_peer.addr,
@@ -534,7 +558,7 @@ impl TorrentStateLive {
     async fn task_manage_outgoing_peer(
         self: Arc<Self>,
         addr: SocketAddr,
-        permit: OwnedSemaphorePermit,
+        permit: PeerPermit,
     ) -> crate::Result<()> {
         let state = self;
         let (rx, tx) = state.peers.mark_peer_connecting(addr)?;
@@ -605,6 +629,87 @@ impl TorrentStateLive {
         Ok(())
     }
 
+    /// A slot for one more live peer, within both the torrent's and the session's limit.
+    fn try_acquire_peer_permit(&self) -> Option<PeerPermit> {
+        let torrent = self.peer_semaphore.clone().try_acquire_owned().ok()?;
+        let global = match &self.global_peer_semaphore {
+            Some(g) => Some(g.clone().try_acquire_owned().ok()?),
+            None => None,
+        };
+        Some(PeerPermit {
+            _torrent: torrent,
+            _global: global,
+        })
+    }
+
+    async fn acquire_peer_permit(&self) -> crate::Result<PeerPermit> {
+        let torrent = self.peer_semaphore.clone().acquire_owned().await?;
+        let global = match &self.global_peer_semaphore {
+            Some(g) => Some(g.clone().acquire_owned().await?),
+            None => None,
+        };
+        Ok(PeerPermit {
+            _torrent: torrent,
+            _global: global,
+        })
+    }
+
+    fn schedule_reconnect(&self, addr: SocketAddr, after: Duration) {
+        self.reconnect_queue
+            .lock()
+            .push(Reverse((Instant::now() + after, addr)));
+        self.reconnect_notify.notify_one();
+    }
+
+    /// Moves dead peers back to the connect queue once their backoff has passed.
+    async fn task_reconnect_scheduler(self: Arc<Self>) -> crate::Result<()> {
+        loop {
+            let next = self.reconnect_queue.lock().peek().map(|Reverse((at, _))| *at);
+            match next {
+                None => self.reconnect_notify.notified().await,
+                Some(at) => {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(at)) => {}
+                        _ = self.reconnect_notify.notified() => continue,
+                    }
+                }
+            }
+
+            let now = Instant::now();
+            loop {
+                let addr = {
+                    let mut q = self.reconnect_queue.lock();
+                    match q.peek() {
+                        Some(Reverse((at, _))) if *at <= now => q.pop().map(|Reverse((_, a))| a),
+                        _ => None,
+                    }
+                };
+                let Some(handle) = addr else { break };
+                let should_requeue = self
+                    .peers
+                    .with_peer_mut(handle, "dead_to_queued", |peer| match peer.get_state() {
+                        PeerState::Dead => {
+                            peer.set_state(PeerState::Queued, &self.peers);
+                            true
+                        }
+                        // Peer reconnected (e.g. via incoming connection) while we were
+                        // waiting, or isn't needed any more.
+                        PeerState::Live(_)
+                        | PeerState::Connecting(_)
+                        | PeerState::Queued
+                        | PeerState::NotNeeded => false,
+                    })
+                    .unwrap_or(false);
+                if should_requeue {
+                    self.peer_queue_tx
+                        .send(handle)
+                        .ok()
+                        .ok_or(Error::TorrentIsNotLive)?;
+                }
+            }
+        }
+    }
+
     async fn task_peer_adder(
         self: Arc<Self>,
         mut peer_queue_rx: UnboundedReceiver<SocketAddr>,
@@ -658,7 +763,7 @@ impl TorrentStateLive {
                 continue;
             }
 
-            let permit = state.peer_semaphore.clone().acquire_owned().await?;
+            let permit = state.acquire_peer_permit().await?;
             state.spawn(
                 debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
                 format!("[{}][addr={addr}]manage_peer", state.shared.id),
@@ -1349,11 +1454,15 @@ impl PeerHandler {
         pe.value_mut().set_state(PeerState::Dead, peers);
 
         if self.incoming {
-            // do not retry incoming peers
+            // Do not retry incoming peers, and forget them, so that the peer table
+            // of a long-seeding torrent doesn't grow with every peer that ever
+            // connected.
             debug!(
                 peer = handle.to_string(),
                 "incoming peer died, not re-queueing"
             );
+            drop(pe);
+            self.state.peers.drop_peer(handle);
             return Ok(());
         }
 
@@ -1366,53 +1475,8 @@ impl PeerHandler {
             if cfg!(feature = "_disable_reconnect_test") {
                 return Ok(());
             }
-            self.state.clone().spawn(
-                debug_span!(
-                    parent: self.state.shared.span.clone(),
-                    "wait_for_peer",
-                    peer = ?handle,
-                    duration = format!("{dur:?}")
-                ),
-                format!("[{}][addr={}]wait_for_peer", self.state.shared.id, handle),
-                async move {
-                    trace!("waiting to reconnect again");
-                    tokio::time::sleep(dur).await;
-                    trace!("finished waiting");
-                    let should_requeue = self
-                        .state
-                        .peers
-                        .with_peer_mut(handle, "dead_to_queued", |peer| {
-                            match peer.get_state() {
-                                PeerState::Dead => {
-                                    peer.set_state(PeerState::Queued, &self.state.peers);
-                                    true
-                                }
-                                // Peer reconnected (e.g. via incoming connection) while we were
-                                // waiting. No need to queue - it's already connected or queued.
-                                PeerState::Live(_)
-                                | PeerState::Connecting(_)
-                                | PeerState::Queued => {
-                                    trace!(
-                                        state = peer.get_state().name(),
-                                        "peer is no longer dead, skipping requeue"
-                                    );
-                                    false
-                                }
-                                // Don't need this peer anymore.
-                                PeerState::NotNeeded => false,
-                            }
-                        })
-                        .unwrap_or(false);
-                    if should_requeue {
-                        self.state
-                            .peer_queue_tx
-                            .send(handle)
-                            .ok()
-                            .ok_or(Error::TorrentIsNotLive)?;
-                    }
-                    Ok::<_, Error>(())
-                },
-            );
+            trace!(peer = ?handle, ?dur, "will retry peer");
+            self.state.schedule_reconnect(handle, dur);
         } else {
             debug!("dropping peer, backoff exhausted");
             self.state.peers.drop_peer(handle);

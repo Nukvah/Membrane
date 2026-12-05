@@ -16,6 +16,9 @@ use super::peer::{LivePeerState, Peer, PeerRx, PeerState, PeerTx};
 
 pub mod stats;
 
+/// Most peers remembered per torrent (live, queued or waiting to be retried).
+const MAX_KNOWN_PEERS: usize = 1000;
+
 pub(crate) struct PeerStates {
     pub session_stats: Arc<AggregatePeerStatsAtomic>,
 
@@ -40,6 +43,11 @@ impl PeerStates {
 
     pub fn add_if_not_seen(&self, addr: SocketAddr) -> Option<PeerHandle> {
         use dashmap::mapref::entry::Entry;
+        // Bound the peer list, like libtorrent's max_peerlist_size. Unreachable
+        // peers leave it after a few failed tries, which makes room again.
+        if self.states.len() >= MAX_KNOWN_PEERS {
+            return None;
+        }
         match self.states.entry(addr) {
             Entry::Occupied(_) => None,
             Entry::Vacant(vac) => {

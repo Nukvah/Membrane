@@ -9,8 +9,10 @@ use futures::TryFutureExt;
 use peer_binary_protocol::{Handshake, Message, MessageDeserializeError};
 use tokio::io::AsyncReadExt;
 
-// This should be greater than MAX_MSG_LEN
-const BUFLEN: usize = 0x8000; // 32kb
+// Must hold one whole message (MAX_MSG_LEN, about 16.1 KiB). Every live peer has one,
+// so 17 KiB instead of 32 KiB saves about 3 MB at 200 peers.
+const BUFLEN: usize = 17 * 1024;
+const _: () = assert!(BUFLEN >= peer_binary_protocol::MAX_MSG_LEN);
 
 /// A ringbuffer for reading bittorrent messages from socket.
 /// Messages may thus span 2 slices (notably, Piece message and UtMetadata messages), which is reflected in their contents.
