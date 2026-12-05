@@ -2,6 +2,10 @@
 resolver = "3"
 members = ["crates/membrane-core", "crates/membrane-app"]
 
+# librqbit with Membrane's memory and connection-limit changes, see vendor/README.md.
+[patch.crates-io]
+librqbit = { path = "vendor/librqbit" }
+
 [workspace.package]
 publish = false
 edition = "2024"
@@ -11,3 +15,9 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Release build with symbols, for heap profiling (`cargo build --profile profiling`).
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"
