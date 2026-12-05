@@ -41,7 +41,11 @@ impl PeerStates {
         self.stats.snapshot()
     }
 
-    pub fn add_if_not_seen(&self, addr: SocketAddr) -> Option<PeerHandle> {
+    pub fn add_if_not_seen(
+        &self,
+        addr: SocketAddr,
+        source: crate::membrane::PeerSource,
+    ) -> Option<PeerHandle> {
         use dashmap::mapref::entry::Entry;
         // Bound the peer list, like libtorrent's max_peerlist_size. Unreachable
         // peers leave it after a few failed tries, which makes room again.
@@ -51,7 +55,7 @@ impl PeerStates {
         match self.states.entry(addr) {
             Entry::Occupied(_) => None,
             Entry::Vacant(vac) => {
-                vac.insert(Peer::new_with_outgoing_address(addr));
+                vac.insert(Peer::new_with_outgoing_address(addr, source));
                 atomic_inc(&self.stats.queued);
                 atomic_inc(&self.session_stats.queued);
 
@@ -217,7 +221,7 @@ mod tests {
     // Returns the peer handle, keeping the receiving end of the peer channel alive.
     fn add_live_peer(peers: &PeerStates, addr: &str) -> (PeerHandle, PeerRx) {
         let addr: SocketAddr = addr.parse().unwrap();
-        peers.add_if_not_seen(addr).unwrap();
+        peers.add_if_not_seen(addr, Default::default()).unwrap();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         peers
             .with_peer_mut(addr, "test", |peer| {

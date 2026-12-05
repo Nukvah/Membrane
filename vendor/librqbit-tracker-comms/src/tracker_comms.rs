@@ -21,6 +21,7 @@ use tracing::trace;
 use tracing::trace_span;
 use url::Url;
 
+use crate::report::{StopOnDrop, TrackerReport, TrackerState};
 use crate::tracker_comms_http;
 use crate::tracker_comms_udp;
 use crate::tracker_comms_udp::UdpTrackerClient;
@@ -36,6 +37,7 @@ pub struct TrackerComms {
     announce_port: u16,
     reqwest_client: reqwest::Client,
     key: u32,
+    report: Arc<TrackerReport>,
 }
 
 #[derive(Default)]
@@ -150,6 +152,32 @@ impl TrackerComms {
         reqwest_client: reqwest::Client,
         udp_client: UdpTrackerClient,
     ) -> Option<BoxStream<'static, SocketAddr>> {
+        Self::start_with_report(
+            info_hash,
+            peer_id,
+            trackers,
+            stats,
+            force_interval,
+            announce_port,
+            reqwest_client,
+            udp_client,
+            Default::default(),
+        )
+    }
+
+    /// Membrane: like `start`, and keeps `report` up to date with each tracker's answers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_report(
+        info_hash: Id20,
+        peer_id: Id20,
+        trackers: HashSet<Url>,
+        stats: Box<dyn TorrentStatsProvider>,
+        force_interval: Option<Duration>,
+        announce_port: u16,
+        reqwest_client: reqwest::Client,
+        udp_client: UdpTrackerClient,
+        report: Arc<TrackerReport>,
+    ) -> Option<BoxStream<'static, SocketAddr>> {
         let trackers = trackers
             .into_iter()
             .filter_map(|t| match t.scheme() {
@@ -157,6 +185,10 @@ impl TrackerComms {
                 "udp" => Some(SupportedTracker::Udp(t)),
                 _ => {
                     debug!("unsupported tracker URL: {}", t);
+                    report.register(
+                        t.as_str(),
+                        TrackerState::Error(format!("{} trackers are not supported", t.scheme())),
+                    );
                     None
                 }
             })
@@ -167,11 +199,21 @@ impl TrackerComms {
         }
 
         tracing::trace!(?trackers);
+        let urls: Vec<String> = trackers
+            .iter()
+            .map(|t| match t {
+                SupportedTracker::Udp(u) | SupportedTracker::Http(u) => u.to_string(),
+            })
+            .collect();
+        for u in &urls {
+            report.register(u, TrackerState::Updating);
+        }
 
         let (tx, mut rx) = tokio::sync::mpsc::channel::<SocketAddr>(16);
 
         let s = async_stream::stream! {
             use futures::StreamExt;
+            let _stop = StopOnDrop { report: report.clone(), urls };
             let comms = Arc::new(Self {
                 info_hash,
                 peer_id,
@@ -181,6 +223,7 @@ impl TrackerComms {
                 announce_port,
                 reqwest_client,
                 key: rand::random(),
+                report,
             });
             let mut futures = FuturesUnordered::new();
             for tracker in trackers {
@@ -249,7 +292,10 @@ impl TrackerComms {
                         .with_min_delay(Duration::from_secs(10))
                         .with_max_delay(Duration::from_secs(600)),
                 )
-                .notify(|err, retry_in| debug!(?retry_in, "error calling tracker: {err:#}"))
+                .notify(|err, retry_in| {
+                    debug!(?retry_in, "error calling tracker: {err:#}");
+                    self.report.failed(tracker_url.as_str(), err, Some(retry_in));
+                })
                 .await
                 .context("this shouldn't fail")?;
 
@@ -310,12 +356,18 @@ impl TrackerComms {
             })?
             .0;
 
+        let interval = Duration::from_secs(response.min_interval.unwrap_or(response.interval));
+        self.report.ok(
+            tracker_url.as_str(),
+            response.complete.min(u32::MAX as u64) as u32,
+            response.incomplete.min(u32::MAX as u64) as u32,
+            response.iter_peers().count(),
+            self.force_tracker_interval.unwrap_or(interval),
+        );
         for peer in response.iter_peers() {
             self.tx.send(peer).await?;
         }
-        Ok(Duration::from_secs(
-            response.min_interval.unwrap_or(response.interval),
-        ))
+        Ok(interval)
     }
 
     async fn task_single_tracker_monitor_udp(
@@ -331,6 +383,7 @@ impl TrackerComms {
             url.port().context("missing port")?,
         );
 
+        let report_url = url.to_string();
         let mut sleep_interval: Option<Duration> = None;
         let mut prev_addrs: Option<UdpTrackerResolveResult> = None;
         loop {
@@ -352,7 +405,10 @@ impl TrackerComms {
                     .with_max_delay(Duration::from_secs(60))
                     .with_jitter(),
             )
-            .notify(|err, retry| debug!(retry_in=?retry, "error resolving tracker: {err:#}"))
+            .notify(|err, retry| {
+                debug!(retry_in=?retry, "error resolving tracker: {err:#}");
+                self.report.failed(&report_url, err, Some(retry));
+            })
             .await
             .context("this shouldn't happen: failed resolving tracker addrs")?;
 
@@ -365,9 +421,15 @@ impl TrackerComms {
                         .instrument(trace_span!("udp request", ?addr))
                         .await
                     {
-                        Ok(sleep) => sleep_interval = Some(sleep),
-                        Err(_) => {
-                            sleep_interval = Some(sleep_interval.unwrap_or(Duration::from_secs(60)))
+                        Ok(r) => {
+                            sleep_interval = Some(r.sleep);
+                            self.report
+                                .ok(&report_url, r.seeders, r.leechers, r.peers, r.sleep);
+                        }
+                        Err(e) => {
+                            let retry = sleep_interval.unwrap_or(Duration::from_secs(60));
+                            sleep_interval = Some(retry);
+                            self.report.failed(&report_url, &e, Some(retry));
                         }
                     }
                 }
@@ -378,12 +440,18 @@ impl TrackerComms {
                         self.tracker_one_request_udp(v6.into(), &client)
                             .instrument(trace_span!("udp request", addr=?v6))
                     );
-                    sleep_interval = Some(
-                        r4.or(r6)
-                            .ok()
-                            .or(sleep_interval)
-                            .unwrap_or(Duration::from_secs(60)),
-                    )
+                    match (r4, r6) {
+                        (Ok(r), _) | (_, Ok(r)) => {
+                            sleep_interval = Some(r.sleep);
+                            self.report
+                                .ok(&report_url, r.seeders, r.leechers, r.peers, r.sleep);
+                        }
+                        (Err(e), Err(_)) => {
+                            let retry = sleep_interval.unwrap_or(Duration::from_secs(60));
+                            sleep_interval = Some(retry);
+                            self.report.failed(&report_url, &e, Some(retry));
+                        }
+                    }
                 }
             }
         }
@@ -393,7 +461,7 @@ impl TrackerComms {
         &self,
         addr: SocketAddr,
         client: &UdpTrackerClient,
-    ) -> anyhow::Result<Duration> {
+    ) -> anyhow::Result<UdpAnswer> {
         use tracker_comms_udp::*;
 
         let stats = self.stats.get();
@@ -422,12 +490,18 @@ impl TrackerComms {
         match client.announce(addr, request).await {
             Ok(response) => {
                 trace!(len = response.addrs.len(), "received announce response");
+                let peers = response.addrs.len();
                 for addr in response.addrs {
                     self.tx.send(addr).await.context("rx closed")?;
                 }
                 let sleep = response.interval.max(5);
                 let sleep = Duration::from_secs(sleep as u64);
-                Ok(sleep)
+                Ok(UdpAnswer {
+                    sleep,
+                    seeders: response.seeders,
+                    leechers: response.leechers,
+                    peers,
+                })
             }
             Err(e) => {
                 debug!(?addr, "error reading announce response: {e:#}");
@@ -435,4 +509,12 @@ impl TrackerComms {
             }
         }
     }
+}
+
+/// Membrane: what one UDP announce returned.
+struct UdpAnswer {
+    sleep: Duration,
+    seeders: u32,
+    leechers: u32,
+    peers: usize,
 }

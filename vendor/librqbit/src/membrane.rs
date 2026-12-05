@@ -1,0 +1,114 @@
+//! Membrane additions: what the detail tabs show (pieces, peers, peer sources,
+//! trackers) and file priorities. Everything here is read on demand, about once a
+//! second and only for the torrent the user is looking at.
+
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
+};
+
+pub use tracker_comms::{TrackerReport, TrackerState, TrackerStatus};
+
+/// Where a peer's address came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PeerSource {
+    /// Handed in directly (initial peers, magnet hints, resolving the magnet).
+    #[default]
+    Other = 0,
+    Tracker = 1,
+    Dht = 2,
+    Pex = 3,
+    Lsd = 4,
+    /// It connected to us.
+    Incoming = 5,
+}
+
+impl PeerSource {
+    pub const COUNT: usize = 6;
+
+    fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Tracker,
+            2 => Self::Dht,
+            3 => Self::Pex,
+            4 => Self::Lsd,
+            5 => Self::Incoming,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Per-torrent state that lives as long as the torrent, across pauses.
+#[derive(Debug, Default)]
+pub struct MembraneTorrentInfo {
+    pub tracker_report: Arc<TrackerReport>,
+    /// Source of the address the peer adder is about to receive. The peer stream is
+    /// one merged stream; each source stamps this right before its address comes out,
+    /// and the adder reads it right after, in the same task.
+    next_source: AtomicU8,
+    /// Files to fetch before all others, in the order given.
+    pub(crate) high_priority_files: parking_lot::Mutex<Vec<usize>>,
+}
+
+impl MembraneTorrentInfo {
+    pub(crate) fn stamp(&self, source: PeerSource) {
+        self.next_source.store(source as u8, Ordering::Relaxed);
+    }
+
+    pub(crate) fn take_stamp(&self) -> PeerSource {
+        PeerSource::from_u8(self.next_source.swap(0, Ordering::Relaxed))
+    }
+
+    pub fn high_priority_files(&self) -> Vec<usize> {
+        self.high_priority_files.lock().clone()
+    }
+}
+
+/// One cell of the pieces grid: a fixed run of pieces.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SwarmCell {
+    /// Pieces in this cell.
+    pub pieces: u32,
+    /// Of those, pieces we have.
+    pub have: u32,
+    /// Live peers that have the rarest piece of this cell.
+    pub min_peers: u32,
+    /// Live peers that have each piece, summed over the cell (divide by `pieces` for the mean).
+    pub sum_peers: u32,
+    /// A peer currently sending a piece of this cell.
+    pub inflight_from: Option<SocketAddr>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SwarmPeer {
+    pub addr: SocketAddr,
+    pub client: Option<String>,
+    pub utp: bool,
+    pub source: PeerSource,
+    /// Bytes received from and sent to this peer since it was first seen.
+    pub fetched_bytes: u64,
+    pub uploaded_bytes: u64,
+    /// Pieces the peer says it has.
+    pub have_pieces: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SwarmDetail {
+    pub total_pieces: u32,
+    pub have_pieces: u32,
+    pub inflight_pieces: u32,
+    /// Full copies of the torrent among live peers, like other clients' "availability":
+    /// the rarest piece's peer count plus the share of pieces more common than that.
+    pub distributed_copies: f32,
+    /// `cells` long, or one cell per piece for torrents with fewer pieces.
+    pub cells: Vec<SwarmCell>,
+    /// Live peers. Empty unless asked for.
+    pub peers: Vec<SwarmPeer>,
+    /// Known peers (any state) and live peers by where they came from, indexed by `PeerSource as usize`.
+    pub known_by_source: [u32; PeerSource::COUNT],
+    pub live_by_source: [u32; PeerSource::COUNT],
+}

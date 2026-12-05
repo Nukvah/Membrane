@@ -30,6 +30,8 @@ pub(crate) struct Peer {
     state: PeerState,
     pub stats: stats::atomic::PeerStats,
     pub outgoing_address: Option<SocketAddr>,
+    /// Membrane: where the address came from.
+    pub(crate) source: crate::membrane::PeerSource,
 }
 
 impl Peer {
@@ -49,15 +51,17 @@ impl Peer {
             state,
             stats: Default::default(),
             outgoing_address: None,
+            source: crate::membrane::PeerSource::Incoming,
         }
     }
 
-    pub fn new_with_outgoing_address(addr: SocketAddr) -> Self {
+    pub fn new_with_outgoing_address(addr: SocketAddr, source: crate::membrane::PeerSource) -> Self {
         Self {
             addr,
             outgoing_address: Some(addr),
             stats: Default::default(),
             state: Default::default(),
+            source,
         }
     }
 

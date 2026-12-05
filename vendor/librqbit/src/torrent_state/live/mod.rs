@@ -39,6 +39,7 @@
 // > so don't lock them both at the same time at all, or at the worst lock them in the
 // > same order (peers one first, then the global one).
 
+mod membrane_detail;
 pub mod peer;
 pub mod peers;
 pub mod stats;
@@ -118,6 +119,26 @@ use super::{
     streaming::TorrentStreams,
     utils::{TimedExistence, timeit},
 };
+
+/// Membrane: the order files are downloaded in. High priority files first (in the
+/// order given), then everything else sorted by name, since many torrents list
+/// their files in random order.
+pub(crate) fn membrane_file_order(
+    file_infos: &crate::type_aliases::FileInfos,
+    high: &[usize],
+) -> FilePriorities {
+    let mut pri: Vec<usize> = high
+        .iter()
+        .copied()
+        .filter(|&i| i < file_infos.len())
+        .collect();
+    let mut rest: Vec<usize> = (0..file_infos.len())
+        .filter(|i| !pri.contains(i))
+        .collect();
+    rest.sort_unstable_by_key(|id| file_infos.get(*id).map(|fi| fi.relative_filename.as_path()));
+    pri.extend(rest);
+    pri
+}
 
 fn make_piece_bitfield(lengths: &Lengths) -> BF {
     BF::from_boxed_slice(vec![0; lengths.piece_bitfield_bytes()].into_boxed_slice())
@@ -258,19 +279,11 @@ impl TorrentStateLive {
         let have_bytes = paused.chunk_tracker.get_hns().have_bytes;
         let lengths = *paused.chunk_tracker.get_lengths();
 
-        // TODO: make it configurable
-        let file_priorities = {
-            let mut pri = (0..paused.metadata.file_infos.len()).collect::<Vec<usize>>();
-            // sort by filename, cause many torrents have random sort order.
-            pri.sort_unstable_by_key(|id| {
-                paused
-                    .metadata
-                    .file_infos
-                    .get(*id)
-                    .map(|fi| fi.relative_filename.as_path())
-            });
-            pri
-        };
+        // Membrane: files marked high priority first, then the rest by name.
+        let file_priorities = membrane_file_order(
+            &paused.metadata.file_infos,
+            &paused.shared.membrane.high_priority_files(),
+        );
 
         let (have_broadcast_tx, _) = tokio::sync::broadcast::channel(128);
 
@@ -832,8 +845,12 @@ impl TorrentStateLive {
         let _ = self.have_broadcast_tx.send(index);
     }
 
-    pub(crate) fn add_peer_if_not_seen(&self, addr: SocketAddr) -> crate::Result<bool> {
-        match self.peers.add_if_not_seen(addr) {
+    pub(crate) fn add_peer_if_not_seen(
+        &self,
+        addr: SocketAddr,
+        source: crate::membrane::PeerSource,
+    ) -> crate::Result<bool> {
+        match self.peers.add_if_not_seen(addr, source) {
             Some(handle) => handle,
             None => return Ok(false),
         };
@@ -2113,7 +2130,7 @@ impl PeerHandler {
             .chain(msg.added_peers())
             .for_each(|peer| {
                 self.state
-                    .add_peer_if_not_seen(peer.addr)
+                    .add_peer_if_not_seen(peer.addr, crate::membrane::PeerSource::Pex)
                     .map_err(|error| {
                         warn!(
                             id = self.state.shared.id,
