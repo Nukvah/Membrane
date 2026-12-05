@@ -286,6 +286,24 @@ impl ManagedTorrent {
         }
     }
 
+    /// Membrane: hand peer addresses to a live torrent. Torrents restored from the saved
+    /// session start without the `initial_peers` they were added with.
+    pub fn add_peers(&self, addrs: &[std::net::SocketAddr]) {
+        if let Some(live) = self.live() {
+            for addr in addrs {
+                let _ = live.add_peer_if_not_seen(*addr);
+            }
+        }
+    }
+
+    /// Membrane: queue a write of the finished-pieces bitfield, so a quit right after
+    /// doesn't forget recent progress.
+    pub fn flush_have_pieces(&self) {
+        if let Some(live) = self.live() {
+            live.flush_bitv();
+        }
+    }
+
     // Get live torrent but wait a bit until it's initialized if it is
     pub(crate) async fn live_wait_initializing(
         &self,

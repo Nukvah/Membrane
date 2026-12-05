@@ -13,7 +13,8 @@ path = "src/main.rs"
 anyhow = "1"
 fs4 = "0.13"
 membrane-core = { path = "../membrane-core" }
-slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }
 

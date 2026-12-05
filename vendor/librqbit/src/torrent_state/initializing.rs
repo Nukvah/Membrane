@@ -83,6 +83,32 @@ impl TorrentStateInitializing {
         self.check_running.store(false, Ordering::Release);
     }
 
+    /// Fails when a file we have pieces of is missing or empty on disk.
+    /// Storage `init` has already run, which creates missing files with length 0.
+    fn ensure_files_present(
+        &self,
+        have: &bitvec::slice::BitSlice<u8, bitvec::order::Msb0>,
+    ) -> anyhow::Result<()> {
+        let folder = &self.shared.options.output_folder;
+        for fi in self.metadata.file_infos.iter() {
+            if fi.attrs.padding || fi.len == 0 {
+                continue;
+            }
+            let claims = have
+                .get(fi.piece_range_usize())
+                .is_some_and(|s| s.any());
+            if !claims {
+                continue;
+            }
+            let path = folder.join(&fi.relative_filename);
+            let on_disk = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if on_disk == 0 {
+                anyhow::bail!("files missing: {path:?} is gone");
+            }
+        }
+        Ok(())
+    }
+
     async fn validate_fastresume(
         &self,
         bitv_factory: &dyn BitVFactory,
@@ -206,6 +232,14 @@ impl TorrentStateInitializing {
                 .await
                 .context("error loading have_pieces")?
         };
+
+        // Membrane: if the saved state says we have pieces of a file but the file is gone
+        // (folder moved, drive unplugged), stop with an error instead of silently
+        // rechecking and downloading everything again. Resuming after the error does
+        // the full check.
+        if let Some(hp) = have_pieces.as_ref() {
+            self.ensure_files_present(hp.as_slice())?;
+        }
 
         let have_pieces = self.validate_fastresume(&*bitv_factory, have_pieces).await;
 

@@ -7,7 +7,7 @@ used through `[patch.crates-io]` in the workspace `Cargo.toml`. The web UI and t
 are left out, so librqbit's own tests that read those files do not build here.
 
 The first commit that added it has the crate unchanged, so `git diff` against that commit
-shows everything Membrane changed. The changes, all aimed at memory in real swarms:
+shows everything Membrane changed. The changes, mostly aimed at memory in real swarms:
 
 | Change | Where | Why |
 |---|---|---|
@@ -17,6 +17,10 @@ shows everything Membrane changed. The changes, all aimed at memory in real swar
 | Forget incoming peers when they disconnect | `torrent_state/live/mod.rs` | They were never retried, but stayed in the peer table for good. |
 | At most 1000 known peers per torrent | `torrent_state/live/peers/mod.rs` | Like libtorrent's `max_peerlist_size`. Each entry costs about 750 bytes. |
 | 17 KiB read buffer per peer instead of 32 KiB | `read_buf.rs` | One whole message (about 16.1 KiB) is all it has to hold. |
+| Stop with "files missing" when saved progress says pieces are done but the file is gone | `torrent_state/initializing.rs` | After a moved folder or an unplugged drive, librqbit silently rechecked and downloaded everything again. Resuming after the error does that, on purpose. |
+| Write the finished-pieces bitfield on pause, and on request (`ManagedTorrent::flush_have_pieces`) | `torrent_state/live/mod.rs`, `torrent_state/mod.rs` | It was written every 16 MiB, so quitting forgot up to 16 MiB per torrent; a torrent paused early came back at 0 %. Membrane flushes all torrents before it quits. |
+| Hand out each torrent id once in the JSON session store | `session_persistence/json.rs` | Ids came from the largest stored id, so torrents added at the same moment (several files dropped at once) got the same id and all but one were silently dropped. |
+| `ManagedTorrent::add_peers` | `torrent_state/mod.rs` | Hands extra peers to a live torrent. Torrents restored from the saved session don't keep `initial_peers`, which local swarm tests need. |
 
 These are worth offering upstream (github.com/ikatson/rqbit). Once upstream has them, or
 an equivalent, drop this folder and the `[patch.crates-io]` entry.

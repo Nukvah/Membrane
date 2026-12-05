@@ -1,0 +1,333 @@
+// Add torrent dialog and remove confirmation, drawn as panels over a scrim
+// inside the main window (no second window, so no second pixel buffer).
+
+import { ListView } from "std-widgets.slint";
+import { Tokens, Icons, Icon, Check, CheckLine, Button } from "theme.slint";
+
+// One line of the file tree in the add dialog.
+export struct FileRow {
+    depth: int,
+    name: string,
+    size: string,
+    // 0 unchecked, 1 some children, 2 checked
+    checked: int,
+    folder: bool,
+    expanded: bool,
+}
+
+component Scrim inherits Rectangle {
+    background: Tokens.scrim;
+    // Swallow clicks so the list underneath can't be used while a dialog is open.
+    TouchArea { }
+}
+
+component Panel inherits Rectangle {
+    border-radius: 28px;
+    background: Tokens.surface;
+    drop-shadow-blur: 30px;
+    drop-shadow-offset-y: 12px;
+    drop-shadow-color: #1E281E40;
+}
+
+component Tile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <color> label-color;
+    border-radius: 16px;
+    height: 66px;
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 4px;
+        Text { text: root.label; color: root.label-color; font-size: 11px; font-weight: 700; letter-spacing: 0.44px; }
+        Text { text: root.value; color: Tokens.ink; font-size: 18px; font-weight: 800; overflow: elide; }
+    }
+}
+
+component SmallButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 30px;
+    width: t.preferred-width + 22px;
+    border-radius: 10px;
+    background: ta.has-hover ? Tokens.raised : #E2E6DF;
+    accessible-role: button;
+    accessible-label: text;
+    t := Text { text: root.text; color: Tokens.ink; font-size: 12.5px; font-weight: 700; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component FieldLabel inherits Text {
+    color: Tokens.ink-dim;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+export component AddDialog inherits Rectangle {
+    in-out property <string> source-text;
+    in-out property <string> save-dir;
+    in-out property <bool> start-now: true;
+    in property <string> hint;
+    in property <bool> hint-is-error;
+    in property <string> selected-size: "–";
+    in property <string> free-space: "–";
+    in property <[FileRow]> files;
+    in property <string> confirm-label: "Add";
+    in property <bool> can-confirm;
+    // Paste the clipboard into the link field when the dialog opens (Ctrl+V on the list).
+    in property <bool> paste-on-open;
+
+    callback source-edited(string);
+    callback save-dir-edited(string);
+    callback browse-file();
+    callback browse-folder();
+    callback toggle-file(int);
+    callback expand-file(int);
+    callback confirm();
+    callback cancel();
+
+    // Short windows drop the two big tiles for a one-line summary, so the dialog fits.
+    property <bool> compact: root.height < 640px;
+
+    Scrim { }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            if e.text == Key.Return && root.can-confirm {
+                root.confirm();
+                return accept;
+            }
+            reject
+        }
+
+        Panel {
+            width: 440px;
+            height: min(layout.preferred-height, root.height - 32px);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+
+            layout := VerticalLayout {
+                padding: root.compact ? 20px : 24px;
+                spacing: root.compact ? 10px : 14px;
+
+                HorizontalLayout {
+                    Text { text: "Add torrent"; color: Tokens.ink; font-size: 20px; font-weight: 800; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 12px;
+                        background: close-ta.has-hover ? Tokens.line : Tokens.field;
+                        accessible-role: button;
+                        accessible-label: "Close";
+                        Icon { d: Icons.close; size: 16px; }
+                        close-ta := TouchArea { mouse-cursor: pointer; clicked => { root.cancel(); } }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    FieldLabel { text: "Magnet link or .torrent file"; }
+                    Rectangle {
+                        height: 46px;
+                        border-radius: 14px;
+                        background: Tokens.field;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Icon { d: Icons.link; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                clip: true;
+                                source := TextInput {
+                                    text <=> root.source-text;
+                                    single-line: true;
+                                    color: Tokens.ink;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    edited => { root.source-edited(self.text); }
+                                    accepted => { if root.can-confirm { root.confirm(); } }
+                                }
+                            }
+                            SmallButton { text: "Browse…"; y: (parent.height - self.height) / 2; clicked => { root.browse-file(); } }
+                        }
+                        if root.source-text == "": Text {
+                            x: 39px;
+                            text: "Paste a magnet link, or browse for a .torrent file";
+                            color: Tokens.ink-dim;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if root.hint != "": Text {
+                        text: root.hint;
+                        color: root.hint-is-error ? Tokens.danger : Tokens.ink-dim;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.compact: Text {
+                    text: "Selected " + root.selected-size + "  ·  " + root.free-space + " free";
+                    color: Tokens.ink-dim;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+                if !root.compact: HorizontalLayout {
+                    spacing: 10px;
+                    Tile { label: "SELECTED"; value: root.selected-size; background: Tokens.mint; label-color: #2F4A3B; horizontal-stretch: 1; }
+                    Tile { label: "FREE SPACE"; value: root.free-space; background: Tokens.sky; label-color: #24406F; horizontal-stretch: 1; }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    FieldLabel { text: "Save to"; }
+                    Rectangle {
+                        height: 46px;
+                        border-radius: 14px;
+                        background: Tokens.field;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Icon { d: Icons.folder; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                clip: true;
+                                TextInput {
+                                    text <=> root.save-dir;
+                                    single-line: true;
+                                    color: Tokens.ink;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    edited => { root.save-dir-edited(self.text); }
+                                    accepted => { if root.can-confirm { root.confirm(); } }
+                                }
+                            }
+                            SmallButton { text: "Change…"; y: (parent.height - self.height) / 2; clicked => { root.browse-folder(); } }
+                        }
+                    }
+                }
+
+                if root.files.length > 0: Rectangle {
+                    // Up to 7 rows, then the tree scrolls; shrinks to 2 rows in short windows.
+                    preferred-height: min(root.files.length * 34px, 238px) + 4px;
+                    min-height: min(root.files.length * 34px, 68px) + 4px;
+                    vertical-stretch: 1;
+                    ListView {
+                        for f[i] in root.files: Rectangle {
+                            height: 34px;
+                            border-radius: 10px;
+                            background: i == 0 && f.depth == 0 && f.folder ? #F1F4EE : row-ta.has-hover ? Tokens.surface-soft : transparent;
+                            row-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-file(i); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px + f.depth * 22px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 14px;
+                                    if f.folder: Icon {
+                                        d: f.expanded ? Icons.chevron-down : Icons.chevron-right;
+                                        size: 14px;
+                                        tint: Tokens.ink-dim;
+                                    }
+                                    if f.folder: TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.expand-file(i); }
+                                    }
+                                }
+                                Check { state: f.checked; y: (parent.height - self.height) / 2; }
+                                Icon { d: f.folder ? Icons.folder : Icons.file; size: 16px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+                                Text {
+                                    text: f.name;
+                                    color: Tokens.ink;
+                                    font-size: 13px;
+                                    font-weight: f.folder ? 600 : 500;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Text { text: f.size; color: Tokens.ink-dim; font-size: 13px; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+
+                CheckLine { text: "Start right away"; checked <=> root.start-now; }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Button { text: "Cancel"; horizontal-stretch: 1; clicked => { root.cancel(); } }
+                    Button {
+                        text: root.confirm-label;
+                        primary: true;
+                        enabled: root.can-confirm;
+                        horizontal-stretch: 2;
+                        clicked => { root.confirm(); }
+                    }
+                }
+            }
+        }
+    }
+
+    init => {
+        source.focus();
+        if root.paste-on-open {
+            source.paste();
+        }
+    }
+}
+
+export component RemoveDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in-out property <bool> delete-files;
+    callback confirm();
+    callback cancel();
+
+    Scrim { }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            if e.text == Key.Return {
+                root.confirm();
+                return accept;
+            }
+            reject
+        }
+        Panel {
+            width: 400px;
+            height: layout.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            layout := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Text { text: root.title; color: Tokens.ink; font-size: 20px; font-weight: 800; wrap: word-wrap; }
+                Text { text: root.detail; color: Tokens.ink-dim; font-size: 13px; wrap: word-wrap; }
+                CheckLine { text: "Also delete the downloaded files"; checked <=> root.delete-files; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Button { text: "Cancel"; horizontal-stretch: 1; clicked => { root.cancel(); } }
+                    Button { text: "Remove"; primary: true; horizontal-stretch: 1; clicked => { root.confirm(); } }
+                }
+            }
+        }
+    }
+
+    init => { fs.focus(); }
+}

@@ -1,0 +1,309 @@
+//! File tree with checkboxes for the add dialog. Plain data, no UI types.
+
+use membrane_core::PreviewFile;
+
+#[derive(Debug, Clone)]
+struct Node {
+    name: String,
+    depth: usize,
+    /// For a file: its index in the torrent. `None` for folders.
+    file: Option<usize>,
+    len: u64,
+    expanded: bool,
+    checked: bool,
+    /// The subtree is `nodes[i + 1..end]` (nodes are stored depth first).
+    end: usize,
+}
+
+/// One visible line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    pub depth: usize,
+    pub name: String,
+    pub len: u64,
+    pub folder: bool,
+    pub expanded: bool,
+    /// 0 none, 1 some, 2 all
+    pub checked: u8,
+}
+
+#[derive(Debug, Default)]
+pub struct FileTree {
+    nodes: Vec<Node>,
+    /// Node index of every visible line.
+    lines: Vec<usize>,
+}
+
+#[derive(Default)]
+struct Build {
+    name: String,
+    folders: Vec<Build>,
+    files: Vec<(String, usize, u64)>,
+}
+
+impl Build {
+    fn insert(&mut self, path: &[String], index: usize, len: u64) {
+        match path {
+            [] => {}
+            [name] => self.files.push((name.clone(), index, len)),
+            [dir, rest @ ..] => {
+                let pos = match self.folders.iter().position(|f| &f.name == dir) {
+                    Some(p) => p,
+                    None => {
+                        self.folders.push(Build {
+                            name: dir.clone(),
+                            ..Default::default()
+                        });
+                        self.folders.len() - 1
+                    }
+                };
+                self.folders[pos].insert(rest, index, len);
+            }
+        }
+    }
+
+    /// Appends this folder's contents depth first, folders before files, A to Z.
+    fn flatten(mut self, depth: usize, expand: bool, out: &mut Vec<Node>) -> u64 {
+        self.folders.sort_by_key(|f| f.name.to_lowercase());
+        self.files.sort_by_key(|f| f.0.to_lowercase());
+        let mut total = 0;
+        for f in self.folders {
+            let at = out.len();
+            out.push(Node {
+                name: f.name.clone(),
+                depth,
+                file: None,
+                len: 0,
+                expanded: expand,
+                checked: true,
+                end: 0,
+            });
+            let len = f.flatten(depth + 1, expand, out);
+            out[at].len = len;
+            out[at].end = out.len();
+            total += len;
+        }
+        for (name, index, len) in self.files {
+            let end = out.len() + 1;
+            out.push(Node {
+                name,
+                depth,
+                file: Some(index),
+                len,
+                expanded: false,
+                checked: true,
+                end,
+            });
+            total += len;
+        }
+        total
+    }
+}
+
+impl FileTree {
+    /// `root` names the torrent's own folder, if files go into one.
+    pub fn new(files: &[PreviewFile], root: Option<&str>) -> Self {
+        let mut b = Build::default();
+        for f in files {
+            match root {
+                Some(r) => {
+                    let mut p = Vec::with_capacity(f.path.len() + 1);
+                    p.push(r.to_owned());
+                    p.extend(f.path.iter().cloned());
+                    b.insert(&p, f.index, f.len);
+                }
+                None => b.insert(&f.path, f.index, f.len),
+            }
+        }
+        // Small torrents open fully; big ones show the top level and let the user dig in.
+        let expand = files.len() <= 30;
+        let mut nodes = Vec::new();
+        b.flatten(0, expand, &mut nodes);
+        if let Some(first) = nodes.first_mut()
+            && first.file.is_none()
+        {
+            first.expanded = true;
+        }
+        let mut t = Self {
+            nodes,
+            lines: Vec::new(),
+        };
+        t.relayout();
+        t
+    }
+
+    fn relayout(&mut self) {
+        self.lines.clear();
+        let mut i = 0;
+        while i < self.nodes.len() {
+            self.lines.push(i);
+            let n = &self.nodes[i];
+            i = if n.file.is_none() && !n.expanded {
+                n.end
+            } else {
+                i + 1
+            };
+        }
+    }
+
+    fn state(&self, i: usize) -> u8 {
+        let n = &self.nodes[i];
+        if n.file.is_some() {
+            return if n.checked { 2 } else { 0 };
+        }
+        let (mut on, mut all) = (0, 0);
+        for c in &self.nodes[i + 1..n.end] {
+            if c.file.is_some() {
+                all += 1;
+                on += usize::from(c.checked);
+            }
+        }
+        match on {
+            0 => 0,
+            x if x == all => 2,
+            _ => 1,
+        }
+    }
+
+    pub fn lines(&self) -> impl Iterator<Item = Line> + '_ {
+        self.lines.iter().map(|&i| {
+            let n = &self.nodes[i];
+            Line {
+                depth: n.depth,
+                name: n.name.clone(),
+                len: n.len,
+                folder: n.file.is_none(),
+                expanded: n.expanded,
+                checked: self.state(i),
+            }
+        })
+    }
+
+    /// Checkbox click on a visible line. A folder turns all its files on, or off if all were on.
+    pub fn toggle(&mut self, line: usize) {
+        let Some(&i) = self.lines.get(line) else {
+            return;
+        };
+        let on = self.state(i) != 2;
+        let end = self.nodes[i].end;
+        for n in &mut self.nodes[i..end] {
+            n.checked = on;
+        }
+    }
+
+    pub fn expand(&mut self, line: usize) {
+        let Some(&i) = self.lines.get(line) else {
+            return;
+        };
+        if self.nodes[i].file.is_none() {
+            self.nodes[i].expanded = !self.nodes[i].expanded;
+            self.relayout();
+        }
+    }
+
+    fn files(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.iter().filter(|n| n.file.is_some())
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.files().count()
+    }
+
+    pub fn checked_count(&self) -> usize {
+        self.files().filter(|n| n.checked).count()
+    }
+
+    pub fn checked_bytes(&self) -> u64 {
+        self.files().filter(|n| n.checked).map(|n| n.len).sum()
+    }
+
+    /// `None` when every file is checked (download everything).
+    pub fn only_files(&self) -> Option<Vec<usize>> {
+        if self.checked_count() == self.file_count() {
+            return None;
+        }
+        let mut v: Vec<usize> = self
+            .files()
+            .filter(|n| n.checked)
+            .filter_map(|n| n.file)
+            .collect();
+        v.sort_unstable();
+        Some(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(index: usize, path: &str, len: u64) -> PreviewFile {
+        PreviewFile {
+            index,
+            path: path.split('/').map(str::to_owned).collect(),
+            len,
+        }
+    }
+
+    fn tree() -> FileTree {
+        FileTree::new(
+            &[
+                file(0, "images-train.tar", 24),
+                file(1, "previews/a.png", 1),
+                file(2, "previews/b.png", 2),
+                file(3, "LICENSE.txt", 1),
+            ],
+            Some("Mirelle Dataset"),
+        )
+    }
+
+    #[test]
+    fn builds_folders_first() {
+        let t = tree();
+        let names: Vec<_> = t.lines().map(|l| (l.depth, l.name, l.len)).collect();
+        assert_eq!(
+            names,
+            [
+                (0, "Mirelle Dataset".to_owned(), 28),
+                (1, "previews".to_owned(), 3),
+                (2, "a.png".to_owned(), 1),
+                (2, "b.png".to_owned(), 2),
+                (1, "images-train.tar".to_owned(), 24),
+                (1, "LICENSE.txt".to_owned(), 1),
+            ]
+        );
+        assert_eq!(t.only_files(), None);
+    }
+
+    #[test]
+    fn toggling() {
+        let mut t = tree();
+        t.toggle(1); // previews/ off
+        assert_eq!(t.only_files(), Some(vec![0, 3]));
+        assert_eq!(t.lines().next().unwrap().checked, 1);
+        assert_eq!(t.checked_bytes(), 25);
+        t.toggle(2); // a.png back on
+        assert_eq!(t.lines().nth(1).unwrap().checked, 1);
+        t.toggle(1); // previews/ partly on -> all on
+        assert_eq!(t.only_files(), None);
+        t.toggle(0); // everything off
+        assert_eq!(t.checked_count(), 0);
+        assert_eq!(t.only_files(), Some(vec![]));
+    }
+
+    #[test]
+    fn collapsing() {
+        let mut t = tree();
+        t.expand(1);
+        assert_eq!(t.lines().count(), 4);
+        t.expand(0);
+        assert_eq!(t.lines().count(), 1);
+    }
+
+    #[test]
+    fn single_file() {
+        let t = FileTree::new(&[file(0, "Moonforge.iso", 9)], None);
+        let l: Vec<_> = t.lines().collect();
+        assert_eq!(l.len(), 1);
+        assert!(!l[0].folder);
+    }
+}
