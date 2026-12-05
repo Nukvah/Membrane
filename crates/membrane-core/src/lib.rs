@@ -12,6 +12,9 @@ use librqbit::{
 };
 use tokio::runtime::Runtime;
 
+mod memory;
+pub use memory::{Memory, process_memory};
+
 /// How the engine is started.
 #[derive(Debug, Clone)]
 pub struct EngineOptions {

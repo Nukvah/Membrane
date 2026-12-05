@@ -1,7 +1,7 @@
 //! Membrane prototype: librqbit behind a Slint window showing the torrent list.
 //!
 //! Usage: `membrane [--dir DOWNLOAD_DIR] [MAGNET | URL | FILE.torrent]...`
-//! Set `MEMBRANE_RSS_LOG=1` to print resident memory to stderr every 5 seconds.
+//! Set `MEMBRANE_RSS_LOG=1` to print memory, peers and speeds to stderr every 5 seconds.
 //! Set `MEMBRANE_PEERS=ip:port,...` to hand extra peers to every torrent (local swarm testing).
 //! Set `MEMBRANE_DOWN_LIMIT` / `MEMBRANE_UP_LIMIT` (bytes per second) to cap speeds.
 
@@ -109,7 +109,7 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    let _rss_timer = rss_logger(engine.clone());
+    let _rss_timer = rss_logger(engine.clone(), ui.as_weak());
 
     ui.run()?;
     drop(timer);
@@ -222,45 +222,46 @@ fn to_item(r: &TorrentRow) -> TorrentItem {
     }
 }
 
-/// Prints resident memory every 5 s when MEMBRANE_RSS_LOG is set (Linux only).
-fn rss_logger(engine: Rc<Engine>) -> Option<slint::Timer> {
+/// Prints memory and peers to stderr every 5 s when MEMBRANE_RSS_LOG is set.
+/// Linux: RSS and PSS. Windows: Working Set and Private Bytes.
+fn rss_logger(engine: Rc<Engine>, ui: slint::Weak<AppWindow>) -> Option<slint::Timer> {
     std::env::var_os("MEMBRANE_RSS_LOG")?;
+    let start = std::time::Instant::now();
     let t = slint::Timer::default();
     t.start(
         slint::TimerMode::Repeated,
         Duration::from_secs(5),
         move || {
             let rows = engine.snapshot();
-            let peers: u32 = rows.iter().map(|r| r.peers_live).sum();
+            let live: u32 = rows.iter().map(|r| r.peers_live).sum();
+            let seen: u32 = rows.iter().map(|r| r.peers_seen).sum();
             let down: f64 = rows.iter().map(|r| r.down_speed).sum();
-            let (rss, pss) = mem_kib();
+            let up: f64 = rows.iter().map(|r| r.up_speed).sum();
+            let done: Vec<String> = rows
+                .iter()
+                .map(|r| format!("{:.1}%", r.progress() * 100.0))
+                .collect();
+            let window = ui
+                .upgrade()
+                .map(|u| {
+                    let s = u.window().size();
+                    format!("{}x{}", s.width, s.height)
+                })
+                .unwrap_or_default();
+            let kib = |v: Option<u64>| v.map_or_else(|| "?".into(), |b| (b / 1024).to_string());
+            let m = membrane_core::process_memory();
             eprintln!(
-                "rss_kib={} pss_kib={} torrents={} peers_live={} down={}",
-                rss.map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
-                pss.map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                "t={} resident_kib={} private_kib={} torrents={} peers_live={live} peers_seen={seen} \
+                 down={} up={} done=[{}] window={window}",
+                start.elapsed().as_secs(),
+                kib(m.map(|m| m.resident)),
+                kib(m.map(|m| m.private)),
                 rows.len(),
-                peers,
-                format::speed(down)
+                format::speed(down),
+                format::speed(up),
+                done.join(" "),
             );
         },
     );
     Some(t)
-}
-
-/// (RSS, PSS) in KiB from /proc. PSS splits shared library pages between users.
-fn mem_kib() -> (Option<u64>, Option<u64>) {
-    let field = |file: &str, key: &str| -> Option<u64> {
-        std::fs::read_to_string(file)
-            .ok()?
-            .lines()
-            .find(|l| l.starts_with(key))?
-            .split_whitespace()
-            .nth(1)?
-            .parse()
-            .ok()
-    };
-    (
-        field("/proc/self/status", "VmRSS:"),
-        field("/proc/self/smaps_rollup", "Pss:"),
-    )
 }

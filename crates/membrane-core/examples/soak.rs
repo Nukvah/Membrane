@@ -8,7 +8,7 @@
 
 use std::{num::NonZeroU32, time::Instant};
 
-use membrane_core::{Engine, EngineOptions};
+use membrane_core::{Engine, EngineOptions, process_memory};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -43,35 +43,25 @@ fn main() -> anyhow::Result<()> {
     }
 
     let start = Instant::now();
-    println!("secs\tpeers\tdown_kBps\tup_kBps\tdone_MB\trss_MB\tpss_MB");
+    println!("secs\tpeers\tseen\tdown_kBps\tup_kBps\tdone_MB\tresident_MB\tprivate_MB");
     while start.elapsed().as_secs_f64() < minutes * 60.0 {
         std::thread::sleep(std::time::Duration::from_secs(10));
         let rows = engine.snapshot();
         let peers: u32 = rows.iter().map(|r| r.peers_live).sum();
+        let seen: u32 = rows.iter().map(|r| r.peers_seen).sum();
         let down: f64 = rows.iter().map(|r| r.down_speed).sum();
         let up: f64 = rows.iter().map(|r| r.up_speed).sum();
         let done: u64 = rows.iter().map(|r| r.done_bytes).sum();
-        let (rss, pss) = mem();
+        let m = process_memory().unwrap_or_default();
         println!(
-            "{}\t{peers}\t{:.0}\t{:.0}\t{:.0}\t{rss:.1}\t{pss:.1}",
+            "{}\t{peers}\t{seen}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}",
             start.elapsed().as_secs(),
             down / 1024.0,
             up / 1024.0,
             done as f64 / 1e6,
+            m.resident as f64 / 1048576.0,
+            m.private as f64 / 1048576.0,
         );
     }
     Ok(())
-}
-
-/// RSS and PSS in MB, from /proc/self/smaps_rollup (Linux only; zeros elsewhere).
-fn mem() -> (f64, f64) {
-    let text = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
-    let field = |name: &str| {
-        text.lines()
-            .find(|l| l.starts_with(name))
-            .and_then(|l| l.split_whitespace().nth(1))
-            .and_then(|v| v.parse::<f64>().ok())
-            .map_or(0.0, |kb| kb / 1024.0)
-    };
-    (field("Rss:"), field("Pss:"))
 }

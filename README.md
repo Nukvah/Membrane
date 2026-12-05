@@ -26,7 +26,7 @@ Environment variables for development:
 
 | Variable | Effect |
 |---|---|
-| `MEMBRANE_RSS_LOG=1` | Print resident memory to stderr every 5 s (Linux). |
+| `MEMBRANE_RSS_LOG=1` | Print memory (RSS and PSS on Linux, Working Set and Private Bytes on Windows), peers and speeds to stderr every 5 s. |
 | `MEMBRANE_PEERS=ip:port,...` | Hand these peers to every torrent, for local swarm testing. |
 | `MEMBRANE_DOWN_LIMIT=bytes_per_sec` | Cap the download speed. |
 | `MEMBRANE_UP_LIMIT=bytes_per_sec` | Cap the upload speed. |
