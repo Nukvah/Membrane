@@ -32,11 +32,12 @@ Light sage background, rounded "bubbles", pastel accents, dense data inside.
   Name · Size · Progress (bar + %) · Status pill · Down · Up · ETA · Peers (connected / known) · Ratio.
   Selected row: tinted background + 2 px soft outline.
 - **Detail bubble** (follows the list selection), segmented tabs:
-  - **Overview**: speed chart (last 60 s, down + up) and pieces map side by side; below, a row of
+  - **Overview**: speed chart (last 60 s, down + up) and the pieces island side by side; below, a row of
     Downloaded, Uploaded/ratio, Time left, Availability, Save to, Info hash.
   - **Trackers**: table URL · status pill · seeds · peers · next announce; cards for DHT, peer exchange,
     local discovery; "Add tracker".
-  - **Peers**: country badge · address · client · has (bar + %) · down · up · transport (uTP/TCP).
+  - **Peers**: country flag chips with counts above the table (click one to show only that country);
+    columns flag · address · client · has (bar + %) · down · up · transport (uTP/TCP).
   - **Files**: tree with checkboxes, size, progress bar, priority picker (High / Normal / Skip).
 - **Add torrent dialog**: magnet/.torrent field, selected size + free space tiles, save folder picker,
   file tree with checkboxes, "Start right away", "Download in order", Cancel / "Add N files".
@@ -65,6 +66,27 @@ Same frame (rail, header), with the Settings rail button active. A section list 
   licenses and the "Made with Slint" credit the Slint license asks for.
 - Controls: switch (40×24), number field with a unit dropdown, segmented control, slider, checkbox.
   Changes apply right away, no Save button.
+
+## Pieces island
+
+Chosen: **live swarm dots + rarity chart** (in the Overview mockup above).
+
+- Top: a dot grid. Each dot is a fixed range of pieces. Have = soft green, just finished = bright green,
+  missing = white, in flight = the colour of the peer sending it (legend shows the peer's flag and client).
+- Bottom: a bar per column of dots showing how many peers have that range. Rare ranges are orange and
+  the rarest part is called out.
+- Columns of dots and bars line up, so one glance shows a rare stretch and whether anyone is sending it.
+- Pieces are grouped into a fixed number of cells (42 × 7 here), so drawing cost does not grow with
+  torrent size.
+
+The four takes it came from (ribbon, platter, per file, live swarm):
+
+![Pieces island takes](explorations/pieces-island.png)
+
+## Flags
+
+Peers show a country flag instead of a country code. Flags are small bundled images (rounded 21×14,
+thin dark outline), not emoji, because Windows does not draw emoji flags.
 
 ## Tokens
 
