@@ -39,6 +39,14 @@ off: it rose about 1.5 MB per minute in the second half. This is well over the 4
 peer count is the clear difference from the local run. Working Set on Windows also counts shared
 system DLLs, so Private Bytes is the closer comparison to Linux PSS.
 
+## Target (decided 2026-12-05)
+
+- Under 40 MB idle or with light use.
+- Under load, use at most half of what qBittorrent uses for the same torrents. For reference,
+  qBittorrent went from 30 MB idle to 130 MB on the same 6.3 GB ISO at a 2 MB/s cap.
+- Connection defaults follow qBittorrent: 100 peers per torrent (set in this PR) and
+  500 in total. librqbit has no session-wide connection cap yet, so the 500 total is still to do.
+
 ## How it was measured
 
 - `MEMBRANE_RSS_LOG=1` prints `VmRSS` and `Pss` (from `/proc/self/smaps_rollup`) every 5 s.
@@ -50,7 +58,7 @@ system DLLs, so Private Bytes is the closer comparison to Linux PSS.
 ## Caveats and next measurements
 
 - Real swarms open many more connections, and memory grows with them (see the Windows run).
-  A per-torrent peer limit and a longer run to see where growth stops are the next steps.
+  A longer run is needed to see where growth stops.
 - librqbit 9.1 always opens an IPv6 UDP socket for trackers, so it fails to start on a host booted
   with IPv6 disabled in the kernel. Rare on desktops, but worth reporting upstream.
 - uTP asks for a 160 MB socket receive buffer. That is kernel memory, not counted in RSS, and Linux
@@ -60,5 +68,5 @@ system DLLs, so Private Bytes is the closer comparison to Linux PSS.
 ## Ideas if memory gets tight
 
 - A smaller default window, since the pixel buffer grows with window size.
-- Lower the per-torrent peer limit (`peer_limit`) for idle seeding torrents.
+- Lower the peer limit for idle seeding torrents.
 - One tokio worker thread instead of two.
