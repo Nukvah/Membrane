@@ -41,6 +41,31 @@ Light sage background, rounded "bubbles", pastel accents, dense data inside.
 - **Add torrent dialog**: magnet/.torrent field, selected size + free space tiles, save folder picker,
   file tree with checkboxes, "Start right away", "Download in order", Cancel / "Add N files".
 
+## Settings window
+
+Same frame (rail, header), with the Settings rail button active. A section list bubble on the left
+(Speed & data, General, RSS & automation, Appearance, About) and bento tiles on the right.
+
+| Speed & data | General |
+|---|---|
+| ![Speed & data](mockups/5-settings-speed-data.png) | ![General](mockups/6-settings-general.png) |
+
+- **Speed & data** opens first, because speed limits and the data cap matter most day to day.
+  - **Monthly data cap** (`sky` tile, full width): on/off, cap value with unit (default 2 TB), used this
+    month as a big number, stacked down/up usage bar with an 80 % warning marker, projection for the
+    month, daily usage bars for the calendar month, action when the cap is reached
+    (Pause all / Slow to 1 MB/s / Only notify), "Count uploads" checkbox. Resets on the 1st.
+  - **Download limit** and **Upload limit** tiles: on/off, number + unit, slider, live current speed.
+  - **Scheduled limits** (`lilac`): on/off, time range, weekday chips, the alternative down/up limits.
+  - **Connections**: peers per torrent (default 100), total connections (500), active downloads (3).
+- **General**: Downloads (save folder, separate folder for unfinished files, start right away,
+  pre-allocate), Network (listening port with open/closed check, UPnP, DHT/PEX/LSD, encryption shown as
+  not available since librqbit has no MSE/PE), Seeding (stop at ratio or after N days, then pause or remove),
+  App (open at login, close to tray, finish notification, theme), and an About strip with versions,
+  licenses and the "Made with Slint" credit the Slint license asks for.
+- Controls: switch (40×24), number field with a unit dropdown, segmented control, slider, checkbox.
+  Changes apply right away, no Save button.
+
 ## Tokens
 
 | Token | Value | Use |
