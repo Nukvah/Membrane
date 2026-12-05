@@ -22,6 +22,23 @@ The software renderer keeps a full-window pixel buffer (4 bytes per pixel, share
 so memory grows with window size: about 8 MB at 1080p and 15 MB at 1440p. That is why the 1440p
 row crosses 40 MB while PSS stays near 30 MB.
 
+## Real swarms on Windows 11
+
+Two public Linux ISO torrents (795 MB and 6.3 GB), 10 minutes, download capped at 2 MB/s and
+upload at 0.5 MB/s, default window 1216×599, Windows 11 Pro, 100% scaling. Sampled every 15 s.
+
+| Time | Working Set | Private Bytes |
+|---|---|---|
+| 15 s | 58.9 MB | 33.9 MB |
+| 4–6 min | 73–76 MB | 50–52 MB |
+| 9–10 min | 80–82 MB | 56–58 MB |
+| Peak | 81.9 MB | 58.1 MB |
+
+Near the end the torrents had 88 and 113 live peers (about 1,960 seen each). Memory had not levelled
+off: it rose about 1.5 MB per minute in the second half. This is well over the 40 MB target, and the
+peer count is the clear difference from the local run. Working Set on Windows also counts shared
+system DLLs, so Private Bytes is the closer comparison to Linux PSS.
+
 ## How it was measured
 
 - `MEMBRANE_RSS_LOG=1` prints `VmRSS` and `Pss` (from `/proc/self/smaps_rollup`) every 5 s.
@@ -32,13 +49,13 @@ row crosses 40 MB while PSS stays near 30 MB.
 
 ## Caveats and next measurements
 
-- Real swarms open many more connections. Each live peer costs buffers in librqbit, so a run
-  against public torrents (50–200 peers) is needed before calling the target safe.
+- Real swarms open many more connections, and memory grows with them (see the Windows run).
+  A per-torrent peer limit and a longer run to see where growth stops are the next steps.
 - librqbit 9.1 always opens an IPv6 UDP socket for trackers, so it fails to start on a host booted
   with IPv6 disabled in the kernel. Rare on desktops, but worth reporting upstream.
 - uTP asks for a 160 MB socket receive buffer. That is kernel memory, not counted in RSS, and Linux
   caps it at `rmem_max` (warning logged at startup).
-- Windows and macOS numbers are still to be taken.
+- macOS numbers are still to be taken.
 
 ## Ideas if memory gets tight
 
