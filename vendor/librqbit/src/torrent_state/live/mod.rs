@@ -877,6 +877,12 @@ impl TorrentStateLive {
         self.finished_notify.notified().await;
     }
 
+    /// Membrane: write the finished-pieces bitfield to disk (before quitting).
+    pub(crate) fn flush_bitv(&self) {
+        self.lock_write("flush_bitv")
+            .try_flush_bitv(&self.shared, false);
+    }
+
     pub fn pause(&self) -> anyhow::Result<TorrentStatePaused> {
         self.cancellation_token.cancel();
 
@@ -884,6 +890,10 @@ impl TorrentStateLive {
 
         // It should be impossible to make a fatal error after pausing.
         g.fatal_errors_tx.take();
+
+        // Membrane: save the finished-pieces bitfield now. Otherwise up to
+        // FLUSH_BITV_EVERY_BYTES of progress is forgotten if the app quits while paused.
+        g.try_flush_bitv(&self.shared, false);
 
         let piece_tracker = g
             .pieces

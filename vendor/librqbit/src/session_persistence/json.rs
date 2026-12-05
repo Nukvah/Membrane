@@ -31,6 +31,10 @@ pub struct JsonSessionPersistenceStore {
     db_filename: PathBuf,
     db_content: tokio::sync::RwLock<SerializedSessionDatabase>,
     spawner: BlockingSpawner,
+    /// Membrane: lowest id not yet handed out. Ids used to come from the stored keys
+    /// only, so torrents added at the same time got the same id and all but one were
+    /// dropped as "already managed".
+    next_free: std::sync::atomic::AtomicUsize,
 }
 
 impl std::fmt::Debug for JsonSessionPersistenceStore {
@@ -67,6 +71,7 @@ impl JsonSessionPersistenceStore {
             output_folder,
             db_content: tokio::sync::RwLock::new(db),
             spawner,
+            next_free: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -242,7 +247,8 @@ impl BitVFactory for JsonSessionPersistenceStore {
 #[async_trait]
 impl SessionPersistenceStore for JsonSessionPersistenceStore {
     async fn next_id(&self) -> anyhow::Result<TorrentId> {
-        Ok(self
+        use std::sync::atomic::Ordering;
+        let stored = self
             .db_content
             .read()
             .await
@@ -251,7 +257,21 @@ impl SessionPersistenceStore for JsonSessionPersistenceStore {
             .copied()
             .max()
             .map(|max| max + 1)
-            .unwrap_or(0))
+            .unwrap_or(0);
+        // Take max(stored, next_free) and move next_free past it, atomically.
+        let mut cur = self.next_free.load(Ordering::Relaxed);
+        loop {
+            let id = cur.max(stored);
+            match self.next_free.compare_exchange_weak(
+                cur,
+                id + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Ok(id),
+                Err(actual) => cur = actual,
+            }
+        }
     }
 
     async fn delete(&self, id: TorrentId) -> anyhow::Result<()> {

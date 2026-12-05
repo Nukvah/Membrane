@@ -2,26 +2,14 @@
 // Look: soft bento with Console density (see docs/design/README.md).
 
 import { ListView } from "std-widgets.slint";
-import "fonts/Manrope.ttf";
+import { Tokens, Icons, Icon, IconButton } from "theme.slint";
+import { AddDialog, RemoveDialog, FileRow } from "dialogs.slint";
+import "fonts/Figtree.ttf";
 
-export global Tokens {
-    out property <color> bg: #E9ECE6;
-    out property <color> surface: #FBFBF8;
-    out property <color> surface-soft: #F2F4EF;
-    out property <color> ink: #1D2420;
-    out property <color> ink-dim: #5A645E;
-    out property <color> line: #E2E6DF;
-    out property <color> down: #2F62C9;
-    out property <color> up: #C8641E;
-    out property <color> accent: #2E6B4E;
-    out property <color> mint: #D6EADB;
-    out property <color> sky: #D9E6F5;
-    out property <color> peach: #F5DCCB;
-    out property <color> lilac: #E1DEF3;
-}
+export { FileRow }
 
 // Status codes shared with Rust (see main.rs `status_code`).
-// 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error
+// 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
 export struct TorrentItem {
     id: int,
     name: string,
@@ -34,6 +22,8 @@ export struct TorrentItem {
     eta: string,
     peers: string,
     ratio: string,
+    error: string,
+    selected: bool,
 }
 
 export struct FilterChip {
@@ -43,9 +33,9 @@ export struct FilterChip {
 
 component Pill inherits Rectangle {
     in property <int> status;
-    property <[string]> labels: ["Queued", "Downloading", "Seeding", "Paused", "Stalled", "Error"];
-    property <[color]> fills: [Tokens.lilac, Tokens.sky, Tokens.mint, #ECECE6, Tokens.peach, #F4D6D3];
-    property <[color]> inks: [#4A3F92, #1F4C9E, #24583F, #4D5550, #8A4313, #9A2B22];
+    property <[string]> labels: ["Queued", "Downloading", "Seeding", "Paused", "Stalled", "Error", "Checking", "Fetching"];
+    property <[color]> fills: [Tokens.lilac, Tokens.sky, Tokens.mint, #ECECE6, Tokens.peach, Tokens.danger-fill, Tokens.lilac, Tokens.lilac];
+    property <[color]> inks: [#4A3F92, #1F4C9E, #24583F, #4D5550, #8A4313, Tokens.danger, #4A3F92, #4A3F92];
     height: 20px;
     width: t.preferred-width + 16px;
     border-radius: self.height / 2;
@@ -68,7 +58,7 @@ component Bar inherits Rectangle {
         x: 0;
         width: parent.width * clamp(value, 0, 1);
         border-radius: parent.border-radius;
-        background: status == 2 ? Tokens.accent : status == 4 ? Tokens.up : status == 3 ? #A3AAA5 : Tokens.down;
+        background: status == 2 ? Tokens.accent : status == 4 ? Tokens.up : status == 5 ? Tokens.danger : status == 3 ? #A3AAA5 : Tokens.down;
     }
 }
 
@@ -106,26 +96,53 @@ component Chip inherits Rectangle {
     in property <bool> active;
     callback clicked;
     height: 30px;
-    width: row.preferred-width + 24px;
+    width: row.preferred-width + 26px;
     border-radius: 15px;
     background: active ? Tokens.ink : ta.has-hover ? Tokens.line : Tokens.surface-soft;
+    accessible-role: button;
+    accessible-label: label;
     row := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 4px;
+        padding-left: 13px;
+        padding-right: 13px;
+        spacing: 5px;
         alignment: center;
-        Text { text: label; color: active ? white : Tokens.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-        Text { text: count; color: active ? #FFFFFFAA : Tokens.ink-dim; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+        Text { text: label; color: active ? white : Tokens.ink-dim; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
+        Text { text: count; color: active ? #FFFFFF99 : #5A645E99; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
     }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-component HeaderCell inherits Text {
-    color: Tokens.ink-dim;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.44px;
-    vertical-alignment: center;
+// Column header; click to sort by it, click again to flip the order.
+component HeaderCell inherits Rectangle {
+    in property <string> text;
+    in property <int> column;
+    in property <int> sort-column;
+    in property <bool> sort-desc;
+    in property <bool> right;
+    callback sort(int);
+    property <bool> active: column == sort-column;
+    accessible-role: button;
+    accessible-label: text;
+    HorizontalLayout {
+        alignment: right ? end : start;
+        spacing: 2px;
+        Text {
+            text: root.text;
+            color: active ? Tokens.ink : Tokens.ink-dim;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.44px;
+            vertical-alignment: center;
+        }
+        if active: Icon {
+            d: sort-desc ? Icons.arrow-down : Icons.arrow-up;
+            size: 13px;
+            stroke-width: 2.2px;
+            tint: Tokens.ink;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.sort(root.column); } }
 }
 
 component Num inherits Text {
@@ -151,27 +168,52 @@ global Cols {
 
 component Row inherits Rectangle {
     in property <TorrentItem> item;
-    in property <bool> selected;
-    callback clicked;
+    callback pressed(bool /* ctrl */, bool /* shift */);
+    callback menu-pressed();
     height: 36px;
     border-radius: 11px;
-    background: selected ? #EEF3EC : ta.has-hover ? Tokens.surface-soft : transparent;
-    border-width: selected ? 2px : 0px;
+    background: item.selected ? #EEF3EC : ta.has-hover ? Tokens.surface-soft : transparent;
+    border-width: item.selected ? 2px : 0px;
     border-color: #C9D8CC;
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                if e.button == PointerEventButton.left {
+                    root.pressed(e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                } else if e.button == PointerEventButton.right {
+                    root.menu-pressed();
+                }
+            }
+        }
+    }
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
         spacing: Cols.gap;
-        Text {
-            text: item.name;
-            font-size: 13px;
-            font-weight: 500;
-            color: Tokens.ink;
-            overflow: elide;
-            vertical-alignment: center;
+        HorizontalLayout {
             horizontal-stretch: 1;
             min-width: 120px;
+            spacing: 8px;
+            Text {
+                text: item.name;
+                font-size: 13px;
+                font-weight: 500;
+                color: Tokens.ink;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 120px;
+            }
+            if item.error != "": Text {
+                text: item.error;
+                font-size: 12px;
+                font-weight: 600;
+                color: Tokens.danger;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                max-width: 200px;
+            }
         }
         Num { text: item.size; width: Cols.size; color: Tokens.ink-dim; }
         HorizontalLayout {
@@ -199,135 +241,361 @@ export component AppWindow inherits Window {
     preferred-width: 1200px;
     preferred-height: 560px;
     min-width: 900px;
-    min-height: 360px;
+    min-height: 500px;
     background: Tokens.bg;
-    default-font-family: "Manrope";
+    default-font-family: "Figtree";
 
+    // List
     in property <[TorrentItem]> torrents;
     in property <[FilterChip]> chips;
+    in property <int> torrent-count;
     in-out property <int> filter: 0;
-    in-out property <int> selected-id: -1;
+    in-out property <string> search;
+    in property <int> sort-column: -1;
+    in property <bool> sort-desc;
+    in property <bool> can-resume;
+    in property <bool> can-pause;
+    in property <bool> can-remove;
     in property <string> total-down: "0 B/s";
     in property <string> total-up: "0 B/s";
     in property <string> free-space: "";
+    in property <string> notice;
+    in property <bool> drop-hover;
+
     callback filter-changed(int);
+    callback search-edited(string);
+    callback sort-by(int);
+    callback row-pressed(int /* id */, bool /* ctrl */, bool /* shift */);
+    callback row-menu(int /* id */);
+    callback select-all();
+    callback resume-selected();
+    callback pause-selected();
+    callback remove-selected();
+    callback dismiss-notice();
 
-    HorizontalLayout {
-        padding: 18px;
-        spacing: 14px;
+    // Add dialog
+    in-out property <bool> add-open;
+    in property <bool> add-paste;
+    in-out property <string> add-source;
+    in-out property <string> add-save-dir;
+    in-out property <bool> add-start-now: true;
+    in property <string> add-hint;
+    in property <bool> add-hint-is-error;
+    in property <string> add-selected-size: "–";
+    in property <string> add-free-space: "–";
+    in property <[FileRow]> add-files;
+    in property <string> add-confirm-label: "Add";
+    in property <bool> add-can-confirm;
+    callback open-add(bool /* paste clipboard */);
+    callback add-source-edited(string);
+    callback add-save-dir-edited(string);
+    callback add-browse-file();
+    callback add-browse-folder();
+    callback add-toggle-file(int);
+    callback add-expand-file(int);
+    callback add-confirm();
+    callback add-cancel();
 
-        // Rail
-        VerticalLayout {
-            width: 64px;
-            spacing: 10px;
-            alignment: start;
-            Rectangle {
-                width: 44px;
-                height: 44px;
-                border-radius: 14px;
-                background: Tokens.ink;
-                Text { text: "M"; color: white; font-size: 18px; font-weight: 800; }
+    // Remove dialog
+    in-out property <bool> remove-open;
+    in property <string> remove-title;
+    in property <string> remove-detail;
+    in-out property <bool> remove-delete-files;
+    callback remove-confirm(bool /* delete files */);
+    callback remove-cancel();
+
+    public function focus-list() {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.meta) && (e.text == "v" || e.text == "V" || e.text == "\u{16}") {
+                root.open-add(true);
+                return accept;
             }
-            Rectangle { height: 14px; }
-            RailIcon { glyph: "≡"; active: true; }
-            RailIcon { glyph: "ϟ"; }
-            RailIcon { glyph: "◎"; }
+            if (e.modifiers.control || e.modifiers.meta) && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
+                root.select-all();
+                return accept;
+            }
+            if (e.modifiers.control || e.modifiers.meta) && (e.text == "o" || e.text == "O" || e.text == "\u{f}") {
+                root.open-add(false);
+                return accept;
+            }
+            if e.text == Key.Delete && root.can-remove {
+                root.remove-selected();
+                return accept;
+            }
+            reject
         }
 
-        VerticalLayout {
+        HorizontalLayout {
+            padding: 18px;
             spacing: 14px;
 
-            // Header
-            HorizontalLayout {
-                height: 44px;
+            // Rail
+            VerticalLayout {
+                width: 64px;
                 spacing: 10px;
-                Text {
-                    text: "Library";
-                    color: Tokens.ink;
-                    font-size: 24px;
-                    font-weight: 800;
-                    vertical-alignment: center;
-                }
-                Rectangle { width: 6px; }
-                SpeedPill { arrow: "↓"; value: root.total-down; tint: Tokens.down; }
-                SpeedPill { arrow: "↑"; value: root.total-up; tint: Tokens.up; }
-                if root.free-space != "": Rectangle {
-                    height: 40px;
-                    width: free.preferred-width + 28px;
-                    border-radius: 14px;
-                    background: Tokens.surface-soft;
-                    free := Text { text: root.free-space + " free"; color: Tokens.ink-dim; font-size: 13px; font-weight: 500; }
-                }
-                Rectangle { horizontal-stretch: 1; }
+                alignment: start;
                 Rectangle {
-                    width: 150px;
+                    width: 44px;
                     height: 44px;
                     border-radius: 14px;
                     background: Tokens.ink;
-                    Text { text: "+  Add torrent"; color: white; font-size: 14px; font-weight: 700; }
+                    Text { text: "M"; color: white; font-size: 18px; font-weight: 800; }
                 }
+                Rectangle { height: 14px; }
+                RailIcon { glyph: "≡"; active: true; }
+                RailIcon { glyph: "ϟ"; }
+                RailIcon { glyph: "◎"; }
             }
 
-            // List bubble
-            Rectangle {
-                border-radius: 24px;
-                background: Tokens.surface;
-                vertical-stretch: 1;
-                VerticalLayout {
-                    padding: 16px;
-                    padding-bottom: 10px;
-                    spacing: 8px;
+            VerticalLayout {
+                spacing: 14px;
 
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        for chip[i] in root.chips: Chip {
-                            label: chip.label;
-                            count: chip.count;
-                            active: i == root.filter;
-                            clicked => {
-                                root.filter = i;
-                                root.filter-changed(i);
-                            }
-                        }
-                    }
-
-                    // Column headers
-                    HorizontalLayout {
-                        height: 26px;
-                        padding-left: 14px;
-                        padding-right: 14px;
-                        spacing: Cols.gap;
-                        HeaderCell { text: "NAME"; horizontal-stretch: 1; min-width: 120px; }
-                        HeaderCell { text: "SIZE"; width: Cols.size; horizontal-alignment: right; }
-                        HeaderCell { text: "PROGRESS"; width: Cols.progress; }
-                        HeaderCell { text: "STATUS"; width: Cols.status; }
-                        HeaderCell { text: "DOWN"; width: Cols.down; horizontal-alignment: right; }
-                        HeaderCell { text: "UP"; width: Cols.up; horizontal-alignment: right; }
-                        HeaderCell { text: "ETA"; width: Cols.eta; horizontal-alignment: right; }
-                        HeaderCell { text: "PEERS"; width: Cols.peers; horizontal-alignment: right; }
-                        HeaderCell { text: "RATIO"; width: Cols.ratio; horizontal-alignment: right; }
-                    }
-                    Rectangle { height: 1px; background: Tokens.line; }
-
-                    if root.torrents.length == 0: Text {
-                        vertical-stretch: 1;
-                        text: "No torrents yet. Start Membrane with a magnet link or .torrent path.";
-                        color: Tokens.ink-dim;
-                        font-size: 13px;
-                        horizontal-alignment: center;
+                // Header
+                HorizontalLayout {
+                    height: 44px;
+                    spacing: 10px;
+                    Text {
+                        text: "Library";
+                        color: Tokens.ink;
+                        font-size: 24px;
+                        font-weight: 800;
                         vertical-alignment: center;
                     }
-                    if root.torrents.length > 0: ListView {
-                        vertical-stretch: 1;
-                        for t in root.torrents: Row {
-                            item: t;
-                            selected: t.id == root.selected-id;
-                            clicked => { root.selected-id = t.id; }
+                    Rectangle { width: 6px; }
+                    SpeedPill { arrow: "↓"; value: root.total-down; tint: Tokens.down; }
+                    SpeedPill { arrow: "↑"; value: root.total-up; tint: Tokens.up; }
+                    if root.free-space != "": Rectangle {
+                        height: 40px;
+                        width: free.preferred-width + 28px;
+                        border-radius: 14px;
+                        background: Tokens.surface-soft;
+                        free := Text { text: root.free-space + " free"; color: Tokens.ink-dim; font-size: 13px; font-weight: 500; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    // Search
+                    Rectangle {
+                        width: 220px;
+                        height: 42px;
+                        y: 1px;
+                        border-radius: 14px;
+                        background: Tokens.surface;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            Icon { d: Icons.search; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+                            Rectangle {
+                            horizontal-stretch: 1;
+                            clip: true;
+                            search-input := TextInput {
+                                text <=> root.search;
+                                single-line: true;
+                                color: Tokens.ink;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                edited => { root.search-edited(self.text); }
+                                key-pressed(e) => {
+                                    if e.text == Key.Escape {
+                                        self.text = "";
+                                        root.search-edited("");
+                                        keys.focus();
+                                        return accept;
+                                    }
+                                    reject
+                                }
+                            }
+                            }
+                            if root.search != "": Rectangle {
+                                width: 20px;
+                                Icon { d: Icons.close; size: 14px; tint: Tokens.ink-dim; }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.search = "";
+                                        root.search-edited("");
+                                    }
+                                }
+                            }
+                        }
+                        if root.search == "": Text {
+                            x: 39px;
+                            text: "Search";
+                            color: Tokens.ink-dim;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    // Add torrent
+                    Rectangle {
+                        width: add-row.preferred-width + 32px;
+                        height: 42px;
+                        y: 1px;
+                        border-radius: 14px;
+                        background: add-ta.has-hover ? #333C37 : Tokens.ink;
+                        accessible-role: button;
+                        accessible-label: "Add torrent";
+                        add-row := HorizontalLayout {
+                            spacing: 8px;
+                            alignment: center;
+                            Icon { d: Icons.plus; tint: white; stroke-width: 2.2px; y: (parent.height - self.height) / 2; }
+                            Text { text: "Add torrent"; color: white; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                        }
+                        add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-add(false); } }
+                    }
+                }
+
+                // List bubble
+                Rectangle {
+                    border-radius: 24px;
+                    background: Tokens.surface;
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 16px;
+                        padding-bottom: 10px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for chip[i] in root.chips: Chip {
+                                label: chip.label;
+                                count: chip.count;
+                                active: i == root.filter;
+                                y: (parent.height - self.height) / 2;
+                                clicked => {
+                                    root.filter = i;
+                                    root.filter-changed(i);
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            IconButton { icon: Icons.play; filled: true; label: "Resume"; enabled: root.can-resume; clicked => { root.resume-selected(); } }
+                            IconButton { icon: Icons.pause; label: "Pause"; enabled: root.can-pause; clicked => { root.pause-selected(); } }
+                            IconButton { icon: Icons.trash; label: "Remove"; enabled: root.can-remove; clicked => { root.remove-selected(); } }
+                        }
+
+                        // Column headers
+                        HorizontalLayout {
+                            height: 26px;
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: Cols.gap;
+                            HeaderCell { text: "NAME"; column: 0; horizontal-stretch: 1; min-width: 120px; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "SIZE"; column: 1; width: Cols.size; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "PROGRESS"; column: 2; width: Cols.progress; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "STATUS"; column: 3; width: Cols.status; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "DOWN"; column: 4; width: Cols.down; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "UP"; column: 5; width: Cols.up; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "ETA"; column: 6; width: Cols.eta; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "PEERS"; column: 7; width: Cols.peers; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "RATIO"; column: 8; width: Cols.ratio; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+
+                        if root.torrents.length == 0: Text {
+                            vertical-stretch: 1;
+                            text: root.torrent-count == 0
+                                ? "No torrents yet. Click Add torrent, paste a magnet link with Ctrl+V, or drop a .torrent file here."
+                                : "Nothing matches.";
+                            color: Tokens.ink-dim;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if root.torrents.length > 0: ContextMenuArea {
+                            vertical-stretch: 1;
+                            Menu {
+                                MenuItem { title: "Resume"; enabled: root.can-resume; activated => { root.resume-selected(); } }
+                                MenuItem { title: "Pause"; enabled: root.can-pause; activated => { root.pause-selected(); } }
+                                MenuSeparator { }
+                                MenuItem { title: "Remove…"; enabled: root.can-remove; activated => { root.remove-selected(); } }
+                            }
+                            ListView {
+                                for t in root.torrents: Row {
+                                    item: t;
+                                    pressed(ctrl, shift) => {
+                                        keys.focus();
+                                        root.row-pressed(t.id, ctrl, shift);
+                                    }
+                                    menu-pressed => { root.row-menu(t.id); }
+                                }
+                            }
+                        }
+
+                        if root.notice != "": Rectangle {
+                            height: 36px;
+                            border-radius: 12px;
+                            background: Tokens.peach;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 6px;
+                                spacing: 8px;
+                                Text { text: root.notice; color: #5C2E0E; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                Rectangle {
+                                    width: 28px;
+                                    Icon { d: Icons.close; size: 14px; tint: #5C2E0E; }
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.dismiss-notice(); } }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+
+    if root.drop-hover: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #D6EADBD9;
+        border-width: 3px;
+        border-color: Tokens.accent;
+        border-radius: 28px;
+        Text { text: "Drop to add"; color: Tokens.ink; font-size: 24px; font-weight: 800; }
+    }
+
+    if root.add-open: AddDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        source-text <=> root.add-source;
+        save-dir <=> root.add-save-dir;
+        start-now <=> root.add-start-now;
+        paste-on-open: root.add-paste;
+        hint: root.add-hint;
+        hint-is-error: root.add-hint-is-error;
+        selected-size: root.add-selected-size;
+        free-space: root.add-free-space;
+        files: root.add-files;
+        confirm-label: root.add-confirm-label;
+        can-confirm: root.add-can-confirm;
+        source-edited(t) => { root.add-source-edited(t); }
+        save-dir-edited(t) => { root.add-save-dir-edited(t); }
+        browse-file => { root.add-browse-file(); }
+        browse-folder => { root.add-browse-folder(); }
+        toggle-file(i) => { root.add-toggle-file(i); }
+        expand-file(i) => { root.add-expand-file(i); }
+        confirm => { root.add-confirm(); }
+        cancel => { root.add-cancel(); }
+    }
+
+    if root.remove-open: RemoveDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        title: root.remove-title;
+        detail: root.remove-detail;
+        delete-files <=> root.remove-delete-files;
+        confirm => { root.remove-confirm(self.delete-files); }
+        cancel => { root.remove-cancel(); }
+    }
+
+    init => { keys.focus(); }
 }

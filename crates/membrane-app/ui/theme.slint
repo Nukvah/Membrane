@@ -1,0 +1,152 @@
+// Colours and small building blocks shared by the window and its dialogs.
+// Values come from the token table in docs/design/README.md.
+
+export global Tokens {
+    out property <color> bg: #E9ECE6;
+    out property <color> surface: #FBFBF8;
+    out property <color> surface-soft: #F2F4EF;
+    out property <color> field: #EEF1EB;
+    out property <color> raised: #FFFFFF;
+    out property <color> ink: #1D2420;
+    out property <color> ink-dim: #5A645E;
+    out property <color> line: #E2E6DF;
+    out property <color> down: #2F62C9;
+    out property <color> up: #C8641E;
+    out property <color> accent: #2E6B4E;
+    out property <color> mint: #D6EADB;
+    out property <color> sky: #D9E6F5;
+    out property <color> peach: #F5DCCB;
+    out property <color> lilac: #E1DEF3;
+    out property <color> danger: #9A2B22;
+    out property <color> danger-fill: #F4D6D3;
+    out property <color> box-line: #AEB7B0;
+    out property <color> scrim: #1D242059;
+}
+
+// Stroke icons drawn on a 24×24 grid.
+export global Icons {
+    out property <string> play: "M8 5.5v13l10.5-6.5z";
+    out property <string> pause: "M8.5 5.5v13M15.5 5.5v13";
+    out property <string> trash: "M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7";
+    out property <string> search: "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5";
+    out property <string> plus: "M12 5v14M5 12h14";
+    out property <string> close: "M6 6l12 12M18 6L6 18";
+    out property <string> folder: "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z";
+    out property <string> file: "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5";
+    out property <string> link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1";
+    out property <string> check: "M5.5 12.5l4.5 4.5 8.5-9.5";
+    out property <string> dash: "M7 12h10";
+    out property <string> chevron-right: "M9.5 6l6 6-6 6";
+    out property <string> chevron-down: "M6 9.5l6 6 6-6";
+    out property <string> arrow-up: "M7 14.5l5-5 5 5";
+    out property <string> arrow-down: "M7 9.5l5 5 5-5";
+}
+
+export component Icon inherits Path {
+    in property <string> d;
+    in property <color> tint: Tokens.ink;
+    in property <bool> filled: false;
+    in property <length> size: 17px;
+    width: size;
+    height: size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: d;
+    stroke: tint;
+    stroke-width: 1.8px;
+    fill: filled ? tint : transparent;
+}
+
+// 0 unchecked, 1 some (folders), 2 checked
+export component Check inherits Rectangle {
+    in property <int> state;
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    background: state > 0 ? Tokens.accent : transparent;
+    border-width: state > 0 ? 0px : 1.5px;
+    border-color: Tokens.box-line;
+    if state > 0: Icon {
+        d: state == 2 ? Icons.check : Icons.dash;
+        tint: white;
+        size: 14px;
+        stroke-width: 2.6px;
+    }
+}
+
+export component CheckLine inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled(bool);
+    height: 22px;
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        Check { state: root.checked ? 2 : 0; y: (parent.height - self.height) / 2; }
+        Text { text: root.text; color: Tokens.ink; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <length> font-size: 14px;
+    callback clicked;
+    height: 48px;
+    min-width: label.preferred-width + 32px;
+    border-radius: 14px;
+    background: !enabled ? (primary ? #1D242066 : Tokens.field)
+        : primary ? (ta.has-hover ? #333C37 : Tokens.ink)
+        : (ta.has-hover ? Tokens.line : Tokens.field);
+    accessible-role: button;
+    accessible-label: text;
+    label := Text {
+        text: root.text;
+        color: primary ? white : root.enabled ? Tokens.ink : Tokens.ink-dim;
+        font-size: root.font-size;
+        font-weight: 700;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <color> tint: Tokens.ink;
+    callback clicked;
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    background: enabled && ta.has-hover ? Tokens.line : Tokens.surface-soft;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: label;
+    Icon { d: root.icon; filled: root.filled; tint: root.tint; size: 16px; }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Grey field with an icon, like the inputs in the mockups.
+export component Field inherits Rectangle {
+    in property <string> icon;
+    height: 46px;
+    border-radius: 14px;
+    background: Tokens.field;
+}

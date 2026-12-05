@@ -8,16 +8,38 @@ A cross-platform BitTorrent client in Rust. Desktop first, with a goal of stayin
 
 ## Status
 
-Prototype. The window shows the torrent list with live data. Adding torrents from the UI,
-pause/resume, the detail tabs, settings and packaging come next.
+Usable for daily downloading (milestone M2 of [docs/ROADMAP.md](docs/ROADMAP.md)):
+
+- **Add** torrents with the Add torrent button (Ctrl+O), by pasting a magnet link or `.torrent`
+  path anywhere in the window (Ctrl+V), or by dropping `.torrent` files onto the window. The dialog
+  shows the file tree with checkboxes, the save folder and free space, and "Start right away".
+  Magnet links fetch their file list from peers while the dialog is open; "Add" before that
+  arrives adds the whole torrent.
+- **Pause, resume, remove** one or many torrents (click, Ctrl+click, Shift+click, Ctrl+A) from the
+  buttons above the list, the right-click menu or the Delete key. Remove can also delete the files.
+- **Filter** with the chips (All, Downloading, Seeding, Paused, Errors), **search** by name, and
+  **sort** by any column (click again to flip, a third time for the added order).
+- **Kept across restarts**: the list, paused or running state, chosen files and save folders are
+  saved, with the finished pieces of each torrent. On start a few pieces per torrent are spot
+  checked instead of hashing everything.
+- Rows show errors in place: disk full, save folder missing, files missing (a folder that was moved
+  or a drive that was unplugged; resume to check and download again).
+
+The detail tabs, settings and packaging come next.
 
 ## Build and run
 
 ```sh
-cargo run --release -p membrane-app -- [--dir DOWNLOAD_DIR] [MAGNET | URL | FILE.torrent]...
+cargo run --release -p membrane-app -- [--dir DOWNLOAD_DIR] [--state STATE_DIR | --no-state] [MAGNET | URL | FILE.torrent]...
 ```
 
-Downloads go to `~/Downloads/Membrane` unless `--dir` is given.
+Downloads go to `~/Downloads/Membrane` unless `--dir` is given (the add dialog remembers the
+last folder picked). The torrent list and progress are kept in `%APPDATA%\Membrane` on Windows
+and `~/.local/share/membrane` on Linux; `--state` uses another folder and `--no-state` keeps nothing.
+
+On Linux the file pickers use the desktop portal (`xdg-desktop-portal`, installed with GNOME,
+KDE and most desktops). Dropping files onto the window works on Windows and on X11; winit does not
+support it on Wayland yet, so there use the button or Ctrl+V.
 
 On Linux the build needs the fontconfig and xkbcommon development packages
 (for example `libfontconfig-dev libxkbcommon-dev` on Debian/Ubuntu).
@@ -62,11 +84,11 @@ connection limits (100 and 500 by default).
 For heap profiles, build with `cargo build --profile profiling` (release with line tables)
 and run under `heaptrack`.
 
-Memory measurements: [docs/prototype-ram.md](docs/prototype-ram.md), [docs/ram/m1.md](docs/ram/m1.md).
+Memory measurements: [docs/prototype-ram.md](docs/prototype-ram.md), [docs/ram/m1.md](docs/ram/m1.md), [docs/ram/m2.md](docs/ram/m2.md).
 
 ## Licenses
 
 - librqbit is Apache-2.0. A patched copy lives in `vendor/librqbit`, see [vendor/README.md](vendor/README.md).
 - Slint is used under its royalty-free desktop license, which asks the app to credit Slint
   (an "About Slint" entry will go into the settings screen).
-- The Manrope font in `crates/membrane-app/ui/fonts` is under the SIL Open Font License (`OFL.txt`).
+- The Figtree font in `crates/membrane-app/ui/fonts` is under the SIL Open Font License (`OFL.txt`).
