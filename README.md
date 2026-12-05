@@ -42,11 +42,31 @@ MEMBRANE_RSS_LOG=1 MEMBRANE_PEERS=127.0.0.1:51413 MEMBRANE_DOWN_LIMIT=25000000 \
   cargo run --release -p membrane-app -- --dir /tmp/dl /tmp/swarm/*.torrent
 ```
 
-Memory measurements: [docs/prototype-ram.md](docs/prototype-ram.md).
+### Many peers, without a window
+
+`crowd` starts many slow peers on localhost (each its own session, TCP and uTP), and `soak`
+runs the engine without a window and prints peers, speeds and memory every 10 s:
+
+```sh
+cargo run --release -p membrane-core --example local_swarm -- /tmp/swarm 2 300 51413
+cargo run --release -p membrane-core --example crowd -- /tmp/crowd 20000 220 127.0.0.1:51413 \
+  /tmp/swarm/0.torrent /tmp/swarm/1.torrent > /tmp/crowd.txt
+MEMBRANE_PEERS="127.0.0.1:51413,$(cat /tmp/crowd.txt)" MEMBRANE_DOWN_LIMIT=1000000 \
+  cargo run --release -p membrane-core --example soak -- /tmp/dl 10 /tmp/swarm/*.torrent
+```
+
+Adding addresses where nothing listens to `MEMBRANE_PEERS` imitates the many unreachable
+peers of a real swarm. `MEMBRANE_PEERS_PER_TORRENT` and `MEMBRANE_PEERS_TOTAL` change the
+connection limits (100 and 500 by default).
+
+For heap profiles, build with `cargo build --profile profiling` (release with line tables)
+and run under `heaptrack`.
+
+Memory measurements: [docs/prototype-ram.md](docs/prototype-ram.md), [docs/ram/m1.md](docs/ram/m1.md).
 
 ## Licenses
 
-- librqbit is Apache-2.0.
+- librqbit is Apache-2.0. A patched copy lives in `vendor/librqbit`, see [vendor/README.md](vendor/README.md).
 - Slint is used under its royalty-free desktop license, which asks the app to credit Slint
   (an "About Slint" entry will go into the settings screen).
 - The Manrope font in `crates/membrane-app/ui/fonts` is under the SIL Open Font License (`OFL.txt`).
