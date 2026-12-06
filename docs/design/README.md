@@ -128,7 +128,7 @@ Paused `#4D5550` / `#BDBDBD`, Queued `#4A3F92` / `#C3BAF7`, Stalled `#8A4313` / 
 - **Type**: Figtree (400–800, SIL OFL) for all text. Title 24/800, body 13/500–600,
   column headers 11/700 uppercase +0.04em.
 - **Numbers**: live figures (speeds, sizes, time left / done, percentages, peer and seed counts, tab and
-  chip counts, the data cap meter) use Atkinson Hyperlegible Mono (SIL OFL) at the same size and weight,
+  chip counts, the "now 3.5 MB/s" current speed beside the Settings limits) use Atkinson Hyperlegible Mono (SIL OFL) at the same size and weight,
   so they keep their width as they change. Slint cannot switch on Figtree's tabular figures (`tnum`).
   Labels, names, paths and the info hash stay in Figtree. Token: `Tokens.num-font`.
 - **Radii**: window 28, bubble 24, inner tile 18, input/button 14, row 11–12, pill 99.
