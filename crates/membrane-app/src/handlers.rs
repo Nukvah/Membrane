@@ -116,11 +116,34 @@ mod imp {
         if current() == Handler::Membrane {
             return Ok(true);
         }
-        // Another app is the user's choice; only the user can change that.
-        let _ = std::process::Command::new("explorer.exe")
-            .arg("ms-settings:defaultapps?registeredAppUser=Membrane")
-            .spawn();
+        // Another app is the user's choice; only the user can change that. Open Default apps
+        // on Membrane's page, or the general page on Windows versions without that link.
+        if !open_uri("ms-settings:defaultapps?registeredAppUser=Membrane") {
+            open_uri("ms-settings:defaultapps");
+        }
         Ok(false)
+    }
+
+    /// Open a URI with the shell, like Win+R does. (Handing an ms-settings URI with a query to
+    /// explorer.exe opens the Documents folder instead.)
+    fn open_uri(uri: &str) -> bool {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let verb = wide("open");
+        let file = wide(uri);
+        // SAFETY: NUL-terminated UTF-16 buffers that outlive the call; no window handle.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // Values above 32 mean success.
+        result as isize > 32
     }
 
     /// The app the user picked (`UserChoice`), else the class the system falls back to.
