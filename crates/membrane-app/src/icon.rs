@@ -1,72 +1,91 @@
-//! The app icon, drawn in code so no image files are needed: the dark rounded square with
-//! an "M" that the About bar shows. Used for the window, the tray and the menu entry.
+//! The app icons, built by `tools/icon/make_icons.py` and embedded in the binary.
+//! `App` is the M on its dark square (window, About bar, Linux menu entry); `Tray` is the
+//! glass M alone, for the tray. Each comes in a few pre-scaled sizes; only the one asked
+//! for is decoded.
 
-/// Straight RGBA pixels, `size` × `size`.
-pub fn rgba(size: u32) -> Vec<u8> {
-    const INK: [f32; 3] = [0x1D as f32, 0x24 as f32, 0x20 as f32];
-    let s = size as f32;
-    let radius = 0.24 * s;
-    let stroke = 0.115 * s;
-    // The "M" as a polyline in 0..1 units.
-    let m: [(f32, f32); 5] = [(0.29, 0.71), (0.29, 0.31), (0.5, 0.56), (0.71, 0.31), (0.71, 0.71)];
-    let m: Vec<(f32, f32)> = m.iter().map(|&(x, y)| (x * s, y * s)).collect();
-    const SUB: u32 = 4;
-    let mut out = Vec::with_capacity((size * size * 4) as usize);
-    for py in 0..size {
-        for px in 0..size {
-            let (mut fill, mut white) = (0u32, 0u32);
-            for sy in 0..SUB {
-                for sx in 0..SUB {
-                    let x = px as f32 + (sx as f32 + 0.5) / SUB as f32;
-                    let y = py as f32 + (sy as f32 + 0.5) / SUB as f32;
-                    if !in_rounded_square(x, y, s, radius) {
-                        continue;
-                    }
-                    fill += 1;
-                    let d = m
-                        .windows(2)
-                        .map(|w| segment_distance((x, y), w[0], w[1]))
-                        .fold(f32::MAX, f32::min);
-                    if d <= stroke / 2.0 {
-                        white += 1;
-                    }
-                }
+#[derive(Clone, Copy)]
+pub enum Kind {
+    App,
+    Tray,
+}
+
+const APP: &[(u32, &[u8])] = &[
+    (16, include_bytes!("../data/icon/app-16.png")),
+    (20, include_bytes!("../data/icon/app-20.png")),
+    (24, include_bytes!("../data/icon/app-24.png")),
+    (32, include_bytes!("../data/icon/app-32.png")),
+    (40, include_bytes!("../data/icon/app-40.png")),
+    (48, include_bytes!("../data/icon/app-48.png")),
+    (64, include_bytes!("../data/icon/app-64.png")),
+    (128, include_bytes!("../data/icon/app-128.png")),
+    (256, include_bytes!("../data/icon/app-256.png")),
+];
+
+const TRAY: &[(u32, &[u8])] = &[
+    (16, include_bytes!("../data/icon/tray-16.png")),
+    (20, include_bytes!("../data/icon/tray-20.png")),
+    (22, include_bytes!("../data/icon/tray-22.png")),
+    (24, include_bytes!("../data/icon/tray-24.png")),
+    (32, include_bytes!("../data/icon/tray-32.png")),
+    (40, include_bytes!("../data/icon/tray-40.png")),
+    (48, include_bytes!("../data/icon/tray-48.png")),
+    (64, include_bytes!("../data/icon/tray-64.png")),
+];
+
+/// PNG file bytes of the smallest stored size that is at least `size` (else the largest),
+/// with that size.
+pub fn png(kind: Kind, size: u32) -> (u32, &'static [u8]) {
+    let table = match kind {
+        Kind::App => APP,
+        Kind::Tray => TRAY,
+    };
+    *table.iter().find(|(s, _)| *s >= size).unwrap_or(&table[table.len() - 1])
+}
+
+/// Straight RGBA pixels of the icon closest to `size` (see `png`), and their edge length.
+pub fn rgba(kind: Kind, size: u32) -> (u32, Vec<u8>) {
+    let (s, bytes) = png(kind, size);
+    match decode(bytes) {
+        Some(px) => (s, px),
+        // Can't happen with the files built in; a blank icon beats a crash.
+        None => (s, vec![0; (s * s * 4) as usize]),
+    }
+}
+
+fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = dec.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    buf.truncate(info.buffer_size());
+    match info.color_type {
+        png::ColorType::Rgba => Some(buf),
+        png::ColorType::Rgb => Some(buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_decodes_at_its_size() {
+        for (kind, table) in [(Kind::App, APP), (Kind::Tray, TRAY)] {
+            for &(s, _) in table {
+                let (got, px) = rgba(kind, s);
+                assert_eq!(got, s);
+                assert_eq!(px.len(), (s * s * 4) as usize);
+                assert!(px.chunks_exact(4).any(|p| p[3] > 0));
             }
-            let n = (SUB * SUB) as f32;
-            let alpha = fill as f32 / n;
-            let w = if fill == 0 { 0.0 } else { white as f32 / fill as f32 };
-            for c in INK {
-                out.push((c + (255.0 - c) * w).round() as u8);
-            }
-            out.push((alpha * 255.0).round() as u8);
         }
     }
-    out
-}
 
-/// PNG file bytes of the icon (for the Linux menu entry).
-#[cfg(not(windows))]
-pub fn png(size: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let mut enc = png::Encoder::new(&mut bytes, size, size);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    if let Ok(mut w) = enc.write_header() {
-        let _ = w.write_image_data(&rgba(size));
+    #[test]
+    fn picks_the_next_size_up() {
+        assert_eq!(png(Kind::App, 30).0, 32);
+        assert_eq!(png(Kind::Tray, 22).0, 22);
+        assert_eq!(png(Kind::App, 1000).0, 256);
     }
-    bytes
-}
-
-fn in_rounded_square(x: f32, y: f32, s: f32, r: f32) -> bool {
-    let cx = x.clamp(r, s - r);
-    let cy = y.clamp(r, s - r);
-    (x - cx).powi(2) + (y - cy).powi(2) <= r * r
-}
-
-fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len2 = dx * dx + dy * dy;
-    let t = if len2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) };
-    let (qx, qy) = (a.0 + t * dx, a.1 + t * dy);
-    ((p.0 - qx).powi(2) + (p.1 - qy).powi(2)).sqrt()
 }

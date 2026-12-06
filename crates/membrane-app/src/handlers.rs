@@ -224,9 +224,12 @@ mod imp {
         let data = data_home().ok_or("no home folder")?;
         let apps = data.join("applications");
         std::fs::create_dir_all(&apps).map_err(|e| e.to_string())?;
-        let icon_dir = data.join("icons/hicolor/256x256/apps");
-        if std::fs::create_dir_all(&icon_dir).is_ok() {
-            let _ = std::fs::write(icon_dir.join("membrane.png"), crate::icon::png(256));
+        for size in [16, 24, 32, 48, 64, 128, 256] {
+            let (size, png) = crate::icon::png(crate::icon::Kind::App, size);
+            let icon_dir = data.join(format!("icons/hicolor/{size}x{size}/apps"));
+            if std::fs::create_dir_all(&icon_dir).is_ok() {
+                let _ = std::fs::write(icon_dir.join("membrane.png"), png);
+            }
         }
         let entry = format!(
             "[Desktop Entry]\nType=Application\nName=Membrane\nGenericName=BitTorrent client\n\
