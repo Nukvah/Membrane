@@ -44,12 +44,28 @@
 
 ## Status
 
-Pre-release. Milestones M0 to M5 of the [roadmap](docs/ROADMAP.md) are built; packaging and the
-first release (M6) come next. Windows and Debian are the targets; Android may follow, macOS is not planned.
+Pre-release. Milestones M0 to M5 of the [roadmap](docs/ROADMAP.md) are built; packaging for the
+first release (M6) is in progress. Windows and Debian are the targets; Android may follow, macOS is not planned.
 
 Built on [librqbit](https://github.com/ikatson/rqbit) (Apache-2.0, wrapped by `crates/membrane-core`)
 and [Slint](https://slint.dev) with its software renderer (`crates/membrane-app`).
 The design for every screen, light and dark, is in [docs/design](docs/design/README.md).
+
+## Install
+
+Packages are on the [releases page](https://github.com/Nukvah/membrane/releases) once
+v0.1 is out (until then, from the **Packages** workflow under Actions).
+
+- **Windows 10 and 11:** run `Membrane-0.1.0-setup-x64.exe`. It installs for your user only,
+  without administrator rights, and can make Membrane open magnet links and `.torrent` files.
+  The installer is not signed yet, so SmartScreen may warn: **More info › Run anyway**.
+  Uninstall from Settings › Apps; your downloads are kept, and your settings too unless you tick
+  the box to remove them.
+- **Debian 12 or later:** `sudo apt install ./membrane_0.1.0-1_amd64.deb`. Membrane appears in
+  the app menu and is offered for magnet links and `.torrent` files.
+  Remove with `sudo apt remove membrane` (settings in your home folder are kept).
+
+How the packages are built: [packaging/README.md](packaging/README.md).
 
 ## Build and run
 
@@ -66,7 +82,11 @@ On Linux the build needs the fontconfig and xkbcommon development packages
 | Settings | `%APPDATA%\Membrane\settings.toml` | `~/.config/membrane/settings.toml` |
 | Torrent list and progress | `%APPDATA%\Membrane` | `~/.local/share/membrane` |
 
-`--state` keeps everything in another folder; `--no-state` keeps nothing.
+`--state` keeps everything in another folder; `--no-state` keeps nothing. `--quit` asks the
+running Membrane to quit and waits until it has.
+
+On Windows a release build has no console window. Started from a terminal it still writes its
+log there (after the prompt returns); `2> log.txt` sends it to a file.
 
 On Linux the file pickers use the desktop portal (`xdg-desktop-portal`, installed with GNOME, KDE
 and most desktops). Dropping files on the window works on Windows and X11, not yet on Wayland
@@ -119,6 +139,9 @@ and run under `heaptrack`.
 Memory measurements: [docs/prototype-ram.md](docs/prototype-ram.md), [docs/ram/m1.md](docs/ram/m1.md), [docs/ram/m2.md](docs/ram/m2.md).
 
 ## Licences
+
+Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
+option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` with cargo-about.
 
 - librqbit is Apache-2.0. A patched copy lives in `vendor/librqbit`, see [vendor/README.md](vendor/README.md).
 - Slint is used under its royalty-free desktop licence; the app credits it in Settings › About.

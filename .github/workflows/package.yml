@@ -1,0 +1,103 @@
+# The release packages: a Windows installer and a Debian .deb.
+# Runs by hand (Actions > Packages > Run workflow), on pull requests that touch packaging,
+# and on a pushed version tag (v0.1.0), which also drafts a GitHub release with both files.
+name: Packages
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/package.yml"
+      - "crates/membrane-app/Cargo.toml"
+  push:
+    tags: ["v*"]
+
+jobs:
+  windows-exe:
+    name: Windows program
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p membrane-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: membrane-exe
+          path: target/release/membrane.exe
+
+  windows-installer:
+    name: Windows installer
+    needs: windows-exe
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      # 0.9.3 exactly: packaging/about.toml works around a quirk of that version.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - uses: actions/download-artifact@v4
+        with:
+          name: membrane-exe
+          path: exe
+      - run: packaging/build.sh windows exe/membrane.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: target/package/Membrane-*-setup-x64.exe
+
+  deb:
+    name: Debian package
+    runs-on: ubuntu-24.04
+    # Built on Debian 12 so the package installs on Debian 12 and later.
+    container: debian:bookworm
+    steps:
+      - name: Build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential \
+            pkg-config libfontconfig1-dev libxkbcommon-dev lintian desktop-file-utils appstream
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-about@0.9.3
+      - run: packaging/build.sh deb
+      - name: Check
+        run: |
+          desktop-file-validate packaging/linux/membrane.desktop
+          appstreamcli validate --no-net packaging/linux/io.github.nukvah.membrane.metainfo.xml
+          lintian --suppress-tags initial-upload-closes-no-bugs target/package/*.deb
+          apt-get install -y ./target/package/membrane_*_amd64.deb
+          test -x /usr/bin/membrane
+          grep -q 'x-scheme-handler/magnet=membrane.desktop' /usr/share/applications/mimeinfo.cache
+          apt-get remove -y membrane
+          test ! -e /usr/bin/membrane
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debian-package
+          path: target/package/membrane_*_amd64.deb
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-installer, deb]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft a release with both packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Membrane ${GITHUB_REF_NAME#v}" --generate-notes \
+            dist/Membrane-*-setup-x64.exe dist/membrane_*_amd64.deb

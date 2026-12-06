@@ -136,7 +136,7 @@ check: the tray, Default apps hand-over, a real browser click, Private Bytes in 
 
 Scope
 - GitHub Actions: build and test on Windows and Linux for every pull request.
-- Release builds: Windows installer (MSI or similar) and a Debian `.deb`; AppImage or Flatpak
+- Release builds: Windows installer (NSIS, per user) and a Debian `.deb`; AppImage or Flatpak
   later if wanted.
 - Licence files shipped with the app; third-party licence list generated from `Cargo.lock`.
 - Update check (notify only, no auto-install) that can be turned off.
@@ -159,6 +159,6 @@ Exit criteria
 ## Open questions
 
 - Code signing: a Windows signing certificate costs money; without one, users see a SmartScreen
-  warning. Decide before M6.
-- Whether other Linux packages (AppImage, Flatpak) are wanted beyond the `.deb`.
+  warning. v0.1 ships unsigned; the options are in [packaging/README.md](../packaging/README.md#windows-code-signing).
+- Whether other Linux packages (AppImage, Flatpak) are wanted beyond the `.deb` (not for v0.1).
 - Whether the add dialog should also open for torrents added from a browser, or add them straight away.

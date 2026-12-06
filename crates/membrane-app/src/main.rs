@@ -1,9 +1,14 @@
+// Release builds on Windows are GUI programs: no console window opens with them.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! Membrane desktop app: librqbit behind a Slint window.
 //!
 //! Usage: `membrane [--dir DOWNLOAD_DIR] [--state STATE_DIR | --no-state] [--background] [MAGNET | URL | FILE.torrent]...`
+//! or `membrane [--state STATE_DIR] --quit`.
 //!
 //! One Membrane runs per state folder: a second start hands its magnet links and files to the
 //! running one (see `instance`). `--background` starts in the tray (used when opening at login).
+//! `--quit` asks the running one to quit and waits until it has (the installer uses it).
 //!
 //! Torrents and their progress are saved in the state folder (see `paths::state_dir`) and
 //! come back on the next start without a full recheck.
@@ -68,6 +73,7 @@ fn main() -> anyhow::Result<()> {
     // native window and its software-rendering surface, and makes a new one when shown.
     // SAFETY: set before any other thread is started.
     unsafe { std::env::set_var("SLINT_DESTROY_WINDOW_ON_HIDE", "1") };
+    attach_console();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -86,6 +92,7 @@ fn main() -> anyhow::Result<()> {
     let mut settings_path = settings::default_path();
     let mut sources = Vec::new();
     let mut background = false;
+    let mut quit = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -99,8 +106,17 @@ fn main() -> anyhow::Result<()> {
                 settings_path = None;
             }
             "--background" => background = true,
+            "--quit" => quit = true,
             _ => sources.push(a),
         }
+    }
+    if quit {
+        if let Some(dir) = &state
+            && instance::quit_running(dir, Duration::from_secs(30))?
+        {
+            tracing::info!("the running Membrane has quit");
+        }
+        return Ok(());
     }
     let mut instance = match &state {
         Some(dir) => match instance::claim(dir, &sources, background)? {
@@ -235,6 +251,22 @@ fn main() -> anyhow::Result<()> {
     });
     drop(instance);
     Ok(())
+}
+
+/// A Windows release build has no console. Started from a terminal, it writes its log and
+/// `MEMBRANE_RSS_LOG` lines to that terminal; redirected (`2> log.txt`), to the file.
+fn attach_console() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    // SAFETY: plain calls without pointers; only when stderr goes nowhere.
+    unsafe {
+        use windows_sys::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE,
+        };
+        let err = GetStdHandle(STD_ERROR_HANDLE);
+        if err.is_null() || err == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
 }
 
 fn app_icon() -> slint::Image {
@@ -1801,6 +1833,10 @@ impl App {
 
     /// Another start of Membrane handed over its arguments: show the window, add them.
     fn incoming(&mut self, ui: &AppWindow, args: Vec<String>) {
+        if args.len() == 1 && args[0] == instance::QUIT {
+            self.quit(ui);
+            return;
+        }
         self.show_window(ui);
         if ui.get_view() != 0 && !args.is_empty() {
             ui.set_view(0);

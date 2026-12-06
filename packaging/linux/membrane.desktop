@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Membrane
+GenericName=BitTorrent client
+Comment=Download and share files over BitTorrent
+Exec=membrane %U
+Icon=membrane
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+Keywords=torrent;magnet;bittorrent;download;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+StartupWMClass=membrane

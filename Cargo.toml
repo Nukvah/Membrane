@@ -12,6 +12,7 @@ i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
 [workspace.package]
 publish = false
 edition = "2024"
+license = "MIT OR Apache-2.0"
 
 [profile.release]
 lto = "thin"
