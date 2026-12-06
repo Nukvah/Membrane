@@ -738,6 +738,13 @@ impl Engine {
         });
     }
 
+    /// The torrent's .torrent file as Membrane got it (built from the file list for
+    /// magnet links). `None` while a magnet link is still fetching it.
+    pub fn torrent_file(&self, id: usize) -> Option<bytes::Bytes> {
+        let t = self.torrents(&[id]).pop()?;
+        t.with_metadata(|m| m.torrent_bytes.clone()).ok()
+    }
+
     /// Check every piece on disk again. Running torrents carry on afterwards.
     pub fn recheck(&self, ids: &[usize]) {
         for t in self.torrents(ids) {

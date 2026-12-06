@@ -15,7 +15,7 @@ use membrane_core::{
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
 use crate::{
-    AppWindow, CountryChip, DetailData, NameSeg, PeerItem, PieceDot, Sender, SourceCard,
+    AppWindow, CountryChip, DetailData, NameSeg, PeerItem, PieceDot, SourceCard,
     TrackerItem, TreeItem, format,
     geo::{self, Country},
     sync_model,
@@ -24,7 +24,8 @@ use crate::{
 };
 
 /// The pieces grid: 7 dots high, as many columns as fit the tile (42 at the default size).
-pub const ROWS: usize = 7;
+/// Most dots the pieces grid shows, however big the window.
+const MAX_DOTS: usize = 4000;
 /// Seconds of speed history in the chart.
 const HISTORY: usize = 60;
 /// How long a dot stays "just finished".
@@ -36,6 +37,7 @@ pub const OVERVIEW: usize = 0;
 pub const TRACKERS: usize = 1;
 pub const PEERS: usize = 2;
 pub const FILES: usize = 3;
+pub const SPEED: usize = 4;
 
 #[derive(Default)]
 pub struct DetailView {
@@ -46,6 +48,11 @@ pub struct DetailView {
     history: HashMap<usize, VecDeque<(f64, f64)>>,
     /// Pieces we had per cell last time, and how long each cell stays "new".
     prev_have: Vec<u32>,
+    /// Down and up limits of the shown torrent in bytes per second (its own or the
+    /// global one, whichever is lower), drawn on the speed chart.
+    pub limits: (Option<f64>, Option<f64>),
+    /// Pieces of the shown torrent, as last seen: no more dots than pieces.
+    total_pieces: Option<usize>,
     new_ticks: Vec<u8>,
     /// The torrent whose files `models.files` shows.
     tree_id: Option<usize>,
@@ -60,7 +67,6 @@ pub struct DetailView {
 
 struct Models {
     dots: Rc<VecModel<PieceDot>>,
-    senders: Rc<VecModel<Sender>>,
     trackers: Rc<VecModel<TrackerItem>>,
     sources: Rc<VecModel<SourceCard>>,
     countries: Rc<VecModel<CountryChip>>,
@@ -72,7 +78,6 @@ impl Default for Models {
     fn default() -> Self {
         Self {
             dots: Rc::default(),
-            senders: Rc::default(),
             trackers: Rc::default(),
             sources: Rc::default(),
             countries: Rc::default(),
@@ -87,7 +92,6 @@ impl DetailView {
         let d = ui.global::<DetailData>();
         let m = &self.models;
         d.set_dots(ModelRc::from(m.dots.clone()));
-        d.set_senders(ModelRc::from(m.senders.clone()));
         d.set_trackers(ModelRc::from(m.trackers.clone()));
         d.set_sources(ModelRc::from(m.sources.clone()));
         d.set_countries(ModelRc::from(m.countries.clone()));
@@ -129,11 +133,14 @@ impl DetailView {
         }
         let want = Want {
             cells: if self.tab == OVERVIEW {
-                d.get_pieces_cols().clamp(12, 160) as usize * ROWS
+                // One dot per piece while they fit at the smallest size, else as many as fit.
+                (d.get_pieces_capacity().max(1) as usize)
+                    .min(self.total_pieces.unwrap_or(usize::MAX))
+                    .min(MAX_DOTS)
             } else {
                 0
             },
-            peers: self.tab == OVERVIEW || self.tab == PEERS,
+            peers: self.tab == PEERS,
             trackers: self.tab == TRACKERS,
             files: self.tab == FILES,
             // Paths only to build the tree; after that progress and priorities are enough.
@@ -157,6 +164,7 @@ impl DetailView {
             TRACKERS => self.trackers(&detail, &d),
             PEERS => self.peers(&detail, &d),
             FILES => self.files(row, &detail, &d),
+            SPEED => self.speed(row, &d),
             _ => {}
         }
     }
@@ -164,12 +172,12 @@ impl DetailView {
     fn clear(&mut self) {
         self.prev_have.clear();
         self.new_ticks.clear();
+        self.total_pieces = None;
         self.tree_id = None;
         *self.models.files.tree.borrow_mut() = FileTree::default();
         self.models.files.reset();
         let m = &self.models;
         m.dots.clear();
-        m.senders.clear();
         m.trackers.clear();
         m.sources.clear();
         m.countries.clear();
@@ -190,19 +198,6 @@ impl DetailView {
     // ---- Overview ----
 
     fn overview(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
-        let empty = VecDeque::new();
-        let h = self.history.get(&row.id).unwrap_or(&empty);
-        let (down, up) = h.back().copied().unwrap_or_default();
-        let down_text = format::speed(down);
-        let (value, unit) = down_text.split_once(' ').unwrap_or((&down_text, ""));
-        d.set_down_value(value.into());
-        d.set_down_unit(unit.into());
-        d.set_up_value(format::speed(up).into());
-        let (down_line, down_area, up_line) = chart_paths(h);
-        d.set_down_line(down_line.into());
-        d.set_down_area(down_area.into());
-        d.set_up_line(up_line.into());
-
         self.pieces(detail, d);
 
         d.set_stat_downloaded(
@@ -244,31 +239,42 @@ impl DetailView {
         d.set_info_hash(hash.as_str().into());
     }
 
+    // ---- Speed ----
+
+    fn speed(&mut self, row: &TorrentRow, d: &DetailData) {
+        let empty = VecDeque::new();
+        let h = self.history.get(&row.id).unwrap_or(&empty);
+        let (down, up) = h.back().copied().unwrap_or_default();
+        let down_text = format::speed(down);
+        let (value, unit) = down_text.split_once(' ').unwrap_or((&down_text, ""));
+        d.set_down_value(value.into());
+        d.set_down_unit(unit.into());
+        d.set_up_value(format::speed(up).into());
+        let size = (d.get_chart_width() as f64, d.get_chart_height() as f64);
+        let c = chart(h, self.limits, size);
+        d.set_down_line(c.down.into());
+        d.set_down_area(c.down_area.into());
+        d.set_up_line(c.up.into());
+        let labels: Vec<SharedString> = c.labels.into_iter().map(Into::into).collect();
+        d.set_speed_labels(ModelRc::from(labels.as_slice()));
+        d.set_down_limit_line(c.down_limit.into());
+        d.set_up_limit_line(c.up_limit.into());
+        d.set_down_limit_y(c.down_limit_y.unwrap_or(-1.0));
+        d.set_up_limit_y(c.up_limit_y.unwrap_or(-1.0));
+        let limit = |v: Option<f64>| v.map(|v| format!("limit {}", format::speed(v))).unwrap_or_default();
+        d.set_down_limit_text(limit(self.limits.0).into());
+        d.set_up_limit_text(limit(self.limits.1).into());
+    }
+
     fn pieces(&mut self, detail: &Detail, d: &DetailData) {
         let cells = &detail.cells;
+        if detail.total_pieces > 0 {
+            self.total_pieces = Some(detail.total_pieces as usize);
+        }
         if self.prev_have.len() != cells.len() {
             self.prev_have = cells.iter().map(|c| c.have).collect();
             self.new_ticks = vec![0; cells.len()];
         }
-        // Who is sending what: the busiest senders get their own colour.
-        let mut senders: Vec<(std::net::SocketAddr, usize)> = Vec::new();
-        for c in cells {
-            if let Some(a) = c.inflight_from {
-                match senders.iter_mut().find(|(s, _)| *s == a) {
-                    Some(s) => s.1 += 1,
-                    None => senders.push((a, 1)),
-                }
-            }
-        }
-        senders.sort_by(|a, b| b.1.cmp(&a.1));
-        let slot = |a: std::net::SocketAddr| -> i32 {
-            senders
-                .iter()
-                .take(4)
-                .position(|(s, _)| *s == a)
-                .map_or(4, |p| p as i32)
-        };
-
         let dots: Vec<PieceDot> = cells
             .iter()
             .enumerate()
@@ -287,15 +293,15 @@ impl DetailView {
                     _ if c.have > 0 => 2,
                     _ => 0,
                 };
-                let (state, slot) = match (complete, new, c.inflight_from) {
-                    (true, true, _) => (2, 0),
-                    (true, false, _) => (1, 0),
-                    (false, _, Some(a)) => (3, slot(a)),
+                let state = match (complete, new, c.inflight_from) {
+                    (true, true, _) => 2,
+                    (true, false, _) => 1,
+                    (false, _, Some(_)) => 3,
                     // Mostly there counts as have; the dot is a summary of its pieces.
-                    (false, _, None) if c.have * 2 >= c.pieces && c.pieces > 0 => (1, 0),
-                    _ => (0, 0),
+                    (false, _, None) if c.have * 2 >= c.pieces && c.pieces > 0 => 1,
+                    _ => 0,
                 };
-                PieceDot { state, slot, ribbon }
+                PieceDot { state, ribbon }
             })
             .collect();
         sync_model(&self.models.dots, dots);
@@ -318,24 +324,6 @@ impl DetailView {
             .into(),
         );
 
-        let legend: Vec<Sender> = senders
-            .iter()
-            .take(4)
-            .enumerate()
-            .map(|(i, (addr, _))| {
-                let peer = detail.peers.iter().find(|p| p.addr == *addr);
-                let flag = geo::country(addr.ip()).map(|c| self.flag(c)).unwrap_or_default();
-                Sender {
-                    flag,
-                    label: peer
-                        .map(|p| client_name(&p.client))
-                        .unwrap_or_else(|| "Peer".into())
-                        .into(),
-                    slot: i as i32,
-                }
-            })
-            .collect();
-        sync_model(&self.models.senders, legend);
     }
 
     // ---- Trackers ----
@@ -694,20 +682,53 @@ fn subtitle(r: &TorrentRow) -> String {
 }
 
 /// SVG path commands for the chart, on a 600×100 box: down line, down area, up line.
-fn chart_paths(h: &VecDeque<(f64, f64)>) -> (String, String, String) {
-    let max = h
+/// The speed chart: paths in a box of the chart's size in px, the scale's labels (top
+/// to bottom) and the limits as dashed lines.
+#[derive(Debug, Default, PartialEq)]
+struct Chart {
+    down: String,
+    down_area: String,
+    up: String,
+    /// Label of each grid line, from the top line down to 0.
+    labels: Vec<String>,
+    down_limit: String,
+    up_limit: String,
+    /// Where the limit lines are, 0 at the top to 1 at the bottom; none for no limit.
+    down_limit_y: Option<f32>,
+    up_limit_y: Option<f32>,
+}
+
+/// Grid lines of the chart, 0 included.
+const GRID: usize = 5;
+
+fn chart(h: &VecDeque<(f64, f64)>, limits: (Option<f64>, Option<f64>), size: (f64, f64)) -> Chart {
+    let (w, ht) = (size.0.max(1.0), size.1.max(1.0));
+    let peak = h
         .iter()
         .map(|&(d, u)| d.max(u))
         .fold(0.0f64, f64::max)
+        .max(limits.0.unwrap_or(0.0))
+        .max(limits.1.unwrap_or(0.0))
         .max(20_000.0)
-        * 1.2;
+        * 1.1;
+    // A round step so the labels read well, and the chart isn't mostly empty.
+    let rough = peak / (GRID - 1) as f64;
+    let pow = 10f64.powf(rough.log10().floor());
+    let step = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
+        .into_iter()
+        .map(|m| m * pow)
+        .find(|&s| s >= rough)
+        .unwrap_or(10.0 * pow);
+    let max = step * (GRID - 1) as f64;
+    let labels = (0..GRID)
+        .rev()
+        .map(|k| axis_speed(step * k as f64))
+        .collect();
+
     // Pad on the left so the newest sample is always at the right edge.
     let pad = HISTORY - h.len().min(HISTORY);
-    let point = |i: usize, v: f64| {
-        let x = (pad + i) as f64 * 600.0 / (HISTORY - 1) as f64;
-        let y = 100.0 - (v / max * 100.0).clamp(0.0, 100.0);
-        (x, y)
-    };
+    let y_of = |v: f64| ht - (v / max * ht).clamp(0.0, ht);
+    let point = |i: usize, v: f64| ((pad + i) as f64 * w / (HISTORY - 1) as f64, y_of(v));
     let line = |pick: fn(&(f64, f64)) -> f64| {
         let mut s = String::with_capacity(h.len() * 14);
         for (i, v) in h.iter().enumerate() {
@@ -718,20 +739,44 @@ fn chart_paths(h: &VecDeque<(f64, f64)>) -> (String, String, String) {
     };
     let down = line(|v| v.0);
     let up = line(|v| v.1);
-    let area = if h.is_empty() {
+    let down_area = if h.is_empty() {
         String::new()
     } else {
         let (x0, _) = point(0, 0.0);
-        format!("{down}L600,100 L{x0:.1},100 Z")
+        format!("{down}L{w:.1},{ht:.1} L{x0:.1},{ht:.1} Z")
     };
-    (down, area, up)
+    let dashed = |v: Option<f64>| match v {
+        Some(v) => {
+            let y = y_of(v);
+            // Dashes of 6 px, 5 px apart.
+            let s = (0..(w / 11.0).ceil() as usize)
+                .map(|i| {
+                    let x = i as f64 * 11.0;
+                    format!("M{x:.0},{y:.1} L{:.0},{y:.1} ", (x + 6.0).min(w))
+                })
+                .collect();
+            (s, Some((y / ht) as f32))
+        }
+        None => (String::new(), None),
+    };
+    let (down_limit, down_limit_y) = dashed(limits.0);
+    let (up_limit, up_limit_y) = dashed(limits.1);
+    Chart { down, down_area, up, labels, down_limit, up_limit, down_limit_y, up_limit_y }
+}
+
+/// A speed on the chart's scale: "0", "250 KB/s", "1 MB/s", "2.5 MB/s".
+fn axis_speed(v: f64) -> String {
+    if v <= 0.0 {
+        return "0".into();
+    }
+    format::speed(v).replace(".0 ", " ")
 }
 
 fn thousands(n: u32) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -800,6 +845,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn speed_chart_scale_and_limits() {
+        let h: VecDeque<(f64, f64)> = [(400_000.0, 50_000.0), (900_000.0, 80_000.0)].into();
+        let c = chart(&h, (Some(1_000_000.0), None), (600.0, 120.0));
+        // Peak 1 MB/s (the limit) plus room: steps of 300 KB/s up to 1.2 MB/s.
+        assert_eq!(c.labels, ["1.2 MB/s", "900 KB/s", "600 KB/s", "300 KB/s", "0"]);
+        assert!(c.down_limit.starts_with("M0,20.0 L6,20.0 M11,20.0"));
+        assert!((c.down_limit_y.unwrap() - 1.0 / 6.0).abs() < 1e-6);
+        assert_eq!(c.up_limit_y, None);
+        assert!(c.up_limit.is_empty());
+        // Nothing yet: a small default scale.
+        let c = chart(&VecDeque::new(), (None, None), (600.0, 120.0));
+        assert_eq!(c.labels.last().map(String::as_str), Some("0"));
+        assert!(c.down.is_empty() && c.down_area.is_empty());
+    }
+
+    #[test]
     fn numbers() {
         assert_eq!(thousands(4268), "4,268");
         assert_eq!(thousands(1_234_567), "1,234,567");
@@ -825,9 +886,10 @@ mod tests {
     #[test]
     fn chart_has_newest_sample_on_the_right() {
         let h: VecDeque<(f64, f64)> = [(100_000.0, 0.0), (200_000.0, 50_000.0)].into();
-        let (down, area, up) = chart_paths(&h);
-        assert!(down.trim_end().ends_with("600.0,16.7"));
-        assert!(area.ends_with("Z"));
-        assert!(up.starts_with("M589.8,"));
+        let c = chart(&h, (None, None), (600.0, 120.0));
+        // Scale up to 240 KB/s, so 200 KB/s is a sixth from the top.
+        assert!(c.down.trim_end().ends_with("600.0,20.0"));
+        assert!(c.down_area.ends_with("Z"));
+        assert!(c.up.starts_with("M589.8,"));
     }
 }
