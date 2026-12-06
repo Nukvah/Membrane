@@ -470,8 +470,13 @@ component CapTile inherits Tile {
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    Text { text: SettingsData.cap-used; color: Tokens.ink; font-size: 34px; font-weight: 800; vertical-alignment: bottom; }
-                    Text { text: SettingsData.cap-of; color: Tokens.ink-dim; font-size: 15px; font-weight: 700; vertical-alignment: bottom; }
+                    Text { text: SettingsData.cap-used; color: Tokens.ink; font-family: Tokens.num-font; font-size: 34px; font-weight: 800; vertical-alignment: bottom; }
+                    // Lifted so its baseline meets the mono number's (deeper descender: 0.316 em vs 0.25).
+                    VerticalLayout {
+                        alignment: end;
+                        padding-bottom: 7px;
+                        Text { text: SettingsData.cap-of; color: Tokens.ink-dim; font-size: 15px; font-weight: 700; }
+                    }
                     if SettingsData.cap-state > 0 && SettingsData.cap-on: Rectangle {
                         width: warn.preferred-width + 18px;
                         height: 22px;

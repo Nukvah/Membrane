@@ -132,4 +132,5 @@ Memory measurements: [docs/prototype-ram.md](docs/prototype-ram.md), [docs/ram/m
 - librqbit is Apache-2.0. A patched copy lives in `vendor/librqbit`, see [vendor/README.md](vendor/README.md).
 - Slint is used under its royalty-free desktop license, which asks the app to credit Slint
   (an "About Slint" entry will go into the settings screen).
-- The Figtree font in `crates/membrane-app/ui/fonts` is under the SIL Open Font License (`OFL.txt`).
+- The Figtree and Atkinson Hyperlegible Mono fonts in `crates/membrane-app/ui/fonts` are under the SIL Open Font
+  License (`OFL.txt`, `OFL-AtkinsonHyperlegibleMono.txt`), see [its README](crates/membrane-app/ui/fonts/README.md).

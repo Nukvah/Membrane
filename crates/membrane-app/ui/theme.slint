@@ -5,6 +5,10 @@ import { Palette } from "std-widgets.slint";
 
 // Light and dark values side by side; `dark` follows the system unless the app sets it.
 export global Tokens {
+    // Live numbers (speeds, sizes, times, counts) use a monospaced font so they keep their
+    // width as they change; Slint cannot switch on Figtree's tabular figures.
+    out property <string> num-font: "Atkinson Hyperlegible Mono";
+
     // 0 light, 1 dark, 2 follow the system (Settings › App › Theme).
     in-out property <int> theme: 2;
     out property <bool> dark: theme == 1 || (theme == 2 && Palette.color-scheme == ColorScheme.dark);

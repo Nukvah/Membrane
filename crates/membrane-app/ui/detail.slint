@@ -95,6 +95,7 @@ component HeadText inherits Text {
 }
 
 component Num inherits Text {
+    font-family: Tokens.num-font;
     font-size: 13px;
     font-weight: 500;
     color: Tokens.ink;
@@ -120,7 +121,7 @@ component Segment inherits Rectangle {
         alignment: center;
         spacing: 5px;
         Text { text: root.label; color: active ? Tokens.ink : Tokens.ink-dim; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-        if root.count != "": Text { text: root.count; color: (active ? Tokens.ink : Tokens.ink-dim).with-alpha(0.55); font-size: 13px; font-weight: 700; vertical-alignment: center; }
+        if root.count != "": Text { text: root.count; color: (active ? Tokens.ink : Tokens.ink-dim).with-alpha(0.55); font-family: Tokens.num-font; font-size: 13px; font-weight: 700; vertical-alignment: center; }
     }
     TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -144,12 +145,14 @@ component Bar inherits Rectangle {
 component Stat inherits VerticalLayout {
     in property <string> label;
     in property <string> value;
+    // Numbers use the mono font; a folder path does not.
+    in property <bool> number: true;
     // Six equal columns, whatever the text inside.
     preferred-width: 1px;
     spacing: 2px;
     alignment: start;
     Text { text: root.label; color: Tokens.ink-dim; font-size: 11.5px; }
-    Text { text: root.value; color: Tokens.ink; font-size: 13.5px; font-weight: 700; overflow: elide; }
+    Text { text: root.value; color: Tokens.ink; font-family: root.number ? Tokens.num-font : "Figtree"; font-size: 13.5px; font-weight: 700; overflow: elide; }
 }
 
 component Dot inherits Rectangle {
@@ -226,12 +229,14 @@ component SpeedTile inherits Rectangle {
         HorizontalLayout {
             spacing: 6px;
             height: 32px;
-            Text { text: root.down-value; color: Tokens.down; font-size: 26px; font-weight: 800; vertical-alignment: bottom; }
-            Text { text: root.down-unit; color: Tokens.down; font-size: 13px; font-weight: 800; vertical-alignment: bottom; }
+            Text { text: root.down-value; color: Tokens.down; font-family: Tokens.num-font; font-size: 26px; font-weight: 800; vertical-alignment: bottom; }
+            // The smaller texts are lifted so their baselines meet the big mono number's
+            // (the mono font's descender is 0.316 em, Figtree's 0.25 em).
+            VerticalLayout { alignment: end; padding-bottom: 5px; Text { text: root.down-unit; color: Tokens.down; font-size: 13px; font-weight: 800; } }
             Rectangle { width: 8px; }
-            Text { text: root.up-value; color: Tokens.up; font-size: 15px; font-weight: 700; vertical-alignment: bottom; }
+            VerticalLayout { alignment: end; padding-bottom: 3.5px; Text { text: root.up-value; color: Tokens.up; font-family: Tokens.num-font; font-size: 15px; font-weight: 700; } }
             Rectangle { horizontal-stretch: 1; }
-            Text { text: "last 60 s"; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: bottom; }
+            VerticalLayout { alignment: end; padding-bottom: 5px; Text { text: "last 60 s"; color: Tokens.ink-dim; font-size: 12px; } }
         }
         chart := Rectangle {
             vertical-stretch: 1;
@@ -292,7 +297,7 @@ component PiecesTile inherits Rectangle {
         HorizontalLayout {
             TileLabel { text: root.live ? "PIECES · LIVE" : "PIECES"; }
             Rectangle { horizontal-stretch: 1; }
-            Text { text: root.summary; color: Tokens.tile-ink; font-size: 12px; vertical-alignment: center; }
+            Text { text: root.summary; color: Tokens.tile-ink; font-family: Tokens.num-font; font-size: 12px; vertical-alignment: center; }
         }
         grid := Rectangle {
             property <length> size: max(2px, (self.width - (root.cols - 1) * root.gap) / root.cols);
@@ -393,7 +398,7 @@ component SourceTile inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             Dot { width: 8px; height: 8px; fill: root.card.on ? Tokens.accent : Tokens.box-line; y: (parent.height - self.height) / 2; }
         }
-        Text { text: root.card.value; color: Tokens.ink; font-size: 19px; font-weight: 800; }
+        Text { text: root.card.value; color: Tokens.ink; font-family: Tokens.num-font; font-size: 19px; font-weight: 800; }
         Text { text: root.card.detail; color: Tokens.tile-ink; font-size: 12px; overflow: elide; }
     }
 }
@@ -611,7 +616,7 @@ export component DetailBubble inherits Rectangle {
                 Stat { label: "Uploaded"; value: DetailData.stat-uploaded; horizontal-stretch: 1; min-width: 0; }
                 Stat { label: "Time left"; value: DetailData.stat-left; horizontal-stretch: 1; min-width: 0; }
                 Stat { label: "Availability"; value: DetailData.stat-availability; horizontal-stretch: 1; min-width: 0; }
-                Stat { label: "Save to"; value: DetailData.stat-save; horizontal-stretch: 1; min-width: 0; }
+                Stat { label: "Save to"; value: DetailData.stat-save; number: false; horizontal-stretch: 1; min-width: 0; }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     min-width: 0;
@@ -774,7 +779,7 @@ export component DetailBubble inherits Rectangle {
                         alignment: center;
                         spacing: 5px;
                         Text { text: "All"; color: DetailData.country-filter < 0 ? Tokens.on-ink : Tokens.ink-dim; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: DetailData.all-peers; color: (DetailData.country-filter < 0 ? Tokens.on-ink : Tokens.ink-dim).with-alpha(0.6); font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: DetailData.all-peers; font-family: Tokens.num-font; color: (DetailData.country-filter < 0 ? Tokens.on-ink : Tokens.ink-dim).with-alpha(0.6); font-size: 12px; font-weight: 700; vertical-alignment: center; }
                     }
                     all-ta := TouchArea { mouse-cursor: pointer; clicked => { DetailData.country-picked(-1); } }
                 }
@@ -789,7 +794,7 @@ export component DetailBubble inherits Rectangle {
                         spacing: 6px;
                         if c.flag.width > 0: Image { source: c.flag; width: 21px; height: 14px; y: (parent.height - self.height) / 2; }
                         if c.flag.width == 0: Text { text: c.code; color: DetailData.country-filter == i ? Tokens.on-ink : Tokens.ink-dim; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: c.count; color: (DetailData.country-filter == i ? Tokens.on-ink : Tokens.ink-dim).with-alpha(0.75); font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: c.count; font-family: Tokens.num-font; color: (DetailData.country-filter == i ? Tokens.on-ink : Tokens.ink-dim).with-alpha(0.75); font-size: 12px; font-weight: 700; vertical-alignment: center; }
                     }
                     chip-ta := TouchArea { mouse-cursor: pointer; clicked => { DetailData.country-picked(i); } }
                 }
@@ -838,7 +843,7 @@ export component DetailBubble inherits Rectangle {
                             width: 160px;
                             spacing: 8px;
                             Bar { value: p.progress; fill: Tokens.accent; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
-                            Text { text: p.percent; width: 34px; color: Tokens.ink-dim; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { text: p.percent; width: 34px; font-family: Tokens.num-font; color: Tokens.ink-dim; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
                         }
                         Num { text: p.down; width: 84px; color: p.down == "0 B/s" ? Tokens.ink-dim : Tokens.down; font-weight: 600; }
                         Num { text: p.up; width: 74px; color: p.up == "0 B/s" ? Tokens.ink-dim : Tokens.up; font-weight: 600; }
@@ -995,7 +1000,7 @@ export component DetailBubble inherits Rectangle {
                             width: FileCols.progress;
                             spacing: 8px;
                             Bar { value: f.progress; fill: f.complete ? Tokens.accent : Tokens.down; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
-                            Text { text: f.percent; width: 38px; color: Tokens.ink-dim; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { text: f.percent; width: 38px; font-family: Tokens.num-font; color: Tokens.ink-dim; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
                         }
                         HorizontalLayout {
                             width: FileCols.priority;

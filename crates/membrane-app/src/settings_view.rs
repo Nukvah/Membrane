@@ -46,7 +46,7 @@ impl SettingsView {
         d.set_sched_days(ModelRc::from(v.sched_days.clone()));
         d.set_hits(ModelRc::from(v.hits.clone()));
         d.set_version(format!("Membrane {}", env!("CARGO_PKG_VERSION")).into());
-        d.set_engine_line("Engine: librqbit 9.1 (Apache-2.0) · Font: Figtree (OFL)".into());
+        d.set_engine_line("Engine: librqbit 9.1 (Apache-2.0) · Fonts: Figtree, Atkinson Hyperlegible Mono (OFL)".into());
         let lines = [
             (
                 "librqbit 9.1",
@@ -59,6 +59,11 @@ impl SettingsView {
                 "The user interface toolkit",
             ),
             ("Figtree", "SIL OFL 1.1", "The font"),
+            (
+                "Atkinson Hyperlegible Mono",
+                "SIL OFL 1.1",
+                "The font for live numbers",
+            ),
             ("flag-icons 7.6", "MIT", "Country flags in the Peers tab"),
             ("ip-location-db", "PDDL 1.0", "Which country a peer is in"),
             (
