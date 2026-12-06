@@ -3,10 +3,11 @@
 
 import { ListView } from "std-widgets.slint";
 import { Tokens, Icons, Icon, IconButton } from "theme.slint";
-import { AddDialog, RemoveDialog, FileRow } from "dialogs.slint";
+import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
+import { DetailBubble, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import "fonts/Figtree.ttf";
 
-export { FileRow }
+export { FileRow, SaveFolder, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -34,8 +35,8 @@ export struct FilterChip {
 component Pill inherits Rectangle {
     in property <int> status;
     property <[string]> labels: ["Queued", "Downloading", "Seeding", "Paused", "Stalled", "Error", "Checking", "Fetching"];
-    property <[color]> fills: [Tokens.lilac, Tokens.sky, Tokens.mint, #ECECE6, Tokens.peach, Tokens.danger-fill, Tokens.lilac, Tokens.lilac];
-    property <[color]> inks: [#4A3F92, #1F4C9E, #24583F, #4D5550, #8A4313, Tokens.danger, #4A3F92, #4A3F92];
+    property <[color]> fills: [Tokens.lilac, Tokens.sky, Tokens.mint, Tokens.paused-fill, Tokens.peach, Tokens.danger-fill, Tokens.lilac, Tokens.lilac];
+    property <[color]> inks: [Tokens.ink-queued, Tokens.ink-downloading, Tokens.ink-seeding, Tokens.ink-paused, Tokens.ink-stalled, Tokens.danger, Tokens.ink-queued, Tokens.ink-queued];
     height: 20px;
     width: t.preferred-width + 16px;
     border-radius: self.height / 2;
@@ -58,7 +59,7 @@ component Bar inherits Rectangle {
         x: 0;
         width: parent.width * clamp(value, 0, 1);
         border-radius: parent.border-radius;
-        background: status == 2 ? Tokens.accent : status == 4 ? Tokens.up : status == 5 ? Tokens.danger : status == 3 ? #A3AAA5 : Tokens.down;
+        background: status == 2 ? Tokens.accent : status == 4 ? Tokens.up : status == 5 ? Tokens.danger : status == 3 ? Tokens.paused-bar : Tokens.down;
     }
 }
 
@@ -106,8 +107,8 @@ component Chip inherits Rectangle {
         padding-right: 13px;
         spacing: 5px;
         alignment: center;
-        Text { text: label; color: active ? white : Tokens.ink-dim; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
-        Text { text: count; color: active ? #FFFFFF99 : #5A645E99; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+        Text { text: label; color: active ? Tokens.on-ink : Tokens.ink-dim; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
+        Text { text: count; color: active ? Tokens.on-ink.with-alpha(0.6) : Tokens.ink-dim.with-alpha(0.6); font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -170,12 +171,14 @@ component Row inherits Rectangle {
     in property <TorrentItem> item;
     callback pressed(bool /* ctrl */, bool /* shift */);
     callback menu-pressed();
+    callback opened();
     height: 36px;
     border-radius: 11px;
-    background: item.selected ? #EEF3EC : ta.has-hover ? Tokens.surface-soft : transparent;
+    background: item.selected ? Tokens.row-selected : ta.has-hover ? Tokens.surface-soft : transparent;
     border-width: item.selected ? 2px : 0px;
-    border-color: #C9D8CC;
+    border-color: Tokens.row-selected-line;
     ta := TouchArea {
+        double-clicked => { root.opened(); }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
                 if e.button == PointerEventButton.left {
@@ -238,10 +241,10 @@ component Row inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Membrane";
-    preferred-width: 1200px;
-    preferred-height: 560px;
-    min-width: 900px;
-    min-height: 500px;
+    preferred-width: 1240px;
+    preferred-height: 900px;
+    min-width: 1000px;
+    min-height: 700px;
     background: Tokens.bg;
     default-font-family: "Figtree";
 
@@ -267,6 +270,8 @@ export component AppWindow inherits Window {
     callback sort-by(int);
     callback row-pressed(int /* id */, bool /* ctrl */, bool /* shift */);
     callback row-menu(int /* id */);
+    callback row-opened(int);
+    callback open-folder-selected();
     callback select-all();
     callback resume-selected();
     callback pause-selected();
@@ -284,6 +289,10 @@ export component AppWindow inherits Window {
     in property <string> add-selected-size: "–";
     in property <string> add-free-space: "–";
     in property <[FileRow]> add-files;
+    in property <[SaveFolder]> add-favorites;
+    in property <bool> add-save-dir-starred;
+    callback add-pick-favorite(int);
+    callback add-star-save-dir();
     in property <string> add-confirm-label: "Add";
     in property <bool> add-can-confirm;
     callback open-add(bool /* paste clipboard */);
@@ -343,7 +352,7 @@ export component AppWindow inherits Window {
                     height: 44px;
                     border-radius: 14px;
                     background: Tokens.ink;
-                    Text { text: "M"; color: white; font-size: 18px; font-weight: 800; }
+                    Text { text: "M"; color: Tokens.on-ink; font-size: 18px; font-weight: 800; }
                 }
                 Rectangle { height: 14px; }
                 RailIcon { glyph: "≡"; active: true; }
@@ -435,14 +444,14 @@ export component AppWindow inherits Window {
                         height: 42px;
                         y: 1px;
                         border-radius: 14px;
-                        background: add-ta.has-hover ? #333C37 : Tokens.ink;
+                        background: add-ta.has-hover ? Tokens.ink-hover : Tokens.ink;
                         accessible-role: button;
                         accessible-label: "Add torrent";
                         add-row := HorizontalLayout {
                             spacing: 8px;
                             alignment: center;
-                            Icon { d: Icons.plus; tint: white; stroke-width: 2.2px; y: (parent.height - self.height) / 2; }
-                            Text { text: "Add torrent"; color: white; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                            Icon { d: Icons.plus; tint: Tokens.on-ink; stroke-width: 2.2px; y: (parent.height - self.height) / 2; }
+                            Text { text: "Add torrent"; color: Tokens.on-ink; font-size: 14px; font-weight: 700; vertical-alignment: center; }
                         }
                         add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-add(false); } }
                     }
@@ -508,6 +517,8 @@ export component AppWindow inherits Window {
                         if root.torrents.length > 0: ContextMenuArea {
                             vertical-stretch: 1;
                             Menu {
+                                MenuItem { title: "Open folder"; activated => { root.open-folder-selected(); } }
+                                MenuSeparator { }
                                 MenuItem { title: "Resume"; enabled: root.can-resume; activated => { root.resume-selected(); } }
                                 MenuItem { title: "Pause"; enabled: root.can-pause; activated => { root.pause-selected(); } }
                                 MenuSeparator { }
@@ -521,6 +532,7 @@ export component AppWindow inherits Window {
                                         root.row-pressed(t.id, ctrl, shift);
                                     }
                                     menu-pressed => { root.row-menu(t.id); }
+                                    opened => { root.row-opened(t.id); }
                                 }
                             }
                         }
@@ -533,15 +545,19 @@ export component AppWindow inherits Window {
                                 padding-left: 14px;
                                 padding-right: 6px;
                                 spacing: 8px;
-                                Text { text: root.notice; color: #5C2E0E; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                Text { text: root.notice; color: Tokens.notice-ink; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                                 Rectangle {
                                     width: 28px;
-                                    Icon { d: Icons.close; size: 14px; tint: #5C2E0E; }
+                                    Icon { d: Icons.close; size: 14px; tint: Tokens.notice-ink; }
                                     TouchArea { mouse-cursor: pointer; clicked => { root.dismiss-notice(); } }
                                 }
                             }
                         }
                     }
+                }
+
+                DetailBubble {
+                    height: 400px;
                 }
             }
         }
@@ -552,7 +568,7 @@ export component AppWindow inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        background: #D6EADBD9;
+        background: Tokens.drop-fill;
         border-width: 3px;
         border-color: Tokens.accent;
         border-radius: 28px;
@@ -573,6 +589,10 @@ export component AppWindow inherits Window {
         selected-size: root.add-selected-size;
         free-space: root.add-free-space;
         files: root.add-files;
+        favorites: root.add-favorites;
+        save-dir-starred: root.add-save-dir-starred;
+        pick-favorite(i) => { root.add-pick-favorite(i); }
+        star-save-dir => { root.add-star-save-dir(); }
         confirm-label: root.add-confirm-label;
         can-confirm: root.add-can-confirm;
         source-edited(t) => { root.add-source-edited(t); }

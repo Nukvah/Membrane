@@ -1,0 +1,547 @@
+//! What the detail bubble shows for one torrent: pieces, peers, trackers, peer
+//! sources and files. Built on demand for the selected torrent only.
+
+use std::{
+    collections::{HashMap, HashSet},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use librqbit::{
+    ManagedTorrent, Session,
+    membrane::{PeerSource, SwarmDetail, TrackerState},
+};
+
+/// Which parts to build. Each one costs a pass over something, so only ask for what is shown.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Want {
+    /// Number of cells in the pieces grid, 0 for none.
+    pub cells: usize,
+    pub peers: bool,
+    pub trackers: bool,
+    pub files: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Detail {
+    pub id: usize,
+    pub info_hash: String,
+    /// Where the files are (the torrent's own folder for multi-file torrents).
+    pub save_path: PathBuf,
+    pub total_pieces: u32,
+    pub have_pieces: u32,
+    pub inflight_pieces: u32,
+    /// Full copies among connected peers. `None` when not running.
+    pub availability: Option<f32>,
+    pub cells: Vec<Cell>,
+    pub peers: Vec<Peer>,
+    pub trackers: Vec<Tracker>,
+    pub sources: Sources,
+    pub files: Vec<File>,
+    pub private: bool,
+    /// Always filled, for the tab labels.
+    pub file_count: usize,
+    pub tracker_count: usize,
+    /// Running (not paused, checking or failed).
+    pub live: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cell {
+    pub pieces: u32,
+    pub have: u32,
+    /// Peers that have the rarest piece of the cell.
+    pub min_peers: u32,
+    /// Mean peers per piece.
+    pub mean_peers: f32,
+    /// Someone is sending a piece of this cell right now.
+    pub inflight_from: Option<SocketAddr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Peer {
+    pub addr: SocketAddr,
+    pub client: String,
+    pub utp: bool,
+    /// 0.0 to 1.0.
+    pub progress: f32,
+    /// Bytes per second.
+    pub down_speed: f64,
+    pub up_speed: f64,
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Tracker,
+    Dht,
+    Pex,
+    Lsd,
+    Incoming,
+    Other,
+}
+
+impl From<PeerSource> for Source {
+    fn from(s: PeerSource) -> Self {
+        match s {
+            PeerSource::Tracker => Self::Tracker,
+            PeerSource::Dht => Self::Dht,
+            PeerSource::Pex => Self::Pex,
+            PeerSource::Lsd => Self::Lsd,
+            PeerSource::Incoming => Self::Incoming,
+            PeerSource::Other => Self::Other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackerStatus {
+    /// First announce still running.
+    Updating,
+    Working,
+    TimedOut,
+    Error,
+    /// Torrent not running.
+    Stopped,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tracker {
+    pub url: String,
+    pub status: TrackerStatus,
+    /// Short reason when `status` is `Error` or `TimedOut`.
+    pub message: Option<String>,
+    pub seeds: Option<u32>,
+    pub peers: Option<u32>,
+    pub next_announce: Option<Duration>,
+}
+
+/// Known and connected peers by where they were found. `None` when that source is off.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sources {
+    pub dht: Option<SourceCount>,
+    pub pex: Option<SourceCount>,
+    pub lsd: Option<SourceCount>,
+    /// DHT routing table size.
+    pub dht_nodes: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SourceCount {
+    pub known: u32,
+    pub connected: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Priority {
+    High,
+    #[default]
+    Normal,
+    Skip,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct File {
+    /// Index in the torrent, as `Engine::set_priority` expects it.
+    pub index: usize,
+    /// Path inside the torrent, one entry per folder level.
+    pub path: Vec<String>,
+    pub len: u64,
+    pub done: u64,
+    pub priority: Priority,
+}
+
+/// Remembers byte counters between calls, to turn them into per-peer speeds.
+#[derive(Default)]
+pub(crate) struct PeerSpeeds {
+    torrent: Option<usize>,
+    last: HashMap<SocketAddr, (u64, u64, Instant, f64, f64)>,
+}
+
+impl PeerSpeeds {
+    /// Smoothed speeds (bytes/s) for this peer; forgets peers of other torrents.
+    fn speed(&mut self, id: usize, addr: SocketAddr, down: u64, up: u64, now: Instant) -> (f64, f64) {
+        if self.torrent != Some(id) {
+            self.torrent = Some(id);
+            self.last.clear();
+        }
+        let e = self.last.entry(addr).or_insert((down, up, now, 0.0, 0.0));
+        let dt = now.duration_since(e.2).as_secs_f64();
+        if dt >= 0.5 {
+            let d = down.saturating_sub(e.0) as f64 / dt;
+            let u = up.saturating_sub(e.1) as f64 / dt;
+            // Light smoothing: half the new sample, half the old.
+            e.3 = if e.3 == 0.0 { d } else { 0.5 * d + 0.5 * e.3 };
+            e.4 = if e.4 == 0.0 { u } else { 0.5 * u + 0.5 * e.4 };
+            *e = (down, up, now, e.3, e.4);
+        }
+        (e.3, e.4)
+    }
+
+    fn keep(&mut self, live: &HashSet<SocketAddr>) {
+        self.last.retain(|a, _| live.contains(a));
+    }
+}
+
+pub(crate) fn build(
+    session: &Session,
+    id: usize,
+    t: &ManagedTorrent,
+    want: Want,
+    speeds: &Mutex<PeerSpeeds>,
+    high: &[usize],
+) -> Detail {
+    let mut d = Detail {
+        id,
+        info_hash: t.info_hash().as_string(),
+        save_path: save_path(t),
+        private: t.with_metadata(|m| m.info.info().private).unwrap_or(false),
+        file_count: t
+            .with_metadata(|m| m.info.iter_file_details().filter(|f| !f.attrs().padding).count())
+            .unwrap_or(0),
+        tracker_count: t.shared().trackers.read().len(),
+        live: t.live().is_some(),
+        ..Default::default()
+    };
+
+    // One pass over every peer's bitfield: skip it when nothing shown needs it.
+    let swarm: Option<SwarmDetail> = (want.cells > 0 || want.peers || want.trackers)
+        .then(|| t.membrane_detail(want.cells.max(1), want.peers))
+        .flatten();
+    match &swarm {
+        Some(s) => {
+            d.total_pieces = s.total_pieces;
+            d.have_pieces = s.have_pieces;
+            d.inflight_pieces = s.inflight_pieces;
+            d.availability = Some(s.distributed_copies);
+        }
+        None => {
+            // Not running: our own pieces still show.
+            let _ = t.with_metadata(|m| d.total_pieces = m.info.lengths().total_pieces());
+        }
+    }
+
+    if want.cells > 0 {
+        d.cells = match &swarm {
+            Some(s) => s
+                .cells
+                .iter()
+                .map(|c| Cell {
+                    pieces: c.pieces,
+                    have: c.have,
+                    min_peers: c.min_peers,
+                    mean_peers: if c.pieces == 0 {
+                        0.0
+                    } else {
+                        c.sum_peers as f32 / c.pieces as f32
+                    },
+                    inflight_from: c.inflight_from,
+                })
+                .collect(),
+            None => offline_cells(t, want.cells, &mut d),
+        };
+    }
+
+    if want.peers
+        && let Some(s) = &swarm
+    {
+        let now = Instant::now();
+        let mut speeds = speeds.lock().unwrap();
+        let total = s.total_pieces.max(1) as f32;
+        d.peers = s
+            .peers
+            .iter()
+            .map(|p| {
+                let (down, up) = speeds.speed(id, p.addr, p.fetched_bytes, p.uploaded_bytes, now);
+                Peer {
+                    addr: p.addr,
+                    client: p.client.clone().unwrap_or_default(),
+                    utp: p.utp,
+                    progress: (p.have_pieces as f32 / total).min(1.0),
+                    down_speed: down,
+                    up_speed: up,
+                    source: p.source.into(),
+                }
+            })
+            .collect();
+        speeds.keep(&d.peers.iter().map(|p| p.addr).collect());
+    }
+
+    if want.trackers {
+        d.trackers = trackers(t);
+        let count = |src: PeerSource| {
+            swarm.as_ref().map_or(SourceCount::default(), |s| SourceCount {
+                known: s.known_by_source[src as usize],
+                connected: s.live_by_source[src as usize],
+            })
+        };
+        let dht = session.get_dht();
+        let public = !d.private;
+        d.sources = Sources {
+            dht: (public && dht.is_some()).then(|| count(PeerSource::Dht)),
+            pex: public.then(|| count(PeerSource::Pex)),
+            lsd: public.then(|| count(PeerSource::Lsd)),
+            dht_nodes: dht.map(|d| {
+                let s = d.stats();
+                s.routing_table_size + s.routing_table_size_v6
+            }),
+        };
+    }
+
+    if want.files {
+        d.files = files(t, high);
+    }
+    d
+}
+
+/// The pieces grid of a paused torrent: what we have, nothing about peers.
+/// Cells cover pieces the same way as for a running torrent (see librqbit's
+/// `membrane_detail`).
+fn offline_cells(t: &ManagedTorrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
+    let total = d.total_pieces as usize;
+    if total == 0 {
+        return Vec::new();
+    }
+    // Without the live bitfield, spread each file's progress over its pieces.
+    let mut have = vec![false; total];
+    let stats = t.stats();
+    let _ = t.with_metadata(|m| {
+        for (fi, done) in m.file_infos.iter().zip(stats.file_progress.iter()) {
+            if fi.len == 0 {
+                continue;
+            }
+            let range = fi.piece_range_usize();
+            let n = ((*done as f64 / fi.len as f64) * range.len() as f64).round() as usize;
+            for p in range.take(n) {
+                if let Some(h) = have.get_mut(p) {
+                    *h = true;
+                }
+            }
+        }
+    });
+    d.have_pieces = have.iter().filter(|&&h| h).count() as u32;
+    let n = cells.max(1);
+    (0..n)
+        .map(|c| {
+            let lo = c * total / n;
+            let hi = ((c + 1) * total / n).max(lo + 1).min(total);
+            Cell {
+                pieces: (hi - lo) as u32,
+                have: have[lo..hi].iter().filter(|&&h| h).count() as u32,
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+fn save_path(t: &ManagedTorrent) -> PathBuf {
+    t.output_folder().to_owned()
+}
+
+fn trackers(t: &ManagedTorrent) -> Vec<Tracker> {
+    let now = Instant::now();
+    let running = t.live().is_some();
+    let mut out: Vec<Tracker> = t
+        .shared()
+        .membrane
+        .tracker_report
+        .snapshot()
+        .into_iter()
+        .map(|r| {
+            let (status, message) = match (&r.state, running) {
+                (_, false) | (TrackerState::Stopped, _) => (TrackerStatus::Stopped, None),
+                (TrackerState::Updating, _) => (TrackerStatus::Updating, None),
+                (TrackerState::Working, _) => (TrackerStatus::Working, None),
+                (TrackerState::Error(e), _) => {
+                    let msg = tracker_error(e);
+                    let status = if msg == "Timed out" {
+                        TrackerStatus::TimedOut
+                    } else {
+                        TrackerStatus::Error
+                    };
+                    (status, Some(msg))
+                }
+            };
+            Tracker {
+                url: r.url,
+                status,
+                message,
+                seeds: r.seeders,
+                peers: r.leechers,
+                next_announce: running
+                    .then_some(r.next_announce)
+                    .flatten()
+                    .map(|at| at.saturating_duration_since(now)),
+            }
+        })
+        .collect();
+    // Trackers of a torrent that hasn't run since the app started aren't in the report yet.
+    let known: Vec<String> = t
+        .shared()
+        .trackers
+        .read()
+        .iter()
+        .map(|u| u.to_string())
+        .collect();
+    for url in known {
+        if !out.iter().any(|t| t.url == url) {
+            out.push(Tracker {
+                url,
+                status: TrackerStatus::Stopped,
+                message: None,
+                seeds: None,
+                peers: None,
+                next_announce: None,
+            });
+        }
+    }
+    // The torrent keeps its trackers in a set, so there is no order to keep: A to Z.
+    out.sort_by(|a, b| a.url.cmp(&b.url));
+    out
+}
+
+/// A tracker error in a few words.
+pub fn tracker_error(e: &str) -> String {
+    let lower = e.to_ascii_lowercase();
+    if lower.contains("timeout") || lower.contains("timed out") {
+        return "Timed out".into();
+    }
+    if lower.contains("error looking up") || lower.contains("dns error") || lower.contains("zero addresses") {
+        return "Host not found".into();
+    }
+    if lower.contains("connection refused") || lower.contains("os error 111") || lower.contains("os error 10061") {
+        return "Connection refused".into();
+    }
+    if let Some(i) = lower.find("failure reason: ") {
+        let reason = e[i + "failure reason: ".len()..].trim();
+        return crate::friendly_error(reason);
+    }
+    if let Some(i) = lower.find("tracker responded with ") {
+        let code: String = e[i + "tracker responded with ".len()..]
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .take(3)
+            .collect();
+        return format!("HTTP {code}");
+    }
+    crate::friendly_error(e)
+}
+
+fn files(t: &ManagedTorrent, high: &[usize]) -> Vec<File> {
+    let stats = t.stats();
+    let only = t.only_files();
+    t.with_metadata(|m| {
+        m.info
+            .iter_file_details()
+            .enumerate()
+            .filter(|(_, fd)| !fd.attrs().padding)
+            .map(|(index, fd)| {
+                let skipped = only.as_ref().is_some_and(|o| !o.contains(&index));
+                File {
+                    index,
+                    path: fd.filename.to_vec(),
+                    len: fd.len,
+                    done: stats.file_progress.get(index).copied().unwrap_or(0),
+                    priority: if skipped {
+                        Priority::Skip
+                    } else if high.contains(&index) {
+                        Priority::High
+                    } else {
+                        Priority::Normal
+                    },
+                }
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Saved high-priority files, one line per torrent: `<info hash> <index>,<index>…`.
+/// librqbit doesn't keep priorities in its session, so Membrane does.
+pub(crate) struct PriorityStore {
+    path: Option<PathBuf>,
+    pub map: HashMap<String, Vec<usize>>,
+}
+
+impl PriorityStore {
+    pub fn load(dir: Option<&Path>) -> Self {
+        let path = dir.map(|d| d.join("priorities.txt"));
+        let mut map = HashMap::new();
+        if let Some(text) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+            for line in text.lines() {
+                let Some((hash, list)) = line.split_once(' ') else {
+                    continue;
+                };
+                let files: Vec<usize> = list.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                if !files.is_empty() {
+                    map.insert(hash.to_owned(), files);
+                }
+            }
+        }
+        Self { path, map }
+    }
+
+    pub fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let mut lines: Vec<String> = self
+            .map
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| {
+                let list: Vec<String> = v.iter().map(|i| i.to_string()).collect();
+                format!("{k} {}", list.join(","))
+            })
+            .collect();
+        lines.sort();
+        let tmp = path.with_extension("tmp");
+        let text = lines.join("\n") + "\n";
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracker_errors_read_well() {
+        assert_eq!(tracker_error("timeout connecting"), "Timed out");
+        assert_eq!(
+            tracker_error("error looking up hostname tracker.moonforge.example"),
+            "Host not found"
+        );
+        assert_eq!(
+            tracker_error("tracker returned failure. Failure reason: unregistered torrent"),
+            "Unregistered torrent"
+        );
+        assert_eq!(tracker_error("tracker responded with 404 Not Found"), "HTTP 404");
+    }
+
+    #[test]
+    fn priorities_round_trip() {
+        let dir = std::env::temp_dir().join(format!("membrane-prio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = PriorityStore::load(Some(&dir));
+        s.map.insert("ab12".into(), vec![3, 1]);
+        s.save();
+        let s = PriorityStore::load(Some(&dir));
+        assert_eq!(s.map.get("ab12"), Some(&vec![3, 1]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn peer_speed_from_counters() {
+        let mut s = PeerSpeeds::default();
+        let a: SocketAddr = "10.0.0.1:6881".parse().unwrap();
+        let t0 = Instant::now();
+        assert_eq!(s.speed(1, a, 0, 0, t0), (0.0, 0.0));
+        let (d, _) = s.speed(1, a, 1_000_000, 0, t0 + Duration::from_secs(1));
+        assert!((d - 1_000_000.0).abs() < 1.0);
+        // Another torrent forgets the old counters.
+        assert_eq!(s.speed(2, a, 5, 5, t0 + Duration::from_secs(2)), (0.0, 0.0));
+    }
+}

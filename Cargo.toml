@@ -5,6 +5,7 @@ members = ["crates/membrane-core", "crates/membrane-app"]
 # librqbit with Membrane's memory and connection-limit changes, see vendor/README.md.
 [patch.crates-io]
 librqbit = { path = "vendor/librqbit" }
+librqbit-tracker-comms = { path = "vendor/librqbit-tracker-comms" }
 
 [workspace.package]
 publish = false

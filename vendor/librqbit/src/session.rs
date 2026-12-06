@@ -1250,6 +1250,7 @@ impl Session {
         } = add_res;
 
         let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
+        let membrane_info = Arc::new(crate::membrane::MembraneTorrentInfo::default());
 
         let make_peer_rx = || {
             self.make_peer_rx(
@@ -1259,6 +1260,7 @@ impl Session {
                 opts.force_tracker_interval,
                 opts.initial_peers.clone().unwrap_or_default(),
                 private,
+                membrane_info.clone(),
             )
         };
 
@@ -1364,7 +1366,8 @@ impl Session {
                 id,
                 span,
                 info_hash,
-                trackers: trackers.into_iter().collect(),
+                trackers: RwLock::new(trackers.into_iter().collect()),
+                membrane: membrane_info,
                 spawner: self.spawner.clone(),
                 peer_id: self.peer_id,
                 storage_factory,
@@ -1539,11 +1542,12 @@ impl Session {
         let is_private = t.with_metadata(|m| m.info.info().private).unwrap_or(false);
         self.make_peer_rx(
             t.info_hash(),
-            t.shared().trackers.iter().cloned().collect(),
+            t.shared().trackers.read().iter().cloned().collect(),
             announce,
             t.shared().options.force_tracker_interval,
             t.shared().options.initial_peers.clone(),
             is_private,
+            t.shared().membrane.clone(),
         )
     }
 
@@ -1556,12 +1560,23 @@ impl Session {
         force_tracker_interval: Option<Duration>,
         initial_peers: Vec<SocketAddr>,
         is_private: bool,
+        membrane: Arc<crate::membrane::MembraneTorrentInfo>,
     ) -> Option<PeerStream> {
+        use crate::membrane::PeerSource;
+        // Membrane: each source stamps its addresses so the peer table knows where they came from.
+        let stamp = |source: PeerSource| {
+            let m = membrane.clone();
+            move |addr: SocketAddr| {
+                m.stamp(source);
+                addr
+            }
+        };
         let dht_rx = if is_private {
             None
         } else {
             self.dht.as_ref().map(|dht| {
                 dht.get_peers(info_hash, if announce { self.announce_port } else { None })
+                    .map(stamp(PeerSource::Dht))
             })
         };
 
@@ -1570,6 +1585,7 @@ impl Session {
         } else {
             self.lsd.as_ref().map(|lsd| {
                 lsd.announce(info_hash, if announce { self.announce_port } else { None })
+                    .map(stamp(PeerSource::Lsd))
             })
         };
 
@@ -1591,7 +1607,7 @@ impl Session {
             info_hash,
             session: self.clone(),
         };
-        let tracker_rx = TrackerComms::start(
+        let tracker_rx = TrackerComms::start_with_report(
             info_hash,
             self.peer_id,
             trackers.into_iter().collect(),
@@ -1600,12 +1616,14 @@ impl Session {
             self.announce_port().unwrap_or(4240),
             self.reqwest_client.clone(),
             self.udp_tracker_client.clone(),
-        );
+            membrane.tracker_report.clone(),
+        )
+        .map(|s| s.map(stamp(PeerSource::Tracker)));
 
         let initial_peers_rx = if initial_peers.is_empty() {
             None
         } else {
-            Some(futures::stream::iter(initial_peers))
+            Some(futures::stream::iter(initial_peers).map(stamp(PeerSource::Other)))
         };
         merge_two_optional_streams(
             merge_two_optional_streams(
@@ -1635,6 +1653,72 @@ impl Session {
         handle.start(peer_rx, false)?;
         self.try_update_persistence_metadata(handle).await;
         Ok(())
+    }
+
+    /// Membrane: add a tracker to a torrent. It is saved with the torrent and, if the
+    /// torrent is running, asked for peers right away. Returns false if it was already there.
+    pub async fn add_tracker(
+        self: &Arc<Self>,
+        handle: &ManagedTorrentHandle,
+        url: url::Url,
+    ) -> anyhow::Result<bool> {
+        if !matches!(url.scheme(), "http" | "https" | "udp") {
+            anyhow::bail!("only http, https and udp trackers are supported");
+        }
+        if !handle.shared().trackers.write().insert(url.clone()) {
+            return Ok(false);
+        }
+        self.try_update_persistence_metadata(handle).await;
+
+        let is_private = handle
+            .with_metadata(|m| m.info.info().private)
+            .unwrap_or(false);
+        let Some(live) = handle.live() else {
+            // Paused: it is used from the next start.
+            return Ok(true);
+        };
+        if is_private || self.disable_trackers {
+            return Ok(true);
+        }
+        let Some(mut rx) = TrackerComms::start_with_report(
+            handle.info_hash(),
+            self.peer_id,
+            HashSet::from([url]),
+            Box::new(PeerRxTorrentInfo {
+                info_hash: handle.info_hash(),
+                session: self.clone(),
+            }),
+            handle.shared().options.force_tracker_interval,
+            self.announce_port().unwrap_or(4240),
+            self.reqwest_client.clone(),
+            self.udp_tracker_client.clone(),
+            handle.shared().membrane.tracker_report.clone(),
+        ) else {
+            return Ok(true);
+        };
+        // Feed it into the running torrent until it stops; the next start includes it.
+        let live = Arc::downgrade(&live);
+        librqbit_core::spawn_utils::spawn(
+            debug_span!(parent: handle.shared().span.clone(), "added_tracker"),
+            "added_tracker",
+            async move {
+                loop {
+                    match tokio::time::timeout(Duration::from_secs(5), rx.next()).await {
+                        Ok(Some(addr)) => {
+                            let Some(live) = live.upgrade() else {
+                                return Ok::<(), anyhow::Error>(());
+                            };
+                            let _ =
+                                live.add_peer_if_not_seen(addr, crate::membrane::PeerSource::Tracker);
+                        }
+                        Ok(None) => return Ok(()),
+                        Err(_) if live.strong_count() == 0 => return Ok(()),
+                        Err(_) => continue,
+                    }
+                }
+            },
+        );
+        Ok(true)
     }
 
     pub async fn update_only_files(

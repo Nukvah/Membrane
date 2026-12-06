@@ -183,8 +183,11 @@ pub struct ManagedTorrentShared {
     pub id: TorrentId,
     pub info_hash: Id20,
     pub(crate) spawner: BlockingSpawner,
-    pub trackers: HashSet<url::Url>,
+    /// Membrane: a lock, so trackers can be added while the torrent runs.
+    pub trackers: RwLock<HashSet<url::Url>>,
     pub peer_id: Id20,
+    /// Membrane: tracker status, peer sources, file priorities.
+    pub membrane: Arc<crate::membrane::MembraneTorrentInfo>,
     pub span: tracing::Span,
     pub(crate) options: ManagedTorrentOptions,
     pub(crate) connector: Arc<StreamConnector>,
@@ -286,12 +289,30 @@ impl ManagedTorrent {
         }
     }
 
+    /// Membrane: pieces grid, peers and peer sources of a live torrent.
+    pub fn membrane_detail(
+        &self,
+        cells: usize,
+        with_peers: bool,
+    ) -> Option<crate::membrane::SwarmDetail> {
+        self.live().map(|l| l.membrane_detail(cells, with_peers))
+    }
+
+    /// Membrane: download these files before all others (in this order). Not saved by
+    /// librqbit; Membrane keeps it and sets it again after a restart.
+    pub fn membrane_set_high_priority_files(&self, files: Vec<usize>) {
+        *self.shared.membrane.high_priority_files.lock() = files.clone();
+        if let Some(live) = self.live() {
+            live.membrane_set_file_order(&files);
+        }
+    }
+
     /// Membrane: hand peer addresses to a live torrent. Torrents restored from the saved
     /// session start without the `initial_peers` they were added with.
     pub fn add_peers(&self, addrs: &[std::net::SocketAddr]) {
         if let Some(live) = self.live() {
             for addr in addrs {
-                let _ = live.add_peer_if_not_seen(*addr);
+                let _ = live.add_peer_if_not_seen(*addr, crate::membrane::PeerSource::Other);
             }
         }
     }
@@ -720,7 +741,8 @@ fn spawn_peer_adder(live: &Arc<TorrentStateLive>, mut peer_rx: PeerStream) {
                                 Some(live) => live,
                                 None => return Ok(()),
                             };
-                            live.add_peer_if_not_seen(peer)?;
+                            let source = live.shared.membrane.take_stamp();
+                            live.add_peer_if_not_seen(peer, source)?;
                         }
                         Ok(None) => {
                             debug!("peer_rx closed, closing peer adder");

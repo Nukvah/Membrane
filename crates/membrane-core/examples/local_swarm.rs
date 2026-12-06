@@ -5,6 +5,9 @@
 //!
 //! Writes COUNT files of SIZE_MB pseudo-random bytes into OUT_DIR/data, a .torrent
 //! for each into OUT_DIR, and seeds them on 127.0.0.1:PORT until killed.
+//!
+//! `LOCAL_SWARM_FOLDER=1` makes the first torrent a folder of several files (for the
+//! Files tab); `LOCAL_SWARM_TRACKERS=url,url` puts those trackers in every torrent.
 
 use std::{io::Write, path::PathBuf};
 
@@ -56,14 +59,26 @@ async fn main() -> anyhow::Result<()> {
             format!("{name} ({i})")
         };
         let path = data.join(&name);
-        if !path.exists() {
+        let folder = i == 0 && std::env::var_os("LOCAL_SWARM_FOLDER").is_some();
+        if folder && !path.exists() {
+            let bytes = size_mb * 1024 * 1024;
+            std::fs::create_dir_all(path.join("checksums"))?;
+            write_noise(&path.join("moonforge-25.04-desktop-amd64.iso"), bytes, 1)?;
+            write_noise(&path.join("checksums/SHA256SUMS"), 2048, 2)?;
+            write_noise(&path.join("checksums/SHA256SUMS.sig"), 1024, 3)?;
+            write_noise(&path.join("release-notes.txt"), 18 * 1024, 4)?;
+        } else if !path.exists() {
             write_noise(&path, size_mb * 1024 * 1024, i as u64 + 1)?;
         }
+        let trackers: Vec<String> = std::env::var("LOCAL_SWARM_TRACKERS")
+            .map(|t| t.split(',').map(str::to_owned).collect())
+            .unwrap_or_default();
         let (torrent, _handle) = session
             .create_and_serve_torrent(
                 &path,
                 CreateTorrentOptions {
                     name: Some(&name),
+                    trackers,
                     ..Default::default()
                 },
             )

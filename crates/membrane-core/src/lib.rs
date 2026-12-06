@@ -22,8 +22,13 @@ use librqbit::{
 };
 use tokio::{runtime::Runtime, task::AbortHandle};
 
+mod detail;
 mod memory;
 mod source;
+pub use detail::{
+    Cell, Detail, File, Peer, Priority, Source as PeerSource, SourceCount, Sources, Tracker,
+    TrackerStatus, Want, tracker_error,
+};
 pub use memory::{Memory, process_memory};
 pub use source::Source;
 
@@ -216,6 +221,9 @@ pub struct Engine {
     /// When each torrent was last started (seen first, or resumed). Peers take a few
     /// seconds to show up, so a torrent isn't called stalled before `STALL_GRACE`.
     started: Mutex<HashMap<usize, Instant>>,
+    peer_speeds: Mutex<detail::PeerSpeeds>,
+    /// High-priority files per torrent (by info hash), saved in the state folder.
+    priorities: Mutex<detail::PriorityStore>,
 }
 
 /// How long a freshly started torrent may sit without peers before it counts as stalled.
@@ -280,6 +288,16 @@ impl Engine {
             });
         }
 
+        // librqbit doesn't keep file priorities; put back the ones Membrane saved.
+        let priorities = detail::PriorityStore::load(opts.state_dir.as_deref());
+        session.with_torrents(|it| {
+            for (_, t) in it {
+                if let Some(files) = priorities.map.get(&t.info_hash().as_string()) {
+                    t.membrane_set_high_priority_files(files.clone());
+                }
+            }
+        });
+
         Ok(Self {
             rt,
             session,
@@ -289,6 +307,8 @@ impl Engine {
             next_pending: AtomicUsize::new(PENDING_ID_BASE),
             notices: Arc::default(),
             started: Mutex::default(),
+            peer_speeds: Mutex::default(),
+            priorities: Mutex::new(priorities),
         })
     }
 
@@ -514,6 +534,131 @@ impl Engine {
                 }
             });
         }
+    }
+
+    /// What the detail bubble shows for one torrent. `None` for unknown or pending ids.
+    pub fn detail(&self, id: usize, want: Want) -> Option<Detail> {
+        let t = self.torrents(&[id]).pop()?;
+        let high = self
+            .priorities
+            .lock()
+            .unwrap()
+            .map
+            .get(&t.info_hash().as_string())
+            .cloned()
+            .unwrap_or_default();
+        Some(detail::build(&self.session, id, &t, want, &self.peer_speeds, &high))
+    }
+
+    /// Where a torrent is on disk: one file of it (by index), or with `None` the torrent
+    /// itself (its folder for multi-file torrents, else its one file).
+    pub fn local_path(&self, id: usize, file: Option<usize>) -> Option<std::path::PathBuf> {
+        let t = self.torrents(&[id]).pop()?;
+        let folder = t.output_folder().to_owned();
+        let files: Vec<std::path::PathBuf> = t
+            .with_metadata(|m| {
+                m.info
+                    .iter_file_details()
+                    .filter(|f| !f.attrs().padding)
+                    .map(|f| f.filename.to_pathbuf())
+                    .collect()
+            })
+            .unwrap_or_default();
+        match file {
+            Some(i) => t
+                .with_metadata(|m| m.info.iter_file_details().nth(i).map(|f| f.filename.to_pathbuf()))
+                .ok()
+                .flatten()
+                .map(|rel| folder.join(rel)),
+            None if files.len() == 1 => Some(folder.join(&files[0])),
+            None => Some(folder),
+        }
+    }
+
+    /// Set the priority of some files of a torrent. Skip stops them downloading;
+    /// High fetches them before the others.
+    pub fn set_priority(&self, id: usize, files: &[usize], priority: Priority) {
+        let Some(t) = self.torrents(&[id]).pop() else {
+            return;
+        };
+        let hash = t.info_hash().as_string();
+        let high = {
+            let mut store = self.priorities.lock().unwrap();
+            let high = store.map.entry(hash.clone()).or_default();
+            high.retain(|i| !files.contains(i));
+            if priority == Priority::High {
+                high.extend_from_slice(files);
+            }
+            let high = high.clone();
+            if high.is_empty() {
+                store.map.remove(&hash);
+            }
+            store.save();
+            high
+        };
+        t.membrane_set_high_priority_files(high);
+
+        let all: Vec<usize> = t
+            .with_metadata(|m| (0..m.file_infos.len()).collect())
+            .unwrap_or_default();
+        let mut only: std::collections::HashSet<usize> = match t.only_files() {
+            Some(o) => o.into_iter().collect(),
+            None => all.iter().copied().collect(),
+        };
+        let before = only.clone();
+        for &f in files {
+            if priority == Priority::Skip {
+                only.remove(&f);
+            } else {
+                only.insert(f);
+            }
+        }
+        if only == before {
+            return;
+        }
+        let session = self.session.clone();
+        let notices = self.notices.clone();
+        self.rt.spawn(async move {
+            if let Err(e) = session.update_only_files(&t, &only).await {
+                tracing::warn!("changing files of {} failed: {e:#}", t.id());
+                notices.lock().unwrap().push(format!(
+                    "Could not change the files: {}",
+                    friendly_error(&format!("{e:#}"))
+                ));
+            }
+        });
+    }
+
+    /// Add a tracker to a torrent. Errors end up in [`Engine::take_notices`].
+    pub fn add_tracker(&self, id: usize, url: &str) {
+        let Some(t) = self.torrents(&[id]).pop() else {
+            return;
+        };
+        let url = url.trim();
+        let parsed = match url::Url::parse(url) {
+            Ok(u) if matches!(u.scheme(), "http" | "https" | "udp") && u.host().is_some() => u,
+            _ => {
+                self.notice(format!(
+                    "Not a tracker address: {url}. It starts with udp://, http:// or https://."
+                ));
+                return;
+            }
+        };
+        let session = self.session.clone();
+        let notices = self.notices.clone();
+        self.rt.spawn(async move {
+            match session.add_tracker(&t, parsed).await {
+                Ok(true) => {}
+                Ok(false) => notices
+                    .lock()
+                    .unwrap()
+                    .push("That tracker is already in the list.".into()),
+                Err(e) => notices.lock().unwrap().push(format!(
+                    "Could not add the tracker: {}",
+                    friendly_error(&format!("{e:#}"))
+                )),
+            }
+        });
     }
 
     fn torrents(&self, ids: &[usize]) -> Vec<Arc<ManagedTorrent>> {

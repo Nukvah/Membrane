@@ -166,6 +166,16 @@ impl ListState {
         self.rows.iter().filter(|r| self.selected.contains(&r.id))
     }
 
+    /// The torrent the detail bubble shows: the last one clicked, if still selected,
+    /// else the first selected one.
+    pub fn focused(&self) -> Option<&TorrentRow> {
+        let id = self
+            .anchor
+            .filter(|a| self.selected.contains(a))
+            .or_else(|| self.selected.first().copied())?;
+        self.rows.iter().find(|r| r.id == id)
+    }
+
     pub fn selected_ids(&self) -> Vec<usize> {
         self.selected.iter().copied().collect()
     }
