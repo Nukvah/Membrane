@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The message `--quit` sends: quit, as Quit in the tray menu does.
+pub const QUIT: &str = "--quit";
+
 /// Largest message accepted from another start.
 const MAX_MESSAGE: u64 = 1 << 20;
 
@@ -85,6 +88,31 @@ pub fn claim(state: &Path, args: &[String], quiet: bool) -> anyhow::Result<Claim
     let token = random_token();
     write_private(&state.join("instance"), &format!("{port} {token}\n"))?;
     Ok(Claim::First(Guard { _lock: Some(lock), listener: Some(listener), token }))
+}
+
+/// Ask the Membrane running for `state` to quit and wait until it has let go of the folder
+/// (an installer replacing the program needs it gone). `Ok(false)`: none was running.
+pub fn quit_running(state: &Path, wait: Duration) -> anyhow::Result<bool> {
+    let Ok(lock) = File::options().write(true).open(state.join("instance.lock")) else {
+        return Ok(false);
+    };
+    if lock.try_lock().is_ok() {
+        return Ok(false);
+    }
+    send(state, &[QUIT.to_owned()])?;
+    let deadline = Instant::now() + wait;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                anyhow::bail!("Membrane did not quit within {} s", wait.as_secs())
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
 }
 
 /// Send `args` to the running instance. It may still be starting up, so try for a few seconds.
@@ -214,8 +242,15 @@ mod tests {
         s.shutdown(std::net::Shutdown::Write).unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
 
-        // Gone: the next start is the first again.
+        // --quit hands over the quit message and waits for the lock.
+        let dir2 = dir.clone();
+        let quitter = std::thread::spawn(move || quit_running(&dir2, Duration::from_secs(5)).unwrap());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![QUIT.to_owned()]);
         drop(guard);
+        assert!(quitter.join().unwrap());
+        assert!(!quit_running(&dir, Duration::from_secs(1)).unwrap());
+
+        // Gone: the next start is the first again.
         assert!(matches!(claim(&dir, &[], false).unwrap(), Claim::First(_)));
         let _ = std::fs::remove_dir_all(&dir);
     }

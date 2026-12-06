@@ -1,0 +1,52 @@
+.TH MEMBRANE 1 "December 2026" "Membrane 0.1.0" "User Commands"
+.SH NAME
+membrane \- light BitTorrent client
+.SH SYNOPSIS
+.B membrane
+[\fB\-\-dir\fR \fIDOWNLOAD_DIR\fR]
+[\fB\-\-state\fR \fISTATE_DIR\fR | \fB\-\-no\-state\fR]
+[\fB\-\-background\fR]
+[\fIMAGNET\fR | \fIURL\fR | \fIFILE.torrent\fR]...
+.br
+.B membrane
+[\fB\-\-state\fR \fISTATE_DIR\fR]
+\fB\-\-quit\fR
+.SH DESCRIPTION
+Membrane downloads and shares files over BitTorrent. Magnet links, URLs and
+\&.torrent files given on the command line open the add dialog. Only one Membrane
+runs per state folder: a second start hands its arguments to the running one.
+.SH OPTIONS
+.TP
+\fB\-\-dir\fR \fIDOWNLOAD_DIR\fR
+Download into this folder for this run, instead of the folder in Settings.
+.TP
+\fB\-\-state\fR \fISTATE_DIR\fR
+Keep settings, the torrent list and its progress in this folder.
+.TP
+\fB\-\-no\-state\fR
+Keep nothing between runs.
+.TP
+\fB\-\-background\fR
+Start in the tray (used when opening at login).
+.TP
+\fB\-\-quit\fR
+Ask the running Membrane to quit, and wait until it has.
+.SH FILES
+.TP
+\fI~/.config/membrane/settings.toml\fR
+Settings.
+.TP
+\fI~/.local/share/membrane/\fR
+The torrent list, its progress and other state.
+.TP
+\fI~/Downloads/Membrane/\fR
+Default download folder.
+.SH ENVIRONMENT
+.TP
+\fBRUST_LOG\fR
+Log filter (warnings by default).
+.TP
+\fBMEMBRANE_RSS_LOG=1\fR
+Print memory use, peers and speeds every 5 seconds.
+.SH SEE ALSO
+https://github.com/Nukvah/membrane

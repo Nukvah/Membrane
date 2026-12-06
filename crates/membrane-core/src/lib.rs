@@ -320,9 +320,15 @@ impl Engine {
                 ),
                 ..Default::default()
             };
-            if !opts.enable_dht {
-                so.dht = None;
-            }
+            // The DHT routing table goes in the state folder with everything else (librqbit
+            // would use an rqbit folder of its own, which an uninstall doesn't know about).
+            so.dht = opts.enable_dht.then(|| librqbit::DhtSessionConfig {
+                persistence: opts.state_dir.as_ref().map(|d| librqbit::dht::DhtPersistenceConfig {
+                    config_filename: Some(d.join("dht.json")),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
             // Note: librqbit 9.1 always opens an IPv6 UDP socket for trackers, so a
             // host booted with IPv6 disabled in the kernel can't start a session.
             Session::new_with_opts(opts.download_dir.clone(), so).await

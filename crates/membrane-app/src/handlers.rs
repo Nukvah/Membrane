@@ -4,8 +4,9 @@
 //! in Default apps and "Open with". Windows doesn't let an app make itself the default when
 //! another app already is, so then the Default apps page is opened for the user to pick it.
 //!
-//! Linux: a menu entry in `~/.local/share/applications` and the defaults in
-//! `~/.config/mimeapps.list`, which browsers and file managers follow.
+//! Linux: a menu entry in `~/.local/share/applications` (unless the .deb installed one for
+//! this program) and the defaults in `~/.config/mimeapps.list`, which browsers and file
+//! managers follow.
 
 /// Who opens magnet links and .torrent files now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,8 +221,29 @@ mod imp {
         s
     }
 
+    /// The menu entry and icons the .deb installs, if they are for this program. Then no
+    /// copy goes in the home folder, which would outlive an uninstall.
+    fn installed_entry(exe: &Path) -> bool {
+        let system = Path::new("/usr/share/applications").join(DESKTOP);
+        exe == Path::new("/usr/bin/membrane") && system.exists()
+    }
+
     pub fn register(exe: &Path) -> Result<bool, String> {
         let data = data_home().ok_or("no home folder")?;
+        if !installed_entry(exe) {
+            write_entry(&data, exe)?;
+        }
+        let list = config_home().ok_or("no home folder")?.join("mimeapps.list");
+        let old = std::fs::read_to_string(&list).unwrap_or_default();
+        if let Some(dir) = list.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&list, set_defaults(&old)).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
+    /// A menu entry and icons in the home folder, for a Membrane run from where it was built.
+    fn write_entry(data: &Path, exe: &Path) -> Result<(), String> {
         let apps = data.join("applications");
         std::fs::create_dir_all(&apps).map_err(|e| e.to_string())?;
         for size in [16, 24, 32, 48, 64, 128, 256] {
@@ -240,20 +262,13 @@ mod imp {
             TYPES.join(";")
         );
         std::fs::write(apps.join(DESKTOP), entry).map_err(|e| e.to_string())?;
-
-        let list = config_home().ok_or("no home folder")?.join("mimeapps.list");
-        let old = std::fs::read_to_string(&list).unwrap_or_default();
-        if let Some(dir) = list.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&list, set_defaults(&old)).map_err(|e| e.to_string())?;
         // Refresh the desktop's cache of which app opens which type; not there everywhere.
         let _ = std::process::Command::new("update-desktop-database")
             .arg(&apps)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        Ok(true)
+        Ok(())
     }
 
     /// `mimeapps.list` with Membrane as default for both types, everything else kept.

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.nukvah.membrane</id>
+  <name>Membrane</name>
+  <summary>Light BitTorrent client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <developer id="io.github.nukvah">
+    <name>Membrane contributors</name>
+  </developer>
+  <description>
+    <p>
+      Membrane downloads and shares files over BitTorrent and stays small: it is built to use
+      under 40 MB of memory on a desktop.
+    </p>
+    <ul>
+      <li>Add magnet links and .torrent files, pick files and the save folder</li>
+      <li>Pieces map, trackers, peers with country flags, files and speed for each torrent</li>
+      <li>Monthly data cap, speed limits and schedules, a download queue</li>
+      <li>Tray icon, close to tray, opens magnet links from the browser</li>
+      <li>Create torrents and export .torrent files</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">membrane.desktop</launchable>
+  <url type="homepage">https://github.com/Nukvah/membrane</url>
+  <url type="bugtracker">https://github.com/Nukvah/membrane/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Torrent list with the Overview tab</caption>
+      <image>https://raw.githubusercontent.com/Nukvah/membrane/main/docs/app/readme/overview-light.png</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Network</category>
+    <category>FileTransfer</category>
+    <category>P2P</category>
+  </categories>
+  <provides>
+    <binary>membrane</binary>
+    <mediatype>application/x-bittorrent</mediatype>
+    <mediatype>x-scheme-handler/magnet</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-06"/>
+  </releases>
+</component>
