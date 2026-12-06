@@ -1210,10 +1210,18 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             Message::Choke => self.on_i_am_choked(),
             Message::Unchoke => self.on_i_am_unchoked(),
             Message::Interested => self.on_peer_interested(),
-            Message::Piece(piece) => self
-                .on_received_piece(piece)
-                .await
-                .context("on_received_piece")?,
+            Message::Piece(piece) => {
+                // Membrane: pace arrivals too (see limits.rs).
+                if let Some(len) = u32::try_from(piece.len()).ok().and_then(NonZeroU32::new) {
+                    self.state.ratelimits.throttle_arrived(len).await?;
+                    if let Some(session) = self.state.torrent().session.upgrade() {
+                        session.ratelimits.throttle_arrived(len).await?;
+                    }
+                }
+                self.on_received_piece(piece)
+                    .await
+                    .context("on_received_piece")?
+            }
             Message::KeepAlive => {
                 trace!("keepalive received");
             }

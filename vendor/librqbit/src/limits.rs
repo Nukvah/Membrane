@@ -17,6 +17,10 @@ const MIN_BURST: u32 = 16 * 1024;
 
 struct Limit {
     limiter: ArcSwapOption<RateLimiter>,
+    // Membrane: a second bucket with the same rate, taken when data arrives. Requests are
+    // paced by `limiter`, but answers from many peers come back bunched, so without this
+    // 5-second averages still reached 936 KB/s under a 600 KB/s cap.
+    arrived: ArcSwapOption<RateLimiter>,
     current_bps: std::sync::atomic::AtomicU32,
 }
 
@@ -35,12 +39,17 @@ impl Limit {
         use std::sync::atomic::AtomicU32;
         Self {
             limiter: ArcSwapOption::new(Self::new_inner(bps)),
+            arrived: ArcSwapOption::new(Self::new_inner(bps)),
             current_bps: AtomicU32::new(bps.map(|v| v.get()).unwrap_or(0)),
         }
     }
 
     async fn acquire(&self, size: NonZeroU32) -> crate::Result<()> {
-        let lim = self.limiter.load().clone();
+        Self::take(&self.limiter, size).await
+    }
+
+    async fn take(bucket: &ArcSwapOption<RateLimiter>, size: NonZeroU32) -> crate::Result<()> {
+        let lim = bucket.load().clone();
         if let Some(rl) = lim.as_ref() {
             // Membrane: the bucket can be smaller than a block now, so take big
             // blocks in bucket-sized parts.
@@ -56,8 +65,8 @@ impl Limit {
 
     fn set(&self, limit: Option<NonZeroU32>) {
         use std::sync::atomic::Ordering;
-        let new = Self::new_inner(limit);
-        self.limiter.swap(new);
+        self.limiter.swap(Self::new_inner(limit));
+        self.arrived.swap(Self::new_inner(limit));
         self.current_bps
             .store(limit.map(|v| v.get()).unwrap_or(0), Ordering::Relaxed);
     }
@@ -87,6 +96,12 @@ impl Limits {
 
     pub async fn prepare_for_download(&self, len: NonZeroU32) -> crate::Result<()> {
         self.down.acquire(len).await
+    }
+
+    /// Membrane: wait until `len` received bytes fit the download rate. Called before a
+    /// received block is handled, so a fast peer is held back by TCP flow control.
+    pub async fn throttle_arrived(&self, len: NonZeroU32) -> crate::Result<()> {
+        Limit::take(&self.down.arrived, len).await
     }
 
     pub fn set_upload_bps(&self, bps: Option<NonZeroU32>) {
