@@ -32,6 +32,10 @@ shows everything Membrane changed. The changes, mostly aimed at memory in real s
 | Peer exchange switch (`SessionOptions::disable_pex`) | `session.rs`, `torrent_state/live/mod.rs` | Settings › Network turns DHT, peer exchange and local discovery off together. |
 | Count incoming handshakes from public addresses (`Session::membrane_incoming_public`); bytes moved by the session (`Session::membrane_transferred`) | `session.rs`, `membrane.rs` | The listening port shows "Open" once a peer on the internet reached it; the monthly data cap counts the session's bytes. |
 | Pre-allocation (`FilesystemStorageFactory::preallocate`) | `storage/filesystem/fs.rs`, `Cargo.toml` (fs4) | Settings › Pre-allocate disk space: reserve each file's blocks up front (fallocate, or the allocation size on Windows) instead of sparse files. |
+| Per-torrent speed caps that can change (`ManagedTorrent::membrane_set_ratelimits`) | `membrane.rs`, `torrent_state/mod.rs`, `torrent_state/live/mod.rs`, `session.rs` | Torrent options. librqbit fixed a torrent's caps when it was added; now they live with the torrent across pauses and can be changed while it runs. |
+| Full re-check on request (`Session::membrane_recheck`) | `session.rs`, `torrent_state/mod.rs` | Force re-check: forgets the saved progress and hashes every piece; a running torrent carries on afterwards, a paused one stays paused. |
+| Renamed files (`SessionOptions::membrane_renames`, `Session::membrane_set_renamed`) | `session.rs`, `storage/filesystem/fs.rs`, `torrent_state/initializing.rs` | Rename in the Files tab: the storage opens (and deletes) a renamed file under its new name. Membrane saves the names itself. |
+| `CreateTorrentOptions`: private flag, comment, progress counter; files sorted; one tracker per tier plus `announce`; 256 KiB reads | `create_torrent_file.rs` | Create torrent. Reading 8 KiB at a time was slow on big folders. |
 
 ## librqbit-tracker-comms 9.1.0
 
@@ -39,6 +43,7 @@ shows everything Membrane changed. The changes, mostly aimed at memory in real s
 used through `[patch.crates-io]`; its first commit is unchanged. Change: `TrackerComms::start_with_report`
 keeps a `TrackerReport` with each tracker's last answer (working or the error, seeders, leechers,
 peers handed out, next announce), and marks them stopped when the torrent pauses.
+`TrackerReport::reannounce` wakes every tracker that waits for its next announce (Force re-announce).
 
 These are worth offering upstream (github.com/ikatson/rqbit). Once upstream has them, or
 an equivalent, drop these folders and their `[patch.crates-io]` entries.

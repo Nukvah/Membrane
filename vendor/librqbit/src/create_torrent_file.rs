@@ -19,11 +19,18 @@ pub struct CreateTorrentOptions<'a> {
     pub name: Option<&'a str>,
     pub trackers: Vec<String>,
     pub piece_length: Option<u32>,
+    /// Membrane: only for the trackers listed (no DHT or peer exchange).
+    pub private: bool,
+    pub comment: Option<&'a str>,
+    /// Membrane: bytes hashed so far, for a progress bar.
+    pub progress: Option<&'a std::sync::atomic::AtomicU64>,
 }
 
 fn walk_dir_find_paths(dir: &Path, out: &mut Vec<Cow<'_, Path>>) -> anyhow::Result<()> {
     out.extend(
+        // Membrane: sorted, so the same folder always makes the same torrent.
         walkdir::WalkDir::new(dir)
+            .sort_by_file_name()
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file())
@@ -98,7 +105,7 @@ async fn create_torrent_raw<'a>(
         .unwrap_or_else(|| choose_piece_length(&input_files));
 
     // Calculate hashes etc.
-    const READ_SIZE: u32 = 8192; // todo: twea
+    const READ_SIZE: u32 = 256 * 1024;
     let mut read_buf = vec![0; READ_SIZE as usize];
 
     let _permit = spawner.semaphore().acquire_owned().await?;
@@ -143,6 +150,9 @@ async fn create_torrent_raw<'a>(
             }
 
             length += size as u64;
+            if let Some(p) = options.progress {
+                p.fetch_add(size as u64, std::sync::atomic::Ordering::Relaxed);
+            }
             piece_checksum.update(&read_buf[..size]);
 
             remaining_piece_length -= TryInto::<u32>::try_into(size)?;
@@ -172,7 +182,7 @@ async fn create_torrent_raw<'a>(
             attr: None,
             sha1: None,
             symlink_path: None,
-            private: false,
+            private: options.private,
         },
         output_folder,
     })
@@ -214,27 +224,33 @@ pub async fn create_torrent<'a>(
     options: CreateTorrentOptions<'a>,
     spawner: &BlockingSpawner,
 ) -> anyhow::Result<CreateTorrentResult> {
-    let trackers = options
+    let trackers: Vec<ByteBufOwned> = options
         .trackers
         .iter()
         .map(|t| ByteBufOwned::from(t.as_bytes()))
         .collect();
+    let comment = options.comment.map(|c| ByteBufOwned::from(c.as_bytes()));
     let res = create_torrent_raw(path, options, spawner).await?;
     let (info_hash, bytes) = compute_info_hash(&res.info).context("error computing info hash")?;
     Ok(CreateTorrentResult {
         meta: TorrentMetaV1Owned {
-            announce: None,
-            announce_list: vec![trackers],
+            // Membrane: old clients read only `announce`; one tracker per tier, like
+            // most clients write it.
+            announce: trackers.first().cloned(),
+            announce_list: trackers.into_iter().map(|t| vec![t]).collect(),
             info: WithRawBytes {
                 data: res.info,
                 raw_bytes: ByteBufOwned(bytes),
             },
-            comment: None,
-            created_by: None,
+            comment,
+            created_by: Some(b"Membrane"[..].into()),
             encoding: Some(b"utf-8"[..].into()),
             publisher: None,
             publisher_url: None,
-            creation_date: None,
+            creation_date: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs() as usize),
             info_hash,
         },
         output_folder: res.output_folder,

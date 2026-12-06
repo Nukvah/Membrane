@@ -294,7 +294,12 @@ pub(crate) fn build(
     }
 
     if want.files {
-        d.files = files(t, high, want.file_paths);
+        let renamed = if want.file_paths {
+            session.membrane_renamed_files(t.info_hash())
+        } else {
+            HashMap::new()
+        };
+        d.files = files(t, high, want.file_paths, &renamed);
     }
     d
 }
@@ -455,7 +460,12 @@ pub fn tracker_error(e: &str) -> String {
     crate::friendly_error(e)
 }
 
-fn files(t: &ManagedTorrent, high: &[usize], paths: bool) -> Vec<File> {
+fn files(
+    t: &ManagedTorrent,
+    high: &[usize],
+    paths: bool,
+    renamed: &HashMap<usize, std::path::PathBuf>,
+) -> Vec<File> {
     let stats = t.stats();
     // Look-up tables: `contains` on the lists was quadratic for big torrents.
     let mark = |list: &[usize]| {
@@ -480,7 +490,14 @@ fn files(t: &ManagedTorrent, high: &[usize], paths: bool) -> Vec<File> {
                     .is_some_and(|o| !o.get(index).copied().unwrap_or(false));
                 File {
                     index,
-                    path: if paths { fd.filename.to_vec() } else { Vec::new() },
+                    path: match (paths, renamed.get(&index)) {
+                        (false, _) => Vec::new(),
+                        (true, Some(p)) => p
+                            .components()
+                            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                            .collect(),
+                        (true, None) => fd.filename.to_vec(),
+                    },
                     len: fd.len,
                     done: stats.file_progress.get(index).copied().unwrap_or(0),
                     priority: if skipped {
@@ -542,6 +559,78 @@ impl PriorityStore {
     }
 }
 
+/// Renamed files, one line per file: `<info hash>\t<index>\t<path inside the torrent>`
+/// with `/` between folders. librqbit only keeps renames in memory.
+pub(crate) struct RenameStore {
+    path: Option<PathBuf>,
+    pub map: HashMap<String, HashMap<usize, PathBuf>>,
+}
+
+impl RenameStore {
+    pub fn load(dir: Option<&Path>) -> Self {
+        let path = dir.map(|d| d.join("renames.txt"));
+        let mut map: HashMap<String, HashMap<usize, PathBuf>> = HashMap::new();
+        if let Some(text) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+            for line in text.lines() {
+                let mut parts = line.splitn(3, '\t');
+                let (Some(hash), Some(index), Some(rel)) = (parts.next(), parts.next(), parts.next()) else {
+                    continue;
+                };
+                let Ok(index) = index.parse::<usize>() else { continue };
+                if rel.is_empty() {
+                    continue;
+                }
+                let rel: PathBuf = rel.split('/').collect();
+                map.entry(hash.to_owned()).or_default().insert(index, rel);
+            }
+        }
+        Self { path, map }
+    }
+
+    pub fn set(&mut self, hash: &str, file: usize, rel: Option<PathBuf>) {
+        let m = self.map.entry(hash.to_owned()).or_default();
+        match rel {
+            Some(p) => {
+                m.insert(file, p);
+            }
+            None => {
+                m.remove(&file);
+            }
+        }
+        if m.is_empty() {
+            self.map.remove(hash);
+        }
+    }
+
+    /// The same table keyed the way librqbit wants it.
+    pub fn for_session(&self) -> HashMap<librqbit::dht::Id20, HashMap<usize, PathBuf>> {
+        self.map
+            .iter()
+            .filter_map(|(h, m)| Some((h.parse().ok()?, m.clone())))
+            .collect()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let mut lines: Vec<String> = Vec::new();
+        for (hash, files) in &self.map {
+            for (i, rel) in files {
+                let parts: Vec<String> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                lines.push(format!("{hash}\t{i}\t{}", parts.join("/")));
+            }
+        }
+        lines.sort();
+        let tmp = path.with_extension("tmp");
+        let text = lines.join("\n") + "\n";
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,6 +647,24 @@ mod tests {
             "Unregistered torrent"
         );
         assert_eq!(tracker_error("tracker responded with 404 Not Found"), "HTTP 404");
+    }
+
+    #[test]
+    fn renames_round_trip() {
+        let dir = std::env::temp_dir().join(format!("membrane-ren-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let mut s = RenameStore::load(Some(&dir));
+        s.set(hash, 2, Some(["Starfall", "chapter one.cbz"].iter().collect()));
+        s.save();
+        let s = RenameStore::load(Some(&dir));
+        let want: PathBuf = ["Starfall", "chapter one.cbz"].iter().collect();
+        assert_eq!(s.map[hash].get(&2), Some(&want));
+        assert_eq!(s.for_session().len(), 1);
+        let mut s = s;
+        s.set(hash, 2, None);
+        assert!(s.map.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

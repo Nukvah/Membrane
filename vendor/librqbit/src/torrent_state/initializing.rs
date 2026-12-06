@@ -90,7 +90,13 @@ impl TorrentStateInitializing {
         have: &bitvec::slice::BitSlice<u8, bitvec::order::Msb0>,
     ) -> anyhow::Result<()> {
         let folder = &self.shared.options.output_folder;
-        for fi in self.metadata.file_infos.iter() {
+        let renamed = self
+            .shared
+            .session
+            .upgrade()
+            .map(|s| s.membrane_renamed_files(self.shared.info_hash))
+            .unwrap_or_default();
+        for (idx, fi) in self.metadata.file_infos.iter().enumerate() {
             if fi.attrs.padding || fi.len == 0 {
                 continue;
             }
@@ -100,7 +106,7 @@ impl TorrentStateInitializing {
             if !claims {
                 continue;
             }
-            let path = folder.join(&fi.relative_filename);
+            let path = folder.join(renamed.get(&idx).unwrap_or(&fi.relative_filename));
             let on_disk = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             if on_disk == 0 {
                 anyhow::bail!("files missing: {path:?} is gone");

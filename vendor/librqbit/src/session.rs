@@ -158,6 +158,9 @@ pub struct Session {
     /// Membrane: handshakes read from incoming connections from public addresses.
     /// Any at all means the listening port is reachable from the internet.
     membrane_incoming_public: AtomicU64,
+    /// Membrane: files the user renamed, per torrent: file index → path inside the
+    /// torrent's folder. Read by the storage when it opens the files.
+    membrane_renames: parking_lot::RwLock<HashMap<Id20, HashMap<usize, PathBuf>>>,
 }
 
 /// A 40 character hex string is a v1 info hash. Checking the length alone
@@ -430,6 +433,9 @@ impl Default for DhtSessionConfig {
 }
 
 pub struct SessionOptions {
+    /// Membrane: files renamed by the user (see `Session::membrane_set_renamed`).
+    pub membrane_renames: HashMap<Id20, HashMap<usize, PathBuf>>,
+
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
     pub dht: Option<DhtSessionConfig>,
@@ -504,6 +510,7 @@ pub struct SessionOptions {
 impl Default for SessionOptions {
     fn default() -> Self {
         Self {
+            membrane_renames: HashMap::new(),
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
@@ -833,6 +840,7 @@ impl Session {
                 client_name_and_version,
                 membrane_disable_pex: opts.disable_pex,
                 membrane_incoming_public: AtomicU64::new(0),
+                membrane_renames: parking_lot::RwLock::new(opts.membrane_renames),
 
                 #[cfg(feature = "disable-upload")]
                 _disable_upload: opts.disable_upload,
@@ -1280,6 +1288,7 @@ impl Session {
 
         let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
         let membrane_info = Arc::new(crate::membrane::MembraneTorrentInfo::default());
+        *membrane_info.ratelimits.lock() = opts.ratelimits;
 
         let make_peer_rx = || {
             self.make_peer_rx(
@@ -1669,6 +1678,52 @@ impl Session {
         {
             warn!(storage=?p, error=?e, "error updating metadata")
         }
+    }
+
+    /// Membrane: renamed files of a torrent (file index → path inside its folder).
+    pub fn membrane_renamed_files(&self, info_hash: Id20) -> HashMap<usize, PathBuf> {
+        self.membrane_renames
+            .read()
+            .get(&info_hash)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Membrane: where a file of a torrent lives inside the torrent's folder from now
+    /// on (`None`: its name in the torrent). Takes effect the next time the torrent's
+    /// files are opened, so the torrent is re-added after a rename.
+    pub fn membrane_set_renamed(&self, info_hash: Id20, file: usize, path: Option<PathBuf>) {
+        let mut g = self.membrane_renames.write();
+        let m = g.entry(info_hash).or_default();
+        match path {
+            Some(p) => {
+                m.insert(file, p);
+            }
+            None => {
+                m.remove(&file);
+            }
+        }
+        if m.is_empty() {
+            g.remove(&info_hash);
+        }
+    }
+
+    /// Membrane: hash every piece on disk again, forgetting the saved progress. A torrent
+    /// that was running carries on afterwards; a paused one stays paused.
+    pub async fn membrane_recheck(self: &Arc<Self>, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
+        let was_running = !handle.is_paused();
+        if handle.live().is_some() {
+            handle.pause()?;
+        }
+        handle.membrane_reset_to_checking()?;
+        if was_running {
+            let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
+            handle.start(peer_rx, false)?;
+        } else {
+            handle.start(None, true)?;
+        }
+        self.try_update_persistence_metadata(handle).await;
+        Ok(())
     }
 
     pub async fn pause(&self, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {

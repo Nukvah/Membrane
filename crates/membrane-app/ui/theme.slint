@@ -146,16 +146,25 @@ export component Check inherits Rectangle {
 export component CheckLine inherits Rectangle {
     in property <string> text;
     in-out property <bool> checked;
+    in property <bool> enabled: true;
+    // Grey text after the label, e.g. "coming later".
+    in property <string> note;
     callback toggled(bool);
     height: 22px;
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checked: checked;
     HorizontalLayout {
         spacing: 10px;
         alignment: start;
         Check { state: root.checked ? 2 : 0; y: (parent.height - self.height) / 2; }
         Text { text: root.text; color: Tokens.ink; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+        if root.note != "": Text { text: root.note; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: center; }
     }
     TouchArea {
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             root.checked = !root.checked;
             root.toggled(root.checked);

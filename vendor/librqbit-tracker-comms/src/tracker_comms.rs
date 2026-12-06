@@ -302,7 +302,11 @@ impl TrackerComms {
             event = None;
             let interval = self.force_tracker_interval.unwrap_or(interval);
             debug!("sleeping for {:?} after calling tracker", interval);
-            tokio::time::sleep(interval).await;
+            // Membrane: a forced re-announce cuts the wait short.
+            tokio::select! {
+                _ = tokio::time::sleep(interval) => {}
+                _ = self.report.kicked() => {}
+            }
         }
     }
 
@@ -389,7 +393,10 @@ impl TrackerComms {
         loop {
             if let Some(i) = sleep_interval {
                 trace!(interval=?sleep_interval, "sleeping");
-                tokio::time::sleep(i).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(i) => {}
+                    _ = self.report.kicked() => {}
+                }
             }
 
             // This should retry forever until the addrs are resolved.

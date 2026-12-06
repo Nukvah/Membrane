@@ -522,6 +522,55 @@ impl DetailView {
             model.changed();
         }
         self.push_matches(d);
+        self.push_selection(d);
+    }
+
+    /// The file list changed on disk (a file was renamed): build the tree again.
+    pub fn reload_files(&mut self) {
+        self.tree_id = None;
+    }
+
+    // ---- Selection and the right-click menu ----
+
+    pub fn select(&mut self, line: usize, ctrl: bool, shift: bool, d: &DetailData) {
+        self.models.files.tree.borrow_mut().select(line, ctrl, shift);
+        self.models.files.changed();
+        self.push_selection(d);
+    }
+
+    pub fn select_for_menu(&mut self, line: usize, d: &DetailData) {
+        self.models.files.tree.borrow_mut().select_for_menu(line);
+        self.models.files.changed();
+        self.push_selection(d);
+    }
+
+    fn push_selection(&self, d: &DetailData) {
+        let tree = self.models.files.tree.borrow();
+        d.set_files_picked(tree.selected_count() as i32);
+        d.set_file_single(tree.single_selected_file().is_some());
+    }
+
+    /// The torrent and the files under every selected line.
+    pub fn selected_files(&self) -> Option<(usize, Vec<usize>)> {
+        let files = self.models.files.tree.borrow().selected_files();
+        (!files.is_empty()).then_some((self.tree_id?, files))
+    }
+
+    /// The torrent, file index and name of the one selected file.
+    pub fn single_file(&self) -> Option<(usize, usize, String)> {
+        let tree = self.models.files.tree.borrow();
+        Some((
+            self.tree_id?,
+            tree.single_selected_file()?,
+            tree.single_selected_name()?.to_owned(),
+        ))
+    }
+
+    /// What "Open containing folder" shows for the one selected line: a file of the
+    /// torrent and how many folders up from it (0 for a file, more for a folder).
+    pub fn reveal_target(&self) -> Option<(usize, usize, usize)> {
+        let (file, hops) = self.models.files.tree.borrow().selected_anchor_file()?;
+        Some((self.tree_id?, file, hops))
     }
 
     pub fn search_files(&mut self, query: &str, d: &DetailData) {
@@ -593,6 +642,7 @@ fn tree_item(l: &Line) -> TreeItem {
         },
         complete: l.done >= l.len,
         segs: ModelRc::new(VecModel::from(segments(&l.name, &l.hits))),
+        selected: l.selected,
     }
 }
 

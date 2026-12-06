@@ -35,6 +35,7 @@ impl StorageFactory for FilesystemStorageFactory {
             output_folder: shared.options.output_folder.clone(),
             opened_files: Default::default(),
             preallocate: self.preallocate,
+            renamed: Default::default(),
         })
     }
 
@@ -47,6 +48,8 @@ pub struct FilesystemStorage {
     pub(crate) output_folder: PathBuf,
     pub(crate) opened_files: Vec<OpenedFile>,
     pub(crate) preallocate: bool,
+    /// Membrane: files the user renamed, by file index → path inside the output folder.
+    pub(crate) renamed: std::collections::HashMap<usize, PathBuf>,
 }
 
 impl FilesystemStorage {
@@ -60,6 +63,7 @@ impl FilesystemStorage {
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
             preallocate: self.preallocate,
+            renamed: self.renamed.clone(),
         })
     }
 }
@@ -102,7 +106,8 @@ impl TorrentStorage for FilesystemStorage {
         return of.lock_read()?.pwrite_all_vectored(offset, bufs);
     }
 
-    fn remove_file(&self, _file_id: usize, filename: &Path) -> anyhow::Result<()> {
+    fn remove_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
+        let filename = self.renamed.get(&file_id).map_or(filename, PathBuf::as_path);
         Ok(std::fs::remove_file(self.output_folder.join(filename))?)
     }
 
@@ -131,6 +136,7 @@ impl TorrentStorage for FilesystemStorage {
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
             preallocate: self.preallocate,
+            renamed: self.renamed.clone(),
         }))
     }
 
@@ -153,9 +159,17 @@ impl TorrentStorage for FilesystemStorage {
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<()> {
         let mut files = Vec::<OpenedFile>::new();
-        for file_details in metadata.file_infos.iter() {
+        self.renamed = shared
+            .session
+            .upgrade()
+            .map(|s| s.membrane_renamed_files(shared.info_hash))
+            .unwrap_or_default();
+        for (idx, file_details) in metadata.file_infos.iter().enumerate() {
             let mut full_path = self.output_folder.clone();
-            let relative_path = &file_details.relative_filename;
+            let relative_path = self
+                .renamed
+                .get(&idx)
+                .unwrap_or(&file_details.relative_filename);
             full_path.push(relative_path);
 
             if file_details.attrs.padding {

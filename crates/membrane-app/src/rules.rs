@@ -13,7 +13,7 @@ use chrono::{Datelike, NaiveDateTime, Timelike};
 use membrane_core::{Status, TorrentRow};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::{SLOW_CAP, Schedule, Seeding, Settings};
+use crate::settings::{Rate, SLOW_CAP, Schedule, Seeding, Settings};
 
 /// What Membrane keeps per torrent (by info hash).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -30,6 +30,13 @@ pub struct TorrentMeta {
     pub forced: bool,
     /// Seeding goal reached and acted on; not acted on again if the user resumes it.
     pub goal_done: bool,
+    /// Name shown in the list instead of the torrent's own (Rename in the menu).
+    pub name: Option<String>,
+    /// This torrent's own speed caps (Torrent options); the global ones still apply.
+    pub down_limit: Option<Rate>,
+    pub up_limit: Option<Rate>,
+    /// Own seeding goal instead of the one in Settings.
+    pub seeding: Option<Seeding>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -116,7 +123,10 @@ impl Meta {
                 };
                 self.entry(&r.info_hash).completed = Some(when.min(now));
             }
+            // Not while checking: a torrent being moved or renamed is added back and
+            // shows 0 % until its saved progress is read.
             if !finished
+                && r.status != Status::Checking
                 && self
                     .map
                     .get(&r.info_hash)
@@ -177,6 +187,11 @@ impl Meta {
         if self.staged.remove(unfinished).is_some() {
             self.dirty = true;
         }
+    }
+
+    /// Change what is kept for one torrent (name, limits, seeding goal).
+    pub fn edit(&mut self, hash: &str, f: impl FnOnce(&mut TorrentMeta)) {
+        f(self.entry(hash));
     }
 
     pub fn set_goal_done(&mut self, hash: &str) {
@@ -313,8 +328,16 @@ impl Queue {
     }
 }
 
+/// The seeding goal for a torrent: its own if it has one, else the one in Settings.
+pub fn seeding_for<'a>(r: &TorrentRow, meta: &'a Meta, global: &'a Seeding) -> &'a Seeding {
+    meta.get(&r.info_hash)
+        .and_then(|m| m.seeding.as_ref())
+        .unwrap_or(global)
+}
+
 /// Whether a seeding torrent has reached its goal.
-pub fn seeding_done(r: &TorrentRow, meta: &Meta, rules: &Seeding, now: i64) -> bool {
+pub fn seeding_done(r: &TorrentRow, meta: &Meta, global: &Seeding, now: i64) -> bool {
+    let rules = seeding_for(r, meta, global);
     if r.status != Status::Seeding || meta.get(&r.info_hash).is_some_and(|m| m.goal_done) {
         return false;
     }
@@ -499,6 +522,30 @@ mod tests {
         meta.set_goal_done("h0");
         assert!(!seeding_done(&r, &meta, &days, 8 * 86400));
         assert!(!seeding_done(&r, &meta, &Seeding::default(), 99 * 86400));
+    }
+
+    #[test]
+    fn own_seeding_goal_wins_over_settings() {
+        let mut meta = Meta::load(None);
+        let mut r = row(0, Status::Seeding, 100);
+        r.uploaded_bytes = 150;
+        meta.observe(&[r.clone()], 0, |_| None);
+        let global = Seeding {
+            ratio: 1.0,
+            ..Default::default()
+        };
+        assert!(seeding_done(&r, &meta, &global, 0));
+        // Its own goal: ratio 2, not reached yet.
+        meta.edit("h0", |m| {
+            m.seeding = Some(Seeding {
+                ratio: 2.0,
+                ..Default::default()
+            })
+        });
+        assert!(!seeding_done(&r, &meta, &global, 0));
+        // Own goal "no limit" keeps it seeding although Settings would stop it.
+        meta.edit("h0", |m| m.seeding = Some(Seeding::default()));
+        assert!(!seeding_done(&r, &meta, &global, 0));
     }
 
     #[test]

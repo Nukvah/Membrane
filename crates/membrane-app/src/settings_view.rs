@@ -394,7 +394,7 @@ impl SettingsView {
     }
 }
 
-fn unit_index(u: RateUnit) -> i32 {
+pub fn unit_index(u: RateUnit) -> i32 {
     match u {
         RateUnit::Kb => 0,
         RateUnit::Mb => 1,
@@ -413,7 +413,7 @@ pub fn theme_value(t: Theme) -> i32 {
     theme_index(t)
 }
 
-fn read_rate(text: &str, unit: i32, old: Rate) -> Rate {
+pub fn read_rate(text: &str, unit: i32, old: Rate) -> Rate {
     match parse_number(text).filter(|v| *v > 0.0) {
         Some(value) => Rate {
             value,

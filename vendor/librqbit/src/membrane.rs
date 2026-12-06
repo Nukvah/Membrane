@@ -52,6 +52,9 @@ pub struct MembraneTorrentInfo {
     next_source: AtomicU8,
     /// Files to fetch before all others, in the order given.
     pub(crate) high_priority_files: parking_lot::Mutex<Vec<usize>>,
+    /// This torrent's own speed caps, on top of the session's. Kept here so they
+    /// survive pauses (a new live state is made on every resume).
+    pub(crate) ratelimits: parking_lot::Mutex<crate::limits::LimitsConfig>,
 }
 
 impl MembraneTorrentInfo {
