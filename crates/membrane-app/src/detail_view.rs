@@ -15,7 +15,7 @@ use membrane_core::{
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
 use crate::{
-    AppWindow, CountryChip, DetailData, PeerItem, PieceDot, RarityBar, Sender, SourceCard,
+    AppWindow, CountryChip, DetailData, NameSeg, PeerItem, PieceDot, RarityBar, Sender, SourceCard,
     TrackerItem, TreeItem, format,
     geo::{self, Country},
     sync_model,
@@ -48,6 +48,8 @@ pub struct DetailView {
     prev_have: Vec<u32>,
     new_ticks: Vec<u8>,
     tree: Option<(usize, FileTree)>,
+    /// What the Files tab search box holds.
+    file_query: String,
     flags: HashMap<Country, Option<Image>>,
     country_filter: Option<Country>,
     /// Chip order, so a click maps back to a country.
@@ -122,6 +124,10 @@ impl DetailView {
             self.clear();
             self.country_filter = None;
             d.set_adding_tracker(false);
+            // A search belongs to one torrent's files.
+            self.file_query.clear();
+            d.set_file_query(SharedString::new());
+            d.set_file_matches(SharedString::new());
         }
         let want = Want {
             cells: if self.tab == OVERVIEW { COLS * ROWS } else { 0 },
@@ -146,7 +152,7 @@ impl DetailView {
             OVERVIEW => self.overview(row, &detail, &d),
             TRACKERS => self.trackers(&detail, &d),
             PEERS => self.peers(&detail, &d),
-            FILES => self.files(row, &detail),
+            FILES => self.files(row, &detail, &d),
             _ => {}
         }
     }
@@ -517,22 +523,47 @@ impl DetailView {
 
     // ---- Files ----
 
-    fn files(&mut self, row: &TorrentRow, detail: &Detail) {
+    fn files(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
         let rebuild = match &self.tree {
             Some((id, t)) => *id != row.id || !t.same_files(&detail.files),
             None => true,
         };
         if rebuild {
             let root = (detail.files.len() > 1).then_some(row.name.as_str());
-            self.tree = Some((row.id, FileTree::from_files(&detail.files, root)));
+            let mut t = FileTree::from_files(&detail.files, root);
+            t.search(&self.file_query);
+            self.tree = Some((row.id, t));
         } else if let Some((_, t)) = &mut self.tree {
             t.update(&detail.files);
         }
-        self.push_files();
+        self.push_files(d);
     }
 
-    pub fn push_files(&self) {
+    pub fn search_files(&mut self, query: &str, d: &DetailData) {
+        self.file_query = query.to_owned();
+        if let Some((_, t)) = &mut self.tree {
+            t.search(query);
+        }
+        self.push_files(d);
+    }
+
+    /// The torrent and file index of a Files tab line, `None` for folders.
+    pub fn file_at(&self, line: usize) -> Option<(usize, usize)> {
+        let (id, t) = self.tree.as_ref()?;
+        Some((*id, t.file_at(line)?))
+    }
+
+    pub fn push_files(&self, d: &DetailData) {
         let Some((_, tree)) = &self.tree else { return };
+        d.set_file_matches(if !tree.searching() {
+            SharedString::new()
+        } else {
+            match tree.match_count() {
+                0 => "No files match".into(),
+                1 => "1 file".into(),
+                n => format!("{} files", thousands(n as u32)).into(),
+            }
+        });
         let items: Vec<TreeItem> = tree
             .lines()
             .map(|l| {
@@ -543,7 +574,7 @@ impl DetailView {
                 };
                 TreeItem {
                     depth: l.depth as i32,
-                    name: l.name.into(),
+                    name: l.name.as_str().into(),
                     folder: l.folder,
                     expanded: l.expanded,
                     checked: l.checked as i32,
@@ -557,17 +588,18 @@ impl DetailView {
                         None => 3,
                     },
                     complete: l.done >= l.len,
+                    segs: ModelRc::new(VecModel::from(segments(&l.name, &l.hits))),
                 }
             })
             .collect();
         sync_model(&self.models.files, items);
     }
 
-    pub fn expand(&mut self, line: usize) {
+    pub fn expand(&mut self, line: usize, d: &DetailData) {
         if let Some((_, t)) = &mut self.tree {
             t.expand(line);
         }
-        self.push_files();
+        self.push_files(d);
     }
 
     /// Files a click on a line acts on, and the torrent they belong to.
@@ -586,6 +618,27 @@ impl DetailView {
             Priority::Normal
         })
     }
+}
+
+/// The name cut into plain and matching parts, for the search highlight. Empty when
+/// nothing matches, so the row shows the plain name.
+fn segments(name: &str, hits: &[(usize, usize)]) -> Vec<NameSeg> {
+    if hits.is_empty() {
+        return Vec::new();
+    }
+    let mut v = Vec::new();
+    let mut at = 0;
+    for &(a, b) in hits {
+        if a > at {
+            v.push(NameSeg { text: name[at..a].into(), hit: false });
+        }
+        v.push(NameSeg { text: name[a..b].into(), hit: true });
+        at = b;
+    }
+    if at < name.len() {
+        v.push(NameSeg { text: name[at..].into(), hit: false });
+    }
+    v
 }
 
 fn count(n: usize) -> SharedString {

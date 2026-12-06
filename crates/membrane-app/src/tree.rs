@@ -16,6 +16,8 @@ struct Node {
     /// Files tab only: bytes done and priority (files; folders sum up their files).
     done: u64,
     priority: Priority,
+    /// While searching: this file matches, or this folder holds a file that does.
+    matched: bool,
 }
 
 /// One visible line.
@@ -31,6 +33,8 @@ pub struct Line {
     pub done: u64,
     /// `None` for a folder whose files differ.
     pub priority: Option<Priority>,
+    /// Byte ranges of `name` that match the search, in order, not overlapping.
+    pub hits: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Default)]
@@ -38,6 +42,8 @@ pub struct FileTree {
     nodes: Vec<Node>,
     /// Node index of every visible line.
     lines: Vec<usize>,
+    /// Search words, lower case. Empty when not searching.
+    words: Vec<String>,
 }
 
 #[derive(Default)]
@@ -85,6 +91,7 @@ impl Build {
                 end: 0,
                 done: 0,
                 priority: Priority::Normal,
+                matched: false,
             });
             let len = f.flatten(depth + 1, expand, out);
             out[at].len = len;
@@ -103,6 +110,7 @@ impl Build {
                 end,
                 done: 0,
                 priority: Priority::Normal,
+                matched: false,
             });
             total += len;
         }
@@ -137,6 +145,7 @@ impl FileTree {
         let mut t = Self {
             nodes,
             lines: Vec::new(),
+            words: Vec::new(),
         };
         t.relayout();
         t
@@ -190,15 +199,97 @@ impl FileTree {
         }
     }
 
-    /// Torrent file indexes under a visible line (just the file for a file line).
+    /// Torrent file indexes under a visible line (just the file for a file line). While
+    /// searching, only the files that match.
     pub fn files_under(&self, line: usize) -> Vec<usize> {
         let Some(&i) = self.lines.get(line) else {
             return Vec::new();
         };
+        let searching = !self.words.is_empty();
         self.nodes[i..self.nodes[i].end]
             .iter()
+            .filter(|n| !searching || n.matched)
             .filter_map(|n| n.file)
             .collect()
+    }
+
+    /// The torrent file index of a visible line, `None` for folders.
+    pub fn file_at(&self, line: usize) -> Option<usize> {
+        self.nodes[*self.lines.get(line)?].file
+    }
+
+    /// Show only files whose path holds every word of `query` (any case), with their
+    /// folders opened. An empty query shows the tree as it was.
+    pub fn search(&mut self, query: &str) {
+        self.words = query.split_whitespace().map(str::to_lowercase).collect();
+        if !self.words.is_empty() {
+            // Depth-first order: the folders on the way to a node are the last ones seen
+            // at each smaller depth.
+            let mut path: Vec<String> = Vec::new();
+            let mut stack: Vec<usize> = Vec::new();
+            for i in 0..self.nodes.len() {
+                let depth = self.nodes[i].depth;
+                path.truncate(depth);
+                stack.truncate(depth);
+                let lower = self.nodes[i].name.to_lowercase();
+                self.nodes[i].matched = false;
+                if self.nodes[i].file.is_none() {
+                    path.push(lower);
+                    stack.push(i);
+                    continue;
+                }
+                let hit = self
+                    .words
+                    .iter()
+                    .all(|w| lower.contains(w.as_str()) || path.iter().any(|p| p.contains(w.as_str())));
+                if hit {
+                    self.nodes[i].matched = true;
+                    for &f in &stack {
+                        self.nodes[f].matched = true;
+                    }
+                }
+            }
+        }
+        self.relayout();
+    }
+
+    pub fn searching(&self) -> bool {
+        !self.words.is_empty()
+    }
+
+    /// Files shown by the search.
+    pub fn match_count(&self) -> usize {
+        self.files().filter(|n| n.matched).count()
+    }
+
+    fn hits(&self, name: &str) -> Vec<(usize, usize)> {
+        if self.words.is_empty() {
+            return Vec::new();
+        }
+        let lower = name.to_lowercase();
+        // Byte offsets only carry over when lower-casing kept every length.
+        if lower.len() != name.len() {
+            return Vec::new();
+        }
+        let mut r: Vec<(usize, usize)> = Vec::new();
+        for w in &self.words {
+            let mut from = 0;
+            while let Some(at) = lower[from..].find(w.as_str()) {
+                let a = from + at;
+                r.push((a, a + w.len()));
+                from = a + w.len().max(1);
+            }
+        }
+        r.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for (a, b) in r {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        merged.retain(|&(a, b)| name.is_char_boundary(a) && name.is_char_boundary(b));
+        merged
     }
 
     fn priority(&self, i: usize) -> Option<Priority> {
@@ -216,6 +307,10 @@ impl FileTree {
 
     fn relayout(&mut self) {
         self.lines.clear();
+        if !self.words.is_empty() {
+            self.lines = (0..self.nodes.len()).filter(|&i| self.nodes[i].matched).collect();
+            return;
+        }
         let mut i = 0;
         while i < self.nodes.len() {
             self.lines.push(i);
@@ -255,10 +350,11 @@ impl FileTree {
                 name: n.name.clone(),
                 len: n.len,
                 folder: n.file.is_none(),
-                expanded: n.expanded,
+                expanded: n.expanded || !self.words.is_empty(),
                 checked: self.state(i),
                 done: n.done,
                 priority: self.priority(i),
+                hits: self.hits(&n.name),
             }
         })
     }
@@ -421,5 +517,32 @@ mod tests {
         let l: Vec<_> = t.lines().collect();
         assert_eq!(l.len(), 1);
         assert!(!l[0].folder);
+    }
+
+    #[test]
+    fn search_shows_matches_with_their_folders() {
+        let files = [
+            file(0, "Art/Moonforge cover.png", 10),
+            file(1, "Art/Starfall map.png", 20),
+            file(2, "Moonforge.epub", 30),
+            file(3, "Notes.txt", 5),
+        ];
+        let mut t = FileTree::new(&files, Some("Mirelle"));
+        t.search("moonforge");
+        let names: Vec<String> = t.lines().map(|l| l.name).collect();
+        assert_eq!(names, ["Mirelle", "Art", "Moonforge cover.png", "Moonforge.epub"]);
+        assert_eq!(t.match_count(), 2);
+        let cover = t.lines().nth(2).unwrap();
+        assert_eq!(cover.hits, [(0, 9)]);
+        // A folder acts on its matching files only.
+        assert_eq!(t.files_under(0), [0, 2]);
+        assert_eq!(t.file_at(3), Some(2));
+        assert_eq!(t.file_at(1), None);
+        // Words can match the folder: "art png" finds both pictures.
+        t.search("art PNG");
+        assert_eq!(t.match_count(), 2);
+        t.search("");
+        assert!(!t.searching());
+        assert_eq!(t.lines().count(), 6);
     }
 }

@@ -550,6 +550,31 @@ impl Engine {
         Some(detail::build(&self.session, id, &t, want, &self.peer_speeds, &high))
     }
 
+    /// Where a torrent is on disk: one file of it (by index), or with `None` the torrent
+    /// itself (its folder for multi-file torrents, else its one file).
+    pub fn local_path(&self, id: usize, file: Option<usize>) -> Option<std::path::PathBuf> {
+        let t = self.torrents(&[id]).pop()?;
+        let folder = t.output_folder().to_owned();
+        let files: Vec<std::path::PathBuf> = t
+            .with_metadata(|m| {
+                m.info
+                    .iter_file_details()
+                    .filter(|f| !f.attrs().padding)
+                    .map(|f| f.filename.to_pathbuf())
+                    .collect()
+            })
+            .unwrap_or_default();
+        match file {
+            Some(i) => t
+                .with_metadata(|m| m.info.iter_file_details().nth(i).map(|f| f.filename.to_pathbuf()))
+                .ok()
+                .flatten()
+                .map(|rel| folder.join(rel)),
+            None if files.len() == 1 => Some(folder.join(&files[0])),
+            None => Some(folder),
+        }
+    }
+
     /// Set the priority of some files of a torrent. Skip stops them downloading;
     /// High fetches them before the others.
     pub fn set_priority(&self, id: usize, files: &[usize], priority: Priority) {

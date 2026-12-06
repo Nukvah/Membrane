@@ -57,3 +57,116 @@ impl LastFolder {
         }
     }
 }
+
+/// Favourite save folders for the add dialog, one per line, in the order they were starred.
+pub struct FavoriteFolders {
+    file: Option<PathBuf>,
+    pub list: Vec<PathBuf>,
+}
+
+/// Enough to pick from at a glance; starring one more drops the oldest.
+const MAX_FAVORITES: usize = 8;
+
+impl FavoriteFolders {
+    pub fn new(state_dir: Option<&Path>) -> Self {
+        let file = state_dir.map(|d| d.join("favorite-folders.txt"));
+        let list = file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .map(|t| {
+                t.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { file, list }
+    }
+
+    pub fn contains(&self, folder: &Path) -> bool {
+        self.list.iter().any(|f| same_folder(f, folder))
+    }
+
+    /// Star or unstar a folder. Returns whether it is a favourite now.
+    pub fn toggle(&mut self, folder: &Path) -> bool {
+        let starred = if self.contains(folder) {
+            self.list.retain(|f| !same_folder(f, folder));
+            false
+        } else {
+            self.list.push(folder.to_owned());
+            if self.list.len() > MAX_FAVORITES {
+                self.list.remove(0);
+            }
+            true
+        };
+        self.save();
+        starred
+    }
+
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let text: String = self
+            .list
+            .iter()
+            .filter_map(|p| p.to_str())
+            .map(|p| format!("{p}\n"))
+            .collect();
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(file, text) {
+            tracing::warn!("saving {}: {e}", file.display());
+        }
+    }
+}
+
+/// Same folder, ignoring a trailing separator (and case on Windows).
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy();
+        let s = s.trim_end_matches(['/', '\\']);
+        if cfg!(windows) { s.to_lowercase() } else { s.to_owned() }
+    };
+    norm(a) == norm(b)
+}
+
+/// Short name for a favourite: its last folder, with the one above it when two would
+/// otherwise read the same.
+pub fn favorite_labels(list: &[PathBuf]) -> Vec<String> {
+    let last = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.display().to_string())
+    };
+    list.iter()
+        .map(|p| {
+            let name = last(p);
+            let clash = list.iter().filter(|q| last(q) == name).count() > 1;
+            match (clash, p.parent().and_then(|q| q.file_name())) {
+                (true, Some(parent)) => format!("{}/{name}", parent.to_string_lossy()),
+                _ => name,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favorites_star_and_unstar() {
+        let mut f = FavoriteFolders::new(None);
+        assert!(f.toggle(Path::new("/data/Moonforge")));
+        assert!(f.contains(Path::new("/data/Moonforge/")));
+        assert!(f.toggle(Path::new("/media/Moonforge")));
+        assert_eq!(favorite_labels(&f.list), ["data/Moonforge", "media/Moonforge"]);
+        assert!(!f.toggle(Path::new("/data/Moonforge")));
+        assert_eq!(favorite_labels(&f.list), ["Moonforge"]);
+        for i in 0..10 {
+            f.toggle(&PathBuf::from(format!("/x/{i}")));
+        }
+        assert_eq!(f.list.len(), MAX_FAVORITES);
+    }
+}

@@ -58,7 +58,9 @@ Usable for daily downloading (milestone M2 of [docs/ROADMAP.md](docs/ROADMAP.md)
   - **Peers**: country flag, address, client, how much the peer has, speeds, uTP or TCP; chips per
     country to show only one. Countries come from a public-domain table bundled with the app.
   - **Files**: tree with checkboxes, progress and priority. Skip stops a file downloading, High
-    fetches it first.
+    fetches it first. Search by words, with the matches marked; double-click a file to open it.
+- Double-click a torrent (or right-click, **Open folder**) to show it in the file manager.
+- **Favourite save folders** in the add dialog: star a folder, then pick it with one click.
 - **Dark theme** follows the system (`MEMBRANE_THEME=light` or `dark` overrides it until the
   settings window exists).
 

@@ -54,6 +54,8 @@ export global Tokens {
     out property <color> piece-new: dark ? #7EE0A8 : #3FA36D;
     out property <color> piece-missing: dark ? #333333 : #FFFFFF;
     out property <color> rarity-bar: dark ? #5E5E5E : #8FB59D;
+    // Search matches in file names.
+    out property <color> hit: dark ? #5C4A1C : #F8E3A0;
     out property <color> rare-ink: dark ? #F2B48A : #8A4313;
     // Colours of the peers sending pieces right now; the last one is "someone else".
     out property <[color]> senders: dark ? [#6E9BF5, #F0954F, #A79FEF, #4CC2B3, #8A8A8A] : [#2F62C9, #C8641E, #8D84D6, #2E9C8F, #7D8781];
@@ -76,6 +78,7 @@ export global Icons {
     out property <string> chevron-down: "M6 9.5l6 6 6-6";
     out property <string> arrow-up: "M7 14.5l5-5 5 5";
     out property <string> arrow-down: "M7 9.5l5 5 5-5";
+    out property <string> star: "M12 4.5l2.35 4.75 5.25.77-3.8 3.7.9 5.23L12 16.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.77z";
     out property <string> copy: "M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9";
 }
 

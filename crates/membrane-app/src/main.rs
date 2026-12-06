@@ -14,6 +14,7 @@ mod detail_view;
 mod format;
 mod geo;
 mod list;
+mod open;
 mod paths;
 mod tree;
 
@@ -93,6 +94,8 @@ fn main() -> anyhow::Result<()> {
         files_model: Rc::new(VecModel::default()),
         add: AddState::default(),
         last_folder: paths::LastFolder::new(state.as_deref()),
+        favorites: paths::FavoriteFolders::new(state.as_deref()),
+        favorites_model: Rc::new(VecModel::default()),
         notice_until: None,
         native_dialog_open: false,
         drops: Vec::new(),
@@ -108,6 +111,7 @@ fn main() -> anyhow::Result<()> {
     ui.set_torrents(ModelRc::from(app.rows_model.clone()));
     ui.set_chips(ModelRc::from(app.chips_model.clone()));
     ui.set_add_files(ModelRc::from(app.files_model.clone()));
+    ui.set_add_favorites(ModelRc::from(app.favorites_model.clone()));
     APP.with(|a| *a.borrow_mut() = Some((app, ui.as_weak())));
     wire(&ui);
     with_app(|app, ui| app.refresh(ui));
@@ -187,6 +191,21 @@ fn wire(ui: &AppWindow) {
             app.push_list(ui);
         })
     });
+    ui.on_row_opened(|id| {
+        let Ok(id) = usize::try_from(id) else { return };
+        with_app(move |app, _| {
+            if let Some(path) = app.engine.local_path(id, None) {
+                open::reveal(&path);
+            }
+        })
+    });
+    ui.on_open_folder_selected(|| {
+        with_app(|app, _| {
+            if let Some(path) = app.list.focused().and_then(|r| app.engine.local_path(r.id, None)) {
+                open::reveal(&path);
+            }
+        })
+    });
     ui.on_row_menu(|id| {
         let Ok(id) = usize::try_from(id) else { return };
         with_app(move |app, ui| {
@@ -253,6 +272,23 @@ fn wire(ui: &AppWindow) {
     });
     ui.on_add_browse_file(|| with_app(|app, ui| app.browse_file(ui)));
     ui.on_add_browse_folder(|| with_app(|app, ui| app.browse_folder(ui)));
+    ui.on_add_pick_favorite(|i| {
+        with_app(move |app, ui| {
+            if let Some(p) = usize::try_from(i).ok().and_then(|i| app.favorites.list.get(i)) {
+                ui.set_add_save_dir(p.display().to_string().into());
+                app.push_add(ui);
+            }
+        })
+    });
+    ui.on_add_star_save_dir(|| {
+        with_app(|app, ui| {
+            let dir = PathBuf::from(ui.get_add_save_dir().trim());
+            if !dir.as_os_str().is_empty() {
+                app.favorites.toggle(&dir);
+                app.push_add(ui);
+            }
+        })
+    });
     ui.on_add_confirm(|| with_app(|app, ui| app.confirm_add(ui)));
     ui.on_add_cancel(|| with_app(|app, ui| app.close_add(ui)));
 
@@ -290,7 +326,19 @@ fn wire_detail(ui: &AppWindow) {
         })
     });
     d.on_file_expand(|line| {
-        with_app(move |app, _| app.detail.expand(line.max(0) as usize))
+        with_app(move |app, ui| app.detail.expand(line.max(0) as usize, &ui.global::<DetailData>()))
+    });
+    d.on_file_search(|q| {
+        with_app(move |app, ui| app.detail.search_files(q.as_str(), &ui.global::<DetailData>()))
+    });
+    d.on_file_open(|line| {
+        with_app(move |app, ui| {
+            let Some((id, file)) = app.detail.file_at(line.max(0) as usize) else { return };
+            let Some(path) = app.engine.local_path(id, Some(file)) else { return };
+            if !open::open(&path) {
+                app.notice(ui, "That file isn't on disk yet.".into());
+            }
+        })
     });
     d.on_file_toggle(|line| {
         with_app(move |app, ui| {
@@ -353,6 +401,8 @@ struct App {
     files_model: Rc<VecModel<FileRow>>,
     add: AddState,
     last_folder: paths::LastFolder,
+    favorites: paths::FavoriteFolders,
+    favorites_model: Rc<VecModel<SaveFolder>>,
     notice_until: Option<Instant>,
     native_dialog_open: bool,
     drops: Vec<PathBuf>,
@@ -573,6 +623,20 @@ impl App {
             None => "–".into(),
         });
         let save_dir = PathBuf::from(ui.get_add_save_dir().trim());
+        let labels = paths::favorite_labels(&self.favorites.list);
+        let favorites: Vec<SaveFolder> = self
+            .favorites
+            .list
+            .iter()
+            .zip(labels)
+            .map(|(p, label)| SaveFolder {
+                label: label.into(),
+                path: p.display().to_string().into(),
+                current: paths::same_folder(p, &save_dir),
+            })
+            .collect();
+        sync_model(&self.favorites_model, favorites);
+        ui.set_add_save_dir_starred(self.favorites.contains(&save_dir));
         ui.set_add_free_space(
             paths::free_space(&save_dir)
                 .map(format::size)

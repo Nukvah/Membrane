@@ -3,11 +3,11 @@
 
 import { ListView } from "std-widgets.slint";
 import { Tokens, Icons, Icon, IconButton } from "theme.slint";
-import { AddDialog, RemoveDialog, FileRow } from "dialogs.slint";
-import { DetailBubble, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem } from "detail.slint";
+import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
+import { DetailBubble, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import "fonts/Figtree.ttf";
 
-export { FileRow, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, Tokens }
+export { FileRow, SaveFolder, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -171,12 +171,14 @@ component Row inherits Rectangle {
     in property <TorrentItem> item;
     callback pressed(bool /* ctrl */, bool /* shift */);
     callback menu-pressed();
+    callback opened();
     height: 36px;
     border-radius: 11px;
     background: item.selected ? Tokens.row-selected : ta.has-hover ? Tokens.surface-soft : transparent;
     border-width: item.selected ? 2px : 0px;
     border-color: Tokens.row-selected-line;
     ta := TouchArea {
+        double-clicked => { root.opened(); }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
                 if e.button == PointerEventButton.left {
@@ -268,6 +270,8 @@ export component AppWindow inherits Window {
     callback sort-by(int);
     callback row-pressed(int /* id */, bool /* ctrl */, bool /* shift */);
     callback row-menu(int /* id */);
+    callback row-opened(int);
+    callback open-folder-selected();
     callback select-all();
     callback resume-selected();
     callback pause-selected();
@@ -285,6 +289,10 @@ export component AppWindow inherits Window {
     in property <string> add-selected-size: "–";
     in property <string> add-free-space: "–";
     in property <[FileRow]> add-files;
+    in property <[SaveFolder]> add-favorites;
+    in property <bool> add-save-dir-starred;
+    callback add-pick-favorite(int);
+    callback add-star-save-dir();
     in property <string> add-confirm-label: "Add";
     in property <bool> add-can-confirm;
     callback open-add(bool /* paste clipboard */);
@@ -509,6 +517,8 @@ export component AppWindow inherits Window {
                         if root.torrents.length > 0: ContextMenuArea {
                             vertical-stretch: 1;
                             Menu {
+                                MenuItem { title: "Open folder"; activated => { root.open-folder-selected(); } }
+                                MenuSeparator { }
                                 MenuItem { title: "Resume"; enabled: root.can-resume; activated => { root.resume-selected(); } }
                                 MenuItem { title: "Pause"; enabled: root.can-pause; activated => { root.pause-selected(); } }
                                 MenuSeparator { }
@@ -522,6 +532,7 @@ export component AppWindow inherits Window {
                                         root.row-pressed(t.id, ctrl, shift);
                                     }
                                     menu-pressed => { root.row-menu(t.id); }
+                                    opened => { root.row-opened(t.id); }
                                 }
                             }
                         }
@@ -578,6 +589,10 @@ export component AppWindow inherits Window {
         selected-size: root.add-selected-size;
         free-space: root.add-free-space;
         files: root.add-files;
+        favorites: root.add-favorites;
+        save-dir-starred: root.add-save-dir-starred;
+        pick-favorite(i) => { root.add-pick-favorite(i); }
+        star-save-dir => { root.add-star-save-dir(); }
         confirm-label: root.add-confirm-label;
         can-confirm: root.add-can-confirm;
         source-edited(t) => { root.add-source-edited(t); }
