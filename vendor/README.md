@@ -21,6 +21,18 @@ shows everything Membrane changed. The changes, mostly aimed at memory in real s
 | Write the finished-pieces bitfield on pause, and on request (`ManagedTorrent::flush_have_pieces`) | `torrent_state/live/mod.rs`, `torrent_state/mod.rs` | It was written every 16 MiB, so quitting forgot up to 16 MiB per torrent; a torrent paused early came back at 0 %. Membrane flushes all torrents before it quits. |
 | Hand out each torrent id once in the JSON session store | `session_persistence/json.rs` | Ids came from the largest stored id, so torrents added at the same moment (several files dropped at once) got the same id and all but one were silently dropped. |
 | `ManagedTorrent::add_peers` | `torrent_state/mod.rs` | Hands extra peers to a live torrent. Torrents restored from the saved session don't keep `initial_peers`, which local swarm tests need. |
+| Detail snapshot (`ManagedTorrent::membrane_detail`): pieces grid with availability and who is sending each piece, live peers with client, transport, bytes and pieces, known and connected peers by source | `membrane.rs`, `torrent_state/live/membrane_detail.rs`, `piece_tracker.rs` | The detail bubble (M3). Built on demand for one torrent; never holds the peer table and the piece lock together. |
+| Where each peer was found (tracker, DHT, PEX, LSD, incoming) | `session.rs`, `torrent_state/live/peer/mod.rs`, `peers/mod.rs`, `torrent_state/mod.rs` | The DHT / peer exchange / local discovery cards. Each source stamps its addresses in the merged peer stream; one byte per peer. |
+| Tracker status (`MembraneTorrentInfo::tracker_report`) | `session.rs`, and `librqbit-tracker-comms` below | The Trackers tab: status, seeds, peers, next announce and errors per tracker. |
+| `Session::add_tracker`; the torrent's tracker set behind a lock | `session.rs`, `torrent_state/mod.rs`, `session_persistence/json.rs` | "Add tracker" on a running torrent: it is saved with the torrent and asked right away. |
+| High-priority files (`ManagedTorrent::membrane_set_high_priority_files`) | `torrent_state/live/mod.rs` | The Files tab's High priority: those files are fetched first. librqbit had a fixed by-name order. Membrane saves the setting itself. |
+
+## librqbit-tracker-comms 9.1.0
+
+`librqbit-tracker-comms/` is the published crate (Apache-2.0, notice in its `LICENSE`), also
+used through `[patch.crates-io]`; its first commit is unchanged. Change: `TrackerComms::start_with_report`
+keeps a `TrackerReport` with each tracker's last answer (working or the error, seeders, leechers,
+peers handed out, next announce), and marks them stopped when the torrent pauses.
 
 These are worth offering upstream (github.com/ikatson/rqbit). Once upstream has them, or
-an equivalent, drop this folder and the `[patch.crates-io]` entry.
+an equivalent, drop these folders and their `[patch.crates-io]` entries.

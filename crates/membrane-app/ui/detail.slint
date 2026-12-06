@@ -1,0 +1,897 @@
+// Detail bubble under the torrent list: Overview, Trackers, Peers and Files for the
+// selected torrent (see docs/design/README.md). Rust fills only the tab on screen.
+
+import { ListView } from "std-widgets.slint";
+import { Tokens, Icons, Icon, Check } from "theme.slint";
+
+// 0 missing, 1 have, 2 just finished, 3 in flight (slot = sender colour)
+export struct PieceDot {
+    state: int,
+    slot: int,
+}
+
+export struct RarityBar {
+    // 0 to 1, relative to the most common column
+    level: float,
+    rare: bool,
+}
+
+export struct Sender {
+    flag: image,
+    label: string,
+    slot: int,
+}
+
+// status: 0 updating, 1 working, 2 timed out, 3 error, 4 stopped
+export struct TrackerItem {
+    url: string,
+    status: int,
+    label: string,
+    seeds: string,
+    peers: string,
+    next: string,
+}
+
+export struct SourceCard {
+    title: string,
+    value: string,
+    detail: string,
+    on: bool,
+}
+
+export struct CountryChip {
+    code: string,
+    flag: image,
+    count: int,
+}
+
+export struct PeerItem {
+    flag: image,
+    country: string,
+    address: string,
+    client: string,
+    progress: float,
+    percent: string,
+    down: string,
+    up: string,
+    utp: bool,
+}
+
+// priority: 0 high, 1 normal, 2 skip, 3 mixed (folders)
+export struct TreeItem {
+    depth: int,
+    name: string,
+    folder: bool,
+    expanded: bool,
+    checked: int,
+    size: string,
+    progress: float,
+    percent: string,
+    priority: int,
+    complete: bool,
+}
+
+component TileLabel inherits Text {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.55px;
+    color: Tokens.tile-ink;
+    vertical-alignment: center;
+}
+
+component HeadText inherits Text {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.44px;
+    color: Tokens.ink-dim;
+    vertical-alignment: center;
+}
+
+component Num inherits Text {
+    font-size: 13px;
+    font-weight: 500;
+    color: Tokens.ink;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+}
+
+component Segment inherits Rectangle {
+    in property <string> label;
+    in property <string> count;
+    in property <bool> active;
+    callback clicked;
+    height: 34px;
+    width: row.preferred-width + 30px;
+    border-radius: 12px;
+    background: active ? Tokens.raised : transparent;
+    drop-shadow-blur: active ? 2px : 0px;
+    drop-shadow-offset-y: active ? 1px : 0px;
+    drop-shadow-color: active ? Tokens.shadow.with-alpha(0.25) : transparent;
+    accessible-role: tab;
+    accessible-label: label;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        Text { text: root.label; color: active ? Tokens.ink : Tokens.ink-dim; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+        if root.count != "": Text { text: root.count; color: (active ? Tokens.ink : Tokens.ink-dim).with-alpha(0.55); font-size: 13px; font-weight: 700; vertical-alignment: center; }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Bar inherits Rectangle {
+    in property <float> value;
+    in property <color> fill: Tokens.down;
+    height: 5px;
+    border-radius: 3px;
+    background: Tokens.line;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(value, 0, 1);
+        border-radius: parent.border-radius;
+        background: root.fill;
+        // A rounded bar with no width still shows a sliver.
+        opacity: value > 0 ? 1 : 0;
+    }
+}
+
+component Stat inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    // Six equal columns, whatever the text inside.
+    preferred-width: 1px;
+    spacing: 2px;
+    alignment: start;
+    Text { text: root.label; color: Tokens.ink-dim; font-size: 11.5px; }
+    Text { text: root.value; color: Tokens.ink; font-size: 13.5px; font-weight: 700; overflow: elide; }
+}
+
+component Dot inherits Rectangle {
+    in property <color> fill;
+    width: 9px;
+    height: 9px;
+    border-radius: 5px;
+    background: fill;
+}
+
+component Legend inherits HorizontalLayout {
+    in property <color> fill;
+    in property <string> label;
+    in property <image> flag;
+    spacing: 5px;
+    Dot { fill: root.fill; y: (parent.height - self.height) / 2; }
+    if root.flag.width > 0: Image { source: root.flag; width: 15px; height: 10px; y: (parent.height - self.height) / 2; }
+    Text { text: root.label; color: Tokens.tile-ink; font-size: 11.5px; vertical-alignment: center; }
+}
+
+component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> primary;
+    callback clicked;
+    height: 34px;
+    width: row.preferred-width + 26px;
+    border-radius: 11px;
+    background: primary ? (ta.has-hover ? Tokens.ink-hover : Tokens.ink) : (ta.has-hover ? Tokens.line : Tokens.surface-soft);
+    accessible-role: button;
+    accessible-label: text;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.icon != "": Icon { d: root.icon; size: 15px; stroke-width: 2.2px; tint: primary ? Tokens.on-ink : Tokens.ink; y: (parent.height - self.height) / 2; }
+        Text { text: root.text; color: primary ? Tokens.on-ink : Tokens.ink; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// ---- Overview ----
+
+component SpeedTile inherits Rectangle {
+    in property <string> down-value;
+    in property <string> down-unit;
+    in property <string> up-value;
+    in property <string> down-line;
+    in property <string> down-area;
+    in property <string> up-line;
+    border-radius: 18px;
+    background: Tokens.speed-tile;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            TileLabel { text: "SPEED"; color: Tokens.ink-dim; horizontal-stretch: 1; }
+            HorizontalLayout {
+                spacing: 6px;
+                horizontal-stretch: 0;
+                Rectangle { width: 10px; height: 3px; border-radius: 2px; background: Tokens.down; y: (parent.height - self.height) / 2; }
+                Text { text: "Down"; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                horizontal-stretch: 0;
+                Rectangle { width: 10px; height: 3px; border-radius: 2px; background: Tokens.up; y: (parent.height - self.height) / 2; }
+                Text { text: "Up"; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: center; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 32px;
+            Text { text: root.down-value; color: Tokens.down; font-size: 26px; font-weight: 800; vertical-alignment: bottom; }
+            Text { text: root.down-unit; color: Tokens.down; font-size: 13px; font-weight: 800; vertical-alignment: bottom; }
+            Rectangle { width: 8px; }
+            Text { text: root.up-value; color: Tokens.up; font-size: 15px; font-weight: 700; vertical-alignment: bottom; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: "last 60 s"; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: bottom; }
+        }
+        chart := Rectangle {
+            vertical-stretch: 1;
+            min-height: 60px;
+            for i in 3: Rectangle {
+                y: parent.height * (i + 1) / 4;
+                height: 1px;
+                background: Tokens.line;
+            }
+            Path {
+                width: 100%;
+                height: 100%;
+                viewbox-width: 600;
+                viewbox-height: 100;
+                commands: root.down-area;
+                fill: Tokens.down.with-alpha(0.14);
+            }
+            Path {
+                width: 100%;
+                height: 100%;
+                viewbox-width: 600;
+                viewbox-height: 100;
+                commands: root.down-line;
+                stroke: Tokens.down;
+                stroke-width: 2px;
+            }
+            Path {
+                width: 100%;
+                height: 100%;
+                viewbox-width: 600;
+                viewbox-height: 100;
+                commands: root.up-line;
+                stroke: Tokens.up;
+                stroke-width: 2px;
+            }
+        }
+    }
+}
+
+component PiecesTile inherits Rectangle {
+    in property <[PieceDot]> dots;
+    in property <[RarityBar]> bars;
+    in property <[Sender]> senders;
+    in property <string> summary;
+    in property <string> rarest;
+    in property <bool> live;
+    property <int> cols: 42;
+    property <int> rows: 7;
+    property <length> gap: 3px;
+    border-radius: 18px;
+    background: Tokens.pieces-tile;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 9px;
+        HorizontalLayout {
+            TileLabel { text: root.live ? "PIECES · LIVE" : "PIECES"; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.summary; color: Tokens.tile-ink; font-size: 12px; vertical-alignment: center; }
+        }
+        grid := Rectangle {
+            property <length> size: max(2px, (self.width - (root.cols - 1) * root.gap) / root.cols);
+            height: root.rows * self.size + (root.rows - 1) * root.gap;
+            // Pieces run down each column, then to the next one, so a column is one
+            // stretch of the torrent and its rarity bar sits right below it.
+            for d[i] in root.dots: Rectangle {
+                x: floor(i / root.rows) * (grid.size + root.gap);
+                y: mod(i, root.rows) * (grid.size + root.gap);
+                width: grid.size;
+                height: grid.size;
+                border-radius: grid.size / 2;
+                background: d.state == 3 ? Tokens.senders[d.slot] : d.state == 2 ? Tokens.piece-new : d.state == 1 ? Tokens.piece-have : Tokens.piece-missing;
+            }
+        }
+        bars := Rectangle {
+            property <length> w: max(2px, (self.width - (root.cols - 1) * root.gap) / root.cols);
+            height: 40px;
+            for b[i] in root.bars: Rectangle {
+                x: i * (bars.w + root.gap);
+                width: bars.w;
+                height: max(2px, b.level * (parent.height - 2px));
+                y: parent.height - self.height - 1px;
+                border-top-left-radius: 3px;
+                border-top-right-radius: 3px;
+                border-bottom-left-radius: 1px;
+                border-bottom-right-radius: 1px;
+                background: b.rare ? Tokens.up : Tokens.rarity-bar;
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.tile-line; }
+        }
+        HorizontalLayout {
+            TileLabel { text: "PEERS THAT HAVE EACH PART"; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.rarest; color: Tokens.rare-ink; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+            for s in root.senders: Legend { fill: Tokens.senders[s.slot]; flag: s.flag; label: s.label; }
+            Legend { fill: Tokens.piece-new; label: "Just finished"; }
+            Legend { fill: Tokens.up; label: "Rare"; }
+            Legend { fill: Tokens.piece-missing; label: "Missing"; }
+        }
+    }
+}
+
+// ---- Trackers ----
+
+component StatusPill inherits Rectangle {
+    in property <int> status;
+    in property <string> label;
+    property <[color]> fills: [Tokens.sky, Tokens.mint, Tokens.peach, Tokens.danger-fill, Tokens.paused-fill];
+    property <[color]> inks: [Tokens.ink-downloading, Tokens.ink-seeding, Tokens.ink-stalled, Tokens.danger, Tokens.ink-paused];
+    height: 20px;
+    width: min(t.preferred-width + 18px, 150px);
+    border-radius: 10px;
+    background: fills[status];
+    t := Text {
+        width: parent.width - 18px;
+        text: root.label;
+        color: inks[root.status];
+        font-size: 11.5px;
+        font-weight: 700;
+        overflow: elide;
+        horizontal-alignment: center;
+    }
+}
+
+global TrackerCols {
+    out property <length> status: 150px;
+    out property <length> seeds: 70px;
+    out property <length> peers: 70px;
+    out property <length> next: 130px;
+}
+
+component SourceTile inherits Rectangle {
+    in property <SourceCard> card;
+    border-radius: 18px;
+    height: 88px;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 14px;
+        padding-bottom: 12px;
+        spacing: 3px;
+        HorizontalLayout {
+            TileLabel { text: root.card.title; }
+            Rectangle { horizontal-stretch: 1; }
+            Dot { width: 8px; height: 8px; fill: root.card.on ? Tokens.accent : Tokens.box-line; y: (parent.height - self.height) / 2; }
+        }
+        Text { text: root.card.value; color: Tokens.ink; font-size: 19px; font-weight: 800; }
+        Text { text: root.card.detail; color: Tokens.tile-ink; font-size: 12px; overflow: elide; }
+    }
+}
+
+// ---- Files ----
+
+component PriorityPill inherits Rectangle {
+    in property <int> priority;
+    callback pick(int);
+    property <[string]> labels: ["High", "Normal", "Skip", "Mixed"];
+    height: 24px;
+    width: row.preferred-width + 20px;
+    border-radius: 9px;
+    background: priority == 0 ? Tokens.peach : ta.has-hover ? Tokens.line : Tokens.surface-soft;
+    accessible-role: combobox;
+    accessible-label: "Priority";
+    accessible-value: labels[priority];
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        Text { text: labels[root.priority]; color: root.priority == 0 ? Tokens.ink-stalled : root.priority == 2 ? Tokens.ink-dim : Tokens.ink; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+        Icon { d: Icons.chevron-down; size: 12px; stroke-width: 2.2px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
+    menu := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: 120px;
+        Rectangle {
+            border-radius: 12px;
+            background: Tokens.raised;
+            border-width: 1px;
+            border-color: Tokens.line;
+            drop-shadow-blur: 12px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: Tokens.shadow;
+            VerticalLayout {
+                padding: 4px;
+                for label[i] in ["High", "Normal", "Skip"]: Rectangle {
+                    height: 30px;
+                    border-radius: 9px;
+                    background: item-ta.has-hover ? Tokens.surface-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        spacing: 8px;
+                        Text { text: label; color: Tokens.ink; font-size: 13px; font-weight: i == root.priority ? 800 : 500; vertical-alignment: center; }
+                    }
+                    item-ta := TouchArea { mouse-cursor: pointer; clicked => { root.pick(i); } }
+                }
+            }
+        }
+    }
+}
+
+global FileCols {
+    out property <length> size: 80px;
+    out property <length> progress: 180px;
+    out property <length> priority: 104px;
+}
+
+// Everything the bubble shows and the callbacks it fires; Rust fills it.
+export global DetailData {
+    in-out property <int> tab: 0;
+    in-out property <bool> has-selection;
+    in-out property <string> title;
+    in-out property <string> subtitle;
+    in-out property <string> tracker-count;
+    in-out property <string> peer-count;
+    in-out property <string> file-count;
+
+    // Overview
+    in-out property <string> down-value;
+    in-out property <string> down-unit;
+    in-out property <string> up-value;
+    in-out property <string> down-line;
+    in-out property <string> down-area;
+    in-out property <string> up-line;
+    in-out property <[PieceDot]> dots;
+    in-out property <[RarityBar]> bars;
+    in-out property <[Sender]> senders;
+    in-out property <string> pieces-summary;
+    in-out property <string> rarest;
+    in-out property <bool> live;
+    in-out property <string> stat-downloaded;
+    in-out property <string> stat-uploaded;
+    in-out property <string> stat-left;
+    in-out property <string> stat-availability;
+    in-out property <string> stat-save;
+    in-out property <string> stat-hash;
+    in-out property <string> info-hash;
+
+    // Trackers
+    in-out property <[TrackerItem]> trackers;
+    in-out property <[SourceCard]> sources;
+    in-out property <bool> adding-tracker;
+    in-out property <string> new-tracker;
+
+    // Peers
+    in-out property <[CountryChip]> countries;
+    in-out property <int> country-filter: -1;
+    in-out property <int> all-peers;
+    in-out property <[PeerItem]> peers;
+
+    // Files
+    in-out property <[TreeItem]> files;
+
+    callback tab-changed(int);
+    callback add-tracker(string);
+    callback country-picked(int);
+    callback file-toggle(int);
+    callback file-expand(int);
+    callback file-priority(int /* line */, int /* priority */);
+
+}
+
+export component DetailBubble inherits Rectangle {
+    border-radius: 24px;
+    background: Tokens.surface;
+
+    // Copies the info hash: TextInput is the one place Slint reaches the clipboard.
+    hash-copy := TextInput {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        text: DetailData.info-hash;
+        read-only: true;
+    }
+
+    if !DetailData.has-selection: Text {
+        text: "Select a torrent to see its pieces, trackers, peers and files.";
+        color: Tokens.ink-dim;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if DetailData.has-selection: VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 16px;
+        padding-bottom: 14px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: tabs.preferred-width + 8px;
+                height: 42px;
+                border-radius: 15px;
+                background: Tokens.surface-soft;
+                tabs := HorizontalLayout {
+                    padding: 4px;
+                    spacing: 2px;
+                    Segment { label: "Overview"; active: DetailData.tab == 0; clicked => { DetailData.tab = 0; DetailData.tab-changed(0); } }
+                    Segment { label: "Trackers"; count: DetailData.tracker-count; active: DetailData.tab == 1; clicked => { DetailData.tab = 1; DetailData.tab-changed(1); } }
+                    Segment { label: "Peers"; count: DetailData.peer-count; active: DetailData.tab == 2; clicked => { DetailData.tab = 2; DetailData.tab-changed(2); } }
+                    Segment { label: "Files"; count: DetailData.file-count; active: DetailData.tab == 3; clicked => { DetailData.tab = 3; DetailData.tab-changed(3); } }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                max-width: 460px;
+                Text { text: DetailData.title; color: Tokens.ink; font-size: 13.5px; font-weight: 700; horizontal-alignment: right; overflow: elide; }
+                Text { text: DetailData.subtitle; color: Tokens.ink-dim; font-size: 12px; horizontal-alignment: right; overflow: elide; }
+            }
+        }
+
+        // Overview
+        if DetailData.tab == 0: VerticalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 1;
+                SpeedTile {
+                    horizontal-stretch: 1;
+                    preferred-width: 1px;
+                    down-value: DetailData.down-value;
+                    down-unit: DetailData.down-unit;
+                    up-value: DetailData.up-value;
+                    down-line: DetailData.down-line;
+                    down-area: DetailData.down-area;
+                    up-line: DetailData.up-line;
+                }
+                PiecesTile {
+                    horizontal-stretch: 1;
+                    preferred-width: 1px;
+                    dots: DetailData.dots;
+                    bars: DetailData.bars;
+                    senders: DetailData.senders;
+                    summary: DetailData.pieces-summary;
+                    rarest: DetailData.rarest;
+                    live: DetailData.live;
+                }
+            }
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 12px;
+                Stat { label: "Downloaded"; value: DetailData.stat-downloaded; horizontal-stretch: 1; min-width: 0; }
+                Stat { label: "Uploaded"; value: DetailData.stat-uploaded; horizontal-stretch: 1; min-width: 0; }
+                Stat { label: "Time left"; value: DetailData.stat-left; horizontal-stretch: 1; min-width: 0; }
+                Stat { label: "Availability"; value: DetailData.stat-availability; horizontal-stretch: 1; min-width: 0; }
+                Stat { label: "Save to"; value: DetailData.stat-save; horizontal-stretch: 1; min-width: 0; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    preferred-width: 1px;
+                    spacing: 2px;
+                    alignment: start;
+                    Text { text: "Info hash"; color: Tokens.ink-dim; font-size: 11.5px; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        Text { text: DetailData.stat-hash; color: Tokens.ink; font-size: 13.5px; font-weight: 700; vertical-alignment: center; }
+                        copy := Rectangle {
+                            property <bool> done;
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 7px;
+                            background: copy-ta.has-hover ? Tokens.surface-soft : transparent;
+                            accessible-role: button;
+                            accessible-label: "Copy info hash";
+                            Icon { d: copy.done ? Icons.check : Icons.copy; size: 14px; tint: Tokens.ink-dim; }
+                            copy-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    hash-copy.select-all();
+                                    hash-copy.copy();
+                                    hash-copy.clear-selection();
+                                    copy.done = true;
+                                }
+                                // Back to the copy icon once the pointer leaves.
+                                changed has-hover => {
+                                    if !self.has-hover { copy.done = false; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Trackers
+        if DetailData.tab == 1: VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                height: 22px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                HeadText { text: "TRACKER"; horizontal-stretch: 1; }
+                HeadText { text: "STATUS"; width: TrackerCols.status; }
+                HeadText { text: "SEEDS"; width: TrackerCols.seeds; horizontal-alignment: right; }
+                HeadText { text: "PEERS"; width: TrackerCols.peers; horizontal-alignment: right; }
+                HeadText { text: "NEXT ANNOUNCE"; width: TrackerCols.next; horizontal-alignment: right; }
+            }
+            if DetailData.trackers.length == 0: Text {
+                height: 40px;
+                text: "No trackers. Peers come from DHT, peer exchange and local discovery.";
+                color: Tokens.ink-dim;
+                font-size: 13px;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+            if DetailData.trackers.length > 0: ListView {
+                vertical-stretch: 1;
+                min-height: 44px;
+                for t in DetailData.trackers: Rectangle {
+                    height: 44px;
+                    Rectangle {
+                        y: 3px;
+                        height: 38px;
+                        border-radius: 11px;
+                        background: Tokens.surface-soft;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            Text { text: t.url; color: Tokens.ink; font-size: 13px; font-weight: 500; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 80px; }
+                            HorizontalLayout { width: TrackerCols.status; alignment: start; StatusPill { status: t.status; label: t.label; y: (parent.height - self.height) / 2; } }
+                            Num { text: t.seeds; width: TrackerCols.seeds; }
+                            Num { text: t.peers; width: TrackerCols.peers; }
+                            Num { text: t.next; width: TrackerCols.next; color: Tokens.ink-dim; }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                padding-top: 4px;
+                for c[i] in DetailData.sources: SourceTile {
+                    horizontal-stretch: 1;
+                    card: c;
+                    background: i == 0 ? Tokens.mint : i == 1 ? Tokens.sky : Tokens.lilac;
+                }
+            }
+            HorizontalLayout {
+                padding-top: 6px;
+                spacing: 8px;
+                if !DetailData.adding-tracker: Rectangle { horizontal-stretch: 1; }
+                if DetailData.adding-tracker: Rectangle {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    border-radius: 11px;
+                    background: Tokens.field;
+                    clip: true;
+                    tracker-input := TextInput {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        text <=> DetailData.new-tracker;
+                        single-line: true;
+                        color: Tokens.ink;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        init => { self.focus(); }
+                        accepted => { DetailData.add-tracker(self.text); }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape {
+                                DetailData.adding-tracker = false;
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                    if DetailData.new-tracker == "": Text {
+                        x: 12px;
+                        text: "udp://tracker.example:6969/announce";
+                        color: Tokens.ink-dim;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+                if DetailData.adding-tracker: TextButton { text: "Cancel"; clicked => { DetailData.adding-tracker = false; DetailData.new-tracker = ""; } }
+                TextButton {
+                    text: "Add tracker";
+                    icon: Icons.plus;
+                    primary: DetailData.adding-tracker;
+                    clicked => {
+                        if DetailData.adding-tracker {
+                            DetailData.add-tracker(DetailData.new-tracker);
+                        } else {
+                            DetailData.new-tracker = "";
+                            DetailData.adding-tracker = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Peers
+        if DetailData.tab == 2: VerticalLayout {
+            spacing: 8px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                height: 26px;
+                Rectangle {
+                    width: all-row.preferred-width + 20px;
+                    border-radius: 13px;
+                    background: DetailData.country-filter < 0 ? Tokens.ink : all-ta.has-hover ? Tokens.line : Tokens.surface-soft;
+                    all-row := HorizontalLayout {
+                        alignment: center;
+                        spacing: 5px;
+                        Text { text: "All"; color: DetailData.country-filter < 0 ? Tokens.on-ink : Tokens.ink-dim; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: DetailData.all-peers; color: (DetailData.country-filter < 0 ? Tokens.on-ink : Tokens.ink-dim).with-alpha(0.6); font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                    }
+                    all-ta := TouchArea { mouse-cursor: pointer; clicked => { DetailData.country-picked(-1); } }
+                }
+                for c[i] in DetailData.countries: Rectangle {
+                    width: chip-row.preferred-width + 20px;
+                    border-radius: 13px;
+                    background: DetailData.country-filter == i ? Tokens.ink : chip-ta.has-hover ? Tokens.line : Tokens.surface-soft;
+                    accessible-role: button;
+                    accessible-label: c.code;
+                    chip-row := HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        if c.flag.width > 0: Image { source: c.flag; width: 21px; height: 14px; y: (parent.height - self.height) / 2; }
+                        if c.flag.width == 0: Text { text: c.code; color: DetailData.country-filter == i ? Tokens.on-ink : Tokens.ink-dim; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: c.count; color: (DetailData.country-filter == i ? Tokens.on-ink : Tokens.ink-dim).with-alpha(0.75); font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                    }
+                    chip-ta := TouchArea { mouse-cursor: pointer; clicked => { DetailData.country-picked(i); } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Click a flag to show only that country"; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                height: 22px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Rectangle { width: 26px; }
+                HeadText { text: "ADDRESS"; width: 250px; }
+                HeadText { text: "CLIENT"; horizontal-stretch: 1; }
+                HeadText { text: "HAS"; width: 160px; }
+                HeadText { text: "DOWN"; width: 84px; horizontal-alignment: right; }
+                HeadText { text: "UP"; width: 74px; horizontal-alignment: right; }
+                HeadText { text: "VIA"; width: 40px; }
+            }
+            if DetailData.peers.length == 0: Text {
+                vertical-stretch: 1;
+                text: DetailData.live ? "No peers connected yet." : "Not running. Resume it to connect to peers.";
+                color: Tokens.ink-dim;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if DetailData.peers.length > 0: ListView {
+                vertical-stretch: 1;
+                for p[i] in DetailData.peers: Rectangle {
+                    height: 29px;
+                    border-radius: 9px;
+                    background: mod(i, 2) == 0 ? Tokens.surface-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        Rectangle {
+                            width: 26px;
+                            if p.flag.width > 0: Image { source: p.flag; width: 21px; height: 14px; x: 0; }
+                            if p.flag.width == 0: Text { x: 0; text: p.country; color: Tokens.ink-dim; font-size: 11px; font-weight: 700; }
+                        }
+                        Text { text: p.address; width: 250px; color: Tokens.ink-dim; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                        Text { text: p.client; horizontal-stretch: 1; color: Tokens.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                        HorizontalLayout {
+                            width: 160px;
+                            spacing: 8px;
+                            Bar { value: p.progress; fill: Tokens.accent; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+                            Text { text: p.percent; width: 34px; color: Tokens.ink-dim; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
+                        }
+                        Num { text: p.down; width: 84px; color: p.down == "0 B/s" ? Tokens.ink-dim : Tokens.down; font-weight: 600; }
+                        Num { text: p.up; width: 74px; color: p.up == "0 B/s" ? Tokens.ink-dim : Tokens.up; font-weight: 600; }
+                        HorizontalLayout {
+                            width: 40px;
+                            alignment: start;
+                            Rectangle {
+                                width: via.preferred-width + 12px;
+                                height: 18px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 6px;
+                                background: p.utp ? Tokens.sky : Tokens.peach;
+                                via := Text { text: p.utp ? "uTP" : "TCP"; color: p.utp ? Tokens.ink-downloading : Tokens.ink-stalled; font-size: 11px; font-weight: 700; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Files
+        if DetailData.tab == 3: VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                height: 22px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                HeadText { text: "NAME"; horizontal-stretch: 1; }
+                HeadText { text: "SIZE"; width: FileCols.size; horizontal-alignment: right; }
+                HeadText { text: "PROGRESS"; width: FileCols.progress; }
+                HeadText { text: "PRIORITY"; width: FileCols.priority; }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for f[i] in DetailData.files: Rectangle {
+                    height: 38px;
+                    border-radius: 11px;
+                    background: i == 0 && f.folder && f.depth == 0 ? Tokens.surface-soft : row-ta.has-hover ? Tokens.surface-soft.with-alpha(0.6) : transparent;
+                    row-ta := TouchArea { double-clicked => { if f.folder { DetailData.file-expand(i); } } }
+                    HorizontalLayout {
+                        padding-left: 12px + f.depth * 22px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Rectangle {
+                            width: 16px;
+                            Check { state: f.checked; }
+                            TouchArea { mouse-cursor: pointer; clicked => { DetailData.file-toggle(i); } }
+                        }
+                        Rectangle {
+                            width: 17px;
+                            Icon { d: f.folder ? Icons.folder : Icons.file; tint: Tokens.ink-dim; }
+                            if f.folder: TouchArea { mouse-cursor: pointer; clicked => { DetailData.file-expand(i); } }
+                        }
+                        Text {
+                            text: f.name + (f.folder ? "/" : "");
+                            color: f.priority == 2 ? Tokens.ink-dim : Tokens.ink;
+                            font-size: 13px;
+                            font-weight: f.folder ? 700 : 500;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            min-width: 60px;
+                        }
+                        Num { text: f.size; width: FileCols.size; color: Tokens.ink-dim; }
+                        HorizontalLayout {
+                            width: FileCols.progress;
+                            spacing: 8px;
+                            Bar { value: f.progress; fill: f.complete ? Tokens.accent : Tokens.down; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+                            Text { text: f.percent; width: 38px; color: Tokens.ink-dim; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
+                        }
+                        HorizontalLayout {
+                            width: FileCols.priority;
+                            alignment: start;
+                            PriorityPill { priority: f.priority; y: (parent.height - self.height) / 2; pick(p) => { DetailData.file-priority(i, p); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

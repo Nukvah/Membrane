@@ -1,26 +1,62 @@
 // Colours and small building blocks shared by the window and its dialogs.
 // Values come from the token table in docs/design/README.md.
 
+import { Palette } from "std-widgets.slint";
+
+// Light and dark values side by side; `dark` follows the system unless the app sets it.
 export global Tokens {
-    out property <color> bg: #E9ECE6;
-    out property <color> surface: #FBFBF8;
-    out property <color> surface-soft: #F2F4EF;
-    out property <color> field: #EEF1EB;
-    out property <color> raised: #FFFFFF;
-    out property <color> ink: #1D2420;
-    out property <color> ink-dim: #5A645E;
-    out property <color> line: #E2E6DF;
-    out property <color> down: #2F62C9;
-    out property <color> up: #C8641E;
-    out property <color> accent: #2E6B4E;
-    out property <color> mint: #D6EADB;
-    out property <color> sky: #D9E6F5;
-    out property <color> peach: #F5DCCB;
-    out property <color> lilac: #E1DEF3;
-    out property <color> danger: #9A2B22;
-    out property <color> danger-fill: #F4D6D3;
-    out property <color> box-line: #AEB7B0;
-    out property <color> scrim: #1D242059;
+    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    out property <color> bg: dark ? #0E0E0E : #E9ECE6;
+    out property <color> surface: dark ? #181818 : #FBFBF8;
+    out property <color> surface-soft: dark ? #242424 : #F2F4EF;
+    out property <color> field: dark ? #242424 : #EEF1EB;
+    out property <color> raised: dark ? #2E2E2E : #FFFFFF;
+    out property <color> ink: dark ? #EDEDED : #1D2420;
+    out property <color> on-ink: dark ? #2E2E2E : #FFFFFF;
+    out property <color> ink-hover: dark ? #D2D2D2 : #333C37;
+    out property <color> ink-dim: dark ? #A3A3A3 : #5A645E;
+    out property <color> line: dark ? #2C2C2C : #E2E6DF;
+    out property <color> down: dark ? #6E9BF5 : #2F62C9;
+    out property <color> up: dark ? #F0954F : #C8641E;
+    out property <color> accent: dark ? #5DBB8A : #2E6B4E;
+    out property <color> mint: dark ? #202020 : #D6EADB;
+    out property <color> sky: dark ? #202020 : #D9E6F5;
+    out property <color> peach: dark ? #202020 : #F5DCCB;
+    out property <color> lilac: dark ? #202020 : #E1DEF3;
+    out property <color> danger: dark ? #F28B82 : #9A2B22;
+    out property <color> danger-fill: dark ? #3A2422 : #F4D6D3;
+    out property <color> box-line: dark ? #5A5A5A : #AEB7B0;
+    out property <color> scrim: dark ? #000000A6 : #1D242059;
+    out property <color> shadow: dark ? #00000080 : #1E281E40;
+
+    // List rows and pills
+    out property <color> row-selected: dark ? #232323 : #EEF3EC;
+    out property <color> row-selected-line: dark ? #3A3A3A : #C9D8CC;
+    out property <color> paused-fill: dark ? #242424 : #ECECE6;
+    out property <color> paused-bar: dark ? #6B6B6B : #A3AAA5;
+    out property <color> ink-downloading: dark ? #9DBDF7 : #1F4C9E;
+    out property <color> ink-seeding: dark ? #8FD6AE : #24583F;
+    out property <color> ink-paused: dark ? #BDBDBD : #4D5550;
+    out property <color> ink-queued: dark ? #C3BAF7 : #4A3F92;
+    out property <color> ink-stalled: dark ? #F2B48A : #8A4313;
+    out property <color> notice-ink: dark ? #F2B48A : #5C2E0E;
+    out property <color> mint-ink: dark ? #B5B5B5 : #2F4A3B;
+    out property <color> sky-ink: dark ? #B5B5B5 : #24406F;
+    out property <color> drop-fill: dark ? #181818D9 : #D6EADBD9;
+
+    // Detail bubble
+    out property <color> speed-tile: dark ? #202020 : #EEF3F9;
+    out property <color> pieces-tile: dark ? #202020 : #D6EADB;
+    out property <color> tile-ink: dark ? #B5B5B5 : #3F4842;
+    out property <color> tile-line: dark ? #3A3A3A : #B5CDBD;
+    out property <color> piece-have: dark ? #3E6B52 : #A9C7B3;
+    out property <color> piece-new: dark ? #7EE0A8 : #3FA36D;
+    out property <color> piece-missing: dark ? #333333 : #FFFFFF;
+    out property <color> rarity-bar: dark ? #5E5E5E : #8FB59D;
+    out property <color> rare-ink: dark ? #F2B48A : #8A4313;
+    // Colours of the peers sending pieces right now; the last one is "someone else".
+    out property <[color]> senders: dark ? [#6E9BF5, #F0954F, #A79FEF, #4CC2B3, #8A8A8A] : [#2F62C9, #C8641E, #8D84D6, #2E9C8F, #7D8781];
 }
 
 // Stroke icons drawn on a 24×24 grid.
@@ -40,6 +76,7 @@ export global Icons {
     out property <string> chevron-down: "M6 9.5l6 6 6-6";
     out property <string> arrow-up: "M7 14.5l5-5 5 5";
     out property <string> arrow-down: "M7 9.5l5 5 5-5";
+    out property <string> copy: "M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9";
 }
 
 export component Icon inherits Path {
@@ -68,7 +105,7 @@ export component Check inherits Rectangle {
     border-color: Tokens.box-line;
     if state > 0: Icon {
         d: state == 2 ? Icons.check : Icons.dash;
-        tint: white;
+        tint: Tokens.on-ink;
         size: 14px;
         stroke-width: 2.6px;
     }
@@ -103,14 +140,14 @@ export component Button inherits Rectangle {
     height: 48px;
     min-width: label.preferred-width + 32px;
     border-radius: 14px;
-    background: !enabled ? (primary ? #1D242066 : Tokens.field)
-        : primary ? (ta.has-hover ? #333C37 : Tokens.ink)
+    background: !enabled ? (primary ? Tokens.ink.with-alpha(0.4) : Tokens.field)
+        : primary ? (ta.has-hover ? Tokens.ink-hover : Tokens.ink)
         : (ta.has-hover ? Tokens.line : Tokens.field);
     accessible-role: button;
     accessible-label: text;
     label := Text {
         text: root.text;
-        color: primary ? white : root.enabled ? Tokens.ink : Tokens.ink-dim;
+        color: primary ? Tokens.on-ink : root.enabled ? Tokens.ink : Tokens.ink-dim;
         font-size: root.font-size;
         font-weight: 700;
     }

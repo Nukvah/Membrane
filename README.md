@@ -21,9 +21,12 @@ The app is still being built and does not have all of this yet. More screens and
 | ![Settings, light](docs/design/mockups/5-settings-speed-data.png) | ![Settings, dark](docs/design/mockups/dark/5-settings-speed-data.png) |
 | Settings: data cap, speed limits, connections | Same, dark theme |
 
-The current prototype window, for comparison:
+The app as it is now (M3), running against a local test swarm:
 
-![Prototype torrent list](docs/prototype/list.png)
+| Overview | Peers, dark |
+|---|---|
+| ![Overview tab](docs/app/overview.png) | ![Peers tab, dark theme](docs/app/peers-dark.png) |
+| ![Trackers tab](docs/app/trackers.png) | ![Files tab](docs/app/files.png) |
 
 ## Status
 
@@ -44,7 +47,22 @@ Usable for daily downloading (milestone M2 of [docs/ROADMAP.md](docs/ROADMAP.md)
 - Rows show errors in place: disk full, save folder missing, files missing (a folder that was moved
   or a drive that was unplugged; resume to check and download again).
 
-The detail tabs, settings and packaging come next.
+- **Detail bubble** under the list, for the selected torrent (milestone M3):
+  - **Overview**: down/up speed over the last 60 seconds; the pieces island, a 42×7 grid where
+    each dot is a stretch of the torrent (have, just finished, missing, or the colour of the peer
+    sending it) with a bar under each column for how many peers have that stretch; and the stats
+    row (downloaded, uploaded and ratio, time left, availability, save folder, info hash with copy).
+  - **Trackers**: status, seeds, peers and next announce per tracker, with errors in words
+    (timed out, host not found, the tracker's own reason); peers found by DHT, peer exchange and
+    local discovery; **Add tracker** on a running torrent.
+  - **Peers**: country flag, address, client, how much the peer has, speeds, uTP or TCP; chips per
+    country to show only one. Countries come from a public-domain table bundled with the app.
+  - **Files**: tree with checkboxes, progress and priority. Skip stops a file downloading, High
+    fetches it first.
+- **Dark theme** follows the system (`MEMBRANE_THEME=light` or `dark` overrides it until the
+  settings window exists).
+
+Settings and the data cap, desktop integration and packaging come next.
 
 ## Build and run
 
@@ -71,6 +89,7 @@ Environment variables for development:
 | `MEMBRANE_PEERS=ip:port,...` | Hand these peers to every torrent, for local swarm testing. |
 | `MEMBRANE_DOWN_LIMIT=bytes_per_sec` | Cap the download speed. |
 | `MEMBRANE_UP_LIMIT=bytes_per_sec` | Cap the upload speed. |
+| `MEMBRANE_THEME=light\|dark` | Force the light or dark theme instead of following the system. |
 | `RUST_LOG=...` | Log filter (defaults to warnings). |
 
 ### Local swarm for testing

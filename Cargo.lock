@@ -3411,6 +3411,7 @@ dependencies = [
  "anyhow",
  "fs4",
  "membrane-core",
+ "png",
  "rfd",
  "slint",
  "slint-build",

@@ -273,13 +273,13 @@ impl PieceTracker {
         self.inflight.contains_key(&piece)
     }
 
-    /// Get the number of pieces currently in-flight.
-    #[allow(dead_code)]
     /// Membrane: pieces being downloaded right now and who from.
     pub fn iter_inflight(&self) -> impl Iterator<Item = (&ValidPieceIndex, &InflightPiece)> {
         self.inflight.iter()
     }
 
+    /// Get the number of pieces currently in-flight.
+    #[allow(dead_code)]
     pub fn inflight_count(&self) -> usize {
         self.inflight.len()
     }

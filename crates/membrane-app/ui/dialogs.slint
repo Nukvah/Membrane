@@ -26,7 +26,7 @@ component Panel inherits Rectangle {
     background: Tokens.surface;
     drop-shadow-blur: 30px;
     drop-shadow-offset-y: 12px;
-    drop-shadow-color: #1E281E40;
+    drop-shadow-color: Tokens.shadow;
 }
 
 component Tile inherits Rectangle {
@@ -52,7 +52,7 @@ component SmallButton inherits Rectangle {
     height: 30px;
     width: t.preferred-width + 22px;
     border-radius: 10px;
-    background: ta.has-hover ? Tokens.raised : #E2E6DF;
+    background: ta.has-hover ? Tokens.raised : Tokens.line;
     accessible-role: button;
     accessible-label: text;
     t := Text { text: root.text; color: Tokens.ink; font-size: 12.5px; font-weight: 700; }
@@ -182,8 +182,8 @@ export component AddDialog inherits Rectangle {
                 }
                 if !root.compact: HorizontalLayout {
                     spacing: 10px;
-                    Tile { label: "SELECTED"; value: root.selected-size; background: Tokens.mint; label-color: #2F4A3B; horizontal-stretch: 1; }
-                    Tile { label: "FREE SPACE"; value: root.free-space; background: Tokens.sky; label-color: #24406F; horizontal-stretch: 1; }
+                    Tile { label: "SELECTED"; value: root.selected-size; background: Tokens.mint; label-color: Tokens.mint-ink; horizontal-stretch: 1; }
+                    Tile { label: "FREE SPACE"; value: root.free-space; background: Tokens.sky; label-color: Tokens.sky-ink; horizontal-stretch: 1; }
                 }
 
                 VerticalLayout {
@@ -225,7 +225,7 @@ export component AddDialog inherits Rectangle {
                         for f[i] in root.files: Rectangle {
                             height: 34px;
                             border-radius: 10px;
-                            background: i == 0 && f.depth == 0 && f.folder ? #F1F4EE : row-ta.has-hover ? Tokens.surface-soft : transparent;
+                            background: i == 0 && f.depth == 0 && f.folder ? Tokens.surface-soft : row-ta.has-hover ? Tokens.surface-soft : transparent;
                             row-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { root.toggle-file(i); }

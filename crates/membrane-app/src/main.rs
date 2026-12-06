@@ -8,8 +8,11 @@
 //! Set `MEMBRANE_RSS_LOG=1` to print memory, peers and speeds to stderr every 5 seconds.
 //! Set `MEMBRANE_PEERS=ip:port,...` to hand extra peers to every torrent (local swarm testing).
 //! Set `MEMBRANE_DOWN_LIMIT` / `MEMBRANE_UP_LIMIT` (bytes per second) to cap speeds.
+//! Set `MEMBRANE_THEME=light` or `dark` to override the system theme (until Settings has it).
 
+mod detail_view;
 mod format;
+mod geo;
 mod list;
 mod paths;
 mod tree;
@@ -21,9 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use detail_view::DetailView;
 use list::{Column, FILTERS, ListState};
 use membrane_core::{
-    AddRequest, Engine, EngineOptions, Preview, PreviewTask, Source, Status, TorrentRow,
+    AddRequest, Engine, EngineOptions, Preview, PreviewTask, Priority, Source, Status, TorrentRow,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tree::FileTree;
@@ -93,7 +97,14 @@ fn main() -> anyhow::Result<()> {
         native_dialog_open: false,
         drops: Vec::new(),
         remove_ids: Vec::new(),
+        detail: DetailView::default(),
     };
+    match std::env::var("MEMBRANE_THEME").as_deref() {
+        Ok("dark") => ui.global::<Tokens>().set_dark(true),
+        Ok("light") => ui.global::<Tokens>().set_dark(false),
+        _ => {}
+    }
+    app.detail.attach(&ui);
     ui.set_torrents(ModelRc::from(app.rows_model.clone()));
     ui.set_chips(ModelRc::from(app.chips_model.clone()));
     ui.set_add_files(ModelRc::from(app.files_model.clone()));
@@ -245,7 +256,58 @@ fn wire(ui: &AppWindow) {
     ui.on_add_confirm(|| with_app(|app, ui| app.confirm_add(ui)));
     ui.on_add_cancel(|| with_app(|app, ui| app.close_add(ui)));
 
+    wire_detail(ui);
     wire_drops(ui);
+}
+
+fn wire_detail(ui: &AppWindow) {
+    let d = ui.global::<DetailData>();
+    d.on_tab_changed(|tab| {
+        with_app(move |app, ui| {
+            app.detail.tab = tab.clamp(0, 3) as usize;
+            app.push_detail(ui);
+        })
+    });
+    d.on_country_picked(|i| {
+        with_app(move |app, ui| {
+            app.detail.pick_country(i);
+            app.push_detail(ui);
+        })
+    });
+    d.on_add_tracker(|url| {
+        with_app(move |app, ui| {
+            let Some(id) = app.list.focused().map(|r| r.id) else {
+                return;
+            };
+            if url.trim().is_empty() {
+                return;
+            }
+            app.engine.add_tracker(id, &url);
+            let d = ui.global::<DetailData>();
+            d.set_adding_tracker(false);
+            d.set_new_tracker(SharedString::new());
+            after(Duration::from_millis(400), |app, ui| app.refresh(ui));
+        })
+    });
+    d.on_file_expand(|line| {
+        with_app(move |app, _| app.detail.expand(line.max(0) as usize))
+    });
+    d.on_file_toggle(|line| {
+        with_app(move |app, ui| {
+            let line = line.max(0) as usize;
+            if let Some(p) = app.detail.toggle_priority(line) {
+                app.set_priority(ui, line, p);
+            }
+        })
+    });
+    d.on_file_priority(|line, p| {
+        let p = match p {
+            0 => Priority::High,
+            2 => Priority::Skip,
+            _ => Priority::Normal,
+        };
+        with_app(move |app, ui| app.set_priority(ui, line.max(0) as usize, p))
+    });
 }
 
 /// Files dragged onto the window. winit reports one event per file and nothing for
@@ -295,11 +357,13 @@ struct App {
     native_dialog_open: bool,
     drops: Vec<PathBuf>,
     remove_ids: Vec<usize>,
+    detail: DetailView,
 }
 
 impl App {
     fn refresh(&mut self, ui: &AppWindow) {
         self.list.set_rows(self.engine.snapshot());
+        self.detail.record_speeds(self.list.all());
         self.push_list(ui);
 
         for n in self.engine.take_notices() {
@@ -323,12 +387,26 @@ impl App {
         );
     }
 
+    fn set_priority(&mut self, ui: &AppWindow, line: usize, p: Priority) {
+        let Some((id, files)) = self.detail.files_under(line) else {
+            return;
+        };
+        self.engine.set_priority(id, &files, p);
+        // librqbit applies the file list in the background; show it once it has.
+        after(Duration::from_millis(150), |app, ui| app.push_detail(ui));
+        let _ = ui;
+    }
+
     fn notice(&mut self, ui: &AppWindow, text: String) {
         ui.set_notice(text.into());
         self.notice_until = Some(Instant::now() + NOTICE_TIME);
     }
 
-    fn push_list(&self, ui: &AppWindow) {
+    fn push_detail(&mut self, ui: &AppWindow) {
+        self.detail.refresh(&self.engine, self.list.focused(), ui);
+    }
+
+    fn push_list(&mut self, ui: &AppWindow) {
         let rows = self.list.all();
         for (i, label) in FILTERS.iter().enumerate() {
             let chip = FilterChip {
@@ -350,6 +428,7 @@ impl App {
         let (col, desc) = self.list.sort.map_or((-1, false), |(c, d)| (c.index(), d));
         ui.set_sort_column(col);
         ui.set_sort_desc(desc);
+        self.push_detail(ui);
     }
 
     fn ask_remove(&mut self, ui: &AppWindow) {
@@ -633,7 +712,7 @@ impl App {
     }
 }
 
-fn set_row<T: Clone + PartialEq + 'static>(model: &VecModel<T>, i: usize, value: T) {
+pub(crate) fn set_row<T: Clone + PartialEq + 'static>(model: &VecModel<T>, i: usize, value: T) {
     if i < model.row_count() {
         if model.row_data(i).as_ref() != Some(&value) {
             model.set_row_data(i, value);
@@ -644,7 +723,7 @@ fn set_row<T: Clone + PartialEq + 'static>(model: &VecModel<T>, i: usize, value:
 }
 
 /// Update rows in place so Slint only re-renders what changed.
-fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+pub(crate) fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
     let n = items.len();
     for (i, item) in items.into_iter().enumerate() {
         set_row(model, i, item);

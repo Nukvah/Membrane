@@ -41,6 +41,11 @@ pub struct Detail {
     pub sources: Sources,
     pub files: Vec<File>,
     pub private: bool,
+    /// Always filled, for the tab labels.
+    pub file_count: usize,
+    pub tracker_count: usize,
+    /// Running (not paused, checking or failed).
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -193,10 +198,18 @@ pub(crate) fn build(
         info_hash: t.info_hash().as_string(),
         save_path: save_path(t),
         private: t.with_metadata(|m| m.info.info().private).unwrap_or(false),
+        file_count: t
+            .with_metadata(|m| m.info.iter_file_details().filter(|f| !f.attrs().padding).count())
+            .unwrap_or(0),
+        tracker_count: t.shared().trackers.read().len(),
+        live: t.live().is_some(),
         ..Default::default()
     };
 
-    let swarm: Option<SwarmDetail> = t.membrane_detail(want.cells.max(1), want.peers);
+    // One pass over every peer's bitfield: skip it when nothing shown needs it.
+    let swarm: Option<SwarmDetail> = (want.cells > 0 || want.peers || want.trackers)
+        .then(|| t.membrane_detail(want.cells.max(1), want.peers))
+        .flatten();
     match &swarm {
         Some(s) => {
             d.total_pieces = s.total_pieces;
@@ -284,17 +297,15 @@ pub(crate) fn build(
 }
 
 /// The pieces grid of a paused torrent: what we have, nothing about peers.
+/// Cells cover pieces the same way as for a running torrent (see librqbit's
+/// `membrane_detail`).
 fn offline_cells(t: &ManagedTorrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
     let total = d.total_pieces as usize;
     if total == 0 {
         return Vec::new();
     }
-    let n = cells.min(total);
-    let mut out = vec![Cell::default(); n];
-    for (i, c) in out.iter_mut().enumerate() {
-        c.pieces = (((i + 1) * total / n) - (i * total / n)) as u32;
-    }
     // Without the live bitfield, spread each file's progress over its pieces.
+    let mut have = vec![false; total];
     let stats = t.stats();
     let _ = t.with_metadata(|m| {
         for (fi, done) in m.file_infos.iter().zip(stats.file_progress.iter()) {
@@ -302,18 +313,27 @@ fn offline_cells(t: &ManagedTorrent, cells: usize, d: &mut Detail) -> Vec<Cell> 
                 continue;
             }
             let range = fi.piece_range_usize();
-            let pieces = range.len() as f64;
-            let have = ((*done as f64 / fi.len as f64) * pieces).round() as usize;
-            for p in range.take(have) {
-                out[p * n / total].have += 1;
+            let n = ((*done as f64 / fi.len as f64) * range.len() as f64).round() as usize;
+            for p in range.take(n) {
+                if let Some(h) = have.get_mut(p) {
+                    *h = true;
+                }
             }
         }
     });
-    for c in &mut out {
-        c.have = c.have.min(c.pieces);
-    }
-    d.have_pieces = out.iter().map(|c| c.have).sum();
-    out
+    d.have_pieces = have.iter().filter(|&&h| h).count() as u32;
+    let n = cells.max(1);
+    (0..n)
+        .map(|c| {
+            let lo = c * total / n;
+            let hi = ((c + 1) * total / n).max(lo + 1).min(total);
+            Cell {
+                pieces: (hi - lo) as u32,
+                have: have[lo..hi].iter().filter(|&&h| h).count() as u32,
+                ..Default::default()
+            }
+        })
+        .collect()
 }
 
 fn save_path(t: &ManagedTorrent) -> PathBuf {
@@ -358,14 +378,13 @@ fn trackers(t: &ManagedTorrent) -> Vec<Tracker> {
         })
         .collect();
     // Trackers of a torrent that hasn't run since the app started aren't in the report yet.
-    let mut known: Vec<String> = t
+    let known: Vec<String> = t
         .shared()
         .trackers
         .read()
         .iter()
         .map(|u| u.to_string())
         .collect();
-    known.sort();
     for url in known {
         if !out.iter().any(|t| t.url == url) {
             out.push(Tracker {
@@ -378,6 +397,8 @@ fn trackers(t: &ManagedTorrent) -> Vec<Tracker> {
             });
         }
     }
+    // The torrent keeps its trackers in a set, so there is no order to keep: A to Z.
+    out.sort_by(|a, b| a.url.cmp(&b.url));
     out
 }
 

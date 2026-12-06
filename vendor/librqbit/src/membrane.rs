@@ -104,7 +104,8 @@ pub struct SwarmDetail {
     /// Full copies of the torrent among live peers, like other clients' "availability":
     /// the rarest piece's peer count plus the share of pieces more common than that.
     pub distributed_copies: f32,
-    /// `cells` long, or one cell per piece for torrents with fewer pieces.
+    /// Always `cells` long. A cell has a run of pieces, or, in torrents with fewer
+    /// pieces than cells, shares one piece with its neighbours.
     pub cells: Vec<SwarmCell>,
     /// Live peers. Empty unless asked for.
     pub peers: Vec<SwarmPeer>,

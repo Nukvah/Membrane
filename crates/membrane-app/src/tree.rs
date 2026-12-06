@@ -1,6 +1,6 @@
-//! File tree with checkboxes for the add dialog. Plain data, no UI types.
+//! File tree with checkboxes, for the add dialog and the Files tab. Plain data, no UI types.
 
-use membrane_core::PreviewFile;
+use membrane_core::{File, Priority, PreviewFile};
 
 #[derive(Debug, Clone)]
 struct Node {
@@ -13,6 +13,9 @@ struct Node {
     checked: bool,
     /// The subtree is `nodes[i + 1..end]` (nodes are stored depth first).
     end: usize,
+    /// Files tab only: bytes done and priority (files; folders sum up their files).
+    done: u64,
+    priority: Priority,
 }
 
 /// One visible line.
@@ -25,6 +28,9 @@ pub struct Line {
     pub expanded: bool,
     /// 0 none, 1 some, 2 all
     pub checked: u8,
+    pub done: u64,
+    /// `None` for a folder whose files differ.
+    pub priority: Option<Priority>,
 }
 
 #[derive(Debug, Default)]
@@ -77,6 +83,8 @@ impl Build {
                 expanded: expand,
                 checked: true,
                 end: 0,
+                done: 0,
+                priority: Priority::Normal,
             });
             let len = f.flatten(depth + 1, expand, out);
             out[at].len = len;
@@ -93,6 +101,8 @@ impl Build {
                 expanded: false,
                 checked: true,
                 end,
+                done: 0,
+                priority: Priority::Normal,
             });
             total += len;
         }
@@ -130,6 +140,78 @@ impl FileTree {
         };
         t.relayout();
         t
+    }
+
+    /// The Files tab's tree. Call [`FileTree::update`] to fill in progress.
+    pub fn from_files(files: &[File], root: Option<&str>) -> Self {
+        let preview: Vec<PreviewFile> = files
+            .iter()
+            .map(|f| PreviewFile {
+                index: f.index,
+                path: f.path.clone(),
+                len: f.len,
+            })
+            .collect();
+        let mut t = Self::new(&preview, root);
+        t.update(files);
+        t
+    }
+
+    /// Same files as this tree (by index)? If not, build a new one.
+    pub fn same_files(&self, files: &[File]) -> bool {
+        let mut mine: Vec<usize> = self.files().filter_map(|n| n.file).collect();
+        let mut theirs: Vec<usize> = files.iter().map(|f| f.index).collect();
+        mine.sort_unstable();
+        theirs.sort_unstable();
+        mine == theirs
+    }
+
+    /// New progress and priorities, keeping what is expanded.
+    pub fn update(&mut self, files: &[File]) {
+        for n in &mut self.nodes {
+            if let Some(i) = n.file
+                && let Some(f) = files.iter().find(|f| f.index == i)
+            {
+                n.done = f.done;
+                n.priority = f.priority;
+                n.checked = f.priority != Priority::Skip;
+            }
+        }
+        for i in (0..self.nodes.len()).rev() {
+            if self.nodes[i].file.is_none() {
+                let end = self.nodes[i].end;
+                let done = self.nodes[i + 1..end]
+                    .iter()
+                    .filter(|c| c.file.is_some())
+                    .map(|c| c.done)
+                    .sum();
+                self.nodes[i].done = done;
+            }
+        }
+    }
+
+    /// Torrent file indexes under a visible line (just the file for a file line).
+    pub fn files_under(&self, line: usize) -> Vec<usize> {
+        let Some(&i) = self.lines.get(line) else {
+            return Vec::new();
+        };
+        self.nodes[i..self.nodes[i].end]
+            .iter()
+            .filter_map(|n| n.file)
+            .collect()
+    }
+
+    fn priority(&self, i: usize) -> Option<Priority> {
+        let n = &self.nodes[i];
+        if n.file.is_some() {
+            return Some(n.priority);
+        }
+        let mut it = self.nodes[i + 1..n.end]
+            .iter()
+            .filter(|c| c.file.is_some())
+            .map(|c| c.priority);
+        let first = it.next()?;
+        it.all(|p| p == first).then_some(first)
     }
 
     fn relayout(&mut self) {
@@ -175,6 +257,8 @@ impl FileTree {
                 folder: n.file.is_none(),
                 expanded: n.expanded,
                 checked: self.state(i),
+                done: n.done,
+                priority: self.priority(i),
             }
         })
     }
@@ -297,6 +381,38 @@ mod tests {
         assert_eq!(t.lines().count(), 4);
         t.expand(0);
         assert_eq!(t.lines().count(), 1);
+    }
+
+    #[test]
+    fn files_tab_tree() {
+        let f = |index, path: &str, len, done, priority| File {
+            index,
+            path: path.split('/').map(str::to_owned).collect(),
+            len,
+            done,
+            priority,
+        };
+        let files = [
+            f(0, "starfall.iso", 100, 50, Priority::High),
+            f(1, "sums/SHA256SUMS", 2, 2, Priority::Normal),
+            f(2, "sums/SHA256SUMS.sig", 2, 2, Priority::Normal),
+            f(3, "notes.txt", 4, 0, Priority::Skip),
+        ];
+        let mut t = FileTree::from_files(&files, Some("starfall"));
+        let lines: Vec<_> = t.lines().collect();
+        assert_eq!(lines[0].done, 54);
+        assert_eq!(lines[0].priority, None); // mixed
+        assert_eq!(lines[0].checked, 1);
+        assert_eq!(lines[1].name, "sums");
+        assert_eq!(lines[1].priority, Some(Priority::Normal));
+        assert_eq!(t.files_under(1), vec![1, 2]);
+        t.expand(1);
+        let mut files = files;
+        files[3].priority = Priority::Normal;
+        t.update(&files);
+        assert!(t.same_files(&files));
+        assert_eq!(t.lines().count(), 4);
+        assert_eq!(t.lines().next().unwrap().checked, 2);
     }
 
     #[test]
