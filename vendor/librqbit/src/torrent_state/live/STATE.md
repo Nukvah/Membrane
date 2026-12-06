@@ -136,8 +136,8 @@ IN_FLIGHT → QUEUED (for pieces owned by dead peer)
 
 2. `release_pieces_owned_by()`:
    - Removes all entries from `inflight` where `peer == dead_peer_addr`
-   - For each removed piece, calls `chunks.mark_piece_broken_if_not_have(piece)`
-   - This sets `queue_pieces[p] = true` and clears `chunk_status` for piece
+   - For each removed piece, calls `chunks.requeue_piece_keep_chunks(piece)` (Membrane)
+   - This sets `queue_pieces[p] = true` and keeps `chunk_status`, so written blocks are not fetched again
    - Returns count of released pieces
 
 This maintains the invariant: pieces transition cleanly from IN_FLIGHT → QUEUED.
@@ -160,7 +160,7 @@ IN_FLIGHT → QUEUED (for all in-flight pieces)
 
 1. `pause()`:
    - Calls `PieceTracker::into_chunks()` which:
-     - For each piece in `inflight`, calls `mark_piece_broken_if_not_have(piece)`
+     - For each piece in `inflight`, calls `requeue_piece_keep_chunks(piece)` (Membrane: written blocks are kept)
      - Returns the inner `ChunkTracker`
    - Stores the `ChunkTracker` for resume
 

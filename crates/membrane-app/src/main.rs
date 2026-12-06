@@ -59,6 +59,10 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| "warn,membrane=info".into()),
         )
         .init();
+    // Test aid: check that notifications reach the desktop without waiting for a cap.
+    if std::env::var_os("MEMBRANE_TEST_NOTIFY").is_some() {
+        notify::send("Membrane", "Notifications work.");
+    }
 
     let mut dir: Option<PathBuf> = None;
     let mut state: Option<PathBuf> = paths::state_dir();

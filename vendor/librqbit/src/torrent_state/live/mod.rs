@@ -1800,6 +1800,17 @@ impl PeerHandler {
             };
 
             for chunk in self.state.lengths.iter_chunk_infos(next) {
+                // Membrane: a piece taken over from another peer, or after a pause, may
+                // have blocks written already. Don't download them twice.
+                if self
+                    .state
+                    .lock_read("is_chunk_downloaded")
+                    .get_pieces()?
+                    .chunks()
+                    .is_chunk_downloaded(&chunk)
+                {
+                    continue;
+                }
                 let request = Request {
                     index: next.get(),
                     begin: chunk.offset,
