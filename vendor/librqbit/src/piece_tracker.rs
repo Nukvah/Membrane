@@ -104,7 +104,8 @@ impl PieceTracker {
     pub fn into_chunks(mut self) -> ChunkTracker {
         // Requeue all in-flight pieces so they'll be re-downloaded on resume
         for piece in self.inflight.into_keys() {
-            self.chunks.mark_piece_broken_if_not_have(piece);
+            // Membrane: keep the blocks already written (see requeue_piece_keep_chunks).
+            self.chunks.requeue_piece_keep_chunks(piece);
         }
         self.chunks
     }
@@ -255,7 +256,8 @@ impl PieceTracker {
         let count = pieces_to_release.len();
         for piece in pieces_to_release {
             self.inflight.remove(&piece);
-            self.chunks.mark_piece_broken_if_not_have(piece);
+            // Membrane: keep the blocks already written (see requeue_piece_keep_chunks).
+            self.chunks.requeue_piece_keep_chunks(piece);
         }
         count
     }

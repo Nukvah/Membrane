@@ -8,8 +8,9 @@ pub fn send(title: &str, body: &str) {
         .spawn(move || {
             let mut n = notify_rust::Notification::new();
             n.summary(&title).body(&body).appname("Membrane");
-            if let Err(e) = n.show() {
-                tracing::info!("notification not shown: {e}");
+            match n.show() {
+                Ok(_) => tracing::info!("notification sent: {title}"),
+                Err(e) => tracing::warn!("notification not shown: {e}"),
             }
         })
         .ok();

@@ -269,6 +269,26 @@ impl ChunkTracker {
         }
     }
 
+    /// Membrane: put a piece back in the queue but keep the blocks already written, so
+    /// only the missing ones are fetched again. Used when its peer drops or the torrent
+    /// is paused: wiping them (as on a hash failure) downloaded the same blocks again,
+    /// which counted towards the data cap. On a real swarm a third of the bytes were.
+    pub fn requeue_piece_keep_chunks(&mut self, index: ValidPieceIndex) {
+        if self.is_piece_have(index) {
+            return;
+        }
+        self.queue_pieces.set(index.get() as usize, true);
+    }
+
+    /// Membrane: whether this block is already written (and so needn't be requested).
+    pub fn is_chunk_downloaded(&self, chunk: &ChunkInfo) -> bool {
+        let range = self.lengths.chunk_range(chunk.piece_index);
+        self.chunk_status
+            .get(range)
+            .and_then(|r| r.get(chunk.chunk_index as usize).map(|b| *b))
+            .unwrap_or(false)
+    }
+
     pub fn mark_piece_downloaded(&mut self, idx: ValidPieceIndex) {
         let id = idx.get() as usize;
         // While its hash was being checked the piece was neither in-flight nor have, and
