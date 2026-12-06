@@ -26,6 +26,8 @@ use crate::{
 /// The pieces grid: 42 columns of 7 dots (docs/design).
 pub const COLS: usize = 42;
 pub const ROWS: usize = 7;
+/// Cells per bar in the ribbon's histogram (COLS * ROWS / 2 = 147 bars).
+const RIBBON_GROUP: usize = 2;
 /// Seconds of speed history in the chart.
 const HISTORY: usize = 60;
 /// How long a dot stays "just finished".
@@ -62,6 +64,7 @@ pub struct DetailView {
 struct Models {
     dots: Rc<VecModel<PieceDot>>,
     bars: Rc<VecModel<RarityBar>>,
+    ribbon_bars: Rc<VecModel<RarityBar>>,
     senders: Rc<VecModel<Sender>>,
     trackers: Rc<VecModel<TrackerItem>>,
     sources: Rc<VecModel<SourceCard>>,
@@ -75,6 +78,7 @@ impl Default for Models {
         Self {
             dots: Rc::default(),
             bars: Rc::default(),
+            ribbon_bars: Rc::default(),
             senders: Rc::default(),
             trackers: Rc::default(),
             sources: Rc::default(),
@@ -91,6 +95,7 @@ impl DetailView {
         let m = &self.models;
         d.set_dots(ModelRc::from(m.dots.clone()));
         d.set_bars(ModelRc::from(m.bars.clone()));
+        d.set_ribbon_bars(ModelRc::from(m.ribbon_bars.clone()));
         d.set_senders(ModelRc::from(m.senders.clone()));
         d.set_trackers(ModelRc::from(m.trackers.clone()));
         d.set_sources(ModelRc::from(m.sources.clone()));
@@ -170,6 +175,7 @@ impl DetailView {
         let m = &self.models;
         m.dots.clear();
         m.bars.clear();
+        m.ribbon_bars.clear();
         m.senders.clear();
         m.trackers.clear();
         m.sources.clear();
@@ -281,6 +287,13 @@ impl DetailView {
                 self.prev_have[i] = c.have;
                 let new = self.new_ticks[i] > 0;
                 self.new_ticks[i] = self.new_ticks[i].saturating_sub(1);
+                // The ribbon tells partly done apart from have and missing.
+                let ribbon = match (complete, c.inflight_from) {
+                    (true, _) => 1,
+                    (false, Some(_)) => 3,
+                    _ if c.have > 0 => 2,
+                    _ => 0,
+                };
                 let (state, slot) = match (complete, new, c.inflight_from) {
                     (true, true, _) => (2, 0),
                     (true, false, _) => (1, 0),
@@ -289,7 +302,7 @@ impl DetailView {
                     (false, _, None) if c.have * 2 >= c.pieces && c.pieces > 0 => (1, 0),
                     _ => (0, 0),
                 };
-                PieceDot { state, slot }
+                PieceDot { state, slot, ribbon }
             })
             .collect();
         sync_model(&self.models.dots, dots);
@@ -319,6 +332,37 @@ impl DetailView {
             Vec::new()
         };
         sync_model(&self.models.bars, bars);
+
+        // The ribbon's finer histogram: one bar per RIBBON_GROUP cells.
+        let groups: Vec<(f32, u32)> = cells
+            .chunks(RIBBON_GROUP)
+            .map(|g| {
+                let mean = g.iter().map(|c| c.mean_peers).sum::<f32>() / g.len() as f32;
+                let min = g.iter().map(|c| c.min_peers).min().unwrap_or(0);
+                (mean, min)
+            })
+            .collect();
+        let gmax = groups.iter().map(|g| g.0).fold(0.0f32, f32::max);
+        let ribbon_bars: Vec<RarityBar> = if live_peers && gmax > 0.0 {
+            let rare_below = (gmax * 0.3).max(1.0);
+            groups
+                .iter()
+                .map(|&(mean, min)| RarityBar {
+                    level: mean / gmax,
+                    rare: (min as f32) < rare_below || mean < rare_below,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Where the rarest part sits, for the marker under the histogram.
+        let rarest_at = groups
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, g)| g.1)
+            .map_or(-1, |(i, _)| i as i32);
+        d.set_rarest_bar(if ribbon_bars.is_empty() { -1 } else { rarest_at });
+        sync_model(&self.models.ribbon_bars, ribbon_bars);
         d.set_rarest(
             match (detail.live, rarest) {
                 (false, _) => String::new(),

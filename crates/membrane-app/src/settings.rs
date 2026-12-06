@@ -285,6 +285,17 @@ pub enum Theme {
     System,
 }
 
+/// How the Overview's pieces tile draws the torrent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PiecesView {
+    /// One strip of the whole torrent, with how many peers have each part below it.
+    Ribbon,
+    /// A grid of dots, coloured by who is sending them right now.
+    #[default]
+    Live,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppOptions {
@@ -292,6 +303,7 @@ pub struct AppOptions {
     pub close_to_tray: bool,
     pub notify_finished: bool,
     pub theme: Theme,
+    pub pieces_view: PiecesView,
 }
 
 impl Default for AppOptions {
@@ -301,6 +313,7 @@ impl Default for AppOptions {
             close_to_tray: true,
             notify_finished: true,
             theme: Theme::System,
+            pieces_view: PiecesView::Live,
         }
     }
 }

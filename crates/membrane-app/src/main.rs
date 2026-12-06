@@ -380,6 +380,16 @@ fn wire(ui: &AppWindow) {
 
 fn wire_detail(ui: &AppWindow) {
     let d = ui.global::<DetailData>();
+    d.on_pieces_view_changed(|v| {
+        with_app(move |app, _ui| {
+            app.settings.settings.app.pieces_view = if v == 0 {
+                settings::PiecesView::Ribbon
+            } else {
+                settings::PiecesView::Live
+            };
+            app.settings.save();
+        })
+    });
     d.on_tab_changed(|tab| {
         with_app(move |app, ui| {
             app.detail.tab = tab.clamp(0, 3) as usize;
@@ -1377,6 +1387,10 @@ impl App {
             _ => settings_view::theme_value(self.settings.settings.app.theme),
         };
         ui.global::<Tokens>().set_theme(theme);
+        ui.global::<DetailData>().set_pieces_view(match self.settings.settings.app.pieces_view {
+            settings::PiecesView::Ribbon => 0,
+            settings::PiecesView::Live => 1,
+        });
     }
 
     fn push_settings(&self, ui: &AppWindow) {
