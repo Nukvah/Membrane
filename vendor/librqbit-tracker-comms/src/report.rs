@@ -33,9 +33,22 @@ pub struct TrackerStatus {
 #[derive(Debug, Default)]
 pub struct TrackerReport {
     trackers: Mutex<Vec<TrackerStatus>>,
+    /// Wakes the announce tasks that wait for their next turn ("Force re-announce").
+    kick: tokio::sync::Notify,
 }
 
 impl TrackerReport {
+    /// Ask every tracker again now instead of at its next turn. Trackers that are
+    /// backing off after an error are asked at their next retry.
+    pub fn reannounce(&self) {
+        self.kick.notify_waiters();
+    }
+
+    /// Wait until [`TrackerReport::reannounce`] is called.
+    pub(crate) async fn kicked(&self) {
+        self.kick.notified().await
+    }
+
     pub fn snapshot(&self) -> Vec<TrackerStatus> {
         self.trackers.lock().unwrap().clone()
     }

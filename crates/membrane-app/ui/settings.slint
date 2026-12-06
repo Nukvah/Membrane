@@ -113,7 +113,7 @@ export global SettingsData {
     callback slider-moved(int, float);
 }
 
-component Toggle inherits Rectangle {
+export component Toggle inherits Rectangle {
     in-out property <bool> on;
     in property <string> label;
     in property <bool> enabled: true;
@@ -146,7 +146,7 @@ component Toggle inherits Rectangle {
 }
 
 // Text box with a grey suffix ("max", "at once", "ratio").
-component NumberBox inherits Rectangle {
+export component NumberBox inherits Rectangle {
     in-out property <string> text;
     in property <string> suffix;
     in property <string> placeholder;
@@ -251,7 +251,7 @@ component UnitPicker inherits Rectangle {
 }
 
 // Number and unit in one white box ("25  MB/s ▾").
-component AmountBox inherits Rectangle {
+export component AmountBox inherits Rectangle {
     in-out property <string> text;
     in-out property <int> unit;
     in property <[string]> units;
@@ -297,7 +297,7 @@ component AmountBox inherits Rectangle {
     }
 }
 
-component Segmented inherits Rectangle {
+export component Segmented inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current;
     in property <color> track: Tokens.surface-soft;
@@ -329,7 +329,7 @@ component Segmented inherits Rectangle {
     }
 }
 
-component LimitSlider inherits Rectangle {
+export component LimitSlider inherits Rectangle {
     in property <float> pos;
     in property <color> tint;
     in property <bool> enabled: true;
@@ -385,7 +385,7 @@ component Tile inherits Rectangle {
     opacity: SettingsData.search == "" || (SettingsData.hits[index]) ? 1 : 0.35;
 }
 
-component TileTitle inherits HorizontalLayout {
+export component TileTitle inherits HorizontalLayout {
     in property <string> text;
     in property <string> icon;
     in property <color> tint: Tokens.ink-dim;
@@ -397,7 +397,7 @@ component TileTitle inherits HorizontalLayout {
 }
 
 // "Label / grey hint" on the left, a control on the right, a line below unless last.
-component SettingRow inherits VerticalLayout {
+export component SettingRow inherits VerticalLayout {
     in property <string> label;
     in property <string> hint;
     in property <bool> last;

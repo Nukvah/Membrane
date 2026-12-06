@@ -19,6 +19,7 @@ mod detail_view;
 mod format;
 mod geo;
 mod list;
+mod menus;
 mod notify;
 mod open;
 mod paths;
@@ -143,6 +144,10 @@ fn main() -> anyhow::Result<()> {
         drops: Vec::new(),
         remove_ids: Vec::new(),
         detail: DetailView::default(),
+        prompt: None,
+        options_for: None,
+        create: Default::default(),
+        applied: Default::default(),
     };
     drop(engine);
     for s in &sources {
@@ -378,6 +383,7 @@ fn wire(ui: &AppWindow) {
     ui.on_add_cancel(|| with_app(|app, ui| app.close_add(ui)));
 
     wire_detail(ui);
+    menus::wire(ui);
     wire_drops(ui);
     wire_settings(ui);
 }
@@ -563,6 +569,10 @@ struct App {
     drops: Vec<PathBuf>,
     remove_ids: Vec<usize>,
     detail: DetailView,
+    prompt: Option<menus::Prompt>,
+    options_for: Option<menus::OptionsFor>,
+    create: menus::CreateState,
+    applied: menus::Applied,
 }
 
 impl App {
@@ -640,6 +650,7 @@ impl App {
         ui.set_can_resume(self.list.can_resume());
         ui.set_can_pause(self.list.can_pause());
         ui.set_can_remove(self.list.can_remove());
+        self.push_menu_state(ui);
         let (col, desc) = self.list.sort.map_or((-1, false), |(c, d)| (c.index(), d));
         ui.set_sort_column(col);
         ui.set_sort_desc(desc);
@@ -1186,6 +1197,7 @@ impl App {
                 engine.relocate(id, to, move |result| {
                     with_app_later(move |app, ui| {
                         app.moving.remove(&id);
+                        app.applied.remove(&id);
                         // Single files share the unfinished folder itself: keep the entry
                         // while another torrent still downloads there.
                         let engine = app.engine().clone();
@@ -1236,8 +1248,9 @@ impl App {
         // Seeding goals.
         for r in &rows {
             if rules::seeding_done(r, &self.meta, &s.seeding, unix) {
+                let then = rules::seeding_for(r, &self.meta, &s.seeding).then;
                 self.meta.set_goal_done(&r.info_hash);
-                match s.seeding.then {
+                match then {
                     SeedAction::Pause => engine.pause(&[r.id]),
                     SeedAction::Remove => {
                         engine.remove(&[r.id], false);
@@ -1263,7 +1276,11 @@ impl App {
             }
             r.uploaded_bytes = self.meta.uploaded(r);
             r.completed_at = self.meta.get(&r.info_hash).and_then(|m| m.completed);
+            if let Some(name) = self.meta.get(&r.info_hash).and_then(|m| m.name.clone()) {
+                r.name = name;
+            }
         }
+        self.apply_torrent_limits(&rows);
 
         if self.last_save.elapsed() >= SAVE_EVERY {
             self.last_save = Instant::now();
@@ -1369,6 +1386,8 @@ impl App {
             }
         }
         self.usage.engine_restarted();
+        // A new engine knows no per-torrent caps yet.
+        self.applied.clear();
         self.after_engine_start();
         self.push_settings(ui);
         self.refresh(ui);

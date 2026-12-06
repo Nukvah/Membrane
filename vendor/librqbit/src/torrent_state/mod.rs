@@ -115,6 +115,8 @@ pub(crate) struct ManagedTorrentOptions {
     pub peer_max_request_window: Option<usize>,
     pub allow_overwrite: bool,
     pub output_folder: PathBuf,
+    // Membrane: kept in `membrane.ratelimits` instead, so it can change.
+    #[allow(dead_code)]
     pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
     pub peer_limit: Option<usize>,
@@ -305,6 +307,55 @@ impl ManagedTorrent {
         if let Some(live) = self.live() {
             live.membrane_set_file_order(&files);
         }
+    }
+
+    /// Membrane: this torrent's own speed caps (bytes per second, `None` for none). The
+    /// session's caps still apply on top. Not saved by librqbit.
+    pub fn membrane_set_ratelimits(&self, config: LimitsConfig) {
+        *self.shared.membrane.ratelimits.lock() = config;
+        if let Some(live) = self.live() {
+            live.membrane_set_ratelimits(config);
+        }
+    }
+
+    /// Membrane: ask every tracker for peers now.
+    pub fn membrane_reannounce(&self) {
+        self.shared.membrane.tracker_report.reannounce();
+    }
+
+    /// Membrane: turn a paused or failed torrent back into one that checks all its
+    /// files from scratch when started.
+    pub(crate) fn membrane_reset_to_checking(&self) -> anyhow::Result<()> {
+        let metadata = self.metadata.load_full().context("no file list yet")?;
+        let mut g = self.locked.write();
+        let files = match g.state.take() {
+            ManagedTorrentState::Paused(p) => p.files,
+            ManagedTorrentState::Error(e) => match self
+                .shared
+                .storage_factory
+                .create_and_init(self.shared(), &metadata)
+            {
+                Ok(f) => f,
+                Err(err) => {
+                    g.state = ManagedTorrentState::Error(e);
+                    return Err(err);
+                }
+            },
+            other => {
+                g.state = other;
+                bail!("it is already being checked");
+            }
+        };
+        let only_files = g.only_files.clone();
+        g.state = ManagedTorrentState::Initializing(Arc::new(TorrentStateInitializing::new(
+            self.shared.clone(),
+            metadata,
+            only_files,
+            files,
+            true,
+        )));
+        self.state_change_notify.notify_waiters();
+        Ok(())
     }
 
     /// Membrane: hand peer addresses to a live torrent. Torrents restored from the saved

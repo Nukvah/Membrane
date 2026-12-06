@@ -6,10 +6,11 @@ import { Tokens, Icons, Icon, IconButton } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
 import { DetailBubble, DetailData, PieceDot, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import { SettingsView, SettingsHeader, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
+import { OptionsDialog, OptionsData, CreateDialog, CreateData, PromptDialog } from "torrent_dialogs.slint";
 import "fonts/Figtree.ttf";
 import "fonts/AtkinsonHyperlegibleMono.ttf";
 
-export { FileRow, SaveFolder, DetailData, PieceDot, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
+export { OptionsData, CreateData, FileRow, SaveFolder, DetailData, PieceDot, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -287,7 +288,31 @@ export component AppWindow inherits Window {
     callback resume-selected();
     callback pause-selected();
     callback remove-selected();
+    // Shift+Delete: the remove dialog with "also delete the files" ticked.
+    callback remove-selected-with-files();
     callback dismiss-notice();
+
+    // Right-click menu of the list
+    in property <bool> one-selected;
+    in property <bool> can-recheck;
+    in property <bool> can-reannounce;
+    callback move-selected();
+    callback rename-selected();
+    callback options-selected();
+    callback recheck-selected();
+    callback reannounce-selected();
+    callback create-torrent();
+    in-out property <bool> options-open;
+    in-out property <bool> create-open;
+
+    // One-line prompt (rename)
+    in-out property <bool> prompt-open;
+    in property <string> prompt-title;
+    in property <string> prompt-label;
+    in-out property <string> prompt-text;
+    in property <string> prompt-hint;
+    callback prompt-confirm(string);
+    callback prompt-cancel();
 
     // Add dialog
     in-out property <bool> add-open;
@@ -346,7 +371,11 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if e.text == Key.Delete && root.can-remove {
-                root.remove-selected();
+                if e.modifiers.shift {
+                    root.remove-selected-with-files();
+                } else {
+                    root.remove-selected();
+                }
                 return accept;
             }
             reject
@@ -588,6 +617,15 @@ export component AppWindow inherits Window {
                                 MenuItem { title: "Resume"; enabled: root.can-resume; activated => { root.resume-selected(); } }
                                 MenuItem { title: "Pause"; enabled: root.can-pause; activated => { root.pause-selected(); } }
                                 MenuSeparator { }
+                                MenuItem { title: "Move location…"; enabled: root.can-recheck; activated => { root.move-selected(); } }
+                                MenuItem { title: "Rename…"; enabled: root.one-selected; activated => { root.rename-selected(); } }
+                                MenuItem { title: "Torrent options…"; enabled: root.one-selected; activated => { root.options-selected(); } }
+                                MenuSeparator { }
+                                MenuItem { title: "Force re-check"; enabled: root.can-recheck; activated => { root.recheck-selected(); } }
+                                MenuItem { title: "Force re-announce"; enabled: root.can-reannounce; activated => { root.reannounce-selected(); } }
+                                MenuSeparator { }
+                                MenuItem { title: "Create torrent…"; activated => { root.create-torrent(); } }
+                                MenuSeparator { }
                                 MenuItem { title: "Remove…"; enabled: root.can-remove; activated => { root.remove-selected(); } }
                             }
                             ListView {
@@ -686,6 +724,33 @@ export component AppWindow inherits Window {
             root.about-slint-open = false;
             root.licenses-open = false;
         }
+    }
+
+    if root.options-open: OptionsDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+
+    if root.create-open: CreateDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+
+    if root.prompt-open: PromptDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        title: root.prompt-title;
+        label: root.prompt-label;
+        text <=> root.prompt-text;
+        hint: root.prompt-hint;
+        confirm(t) => { root.prompt-confirm(t); }
+        cancel => { root.prompt-cancel(); }
     }
 
     if root.remove-open: RemoveDialog {

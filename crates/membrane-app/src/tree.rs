@@ -24,6 +24,8 @@ struct Node {
     total: u32,
     on: u32,
     mixed: bool,
+    /// Files tab: picked with a click, Ctrl+click or Shift+click.
+    selected: bool,
 }
 
 /// One visible line.
@@ -41,6 +43,7 @@ pub struct Line {
     pub priority: Option<Priority>,
     /// Byte ranges of `name` that match the search, in order, not overlapping.
     pub hits: Vec<(usize, usize)>,
+    pub selected: bool,
 }
 
 #[derive(Debug, Default)]
@@ -54,6 +57,10 @@ pub struct FileTree {
     matches: usize,
     /// Torrent file indexes, sorted, to notice a different file list cheaply.
     ids: Vec<usize>,
+    /// Node a Shift+click selects from.
+    anchor: Option<usize>,
+    /// Nodes selected, so a menu needn't walk every node.
+    picked: usize,
 }
 
 #[derive(Default)]
@@ -108,6 +115,7 @@ impl Build {
                 total: 0,
                 on: 0,
                 mixed: false,
+                selected: false,
             });
             let len = f.flatten(depth + 1, expand, out);
             out[at].len = len;
@@ -130,6 +138,7 @@ impl Build {
                 total: 0,
                 on: 0,
                 mixed: false,
+                selected: false,
             });
             total += len;
         }
@@ -169,6 +178,8 @@ impl FileTree {
             words: Vec::new(),
             matches: 0,
             ids,
+            anchor: None,
+            picked: 0,
         };
         t.recount();
         t.relayout();
@@ -270,6 +281,7 @@ impl FileTree {
     /// Show only files whose path holds every word of `query` (any case), with their
     /// folders opened. An empty query shows the tree as it was.
     pub fn search(&mut self, query: &str) {
+        self.clear_selection();
         self.words = query.split_whitespace().map(str::to_lowercase).collect();
         if !self.words.is_empty() {
             // Depth-first order: the folders on the way to a node are the last ones seen
@@ -399,6 +411,7 @@ impl FileTree {
             done: n.done,
             priority: self.priority(i),
             hits: self.hits(&n.name),
+            selected: n.selected,
         })
     }
 
@@ -427,8 +440,120 @@ impl FileTree {
         };
         if self.nodes[i].file.is_none() {
             self.nodes[i].expanded = !self.nodes[i].expanded;
+            if !self.nodes[i].expanded {
+                // What is folded away can't stay picked unseen.
+                let end = self.nodes[i].end;
+                for n in &mut self.nodes[i + 1..end] {
+                    n.selected = false;
+                }
+                self.picked = self.nodes.iter().filter(|n| n.selected).count();
+            }
             self.relayout();
         }
+    }
+
+    // ---- Selection (Files tab) ----
+
+    pub fn clear_selection(&mut self) {
+        if self.picked > 0 {
+            for n in &mut self.nodes {
+                n.selected = false;
+            }
+        }
+        self.picked = 0;
+        self.anchor = None;
+    }
+
+    /// A click on a visible line: alone, Ctrl adds or drops it, Shift takes the run
+    /// from the last clicked line.
+    pub fn select(&mut self, line: usize, ctrl: bool, shift: bool) {
+        let Some(&i) = self.lines.get(line) else {
+            return;
+        };
+        if shift && let Some(from) = self.anchor.and_then(|a| self.lines.iter().position(|&n| n == a)) {
+            if !ctrl {
+                self.clear_selection();
+            }
+            let (a, b) = if from <= line { (from, line) } else { (line, from) };
+            for k in a..=b {
+                let n = self.lines[k];
+                self.nodes[n].selected = true;
+            }
+            self.anchor = Some(self.lines[from]);
+        } else if ctrl {
+            self.nodes[i].selected = !self.nodes[i].selected;
+            self.anchor = Some(i);
+        } else {
+            self.clear_selection();
+            self.nodes[i].selected = true;
+            self.anchor = Some(i);
+        }
+        self.picked = self.nodes.iter().filter(|n| n.selected).count();
+    }
+
+    /// Right-click: a line outside the selection becomes the selection.
+    pub fn select_for_menu(&mut self, line: usize) {
+        let Some(&i) = self.lines.get(line) else {
+            return;
+        };
+        if !self.nodes[i].selected {
+            self.select(line, false, false);
+        }
+    }
+
+    /// Lines picked.
+    pub fn selected_count(&self) -> usize {
+        self.picked
+    }
+
+    /// The torrent file index when exactly one line is picked and it is a file.
+    pub fn single_selected_file(&self) -> Option<usize> {
+        if self.picked != 1 {
+            return None;
+        }
+        self.nodes.iter().find(|n| n.selected).and_then(|n| n.file)
+    }
+
+    /// Name of the one picked line.
+    pub fn single_selected_name(&self) -> Option<&str> {
+        if self.picked != 1 {
+            return None;
+        }
+        self.nodes.iter().find(|n| n.selected).map(|n| n.name.as_str())
+    }
+
+    /// For the one picked line: a torrent file at or under it, and how many folders up
+    /// from that file the line is (0 when the line is the file).
+    pub fn selected_anchor_file(&self) -> Option<(usize, usize)> {
+        if self.picked != 1 {
+            return None;
+        }
+        let i = self.nodes.iter().position(|n| n.selected)?;
+        let end = self.nodes[i].end.max(i + 1);
+        let f = self.nodes[i..end].iter().find(|n| n.file.is_some())?;
+        Some((f.file?, f.depth - self.nodes[i].depth))
+    }
+
+    /// Torrent file indexes under every picked line (a folder means everything in it),
+    /// sorted, no repeats.
+    pub fn selected_files(&self) -> Vec<usize> {
+        if self.picked == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.nodes.len() {
+            if self.nodes[i].selected {
+                let end = self.nodes[i].end.max(i + 1);
+                out.extend(self.nodes[i..end].iter().filter_map(|n| n.file));
+                i = end;
+            } else {
+                i += 1;
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     fn files(&self) -> impl Iterator<Item = &Node> {
@@ -484,6 +609,33 @@ mod tests {
             ],
             Some("Mirelle Dataset"),
         )
+    }
+
+    #[test]
+    fn selection_click_ctrl_shift() {
+        let mut t = tree();
+        // Lines: 0 root, 1 previews, 2 a.png, 3 b.png, 4 images-train.tar, 5 LICENSE.txt
+        t.select(2, false, false);
+        assert_eq!(t.single_selected_file(), Some(1));
+        t.select(5, false, true);
+        assert_eq!(t.selected_count(), 4);
+        assert_eq!(t.selected_files(), vec![0, 1, 2, 3]);
+        t.select(3, true, false);
+        assert_eq!(t.selected_files(), vec![0, 1, 3]);
+        // A folder means everything in it.
+        t.select(1, false, false);
+        assert_eq!(t.selected_files(), vec![1, 2]);
+        assert_eq!(t.single_selected_file(), None);
+        // Right-click inside the selection keeps it; outside replaces it.
+        t.select(4, true, false);
+        t.select_for_menu(4);
+        assert_eq!(t.selected_count(), 2);
+        t.select_for_menu(5);
+        assert_eq!(t.selected_files(), vec![3]);
+        // Folding a folder drops what is inside it.
+        t.select(2, false, false);
+        t.expand(1);
+        assert_eq!(t.selected_count(), 0);
     }
 
     #[test]

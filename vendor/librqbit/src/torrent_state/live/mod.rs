@@ -291,7 +291,8 @@ impl TorrentStateLive {
             tokio::sync::mpsc::UnboundedSender<WriterRequest>,
             ChunkInfo,
         )>();
-        let ratelimits = Limits::new(paused.shared.options.ratelimits);
+        // Membrane: the torrent's own caps, as last set (they outlive pauses).
+        let ratelimits = Limits::new(*paused.shared.membrane.ratelimits.lock());
 
         let state = Arc::new(TorrentStateLive {
             shared: paused.shared.clone(),
@@ -2228,4 +2229,12 @@ fn format_peer_client_name(value: &ByteBuf<'_>) -> Option<String> {
     }
 
     Some(client_name)
+}
+
+impl TorrentStateLive {
+    /// Membrane: change this torrent's own speed caps.
+    pub(crate) fn membrane_set_ratelimits(&self, config: crate::limits::LimitsConfig) {
+        self.ratelimits.set_download_bps(config.download_bps);
+        self.ratelimits.set_upload_bps(config.upload_bps);
+    }
 }
