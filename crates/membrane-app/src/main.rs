@@ -148,6 +148,7 @@ fn main() -> anyhow::Result<()> {
         options_for: None,
         create: Default::default(),
         applied: Default::default(),
+        global_limits: (None, None),
         last_export: None,
     };
     drop(engine);
@@ -393,7 +394,7 @@ fn wire_detail(ui: &AppWindow) {
     let d = ui.global::<DetailData>();
     d.on_tab_changed(|tab| {
         with_app(move |app, ui| {
-            app.detail.tab = tab.clamp(0, 3) as usize;
+            app.detail.tab = tab.clamp(0, 4) as usize;
             app.push_detail(ui);
         })
     });
@@ -574,6 +575,8 @@ struct App {
     options_for: Option<menus::OptionsFor>,
     create: menus::CreateState,
     applied: menus::Applied,
+    /// Global speed limits in force this minute (settings, schedule, data cap).
+    global_limits: (Option<NonZeroU32>, Option<NonZeroU32>),
     /// Folder the last exported .torrent file went to.
     last_export: Option<PathBuf>,
 }
@@ -630,8 +633,28 @@ impl App {
     }
 
     fn push_detail(&mut self, ui: &AppWindow) {
+        self.detail.limits = self.detail_limits();
         let engine = self.engine().clone();
         self.detail.refresh(&engine, self.list.focused(), ui);
+    }
+
+    /// Limits of the torrent shown below the list: its own or the global one, whichever
+    /// is lower.
+    fn detail_limits(&self) -> (Option<f64>, Option<f64>) {
+        let Some(r) = self.list.focused() else { return (None, None) };
+        let m = self.meta.get(&r.info_hash);
+        let own = (
+            m.and_then(|m| m.down_limit).and_then(settings::Rate::bytes_per_sec),
+            m.and_then(|m| m.up_limit).and_then(settings::Rate::bytes_per_sec),
+        );
+        let lower = |a: Option<NonZeroU32>, b: Option<NonZeroU32>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        (
+            lower(own.0, self.global_limits.0).map(|v| v.get() as f64),
+            lower(own.1, self.global_limits.1).map(|v| v.get() as f64),
+        )
     }
 
     fn push_list(&mut self, ui: &AppWindow) {
@@ -1268,7 +1291,8 @@ impl App {
         let scheduled = rules::schedule_active(&s.schedule, now.naive_local());
         let slow = over && s.cap.action == CapAction::Slow;
         let (d, u) = rules::limits(&s, scheduled, slow);
-        engine.set_limits(self.base.env_limits.0.or(d), self.base.env_limits.1.or(u));
+        self.global_limits = (self.base.env_limits.0.or(d), self.base.env_limits.1.or(u));
+        engine.set_limits(self.global_limits.0, self.global_limits.1);
 
         for r in &mut rows {
             if r.pending {
