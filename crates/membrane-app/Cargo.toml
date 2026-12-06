@@ -11,6 +11,10 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "display"] }
+notify-rust = { version = "4", default-features = false, features = ["z"] }
 fs4 = "0.13"
 membrane-core = { path = "../membrane-core" }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
@@ -18,6 +22,9 @@ slint = { version = "1.19", default-features = false, features = ["std", "backen
 tracing = "0.1"
 png = "0.18"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
 
 [build-dependencies]
 slint-build = "1.19"

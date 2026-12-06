@@ -113,3 +113,54 @@ pub struct SwarmDetail {
     pub known_by_source: [u32; PeerSource::COUNT],
     pub live_by_source: [u32; PeerSource::COUNT],
 }
+
+/// An address on the public internet: not loopback, private, link-local, CGNAT or
+/// unique-local. Set `MEMBRANE_TEST_LOCAL_IS_PUBLIC=1` to count local peers too
+/// (local swarm tests of the port check).
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    static LOCAL_IS_PUBLIC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *LOCAL_IS_PUBLIC
+        .get_or_init(|| std::env::var_os("MEMBRANE_TEST_LOCAL_IS_PUBLIC").is_some())
+    {
+        return true;
+    }
+    let ip = match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+        v4 => v4,
+    };
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || (a == 100 && (64..128).contains(&b)))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+#[cfg(test)]
+mod membrane_tests {
+    #[test]
+    fn public_addresses() {
+        use super::is_public_ip;
+        for local in ["127.0.0.1", "192.168.1.5", "10.0.0.2", "100.64.3.1", "::1", "fd00::1", "fe80::1", "::ffff:192.168.0.9"] {
+            assert!(!is_public_ip(local.parse().unwrap()), "{local}");
+        }
+        for public in ["203.0.113.7", "2001:db8::5", "::ffff:198.51.100.1"] {
+            assert!(is_public_ip(public.parse().unwrap()), "{public}");
+        }
+    }
+}

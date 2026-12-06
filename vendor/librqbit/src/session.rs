@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -153,6 +153,11 @@ pub struct Session {
     /// Shared by all torrents: limits live peer connections across the session.
     pub(crate) global_peer_semaphore: Option<Arc<tokio::sync::Semaphore>>,
     client_name_and_version: String,
+    /// Membrane: peer exchange switched off.
+    pub(crate) membrane_disable_pex: bool,
+    /// Membrane: handshakes read from incoming connections from public addresses.
+    /// Any at all means the listening port is reachable from the internet.
+    membrane_incoming_public: AtomicU64,
 }
 
 /// A 40 character hex string is a v1 info hash. Checking the length alone
@@ -485,6 +490,9 @@ pub struct SessionOptions {
     /// Disable LSD multicast
     pub disable_local_service_discovery: bool,
 
+    /// Membrane: don't swap peer lists with peers (ut_pex).
+    pub disable_pex: bool,
+
     /// Force IPv4 only.
     pub ipv4_only: bool,
 
@@ -518,6 +526,7 @@ impl Default for SessionOptions {
             #[cfg(feature = "disable-upload")]
             disable_upload: false,
             disable_local_service_discovery: false,
+            disable_pex: false,
             ipv4_only: false,
             client_name_and_version: None,
         }
@@ -822,6 +831,8 @@ impl Session {
                     .peer_limit_total
                     .map(|n| Arc::new(tokio::sync::Semaphore::new(n.max(1)))),
                 client_name_and_version,
+                membrane_disable_pex: opts.disable_pex,
+                membrane_incoming_public: AtomicU64::new(0),
 
                 #[cfg(feature = "disable-upload")]
                 _disable_upload: opts.disable_upload,
@@ -951,6 +962,10 @@ impl Session {
             .await
             .context("error reading handshake")?;
         trace!("received handshake from {addr}: {:?}", h);
+        if crate::membrane::is_public_ip(addr.ip()) {
+            self.membrane_incoming_public
+                .fetch_add(1, Ordering::Relaxed);
+        }
 
         if h.peer_id == self.peer_id {
             bail!("seems like we are connecting to ourselves, ignoring");
@@ -1035,6 +1050,20 @@ impl Session {
     ) -> anyhow::Result<()> {
         let pf = librqbit_upnp::UpnpPortForwarder::new(vec![port], None, bind_device)?;
         pf.run_forever().await
+    }
+
+    /// Membrane: how many peers on public addresses have connected to us so far.
+    pub fn membrane_incoming_public(&self) -> u64 {
+        self.membrane_incoming_public.load(Ordering::Relaxed)
+    }
+
+    /// Membrane: bytes of piece data received and sent by all torrents since the
+    /// session started.
+    pub fn membrane_transferred(&self) -> (u64, u64) {
+        (
+            self.stats.counters.fetched_bytes.load(Ordering::Relaxed),
+            self.stats.counters.uploaded_bytes.load(Ordering::Relaxed),
+        )
     }
 
     pub fn get_dht(&self) -> Option<&Dht> {

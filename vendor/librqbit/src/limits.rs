@@ -12,6 +12,9 @@ pub struct LimitsConfig {
     pub download_bps: Option<NonZeroU32>,
 }
 
+/// Smallest token bucket: one 16 KiB block. Larger requests are taken in parts of this.
+const MIN_BURST: u32 = 16 * 1024;
+
 struct Limit {
     limiter: ArcSwapOption<RateLimiter>,
     current_bps: std::sync::atomic::AtomicU32,
@@ -20,7 +23,12 @@ struct Limit {
 impl Limit {
     fn new_inner(bps: Option<NonZeroU32>) -> Option<Arc<RateLimiter>> {
         let bps = bps?;
-        Some(Arc::new(RateLimiter::direct(Quota::per_second(bps))))
+        // Membrane: a bucket of a whole second let a cap of 600 KB/s run at up to
+        // 875 KB/s for a few seconds after a quiet moment. Keep a tenth of a second.
+        let burst = NonZeroU32::new((bps.get() / 10).max(MIN_BURST)).unwrap();
+        Some(Arc::new(RateLimiter::direct(
+            Quota::per_second(bps).allow_burst(burst),
+        )))
     }
 
     fn new(bps: Option<NonZeroU32>) -> Self {
@@ -34,7 +42,14 @@ impl Limit {
     async fn acquire(&self, size: NonZeroU32) -> crate::Result<()> {
         let lim = self.limiter.load().clone();
         if let Some(rl) = lim.as_ref() {
-            rl.until_n_ready(size).await?;
+            // Membrane: the bucket can be smaller than a block now, so take big
+            // blocks in bucket-sized parts.
+            let mut left = size.get();
+            while left > 0 {
+                let part = left.min(MIN_BURST);
+                rl.until_n_ready(NonZeroU32::new(part).unwrap()).await?;
+                left -= part;
+            }
         }
         Ok(())
     }

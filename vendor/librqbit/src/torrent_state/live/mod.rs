@@ -1250,7 +1250,10 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                         self.addr
                     );
                 } else {
-                    self.on_pex_message(pex);
+                    // Membrane: unless the user switched peer exchange off.
+                    if self.pex_allowed() {
+                        self.on_pex_message(pex);
+                    }
                 }
             }
             message => {
@@ -1320,7 +1323,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             }
         }
 
-        if !self.state.metadata.info.info().private && hs.m.ut_pex.is_some() {
+        if self.pex_allowed() && hs.m.ut_pex.is_some() {
             spawn_with_cancel(
                 debug_span!(
                     parent: self.state.shared.span.clone(),
@@ -2123,6 +2126,17 @@ impl PeerHandler {
             )))
             .context("error sending UtMetadata: channel closed")?;
         Ok(())
+    }
+
+    /// Membrane: peer exchange is off for private torrents and when the user turned it off.
+    fn pex_allowed(&self) -> bool {
+        !self.state.metadata.info.info().private
+            && !self
+                .state
+                .torrent()
+                .session
+                .upgrade()
+                .is_some_and(|s| s.membrane_disable_pex)
     }
 
     fn on_pex_message(&self, msg: UtPex<ByteBuf<'_>>) {

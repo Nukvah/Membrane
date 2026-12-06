@@ -5,9 +5,10 @@ import { ListView } from "std-widgets.slint";
 import { Tokens, Icons, Icon, IconButton } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
 import { DetailBubble, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
+import { SettingsView, SettingsHeader, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
 import "fonts/Figtree.ttf";
 
-export { FileRow, SaveFolder, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens }
+export { FileRow, SaveFolder, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -82,13 +83,18 @@ component SpeedPill inherits Rectangle {
 }
 
 component RailIcon inherits Rectangle {
-    in property <string> glyph;
+    in property <string> icon;
     in property <bool> active;
+    in property <string> label;
+    callback clicked;
     width: 44px;
     height: 44px;
     border-radius: 14px;
-    background: active ? Tokens.surface : transparent;
-    Text { text: glyph; color: active ? Tokens.ink : Tokens.ink-dim; font-size: 16px; font-weight: 700; }
+    background: active ? Tokens.surface : ta.has-hover ? Tokens.surface-soft : transparent;
+    accessible-role: tab;
+    accessible-label: label;
+    Icon { d: root.icon; size: 19px; tint: root.active ? Tokens.ink : Tokens.ink-dim; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 component Chip inherits Rectangle {
@@ -161,7 +167,7 @@ global Cols {
     out property <length> status: 104px;
     out property <length> down: 86px;
     out property <length> up: 86px;
-    out property <length> eta: 64px;
+    out property <length> eta: 92px;
     out property <length> peers: 76px;
     out property <length> ratio: 56px;
     out property <length> gap: 12px;
@@ -264,6 +270,9 @@ export component AppWindow inherits Window {
     in property <string> free-space: "";
     in property <string> notice;
     in property <bool> drop-hover;
+    // 0 library, 1 settings
+    in-out property <int> view: 0;
+    callback view-changed(int);
 
     callback filter-changed(int);
     callback search-edited(string);
@@ -346,7 +355,6 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 width: 64px;
                 spacing: 10px;
-                alignment: start;
                 Rectangle {
                     width: 44px;
                     height: 44px;
@@ -355,12 +363,65 @@ export component AppWindow inherits Window {
                     Text { text: "M"; color: Tokens.on-ink; font-size: 18px; font-weight: 800; }
                 }
                 Rectangle { height: 14px; }
-                RailIcon { glyph: "≡"; active: true; }
-                RailIcon { glyph: "ϟ"; }
-                RailIcon { glyph: "◎"; }
+                RailIcon {
+                    icon: Icons.list;
+                    label: "Library";
+                    active: root.view == 0;
+                    clicked => {
+                        root.view = 0;
+                        root.view-changed(0);
+                    }
+                }
+                RailIcon {
+                    icon: Icons.bolt;
+                    label: "Speed and data";
+                    active: root.view == 1 && SettingsData.page == 0;
+                    clicked => {
+                        SettingsData.page = 0;
+                        root.view = 1;
+                        root.view-changed(1);
+                    }
+                }
+                RailIcon {
+                    icon: Icons.globe;
+                    label: "Network";
+                    active: root.view == 1 && SettingsData.page == 1;
+                    clicked => {
+                        SettingsData.page = 1;
+                        root.view = 1;
+                        root.view-changed(1);
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Rectangle {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 14px;
+                    background: root.view == 1 ? Tokens.ink : gear-ta.has-hover ? Tokens.line : Tokens.surface;
+                    accessible-role: button;
+                    accessible-label: "Settings";
+                    Icon { d: Icons.gear; size: 19px; tint: root.view == 1 ? Tokens.on-ink : Tokens.ink; }
+                    gear-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.view = root.view == 1 ? 0 : 1;
+                            root.view-changed(root.view);
+                        }
+                    }
+                }
             }
 
-            VerticalLayout {
+            if root.view == 1: VerticalLayout {
+                spacing: 14px;
+                SettingsHeader { }
+                SettingsView {
+                    vertical-stretch: 1;
+                    about-slint-open <=> root.about-slint-open;
+                    licenses-open <=> root.licenses-open;
+                }
+            }
+
+            if root.view == 0: VerticalLayout {
                 spacing: 14px;
 
                 // Header
@@ -497,7 +558,7 @@ export component AppWindow inherits Window {
                             HeaderCell { text: "STATUS"; column: 3; width: Cols.status; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
                             HeaderCell { text: "DOWN"; column: 4; width: Cols.down; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
                             HeaderCell { text: "UP"; column: 5; width: Cols.up; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "ETA"; column: 6; width: Cols.eta; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
+                            HeaderCell { text: "ETA · DONE"; column: 6; width: Cols.eta; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
                             HeaderCell { text: "PEERS"; column: 7; width: Cols.peers; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
                             HeaderCell { text: "RATIO"; column: 8; width: Cols.ratio; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
                         }
@@ -603,6 +664,20 @@ export component AppWindow inherits Window {
         expand-file(i) => { root.add-expand-file(i); }
         confirm => { root.add-confirm(); }
         cancel => { root.add-cancel(); }
+    }
+
+    in-out property <bool> about-slint-open;
+    in-out property <bool> licenses-open;
+    if root.about-slint-open || root.licenses-open: AboutOverlay {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        slint: root.about-slint-open;
+        close => {
+            root.about-slint-open = false;
+            root.licenses-open = false;
+        }
     }
 
     if root.remove-open: RemoveDialog {

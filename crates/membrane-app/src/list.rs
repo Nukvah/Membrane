@@ -33,9 +33,10 @@ impl Column {
         self as i32
     }
 
-    /// Numbers read best largest first; text and status A to Z.
+    /// Numbers read best largest first; text and status A to Z. Time left / completed
+    /// starts with the longest wait on top and the oldest finished torrents at the bottom.
     fn starts_descending(self) -> bool {
-        !matches!(self, Column::Name | Column::Status | Column::Eta)
+        !matches!(self, Column::Name | Column::Status)
     }
 }
 
@@ -182,7 +183,7 @@ impl ListState {
 
     pub fn can_resume(&self) -> bool {
         self.selected_rows()
-            .any(|r| !r.pending && matches!(r.status, Status::Paused | Status::Error))
+            .any(|r| !r.pending && matches!(r.status, Status::Paused | Status::Error | Status::Queued))
     }
 
     pub fn can_pause(&self) -> bool {
@@ -235,15 +236,28 @@ fn compare(a: &TorrentRow, b: &TorrentRow, col: Column) -> Ordering {
         Column::Status => status_order(a.status).cmp(&status_order(b.status)),
         Column::Down => f(a.down_speed, b.down_speed),
         Column::Up => f(a.up_speed, b.up_speed),
-        // Unknown ETA sorts after every known one.
-        Column::Eta => match (a.eta, b.eta) {
-            (Some(x), Some(y)) => x.cmp(&y),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        },
+        Column::Eta => when(a).cmp(&when(b)),
         Column::Peers => a.peers_live.cmp(&b.peers_live),
         Column::Ratio => f(a.ratio() as f64, b.ratio() as f64),
+    }
+}
+
+/// One timeline for the time-left / completed column: finished torrents by when they
+/// finished, then running ones by when they will finish, then those that won't finish
+/// on their own (stalled, paused, waiting), which show ∞.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum When {
+    Finished(i64),
+    Due(u64),
+    Never,
+}
+
+fn when(r: &TorrentRow) -> When {
+    let finished = r.total_bytes > 0 && r.done_bytes >= r.total_bytes;
+    match (finished, r.eta) {
+        (true, _) => When::Finished(r.completed_at.unwrap_or(i64::MAX)),
+        (false, Some(eta)) if r.status != Status::Stalled => When::Due(eta.as_secs()),
+        (false, _) => When::Never,
     }
 }
 
@@ -254,6 +268,8 @@ mod tests {
     fn row(id: usize, name: &str, status: Status, total: u64, down: f64) -> TorrentRow {
         TorrentRow {
             id,
+            info_hash: format!("h{id}"),
+            completed_at: None,
             name: name.into(),
             total_bytes: total,
             done_bytes: 0,
@@ -307,6 +323,30 @@ mod tests {
         assert_eq!(ids(&s), [0, 1, 2, 3]);
         s.click_column(Column::Name);
         assert_eq!(ids(&s), [3, 2, 0, 1]);
+    }
+
+    #[test]
+    fn time_column_runs_from_never_to_oldest_finished() {
+        use std::time::Duration;
+        let mut rows = vec![
+            row(0, "Moonforge OS", Status::Downloading, 100, 5.0),
+            row(1, "Starfall Recordings", Status::Seeding, 100, 0.0),
+            row(2, "Mirelle Dataset", Status::Paused, 100, 0.0),
+            row(3, "Kestrel assets", Status::Downloading, 100, 5.0),
+            row(4, "Lumen Archive", Status::Seeding, 100, 0.0),
+        ];
+        rows[0].eta = Some(Duration::from_secs(60));
+        rows[3].eta = Some(Duration::from_secs(3600));
+        for (i, at) in [(1, 2000), (4, 1000)] {
+            rows[i].done_bytes = 100;
+            rows[i].completed_at = Some(at);
+        }
+        let mut s = ListState::default();
+        s.set_rows(rows);
+        s.click_column(Column::Eta);
+        assert_eq!(ids(&s), [2, 3, 0, 1, 4]);
+        s.click_column(Column::Eta);
+        assert_eq!(ids(&s), [4, 1, 0, 3, 2]);
     }
 
     #[test]

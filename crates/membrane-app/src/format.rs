@@ -31,6 +31,35 @@ pub fn eta(d: Duration) -> String {
     }
 }
 
+/// Time left in the list's time column: "42s left", "12m left", "1h 20m left", "3d left".
+pub fn left(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..60 => format!("{s}s left"),
+        60..3600 => format!("{}m left", s / 60),
+        3600..86400 => format!("{}h {}m left", s / 3600, (s % 3600) / 60),
+        _ => format!("{}d left", s / 86400),
+    }
+}
+
+/// When a torrent finished: the time if today, "Dec 3" this year, else "Dec 2025".
+pub fn finished_on(at: chrono::DateTime<chrono::Local>, now: chrono::DateTime<chrono::Local>) -> String {
+    use chrono::Datelike;
+    if at.date_naive() == now.date_naive() {
+        at.format("%H:%M").to_string()
+    } else if at.year() == now.year() {
+        format!("{} {}", at.format("%b"), at.day())
+    } else {
+        at.format("%b %Y").to_string()
+    }
+}
+
+/// "Dec 1".
+pub fn day(d: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    format!("{} {}", d.format("%b"), d.day())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,6 +70,17 @@ mod tests {
         assert_eq!(size(640_000_000), "640 MB");
         assert_eq!(size(4_200_000_000), "4.2 GB");
         assert_eq!(speed(320_000.0), "320 KB/s");
+    }
+
+    #[test]
+    fn time_column() {
+        use chrono::{Local, TimeZone};
+        assert_eq!(left(Duration::from_secs(720)), "12m left");
+        assert_eq!(left(Duration::from_secs(4800)), "1h 20m left");
+        let now = Local.with_ymd_and_hms(2026, 12, 6, 15, 0, 0).unwrap();
+        assert_eq!(finished_on(Local.with_ymd_and_hms(2026, 12, 6, 9, 5, 0).unwrap(), now), "09:05");
+        assert_eq!(finished_on(Local.with_ymd_and_hms(2026, 12, 3, 9, 5, 0).unwrap(), now), "Dec 3");
+        assert_eq!(finished_on(Local.with_ymd_and_hms(2025, 7, 3, 9, 5, 0).unwrap(), now), "Jul 2025");
     }
 
     #[test]
