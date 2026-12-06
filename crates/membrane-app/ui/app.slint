@@ -4,13 +4,13 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Tokens, Icons, Icon, IconButton } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
-import { DetailBubble, DetailData, PieceDot, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
+import { DetailBubble, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import { SettingsView, SettingsHeader, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
 import { OptionsDialog, OptionsData, CreateDialog, CreateData, PromptDialog } from "torrent_dialogs.slint";
 import "fonts/Figtree.ttf";
 import "fonts/AtkinsonHyperlegibleMono.ttf";
 
-export { OptionsData, CreateData, FileRow, SaveFolder, DetailData, PieceDot, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
+export { OptionsData, CreateData, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -302,6 +302,8 @@ export component AppWindow inherits Window {
     callback recheck-selected();
     callback reannounce-selected();
     callback create-torrent();
+    // Save the selected torrent's .torrent file.
+    callback export-selected();
     in-out property <bool> options-open;
     in-out property <bool> create-open;
 
@@ -407,24 +409,10 @@ export component AppWindow inherits Window {
                     }
                 }
                 RailIcon {
-                    icon: Icons.bolt;
-                    label: "Speed and data";
-                    active: root.view == 1 && SettingsData.page == 0;
-                    clicked => {
-                        SettingsData.page = 0;
-                        root.view = 1;
-                        root.view-changed(1);
-                    }
-                }
-                RailIcon {
-                    icon: Icons.globe;
-                    label: "Network";
-                    active: root.view == 1 && SettingsData.page == 1;
-                    clicked => {
-                        SettingsData.page = 1;
-                        root.view = 1;
-                        root.view-changed(1);
-                    }
+                    icon: Icons.plus;
+                    label: "Create torrent";
+                    active: root.create-open;
+                    clicked => { root.create-torrent(); }
                 }
                 Rectangle { vertical-stretch: 1; }
                 Rectangle {
@@ -624,7 +612,7 @@ export component AppWindow inherits Window {
                                 MenuItem { title: "Force re-check"; enabled: root.can-recheck; activated => { root.recheck-selected(); } }
                                 MenuItem { title: "Force re-announce"; enabled: root.can-reannounce; activated => { root.reannounce-selected(); } }
                                 MenuSeparator { }
-                                MenuItem { title: "Create torrent…"; activated => { root.create-torrent(); } }
+                                MenuItem { title: "Create .torrent file…"; enabled: root.one-selected; activated => { root.export-selected(); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Remove…"; enabled: root.can-remove; activated => { root.remove-selected(); } }
                             }

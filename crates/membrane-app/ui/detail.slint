@@ -6,16 +6,10 @@ import { Tokens, Icons, Icon, Check } from "theme.slint";
 
 // 0 missing, 1 have, 2 just finished, 3 in flight (slot = sender colour)
 export struct PieceDot {
+    // 0 missing, 1 have, 2 just finished, 3 in flight
     state: int,
-    slot: int,
     // Ribbon view: 0 missing, 1 have, 2 partly, 3 in flight
     ribbon: int,
-}
-
-export struct Sender {
-    flag: image,
-    label: string,
-    slot: int,
 }
 
 // status: 0 updating, 1 working, 2 timed out, 3 error, 4 stopped
@@ -277,14 +271,12 @@ component SpeedTile inherits Rectangle {
 // the same stretch as a grid of dots, coloured by who is sending them right now.
 component PiecesTile inherits Rectangle {
     in property <[PieceDot]> dots;
-    in property <[Sender]> senders;
     in property <string> summary;
     in property <bool> live;
-    // Columns that fit the grid's room with round dots; the app asks for that many.
-    out property <int> fit-cols: max(12, min(160, floor((area.width + root.gap) / (area.by-height + root.gap))));
-    property <int> rows: 7;
-    property <int> cols: max(1, ceil(root.dots.length / root.rows));
-    property <length> gap: 3px;
+    // How many dots of the smallest size (4 px) fit the grid; the app asks for at most
+    // that many, and for one dot per piece when the torrent has fewer pieces.
+    out property <int> capacity: max(1, floor((area.width + 1px) / 5px) * floor((area.height + 1px) / 5px));
+    property <int> n: max(1, root.dots.length);
     border-radius: 18px;
     background: Tokens.pieces-tile;
     VerticalLayout {
@@ -316,39 +308,33 @@ component PiecesTile inherits Rectangle {
                     width: ceil(strip.w / 1px + 1) * 1px;
                     height: strip.height;
                     visible: d.ribbon != 0;
-                    background: d.ribbon == 1 ? Tokens.ribbon-have : d.ribbon == 2 ? Tokens.ribbon-partly : Tokens.senders[d.slot];
+                    background: d.ribbon == 1 ? Tokens.ribbon-have : d.ribbon == 2 ? Tokens.ribbon-partly : Tokens.down;
                 }
             }
         }
-        // The grid takes the room that is left, and its dots shrink to fit it either way,
-        // so a fullscreen window can't push them out of the tile.
+        // As many dots as there are pieces (up to what fits at 4 px), each as big as the
+        // room allows: a small torrent gets a few big dots, a big one many small ones.
         area := Rectangle {
             vertical-stretch: 1;
             min-height: 40px;
-            property <length> by-width: (self.width - (root.cols - 1) * root.gap) / root.cols;
-            property <length> by-height: (self.height - (root.rows - 1) * root.gap) / root.rows;
-            property <length> size: max(2px, min(self.by-width, self.by-height));
+            // First guess of the dot pitch from the area per dot, then the columns that
+            // gives, then the rows needed, then the size that really fits both ways.
+            // Dots run left to right, line by line, like the ribbon above.
+            property <length> guess: clamp(sqrt(self.width * self.height / root.n / 1px / 1px) * 1px, 5px, 22px);
+            property <int> cols: max(1, min(root.n, floor(self.width / self.guess)));
+            property <int> rows: max(1, ceil(root.n / self.cols));
+            // At most 22 px a dot, so a torrent of a few pieces doesn't get giant balls.
+            property <length> pitch: max(1px, min(22px, min(self.width / self.cols, self.height / self.rows)));
+            // Gaps a fifth of the pitch, 1 to 4 px; dots 4 px at the smallest.
+            property <length> gap: clamp(round(self.pitch / 5 / 1px) * 1px, 1px, 4px);
+            property <length> size: max(4px, self.pitch - self.gap);
             for d[i] in root.dots: Rectangle {
-                x: floor(i / root.rows) * (area.size + root.gap);
-                y: mod(i, root.rows) * (area.size + root.gap);
+                x: mod(i, area.cols) * area.pitch;
+                y: floor(i / area.cols) * area.pitch;
                 width: area.size;
                 height: area.size;
                 border-radius: area.size / 2;
-                background: d.state == 3 ? Tokens.senders[d.slot] : d.state == 2 ? Tokens.piece-new : d.state == 1 ? Tokens.piece-have : Tokens.piece-missing;
-            }
-        }
-        // Senders in two columns (up to two lines), then what the colours mean.
-        senders := Rectangle {
-            height: ceil(root.senders.length / 2) * 20px;
-            clip: true;
-            for s[i] in root.senders: Legend {
-                x: mod(i, 2) * senders.width / 2;
-                y: floor(i / 2) * 20px;
-                width: senders.width / 2 - 8px;
-                height: 20px;
-                fill: Tokens.senders[s.slot];
-                flag: s.flag;
-                label: s.label;
+                background: d.state == 3 ? Tokens.down : d.state == 2 ? Tokens.piece-new : d.state == 1 ? Tokens.piece-have : Tokens.piece-missing;
             }
         }
         HorizontalLayout {
@@ -356,6 +342,7 @@ component PiecesTile inherits Rectangle {
             alignment: start;
             Legend { fill: Tokens.ribbon-have; label: "Have"; }
             Legend { fill: Tokens.ribbon-partly; label: "Partly"; }
+            if root.live: Legend { fill: Tokens.down; label: "Downloading"; }
             Legend { fill: Tokens.piece-new; label: "Just finished"; }
             Legend { fill: Tokens.piece-missing; label: "Missing"; }
         }
@@ -485,9 +472,8 @@ export global DetailData {
     in-out property <string> down-area;
     in-out property <string> up-line;
     in-out property <[PieceDot]> dots;
-    // Columns of the pieces grid that fit the tile (set by the tile).
-    in-out property <int> pieces-cols: 42;
-    in-out property <[Sender]> senders;
+    // Dots of the smallest size that fit the pieces grid (set by the tile).
+    in-out property <int> pieces-capacity: 294;
     in-out property <string> pieces-summary;
     in-out property <bool> live;
     in-out property <string> stat-downloaded;
@@ -618,11 +604,10 @@ export component DetailBubble inherits Rectangle {
                     width: parent.width - parent.speed-w - parent.gap;
                     height: parent.height;
                     dots: DetailData.dots;
-                    senders: DetailData.senders;
                     summary: DetailData.pieces-summary;
                     live: DetailData.live;
-                    changed fit-cols => { DetailData.pieces-cols = self.fit-cols; }
-                    init => { DetailData.pieces-cols = self.fit-cols; }
+                    changed capacity => { DetailData.pieces-capacity = self.capacity; }
+                    init => { DetailData.pieces-capacity = self.capacity; }
                 }
             }
             HorizontalLayout {

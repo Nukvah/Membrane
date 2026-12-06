@@ -71,6 +71,7 @@ pub fn wire(ui: &AppWindow) {
         })
     });
     ui.on_create_torrent(|| with_app(|app, ui| app.open_create(ui)));
+    ui.on_export_selected(|| with_app(|app, ui| app.export_selected(ui)));
     ui.on_prompt_confirm(|text| with_app(move |app, ui| app.prompt_confirm(ui, &text)));
     ui.on_prompt_cancel(|| {
         with_app(|app, ui| {
@@ -455,6 +456,48 @@ impl App {
         }
     }
 
+    // ---- Create .torrent file (from a torrent in the list) ----
+
+    fn export_selected(&mut self, ui: &AppWindow) {
+        if self.native_dialog_open {
+            return;
+        }
+        let Some(r) = self.list.selected_rows().find(|r| !r.pending).cloned() else { return };
+        let Some(bytes) = self.engine().torrent_file(r.id) else {
+            self.notice(ui, "Its file list hasn't arrived yet.".into());
+            return;
+        };
+        let dir = self.last_export.clone().unwrap_or_else(|| self.default_save_dir());
+        let name = format!("{}.torrent", safe_file_name(&r.name));
+        self.native_dialog_open = true;
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("Save the .torrent file")
+                .add_filter("Torrent files", &["torrent"])
+                .set_directory(dir)
+                .set_file_name(name)
+                .save_file();
+            with_app_later(move |app, ui| {
+                app.native_dialog_open = false;
+                if let Some(to) = picked {
+                    app.save_torrent_file(ui, to, &bytes);
+                }
+            });
+        });
+    }
+
+    pub fn save_torrent_file(&mut self, ui: &AppWindow, mut to: PathBuf, bytes: &[u8]) {
+        if to.extension().is_none() {
+            to.set_extension("torrent");
+        }
+        self.last_export = to.parent().map(Path::to_owned);
+        let file = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match std::fs::write(&to, bytes) {
+            Ok(()) => self.notice(ui, format!("Saved {file}.")),
+            Err(e) => self.notice(ui, format!("Could not save {file}: {}", membrane_core::friendly_error(&e.to_string()))),
+        }
+    }
+
     // ---- Create torrent ----
 
     fn open_create(&mut self, ui: &AppWindow) {
@@ -636,4 +679,26 @@ fn folder_size(path: &Path) -> u64 {
         }
     }
     total
+}
+
+/// A torrent name as a file name: characters Windows or Linux refuse become "_".
+fn safe_file_name(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c })
+        .collect();
+    let s = s.trim_end_matches(['.', ' ']).trim();
+    if s.is_empty() { "torrent".into() } else { s.to_owned() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_file_name;
+
+    #[test]
+    fn file_names_are_safe() {
+        assert_eq!(safe_file_name("Starfall: Live / 2024?"), "Starfall_ Live _ 2024_");
+        assert_eq!(safe_file_name("Moonforge..."), "Moonforge");
+        assert_eq!(safe_file_name("  "), "torrent");
+    }
 }

@@ -15,7 +15,7 @@ use membrane_core::{
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
 use crate::{
-    AppWindow, CountryChip, DetailData, NameSeg, PeerItem, PieceDot, Sender, SourceCard,
+    AppWindow, CountryChip, DetailData, NameSeg, PeerItem, PieceDot, SourceCard,
     TrackerItem, TreeItem, format,
     geo::{self, Country},
     sync_model,
@@ -24,7 +24,8 @@ use crate::{
 };
 
 /// The pieces grid: 7 dots high, as many columns as fit the tile (42 at the default size).
-pub const ROWS: usize = 7;
+/// Most dots the pieces grid shows, however big the window.
+const MAX_DOTS: usize = 4000;
 /// Seconds of speed history in the chart.
 const HISTORY: usize = 60;
 /// How long a dot stays "just finished".
@@ -46,6 +47,8 @@ pub struct DetailView {
     history: HashMap<usize, VecDeque<(f64, f64)>>,
     /// Pieces we had per cell last time, and how long each cell stays "new".
     prev_have: Vec<u32>,
+    /// Pieces of the shown torrent, as last seen: no more dots than pieces.
+    total_pieces: Option<usize>,
     new_ticks: Vec<u8>,
     /// The torrent whose files `models.files` shows.
     tree_id: Option<usize>,
@@ -60,7 +63,6 @@ pub struct DetailView {
 
 struct Models {
     dots: Rc<VecModel<PieceDot>>,
-    senders: Rc<VecModel<Sender>>,
     trackers: Rc<VecModel<TrackerItem>>,
     sources: Rc<VecModel<SourceCard>>,
     countries: Rc<VecModel<CountryChip>>,
@@ -72,7 +74,6 @@ impl Default for Models {
     fn default() -> Self {
         Self {
             dots: Rc::default(),
-            senders: Rc::default(),
             trackers: Rc::default(),
             sources: Rc::default(),
             countries: Rc::default(),
@@ -87,7 +88,6 @@ impl DetailView {
         let d = ui.global::<DetailData>();
         let m = &self.models;
         d.set_dots(ModelRc::from(m.dots.clone()));
-        d.set_senders(ModelRc::from(m.senders.clone()));
         d.set_trackers(ModelRc::from(m.trackers.clone()));
         d.set_sources(ModelRc::from(m.sources.clone()));
         d.set_countries(ModelRc::from(m.countries.clone()));
@@ -129,7 +129,10 @@ impl DetailView {
         }
         let want = Want {
             cells: if self.tab == OVERVIEW {
-                d.get_pieces_cols().clamp(12, 160) as usize * ROWS
+                // One dot per piece while they fit at the smallest size, else as many as fit.
+                (d.get_pieces_capacity().max(1) as usize)
+                    .min(self.total_pieces.unwrap_or(usize::MAX))
+                    .min(MAX_DOTS)
             } else {
                 0
             },
@@ -164,12 +167,12 @@ impl DetailView {
     fn clear(&mut self) {
         self.prev_have.clear();
         self.new_ticks.clear();
+        self.total_pieces = None;
         self.tree_id = None;
         *self.models.files.tree.borrow_mut() = FileTree::default();
         self.models.files.reset();
         let m = &self.models;
         m.dots.clear();
-        m.senders.clear();
         m.trackers.clear();
         m.sources.clear();
         m.countries.clear();
@@ -246,29 +249,13 @@ impl DetailView {
 
     fn pieces(&mut self, detail: &Detail, d: &DetailData) {
         let cells = &detail.cells;
+        if detail.total_pieces > 0 {
+            self.total_pieces = Some(detail.total_pieces as usize);
+        }
         if self.prev_have.len() != cells.len() {
             self.prev_have = cells.iter().map(|c| c.have).collect();
             self.new_ticks = vec![0; cells.len()];
         }
-        // Who is sending what: the busiest senders get their own colour.
-        let mut senders: Vec<(std::net::SocketAddr, usize)> = Vec::new();
-        for c in cells {
-            if let Some(a) = c.inflight_from {
-                match senders.iter_mut().find(|(s, _)| *s == a) {
-                    Some(s) => s.1 += 1,
-                    None => senders.push((a, 1)),
-                }
-            }
-        }
-        senders.sort_by(|a, b| b.1.cmp(&a.1));
-        let slot = |a: std::net::SocketAddr| -> i32 {
-            senders
-                .iter()
-                .take(4)
-                .position(|(s, _)| *s == a)
-                .map_or(4, |p| p as i32)
-        };
-
         let dots: Vec<PieceDot> = cells
             .iter()
             .enumerate()
@@ -287,15 +274,15 @@ impl DetailView {
                     _ if c.have > 0 => 2,
                     _ => 0,
                 };
-                let (state, slot) = match (complete, new, c.inflight_from) {
-                    (true, true, _) => (2, 0),
-                    (true, false, _) => (1, 0),
-                    (false, _, Some(a)) => (3, slot(a)),
+                let state = match (complete, new, c.inflight_from) {
+                    (true, true, _) => 2,
+                    (true, false, _) => 1,
+                    (false, _, Some(_)) => 3,
                     // Mostly there counts as have; the dot is a summary of its pieces.
-                    (false, _, None) if c.have * 2 >= c.pieces && c.pieces > 0 => (1, 0),
-                    _ => (0, 0),
+                    (false, _, None) if c.have * 2 >= c.pieces && c.pieces > 0 => 1,
+                    _ => 0,
                 };
-                PieceDot { state, slot, ribbon }
+                PieceDot { state, ribbon }
             })
             .collect();
         sync_model(&self.models.dots, dots);
@@ -318,24 +305,6 @@ impl DetailView {
             .into(),
         );
 
-        let legend: Vec<Sender> = senders
-            .iter()
-            .take(4)
-            .enumerate()
-            .map(|(i, (addr, _))| {
-                let peer = detail.peers.iter().find(|p| p.addr == *addr);
-                let flag = geo::country(addr.ip()).map(|c| self.flag(c)).unwrap_or_default();
-                Sender {
-                    flag,
-                    label: peer
-                        .map(|p| client_name(&p.client))
-                        .unwrap_or_else(|| "Peer".into())
-                        .into(),
-                    slot: i as i32,
-                }
-            })
-            .collect();
-        sync_model(&self.models.senders, legend);
     }
 
     // ---- Trackers ----

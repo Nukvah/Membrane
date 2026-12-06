@@ -148,6 +148,7 @@ fn main() -> anyhow::Result<()> {
         options_for: None,
         create: Default::default(),
         applied: Default::default(),
+        last_export: None,
     };
     drop(engine);
     for s in &sources {
@@ -573,6 +574,8 @@ struct App {
     options_for: Option<menus::OptionsFor>,
     create: menus::CreateState,
     applied: menus::Applied,
+    /// Folder the last exported .torrent file went to.
+    last_export: Option<PathBuf>,
 }
 
 impl App {
