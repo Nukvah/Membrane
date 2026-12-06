@@ -202,6 +202,11 @@ impl ChunkTracker {
         &self.lengths
     }
 
+    /// Membrane: pieces that belong to the files the user picked.
+    pub fn membrane_selected(&self) -> &BS {
+        &self.selected
+    }
+
     pub fn get_have_pieces(&self) -> &dyn BitV {
         &*self.have
     }

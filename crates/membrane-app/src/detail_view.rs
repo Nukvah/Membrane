@@ -15,7 +15,7 @@ use membrane_core::{
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
 use crate::{
-    AppWindow, CountryChip, DetailData, NameSeg, PeerItem, PieceDot, RarityBar, Sender, SourceCard,
+    AppWindow, CountryChip, DetailData, NameSeg, PeerItem, PieceDot, Sender, SourceCard,
     TrackerItem, TreeItem, format,
     geo::{self, Country},
     sync_model,
@@ -23,11 +23,8 @@ use crate::{
     tree_model::TreeModel,
 };
 
-/// The pieces grid: 42 columns of 7 dots (docs/design).
-pub const COLS: usize = 42;
+/// The pieces grid: 7 dots high, as many columns as fit the tile (42 at the default size).
 pub const ROWS: usize = 7;
-/// Cells per bar in the ribbon's histogram (COLS * ROWS / 2 = 147 bars).
-const RIBBON_GROUP: usize = 2;
 /// Seconds of speed history in the chart.
 const HISTORY: usize = 60;
 /// How long a dot stays "just finished".
@@ -63,8 +60,6 @@ pub struct DetailView {
 
 struct Models {
     dots: Rc<VecModel<PieceDot>>,
-    bars: Rc<VecModel<RarityBar>>,
-    ribbon_bars: Rc<VecModel<RarityBar>>,
     senders: Rc<VecModel<Sender>>,
     trackers: Rc<VecModel<TrackerItem>>,
     sources: Rc<VecModel<SourceCard>>,
@@ -77,8 +72,6 @@ impl Default for Models {
     fn default() -> Self {
         Self {
             dots: Rc::default(),
-            bars: Rc::default(),
-            ribbon_bars: Rc::default(),
             senders: Rc::default(),
             trackers: Rc::default(),
             sources: Rc::default(),
@@ -94,8 +87,6 @@ impl DetailView {
         let d = ui.global::<DetailData>();
         let m = &self.models;
         d.set_dots(ModelRc::from(m.dots.clone()));
-        d.set_bars(ModelRc::from(m.bars.clone()));
-        d.set_ribbon_bars(ModelRc::from(m.ribbon_bars.clone()));
         d.set_senders(ModelRc::from(m.senders.clone()));
         d.set_trackers(ModelRc::from(m.trackers.clone()));
         d.set_sources(ModelRc::from(m.sources.clone()));
@@ -137,7 +128,11 @@ impl DetailView {
             d.set_file_matches(SharedString::new());
         }
         let want = Want {
-            cells: if self.tab == OVERVIEW { COLS * ROWS } else { 0 },
+            cells: if self.tab == OVERVIEW {
+                d.get_pieces_cols().clamp(12, 160) as usize * ROWS
+            } else {
+                0
+            },
             peers: self.tab == OVERVIEW || self.tab == PEERS,
             trackers: self.tab == TRACKERS,
             files: self.tab == FILES,
@@ -174,8 +169,6 @@ impl DetailView {
         self.models.files.reset();
         let m = &self.models;
         m.dots.clear();
-        m.bars.clear();
-        m.ribbon_bars.clear();
         m.senders.clear();
         m.trackers.clear();
         m.sources.clear();
@@ -307,72 +300,6 @@ impl DetailView {
             .collect();
         sync_model(&self.models.dots, dots);
 
-        // One bar per column of dots: how many peers have that stretch.
-        let columns: Vec<(f32, u32)> = cells
-            .chunks(ROWS)
-            .map(|col| {
-                let mean = col.iter().map(|c| c.mean_peers).sum::<f32>() / col.len() as f32;
-                let min = col.iter().map(|c| c.min_peers).min().unwrap_or(0);
-                (mean, min)
-            })
-            .collect();
-        let max = columns.iter().map(|c| c.0).fold(0.0f32, f32::max);
-        let rarest = cells.iter().map(|c| c.min_peers).min();
-        let live_peers = detail.live && max > 0.0;
-        let rare_below = (max * 0.3).max(1.0);
-        let bars: Vec<RarityBar> = if live_peers {
-            columns
-                .iter()
-                .map(|&(mean, min)| RarityBar {
-                    level: mean / max,
-                    rare: (min as f32) < rare_below || mean < rare_below,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        sync_model(&self.models.bars, bars);
-
-        // The ribbon's finer histogram: one bar per RIBBON_GROUP cells.
-        let groups: Vec<(f32, u32)> = cells
-            .chunks(RIBBON_GROUP)
-            .map(|g| {
-                let mean = g.iter().map(|c| c.mean_peers).sum::<f32>() / g.len() as f32;
-                let min = g.iter().map(|c| c.min_peers).min().unwrap_or(0);
-                (mean, min)
-            })
-            .collect();
-        let gmax = groups.iter().map(|g| g.0).fold(0.0f32, f32::max);
-        let ribbon_bars: Vec<RarityBar> = if live_peers && gmax > 0.0 {
-            let rare_below = (gmax * 0.3).max(1.0);
-            groups
-                .iter()
-                .map(|&(mean, min)| RarityBar {
-                    level: mean / gmax,
-                    rare: (min as f32) < rare_below || mean < rare_below,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        // Where the rarest part sits, for the marker under the histogram.
-        let rarest_at = groups
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, g)| g.1)
-            .map_or(-1, |(i, _)| i as i32);
-        d.set_rarest_bar(if ribbon_bars.is_empty() { -1 } else { rarest_at });
-        sync_model(&self.models.ribbon_bars, ribbon_bars);
-        d.set_rarest(
-            match (detail.live, rarest) {
-                (false, _) => String::new(),
-                (true, _) if !live_peers => "No peers yet".into(),
-                (true, Some(1)) => "Rarest part: 1 peer".into(),
-                (true, Some(n)) => format!("Rarest part: {n} peers"),
-                (true, None) => String::new(),
-            }
-            .into(),
-        );
         d.set_pieces_summary(
             if detail.live {
                 format!(

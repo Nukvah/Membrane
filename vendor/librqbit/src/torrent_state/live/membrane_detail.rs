@@ -67,12 +67,17 @@ impl TorrentStateLive {
         // Our pieces and who is sending what, copied out so the lock is held briefly.
         let mut have = bitvec::vec::BitVec::<u8, bitvec::order::Msb0>::repeat(false, total);
         let mut inflight: Vec<(u32, std::net::SocketAddr)> = Vec::new();
+        // Membrane: the grid shows only pieces of the files being downloaded.
+        let mut selected = bitvec::vec::BitVec::<u8, bitvec::order::Msb0>::repeat(true, total);
         {
             let g = self.lock_read("membrane_detail");
             if let Ok(pieces) = g.get_pieces() {
                 let bits = pieces.chunks().get_have_pieces().as_slice();
                 if let Some(bits) = bits.get(..total) {
                     have.copy_from_bitslice(bits);
+                }
+                if let Some(bits) = pieces.chunks().membrane_selected().get(..total) {
+                    selected.copy_from_bitslice(bits);
                 }
                 inflight.extend(
                     pieces
@@ -81,31 +86,40 @@ impl TorrentStateLive {
                 );
             }
         }
-        out.have_pieces = have.count_ones() as u32;
+        // Pieces shown, in torrent order. Nothing picked: show them all.
+        let mut shown: Vec<usize> = selected.iter_ones().collect();
+        if shown.is_empty() {
+            shown = (0..total).collect();
+        }
+        out.total_pieces = shown.len() as u32;
+        out.have_pieces = shown.iter().filter(|&&p| have[p]).count() as u32;
         out.inflight_pieces = inflight.len() as u32;
-        inflight.sort_unstable_by_key(|(p, _)| *p);
+        let from: std::collections::HashMap<usize, std::net::SocketAddr> =
+            inflight.iter().map(|&(p, a)| (p as usize, a)).collect();
 
+        let count = shown.len();
         let n = cells.max(1);
         out.cells = (0..n)
             .map(|c| {
-                let lo = c * total / n;
-                let hi = ((c + 1) * total / n).max(lo + 1).min(total);
-                let range = lo..hi;
+                let lo = c * count / n;
+                let hi = ((c + 1) * count / n).max(lo + 1).min(count);
                 let mut cell = SwarmCell {
-                    pieces: range.len() as u32,
-                    have: have[range.clone()].count_ones() as u32,
                     min_peers: u32::MAX,
                     ..Default::default()
                 };
-                for &a in &avail[range.clone()] {
-                    cell.sum_peers += a as u32;
-                    cell.min_peers = cell.min_peers.min(a as u32);
+                for &p in shown.get(lo..hi).unwrap_or(&[]) {
+                    cell.pieces += 1;
+                    cell.have += u32::from(have[p]);
+                    let a = avail[p] as u32;
+                    cell.sum_peers += a;
+                    cell.min_peers = cell.min_peers.min(a);
+                    if cell.inflight_from.is_none() {
+                        cell.inflight_from = from.get(&p).copied();
+                    }
                 }
-                let first = inflight.partition_point(|(p, _)| (*p as usize) < lo);
-                cell.inflight_from = inflight
-                    .get(first)
-                    .filter(|(p, _)| (*p as usize) < hi)
-                    .map(|(_, a)| *a);
+                if cell.pieces == 0 {
+                    cell.min_peers = 0;
+                }
                 cell
             })
             .collect();

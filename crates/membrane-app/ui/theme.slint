@@ -11,7 +11,9 @@ export global Tokens {
 
     // 0 light, 1 dark, 2 follow the system (Settings › App › Theme).
     in-out property <int> theme: 2;
-    out property <bool> dark: theme == 1 || (theme == 2 && Palette.color-scheme == ColorScheme.dark);
+    // With "follow the system" the app leaves Palette.color-scheme at unknown, so the std
+    // widgets follow the system too; Fluent's background then tells which one it is.
+    out property <bool> dark: theme == 1 || (theme == 2 && (Palette.color-scheme == ColorScheme.dark || Palette.background == #1C1C1C));
 
     out property <color> bg: dark ? #0E0E0E : #E9ECE6;
     out property <color> surface: dark ? #181818 : #FBFBF8;
@@ -70,13 +72,9 @@ export global Tokens {
     out property <color> piece-new: dark ? #7EE0A8 : #3FA36D;
     out property <color> piece-missing: dark ? #333333 : #FFFFFF;
     out property <color> rarity-bar: dark ? #5E5E5E : #8FB59D;
-    // Pieces tile, ribbon view
-    out property <color> ribbon-tile: dark ? #202020 : #E1DEF3;
+    // Pieces tile ribbon
     out property <color> ribbon-have: dark ? #5DBB8A : #2E6B4E;
     out property <color> ribbon-partly: dark ? #3E6B52 : #A9C7B3;
-    out property <color> ribbon-bar: dark ? #6E64A8 : #A99BE0;
-    out property <color> ribbon-ink: dark ? #B5B5B5 : #3D3768;
-    out property <color> view-switch: dark ? #FFFFFF14 : #FFFFFF80;
     // Search matches in file names.
     out property <color> hit: dark ? #5C4A1C : #F8E3A0;
     out property <color> rare-ink: dark ? #F2B48A : #8A4313;

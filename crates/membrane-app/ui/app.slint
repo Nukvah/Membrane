@@ -1,15 +1,15 @@
 // Membrane main window: rail, header and the torrent list bubble.
 // Look: soft bento with Console density (see docs/design/README.md).
 
-import { ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 import { Tokens, Icons, Icon, IconButton } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
-import { DetailBubble, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
+import { DetailBubble, DetailData, PieceDot, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import { SettingsView, SettingsHeader, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
 import "fonts/Figtree.ttf";
 import "fonts/AtkinsonHyperlegibleMono.ttf";
 
-export { FileRow, SaveFolder, DetailData, PieceDot, RarityBar, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
+export { FileRow, SaveFolder, DetailData, PieceDot, Sender, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -700,5 +700,15 @@ export component AppWindow inherits Window {
         cancel => { root.remove-cancel(); }
     }
 
-    init => { keys.focus(); }
+    // Scrollbars and other std widgets follow the app's theme, not only the system's:
+    // with Windows in dark mode the light theme showed dark scrollbars.
+    property <int> theme-pick: Tokens.theme;
+    changed theme-pick => { root.apply-scheme(); }
+    function apply-scheme() {
+        Palette.color-scheme = root.theme-pick == 0 ? ColorScheme.light : root.theme-pick == 1 ? ColorScheme.dark : ColorScheme.unknown;
+    }
+    init => {
+        root.apply-scheme();
+        keys.focus();
+    }
 }
