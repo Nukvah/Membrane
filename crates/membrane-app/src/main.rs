@@ -237,8 +237,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn app_icon() -> slint::Image {
-    let size = 64;
-    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&icon::rgba(size), size, size);
+    let (size, px) = icon::rgba(icon::Kind::App, 64);
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
     slint::Image::from_rgba8(buf)
 }
 

@@ -124,7 +124,7 @@ mod imp {
                 .iter()
                 .map(|&size| {
                     // RGBA to ARGB.
-                    let mut data = crate::icon::rgba(size);
+                    let (size, mut data) = crate::icon::rgba(crate::icon::Kind::Tray, size);
                     for px in data.chunks_exact_mut(4) {
                         px.rotate_right(1);
                     }
@@ -208,8 +208,15 @@ mod imp {
                     }
                 }));
             });
-            let size = 32;
-            let image = tray_icon::Icon::from_rgba(crate::icon::rgba(size), size, size)
+            // The tray's own icon size (16 at 100% scaling, 24 at 150%, 32 at 200%).
+            let want = unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                    windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSMICON,
+                )
+            };
+            let want = if want > 0 { want as u32 } else { 16 };
+            let (size, px) = crate::icon::rgba(crate::icon::Kind::Tray, want);
+            let image = tray_icon::Icon::from_rgba(px, size, size)
                 .map_err(|e| e.to_string())?;
             let icon = TrayIconBuilder::new()
                 .with_icon(image)

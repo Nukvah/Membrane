@@ -1,6 +1,6 @@
 # Bundled data
 
-Both files are read in place from the binary (`src/geo.rs`); nothing is unpacked at start.
+The data files are read in place from the binary (`src/geo.rs`); nothing is unpacked at start.
 
 ## ip-country.bin
 
@@ -20,3 +20,12 @@ Images, not emoji, because Windows does not draw emoji flags. About 380 KB.
 
 Rebuild: `python3 -I tools/geo/make_flags.py FLAG_ICONS/flags/4x3 crates/membrane-app/data/flags.bin`
 (needs `resvg` and Pillow).
+
+## icon/
+
+The app icon, pre-scaled from the two 1024 px masters in `tools/icon/`:
+`app-N.png` (the M on its dark square: window, About bar, Linux menu entry),
+`tray-N.png` (the glass M alone, for the tray) and `membrane.ico` (the .exe icon on Windows,
+built in by `build.rs`). About 190 KB, of which about 90 KB goes into the binary.
+
+Rebuild: `python3 -I tools/icon/make_icons.py` (needs Pillow).
