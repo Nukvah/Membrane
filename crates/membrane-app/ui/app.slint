@@ -386,12 +386,10 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 width: 64px;
                 spacing: 10px;
-                Rectangle {
+                Image {
                     width: 44px;
                     height: 44px;
-                    border-radius: 14px;
-                    background: Tokens.ink;
-                    Text { text: "M"; color: Tokens.on-ink; font-size: 18px; font-weight: 800; }
+                    source: Tokens.logo;
                 }
                 Rectangle { height: 14px; }
                 RailIcon {

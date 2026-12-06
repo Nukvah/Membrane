@@ -124,7 +124,8 @@ mod imp {
                 .iter()
                 .map(|&size| {
                     // RGBA to ARGB.
-                    let (size, mut data) = crate::icon::rgba(crate::icon::Kind::Tray, size);
+                    // White: the panels Debian ships (GNOME's top bar, Xfce, KDE's default) are dark.
+                    let (size, mut data) = crate::icon::rgba(crate::icon::Kind::TrayWhite, size);
                     for px in data.chunks_exact_mut(4) {
                         px.rotate_right(1);
                     }
@@ -159,6 +160,42 @@ mod imp {
         icon: TrayIcon,
         speeds: MenuItem,
         counts: MenuItem,
+        /// Whether the icon shown is the one for a light taskbar.
+        light: bool,
+    }
+
+    /// The black M for a light taskbar, the white one for a dark taskbar, at the tray's own
+    /// icon size (16 px at 100% scaling, 24 at 150%, 32 at 200%).
+    fn tray_image(light: bool) -> Result<tray_icon::Icon, String> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        let want = unsafe { GetSystemMetrics(SM_CXSMICON) };
+        let want = if want > 0 { want as u32 } else { 16 };
+        let kind = if light { crate::icon::Kind::TrayBlack } else { crate::icon::Kind::TrayWhite };
+        let (size, px) = crate::icon::rgba(kind, want);
+        tray_icon::Icon::from_rgba(px, size, size).map_err(|e| e.to_string())
+    }
+
+    /// The taskbar's own light or dark setting ("Choose your default Windows mode"), which
+    /// can differ from the app theme. Dark when the value is missing, as on older Windows.
+    fn taskbar_is_light() -> bool {
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        let name = wide("SystemUsesLightTheme");
+        let mut value = 0u32;
+        let mut len = std::mem::size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut value as *mut u32).cast(),
+                &mut len,
+            )
+        };
+        status == 0 && value != 0
     }
 
     impl Tray {
@@ -208,24 +245,15 @@ mod imp {
                     }
                 }));
             });
-            // The tray's own icon size (16 at 100% scaling, 24 at 150%, 32 at 200%).
-            let want = unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                    windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSMICON,
-                )
-            };
-            let want = if want > 0 { want as u32 } else { 16 };
-            let (size, px) = crate::icon::rgba(crate::icon::Kind::Tray, want);
-            let image = tray_icon::Icon::from_rgba(px, size, size)
-                .map_err(|e| e.to_string())?;
+            let light = taskbar_is_light();
             let icon = TrayIconBuilder::new()
-                .with_icon(image)
+                .with_icon(tray_image(light)?)
                 .with_tooltip("Membrane")
                 .with_menu(Box::new(menu))
                 .with_menu_on_left_click(false)
                 .build()
                 .map_err(|e| e.to_string())?;
-            Ok(Self { icon, speeds, counts })
+            Ok(Self { icon, speeds, counts, light })
         }
 
         pub fn set_status(&mut self, s: &Status) {
@@ -233,6 +261,14 @@ mod imp {
             self.counts.set_text(&s.counts);
             let tip = format!("Membrane\n{}", s.speeds);
             let _ = self.icon.set_tooltip(Some(tip));
+            // Called every second or so: follow a change of the taskbar's light or dark mode.
+            let light = taskbar_is_light();
+            if light != self.light
+                && let Ok(image) = tray_image(light)
+            {
+                self.light = light;
+                let _ = self.icon.set_icon(Some(image));
+            }
         }
     }
 

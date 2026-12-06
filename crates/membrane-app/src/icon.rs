@@ -1,43 +1,34 @@
 //! The app icons, built by `tools/icon/make_icons.py` and embedded in the binary.
-//! `App` is the M on its dark square (window, About bar, Linux menu entry); `Tray` is the
-//! glass M alone, for the tray. Each comes in a few pre-scaled sizes; only the one asked
-//! for is decoded.
+//! `App` is the M on its dark squircle (window, in-app logo, Linux menu entry); the tray
+//! uses the M alone, black on light taskbars and white on dark ones. Each comes in a few
+//! pre-scaled sizes; only the one asked for is decoded.
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     App,
-    Tray,
+    // Linux always shows the white one (see tray.rs).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    TrayBlack,
+    TrayWhite,
 }
 
-const APP: &[(u32, &[u8])] = &[
-    (16, include_bytes!("../data/icon/app-16.png")),
-    (20, include_bytes!("../data/icon/app-20.png")),
-    (24, include_bytes!("../data/icon/app-24.png")),
-    (32, include_bytes!("../data/icon/app-32.png")),
-    (40, include_bytes!("../data/icon/app-40.png")),
-    (48, include_bytes!("../data/icon/app-48.png")),
-    (64, include_bytes!("../data/icon/app-64.png")),
-    (128, include_bytes!("../data/icon/app-128.png")),
-    (256, include_bytes!("../data/icon/app-256.png")),
-];
+macro_rules! sizes {
+    ($prefix:literal: $($s:literal),*) => {
+        &[$(($s, include_bytes!(concat!("../data/icon/", $prefix, "-", stringify!($s), ".png")))),*]
+    };
+}
 
-const TRAY: &[(u32, &[u8])] = &[
-    (16, include_bytes!("../data/icon/tray-16.png")),
-    (20, include_bytes!("../data/icon/tray-20.png")),
-    (22, include_bytes!("../data/icon/tray-22.png")),
-    (24, include_bytes!("../data/icon/tray-24.png")),
-    (32, include_bytes!("../data/icon/tray-32.png")),
-    (40, include_bytes!("../data/icon/tray-40.png")),
-    (48, include_bytes!("../data/icon/tray-48.png")),
-    (64, include_bytes!("../data/icon/tray-64.png")),
-];
+const APP: &[(u32, &[u8])] = sizes!("app": 16, 20, 24, 32, 40, 48, 56, 64, 80, 96, 128, 256);
+const TRAY_BLACK: &[(u32, &[u8])] = sizes!("tray-black": 16, 20, 22, 24, 32, 40, 48, 64);
+const TRAY_WHITE: &[(u32, &[u8])] = sizes!("tray-white": 16, 20, 22, 24, 32, 40, 48, 64);
 
 /// PNG file bytes of the smallest stored size that is at least `size` (else the largest),
 /// with that size.
 pub fn png(kind: Kind, size: u32) -> (u32, &'static [u8]) {
     let table = match kind {
         Kind::App => APP,
-        Kind::Tray => TRAY,
+        Kind::TrayBlack => TRAY_BLACK,
+        Kind::TrayWhite => TRAY_WHITE,
     };
     *table.iter().find(|(s, _)| *s >= size).unwrap_or(&table[table.len() - 1])
 }
@@ -72,7 +63,7 @@ mod tests {
 
     #[test]
     fn every_icon_decodes_at_its_size() {
-        for (kind, table) in [(Kind::App, APP), (Kind::Tray, TRAY)] {
+        for (kind, table) in [(Kind::App, APP), (Kind::TrayBlack, TRAY_BLACK), (Kind::TrayWhite, TRAY_WHITE)] {
             for &(s, _) in table {
                 let (got, px) = rgba(kind, s);
                 assert_eq!(got, s);
@@ -85,7 +76,7 @@ mod tests {
     #[test]
     fn picks_the_next_size_up() {
         assert_eq!(png(Kind::App, 30).0, 32);
-        assert_eq!(png(Kind::Tray, 22).0, 22);
+        assert_eq!(png(Kind::TrayWhite, 22).0, 22);
         assert_eq!(png(Kind::App, 1000).0, 256);
     }
 }

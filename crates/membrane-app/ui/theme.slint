@@ -8,6 +8,8 @@ export global Tokens {
     // Live numbers (speeds, sizes, times, counts) use a monospaced font so they keep their
     // width as they change; Slint cannot switch on Figtree's tabular figures.
     out property <string> num-font: "Atkinson Hyperlegible Mono";
+    // The app icon for the in-app logo (rail, About bar), set from Rust at the window's scale.
+    in property <image> logo;
 
     // 0 light, 1 dark, 2 follow the system (Settings › App › Theme).
     in-out property <int> theme: 2;
