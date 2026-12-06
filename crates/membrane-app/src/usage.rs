@@ -1,0 +1,191 @@
+//! Data used this month, counted per day, for the monthly data cap.
+//!
+//! Saved in the state folder as `usage.toml`: the month and, for each day so far, the
+//! bytes received and sent. A new month starts from zero on the 1st (local time).
+
+use std::path::PathBuf;
+
+use chrono::{Datelike, NaiveDate};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Month {
+    /// "2026-12".
+    pub month: String,
+    /// Index 0 is the 1st. `[down, up]` bytes.
+    pub days: Vec<[u64; 2]>,
+    /// The 80 % warning was shown this month.
+    pub warned: bool,
+    /// The cap was reached this month and its action has run.
+    pub capped: bool,
+    /// Torrents the "Pause all" action paused, by info hash, to resume next month.
+    pub paused_by_cap: Vec<String>,
+}
+
+impl Month {
+    pub fn new(today: NaiveDate) -> Self {
+        Self {
+            month: month_key(today),
+            ..Default::default()
+        }
+    }
+
+    pub fn down(&self) -> u64 {
+        self.days.iter().map(|d| d[0]).sum()
+    }
+
+    pub fn up(&self) -> u64 {
+        self.days.iter().map(|d| d[1]).sum()
+    }
+
+    /// What counts towards the cap.
+    pub fn used(&self, count_uploads: bool) -> u64 {
+        self.down() + if count_uploads { self.up() } else { 0 }
+    }
+
+    /// Where this month will end up at the pace so far (bytes).
+    pub fn projection(&self, today: NaiveDate, count_uploads: bool) -> u64 {
+        let elapsed = today.day() as f64;
+        (self.used(count_uploads) as f64 / elapsed * days_in_month(today) as f64) as u64
+    }
+}
+
+pub struct Usage {
+    file: Option<PathBuf>,
+    pub month: Month,
+    /// Engine counters at the last count, so only the difference is added.
+    last: Option<(u64, u64)>,
+    dirty: bool,
+}
+
+impl Usage {
+    pub fn load(state_dir: Option<&std::path::Path>, today: NaiveDate) -> Self {
+        let file = state_dir.map(|d| d.join("usage.toml"));
+        let month = file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| toml::from_str::<Month>(&t).ok())
+            .unwrap_or_else(|| Month::new(today));
+        let mut u = Self {
+            file,
+            month,
+            last: None,
+            dirty: false,
+        };
+        u.roll(today);
+        u
+    }
+
+    /// Start a new month if the calendar moved on. Returns the month that ended, if any.
+    pub fn roll(&mut self, today: NaiveDate) -> Option<Month> {
+        if self.month.month == month_key(today) {
+            return None;
+        }
+        self.dirty = true;
+        Some(std::mem::replace(&mut self.month, Month::new(today)))
+    }
+
+    /// Add what the engine moved since the last call. `total` is the engine's running
+    /// count of bytes (down, up) since it started; a smaller number means it restarted.
+    pub fn count(&mut self, today: NaiveDate, total: (u64, u64)) {
+        let (d, u) = match self.last {
+            Some((ld, lu)) if total.0 >= ld && total.1 >= lu => (total.0 - ld, total.1 - lu),
+            Some(_) => total,
+            None => (0, 0),
+        };
+        self.last = Some(total);
+        if d == 0 && u == 0 {
+            return;
+        }
+        let i = today.day0() as usize;
+        if self.month.days.len() <= i {
+            self.month.days.resize(i + 1, [0, 0]);
+        }
+        self.month.days[i][0] += d;
+        self.month.days[i][1] += u;
+        self.dirty = true;
+    }
+
+    /// The engine was replaced: its counters start again from zero.
+    pub fn engine_restarted(&mut self) {
+        self.last = Some((0, 0));
+    }
+
+    pub fn mark(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn save(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let Some(file) = &self.file else { return };
+        let Ok(text) = toml::to_string(&self.month) else {
+            return;
+        };
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = file.with_extension("toml.tmp");
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)) {
+            tracing::warn!("saving {}: {e}", file.display());
+        }
+    }
+}
+
+pub fn month_key(d: NaiveDate) -> String {
+    format!("{:04}-{:02}", d.year(), d.month())
+}
+
+pub fn days_in_month(d: NaiveDate) -> u32 {
+    let first = d.with_day(1).unwrap();
+    let next = first.checked_add_months(chrono::Months::new(1)).unwrap();
+    (next - first).num_days() as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, m, d).unwrap()
+    }
+
+    #[test]
+    fn counts_differences_per_day() {
+        let mut u = Usage::load(None, day(12, 5));
+        u.count(day(12, 5), (1000, 50)); // first reading only sets the baseline
+        u.count(day(12, 5), (3000, 150));
+        u.count(day(12, 6), (4000, 150));
+        assert_eq!(u.month.days[4], [2000, 100]);
+        assert_eq!(u.month.days[5], [1000, 0]);
+        assert_eq!(u.month.used(true), 3100);
+        assert_eq!(u.month.used(false), 3000);
+        // The engine restarted: its counters went back to zero.
+        u.engine_restarted();
+        u.count(day(12, 6), (500, 10));
+        assert_eq!(u.month.days[5], [1500, 10]);
+    }
+
+    #[test]
+    fn new_month_starts_from_zero() {
+        let mut u = Usage::load(None, day(11, 30));
+        u.count(day(11, 30), (0, 0));
+        u.count(day(11, 30), (10, 0));
+        let ended = u.roll(day(12, 1)).unwrap();
+        assert_eq!(ended.down(), 10);
+        assert_eq!(u.month.month, "2026-12");
+        assert_eq!(u.month.used(true), 0);
+    }
+
+    #[test]
+    fn projection_and_month_length() {
+        let mut m = Month::new(day(12, 5));
+        m.days = vec![[100, 0]; 5];
+        assert_eq!(m.projection(day(12, 5), true), 3100);
+        assert_eq!(days_in_month(day(2, 10)), 28);
+        assert_eq!(days_in_month(day(12, 31)), 31);
+    }
+}

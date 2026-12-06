@@ -24,6 +24,7 @@ use tokio::{runtime::Runtime, task::AbortHandle};
 
 mod detail;
 mod memory;
+pub mod port;
 mod source;
 pub use detail::{
     Cell, Detail, File, Peer, Priority, Source as PeerSource, SourceCount, Sources, Tracker,
@@ -58,6 +59,16 @@ pub struct EngineOptions {
     /// Where the list of torrents and their fast-resume data are kept, so they come
     /// back after a restart. `None` keeps nothing.
     pub state_dir: Option<PathBuf>,
+    /// Port for incoming peers (TCP and uTP). `None` or a busy port picks a free one.
+    pub listen_port: Option<u16>,
+    /// Ask the router to forward the listening port (UPnP).
+    pub upnp: bool,
+    /// Peer exchange with connected peers.
+    pub enable_pex: bool,
+    /// Local service discovery (peers on the same network).
+    pub enable_lsd: bool,
+    /// Reserve each file's full size on disk when a torrent starts.
+    pub preallocate: bool,
 }
 
 impl EngineOptions {
@@ -72,8 +83,24 @@ impl EngineOptions {
             peers_per_torrent: 100,
             peers_total: 500,
             state_dir: None,
+            listen_port: None,
+            upnp: true,
+            enable_pex: true,
+            enable_lsd: true,
+            preallocate: false,
         }
     }
+}
+
+/// How the listening port is doing, for the settings page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortStatus {
+    /// The port in use; 0 if nothing listens.
+    pub port: u16,
+    /// The port asked for was busy, so another one was picked.
+    pub moved: bool,
+    /// A peer on the internet has connected to us, so the port is reachable.
+    pub reached: bool,
 }
 
 /// What the status pill in the list shows.
@@ -97,6 +124,8 @@ pub enum Status {
 #[derive(Debug, Clone)]
 pub struct TorrentRow {
     pub id: usize,
+    /// Hex info hash; empty for magnet links still fetching their file list.
+    pub info_hash: String,
     pub name: String,
     pub total_bytes: u64,
     pub done_bytes: u64,
@@ -113,6 +142,9 @@ pub struct TorrentRow {
     pub error: Option<String>,
     /// Still fetching the file list: not in the engine yet. Can only be removed.
     pub pending: bool,
+    /// When it finished downloading (Unix seconds). The engine doesn't know; the app
+    /// fills it in from what it remembers.
+    pub completed_at: Option<i64>,
 }
 
 impl TorrentRow {
@@ -224,6 +256,9 @@ pub struct Engine {
     peer_speeds: Mutex<detail::PeerSpeeds>,
     /// High-priority files per torrent (by info hash), saved in the state folder.
     priorities: Mutex<detail::PriorityStore>,
+    listen_port: u16,
+    port_moved: bool,
+    state_dir: Option<PathBuf>,
 }
 
 /// How long a freshly started torrent may sit without peers before it counts as stalled.
@@ -242,6 +277,16 @@ impl Engine {
         std::fs::create_dir_all(&opts.download_dir)
             .with_context(|| format!("creating {}", opts.download_dir.display()))?;
 
+        let (listen_port, port_moved) = port::pick(opts.listen_port);
+        if port_moved {
+            tracing::warn!(
+                "port {:?} is busy or reserved, listening on {listen_port} instead",
+                opts.listen_port
+            );
+        }
+        let storage = librqbit::storage::filesystem::FilesystemStorageFactory {
+            preallocate: opts.preallocate,
+        };
         let session = rt.block_on(async {
             let mut so = SessionOptions {
                 // Fast resume keeps a bitfield of finished pieces next to the session list,
@@ -262,8 +307,15 @@ impl Engine {
                 },
                 listen: Some(ListenerOptions {
                     mode: ListenerMode::TcpAndUtp,
+                    listen_addr: (std::net::Ipv6Addr::UNSPECIFIED, listen_port).into(),
+                    enable_upnp_port_forwarding: opts.upnp,
                     ..Default::default()
                 }),
+                disable_pex: !opts.enable_pex,
+                disable_local_service_discovery: !opts.enable_lsd,
+                default_storage_factory: Some(
+                    librqbit::storage::StorageFactoryExt::boxed(storage),
+                ),
                 ..Default::default()
             };
             if !opts.enable_dht {
@@ -298,6 +350,7 @@ impl Engine {
             }
         });
 
+        let announced = session.announce_port();
         Ok(Self {
             rt,
             session,
@@ -309,7 +362,34 @@ impl Engine {
             started: Mutex::default(),
             peer_speeds: Mutex::default(),
             priorities: Mutex::new(priorities),
+            listen_port: announced.unwrap_or(listen_port),
+            port_moved,
+            state_dir: opts.state_dir,
         })
+    }
+
+    /// Change the speed caps (bytes per second, `None` for no cap). Applies at once.
+    pub fn set_limits(&self, down: Option<NonZeroU32>, up: Option<NonZeroU32>) {
+        let r = &self.session.ratelimits;
+        if r.get_download_bps() != down {
+            r.set_download_bps(down);
+        }
+        if r.get_upload_bps() != up {
+            r.set_upload_bps(up);
+        }
+    }
+
+    /// Bytes of piece data received and sent since the engine started, all torrents.
+    pub fn transferred(&self) -> (u64, u64) {
+        self.session.membrane_transferred()
+    }
+
+    pub fn port_status(&self) -> PortStatus {
+        PortStatus {
+            port: self.listen_port,
+            moved: self.port_moved,
+            reached: self.session.membrane_incoming_public() > 0,
+        }
     }
 
     /// The folder torrents go to unless told otherwise.
@@ -550,6 +630,12 @@ impl Engine {
         Some(detail::build(&self.session, id, &t, want, &self.peer_speeds, &high))
     }
 
+    /// The folder a torrent's files are saved in (for multi-file torrents, usually the
+    /// torrent's own folder).
+    pub fn output_folder(&self, id: usize) -> Option<PathBuf> {
+        Some(self.torrents(&[id]).pop()?.output_folder().to_owned())
+    }
+
     /// Where a torrent is on disk: one file of it (by index), or with `None` the torrent
     /// itself (its folder for multi-file torrents, else its one file).
     pub fn local_path(&self, id: usize, file: Option<usize>) -> Option<std::path::PathBuf> {
@@ -629,6 +715,29 @@ impl Engine {
         });
     }
 
+    /// Move a torrent's files to the folder `to` (what [`Engine::output_folder`] will
+    /// say afterwards) and carry on from there, without checking every piece again. librqbit
+    /// can't change a torrent's folder, so the torrent is taken out of the session, its
+    /// files moved, and added back with the same id and its saved progress.
+    /// `done` runs on an engine thread with the outcome.
+    pub fn relocate(
+        &self,
+        id: usize,
+        to: PathBuf,
+        done: impl FnOnce(anyhow::Result<PathBuf>) + Send + 'static,
+    ) {
+        let Some(t) = self.torrents(&[id]).pop() else {
+            return;
+        };
+        let session = self.session.clone();
+        let state_dir = self.state_dir.clone();
+        let initial_peers = self.peers();
+        self.rt.spawn(async move {
+            let result = relocate(&session, t, id, to, state_dir, initial_peers).await;
+            done(result);
+        });
+    }
+
     /// Add a tracker to a torrent. Errors end up in [`Engine::take_notices`].
     pub fn add_tracker(&self, id: usize, url: &str) {
         let Some(t) = self.torrents(&[id]).pop() else {
@@ -698,6 +807,7 @@ impl Engine {
         for p in self.pending.lock().unwrap().iter() {
             rows.push(TorrentRow {
                 id: p.id,
+                info_hash: String::new(),
                 name: p.name.clone(),
                 total_bytes: 0,
                 done_bytes: 0,
@@ -710,6 +820,7 @@ impl Engine {
                 peers_seen: 0,
                 error: None,
                 pending: true,
+                completed_at: None,
             });
         }
         rows
@@ -727,6 +838,118 @@ impl Drop for Engine {
             let _ = tokio::time::timeout(Duration::from_secs(2), session.stop()).await;
         });
     }
+}
+
+async fn relocate(
+    session: &Arc<Session>,
+    t: Arc<ManagedTorrent>,
+    id: usize,
+    to: PathBuf,
+    state_dir: Option<PathBuf>,
+    initial_peers: Option<Vec<SocketAddr>>,
+) -> anyhow::Result<PathBuf> {
+    let (bytes, files) = t
+        .with_metadata(|m| {
+            let files: Vec<PathBuf> = m
+                .info
+                .iter_file_details()
+                .filter(|f| !f.attrs().padding)
+                .map(|f| f.filename.to_pathbuf())
+                .collect();
+            (m.torrent_bytes.clone(), files)
+        })
+        .context("the torrent has no file list yet")?;
+    let from = t.output_folder().to_owned();
+    let name = t.name();
+    if to == from {
+        return Ok(to);
+    }
+    let only_files = t.only_files();
+    let trackers: Vec<String> = t.shared().trackers.read().iter().map(|u| u.to_string()).collect();
+    let hash = t.info_hash().as_string();
+
+    // Pausing writes the finished-pieces bitfield; keep a copy, since removing the
+    // torrent deletes it.
+    if !t.is_paused() {
+        session.pause(&t).await?;
+    }
+    let bitv = state_dir.as_ref().map(|d| d.join(format!("{hash}.bitv")));
+    let kept = match &bitv {
+        Some(b) => tokio::fs::read(b).await.ok(),
+        None => None,
+    };
+    drop(t);
+    session.delete(id.into(), false).await?;
+
+    let moved = tokio::task::spawn_blocking({
+        let (from, to) = (from.clone(), to.clone());
+        move || move_files(&from, &to, &files)
+    })
+    .await?;
+    // If moving failed part way, add it back where the files are now (the move puts
+    // back what it had moved before it gives up).
+    let folder = if moved.is_ok() { to.clone() } else { from.clone() };
+    if let (Some(b), Some(bytes)) = (&bitv, &kept) {
+        let _ = tokio::fs::write(b, bytes).await;
+    }
+    let opts = AddTorrentOptions {
+        overwrite: true,
+        only_files,
+        output_folder: Some(folder.to_str().context("folder name is not valid text")?.to_owned()),
+        trackers: (!trackers.is_empty()).then_some(trackers),
+        preferred_id: Some(id),
+        initial_peers,
+        ..Default::default()
+    };
+    session
+        .add_torrent(librqbit::AddTorrent::from_bytes(bytes), Some(opts))
+        .await
+        .with_context(|| format!("adding {} back", name.unwrap_or_default()))?;
+    moved.map(|_| to)
+}
+
+/// Move `files` (paths inside the torrent) from one folder to another, then remove the
+/// folders left empty. Rename where possible, else copy and delete (another drive).
+/// On failure, files already moved are put back.
+fn move_files(from: &std::path::Path, to: &std::path::Path, files: &[PathBuf]) -> anyhow::Result<()> {
+    let mut done: Vec<&PathBuf> = Vec::new();
+    let one = |src: &std::path::Path, dst: &std::path::Path| -> std::io::Result<()> {
+        if let Some(dir) = dst.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        match std::fs::rename(src, dst) {
+            Ok(()) => Ok(()),
+            Err(_) if src.exists() => {
+                std::fs::copy(src, dst)?;
+                std::fs::remove_file(src)
+            }
+            Err(e) => Err(e),
+        }
+    };
+    for f in files {
+        let src = from.join(f);
+        if !src.exists() {
+            continue; // skipped file never written
+        }
+        if let Err(e) = one(&src, &to.join(f)) {
+            for g in done {
+                let _ = one(&to.join(g), &from.join(g));
+            }
+            return Err(e).with_context(|| format!("moving {}", src.display()));
+        }
+        done.push(f);
+    }
+    // Empty folders the torrent made, deepest first; the folder itself last.
+    let mut dirs: Vec<PathBuf> = files
+        .iter()
+        .flat_map(|f| f.ancestors().skip(1).map(|a| from.join(a)).collect::<Vec<_>>())
+        .collect();
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    dirs.dedup();
+    for d in dirs {
+        let _ = std::fs::remove_dir(d);
+    }
+    Ok(())
 }
 
 fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
@@ -759,6 +982,7 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
 
     TorrentRow {
         id,
+        info_hash: t.info_hash().as_string(),
         name,
         total_bytes: stats.total_bytes,
         done_bytes: stats.progress_bytes,
@@ -771,6 +995,7 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
         peers_seen: seen,
         error: stats.error.as_deref().map(friendly_error),
         pending: false,
+        completed_at: None,
     }
 }
 
@@ -810,6 +1035,22 @@ pub fn friendly_error(e: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::friendly_error;
+
+    #[test]
+    fn moves_files_and_cleans_up() {
+        let base = std::env::temp_dir().join(format!("membrane-move-{}", std::process::id()));
+        let from = base.join("Unfinished").join("Starfall");
+        let to = base.join("Done").join("Starfall");
+        std::fs::create_dir_all(from.join("disc 1")).unwrap();
+        std::fs::write(from.join("disc 1/a.flac"), b"aaa").unwrap();
+        std::fs::write(from.join("notes.txt"), b"n").unwrap();
+        let files = vec!["disc 1/a.flac".into(), "notes.txt".into(), "skipped.bin".into()];
+        super::move_files(&from, &to, &files).unwrap();
+        assert_eq!(std::fs::read(to.join("disc 1/a.flac")).unwrap(), b"aaa");
+        assert!(to.join("notes.txt").exists());
+        assert!(!from.exists(), "the emptied folder is removed");
+        let _ = std::fs::remove_dir_all(base);
+    }
 
     #[test]
     fn errors_read_well() {

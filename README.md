@@ -10,6 +10,8 @@ A cross-platform BitTorrent client in Rust. Desktop first, with a goal of stayin
 
 ![Membrane: torrent list with the Overview tab](docs/app/overview.png)
 
+![Membrane: Speed & data settings with the monthly data cap](docs/app/settings-speed-data.png)
+
 The design for every screen, light and dark, is in [docs/design](docs/design/README.md).
 
 ## Status
@@ -45,10 +47,22 @@ Usable for daily downloading (milestone M2 of [docs/ROADMAP.md](docs/ROADMAP.md)
     fetches it first. Search by words, with the matches marked; double-click a file to open it.
 - Double-click a torrent (or right-click, **Open folder**) to show it in the file manager.
 - **Favourite save folders** in the add dialog: star a folder, then pick it with one click.
-- **Dark theme** follows the system (`MEMBRANE_THEME=light` or `dark` overrides it until the
-  settings window exists).
+- **Settings** (milestone M4), from the gear at the bottom of the rail, saved in `settings.toml`
+  and applied right away:
+  - **Speed & data**: a monthly data cap with usage per day, a projection for the month, a
+    warning at 80 % and an action at the cap (pause all, slow to 1 MB/s, or only notify), with or
+    without uploads counted; download and upload limits; other limits for chosen hours and days;
+    peers per torrent, total connections and a download queue (active downloads at once).
+  - **General**: save folder, a separate folder for unfinished files (moved when complete, without
+    checking every piece again), start right away, pre-allocation; listening port (picked once and
+    checked free for TCP and UDP), UPnP, DHT / peer exchange / local discovery; seeding goals
+    (ratio or days, then pause or remove); open at login, notifications, theme
+    (light, dark, follow system); About with the licences and the Made with Slint credit.
+- The **ETA · Done** column shows the time left while downloading and when a torrent finished
+  once it is done; sorting it runs from ∞ (stalled, paused, queued) through the longest wait down
+  to the oldest finished torrent.
 
-Settings and the data cap, desktop integration and packaging come next.
+Close to tray, desktop integration and packaging come next.
 
 ## Build and run
 
@@ -56,8 +70,10 @@ Settings and the data cap, desktop integration and packaging come next.
 cargo run --release -p membrane-app -- [--dir DOWNLOAD_DIR] [--state STATE_DIR | --no-state] [MAGNET | URL | FILE.torrent]...
 ```
 
-Downloads go to `~/Downloads/Membrane` unless `--dir` is given (the add dialog remembers the
-last folder picked). The torrent list and progress are kept in `%APPDATA%\Membrane` on Windows
+Downloads go to `~/Downloads/Membrane`, or the folder chosen in Settings, unless `--dir` is
+given (the add dialog remembers the last folder picked). Settings are kept in
+`%APPDATA%\Membrane\settings.toml` on Windows and `~/.config/membrane/settings.toml` on Linux
+(in the `--state` folder when that is given). The torrent list and progress are kept in `%APPDATA%\Membrane` on Windows
 and `~/.local/share/membrane` on Linux; `--state` uses another folder and `--no-state` keeps nothing.
 
 On Linux the file pickers use the desktop portal (`xdg-desktop-portal`, installed with GNOME,
@@ -73,9 +89,10 @@ Environment variables for development:
 |---|---|
 | `MEMBRANE_RSS_LOG=1` | Print memory (RSS and PSS on Linux, Working Set and Private Bytes on Windows), peers and speeds to stderr every 5 s. |
 | `MEMBRANE_PEERS=ip:port,...` | Hand these peers to every torrent, for local swarm testing. |
-| `MEMBRANE_DOWN_LIMIT=bytes_per_sec` | Cap the download speed. |
-| `MEMBRANE_UP_LIMIT=bytes_per_sec` | Cap the upload speed. |
-| `MEMBRANE_THEME=light\|dark` | Force the light or dark theme instead of following the system. |
+| `MEMBRANE_DOWN_LIMIT=bytes_per_sec` | Cap the download speed (wins over Settings). |
+| `MEMBRANE_UP_LIMIT=bytes_per_sec` | Cap the upload speed (wins over Settings). |
+| `MEMBRANE_THEME=light\|dark` | Force the light or dark theme instead of the theme setting. |
+| `MEMBRANE_TEST_LOCAL_IS_PUBLIC=1` | Count peers on local addresses as "from the internet" for the port check (local swarm tests). |
 | `RUST_LOG=...` | Log filter (defaults to warnings). |
 
 ### Local swarm for testing

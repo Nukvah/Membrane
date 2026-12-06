@@ -26,6 +26,10 @@ shows everything Membrane changed. The changes, mostly aimed at memory in real s
 | Tracker status (`MembraneTorrentInfo::tracker_report`) | `session.rs`, and `librqbit-tracker-comms` below | The Trackers tab: status, seeds, peers, next announce and errors per tracker. |
 | `Session::add_tracker`; the torrent's tracker set behind a lock | `session.rs`, `torrent_state/mod.rs`, `session_persistence/json.rs` | "Add tracker" on a running torrent: it is saved with the torrent and asked right away. |
 | High-priority files (`ManagedTorrent::membrane_set_high_priority_files`) | `torrent_state/live/mod.rs` | The Files tab's High priority: those files are fetched first. librqbit had a fixed by-name order. Membrane saves the setting itself. |
+| Rate limiter bucket of a tenth of a second (at least one 16 KiB block) instead of a whole second; larger requests taken in parts | `limits.rs` | A 600 KB/s cap ran at up to 875 KB/s for a few seconds after a quiet moment (1.18 MB/s in the first second on the local swarm). Now within a few percent. |
+| Peer exchange switch (`SessionOptions::disable_pex`) | `session.rs`, `torrent_state/live/mod.rs` | Settings › Network turns DHT, peer exchange and local discovery off together. |
+| Count incoming handshakes from public addresses (`Session::membrane_incoming_public`); bytes moved by the session (`Session::membrane_transferred`) | `session.rs`, `membrane.rs` | The listening port shows "Open" once a peer on the internet reached it; the monthly data cap counts the session's bytes. |
+| Pre-allocation (`FilesystemStorageFactory::preallocate`) | `storage/filesystem/fs.rs`, `Cargo.toml` (fs4) | Settings › Pre-allocate disk space: reserve each file's blocks up front (fallocate, or the allocation size on Windows) instead of sparse files. |
 
 ## librqbit-tracker-comms 9.1.0
 

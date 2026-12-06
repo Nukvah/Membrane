@@ -1,4 +1,5 @@
 //! Runs the engine without a window and logs memory, for long measurements.
+//! `MEMBRANE_SOAK_EVERY=1` logs every second instead of every 10 (to see rate caps hold).
 //!
 //! `cargo run --release -p membrane-core --example soak -- DOWNLOAD_DIR MINUTES SOURCE...`
 //!
@@ -42,10 +43,20 @@ fn main() -> anyhow::Result<()> {
         engine.add(s);
     }
 
+    let every: u64 = env_usize("MEMBRANE_SOAK_EVERY").unwrap_or(10) as u64;
     let start = Instant::now();
-    println!("secs\tpeers\tseen\tdown_kBps\tup_kBps\tdone_MB\tresident_MB\tprivate_MB");
+    let mut last = (start, engine.transferred());
+    println!(
+        "secs\tpeers\tseen\tdown_kBps\tup_kBps\tgot_kBps\tsent_kBps\tdone_MB\tresident_MB\tprivate_MB"
+    );
     while start.elapsed().as_secs_f64() < minutes * 60.0 {
-        std::thread::sleep(std::time::Duration::from_secs(10));
+        std::thread::sleep(std::time::Duration::from_secs(every));
+        // Bytes actually moved since the last line, as opposed to the smoothed speeds.
+        let now = (Instant::now(), engine.transferred());
+        let secs = now.0.duration_since(last.0).as_secs_f64();
+        let got = (now.1.0 - last.1.0) as f64 / secs / 1024.0;
+        let sent = (now.1.1 - last.1.1) as f64 / secs / 1024.0;
+        last = now;
         let rows = engine.snapshot();
         let peers: u32 = rows.iter().map(|r| r.peers_live).sum();
         let seen: u32 = rows.iter().map(|r| r.peers_seen).sum();
@@ -54,7 +65,7 @@ fn main() -> anyhow::Result<()> {
         let done: u64 = rows.iter().map(|r| r.done_bytes).sum();
         let m = process_memory().unwrap_or_default();
         println!(
-            "{}\t{peers}\t{seen}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}",
+            "{}\t{peers}\t{seen}\t{:.0}\t{:.0}\t{got:.0}\t{sent:.0}\t{:.0}\t{:.1}\t{:.1}",
             start.elapsed().as_secs(),
             down / 1024.0,
             up / 1024.0,

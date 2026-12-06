@@ -162,6 +162,10 @@ version = "9.1.0"
 default-features = false
 package = "librqbit-dht"
 
+[dependencies.fs4]
+version = "0.13"
+features = ["sync"]
+
 [dependencies.futures]
 version = "0.3"
 

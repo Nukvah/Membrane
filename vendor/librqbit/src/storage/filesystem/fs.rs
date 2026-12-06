@@ -17,7 +17,11 @@ use crate::storage::{StorageFactory, TorrentStorage};
 use super::opened_file::OpenedFile;
 
 #[derive(Default, Clone, Copy)]
-pub struct FilesystemStorageFactory {}
+pub struct FilesystemStorageFactory {
+    /// Membrane: reserve each file's full size on disk up front instead of leaving
+    /// sparse files that fill in as pieces arrive.
+    pub preallocate: bool,
+}
 
 impl StorageFactory for FilesystemStorageFactory {
     type Storage = FilesystemStorage;
@@ -30,6 +34,7 @@ impl StorageFactory for FilesystemStorageFactory {
         Ok(FilesystemStorage {
             output_folder: shared.options.output_folder.clone(),
             opened_files: Default::default(),
+            preallocate: self.preallocate,
         })
     }
 
@@ -41,6 +46,7 @@ impl StorageFactory for FilesystemStorageFactory {
 pub struct FilesystemStorage {
     pub(crate) output_folder: PathBuf,
     pub(crate) opened_files: Vec<OpenedFile>,
+    pub(crate) preallocate: bool,
 }
 
 impl FilesystemStorage {
@@ -53,6 +59,7 @@ impl FilesystemStorage {
                 .map(|f| f.take_clone())
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
+            preallocate: self.preallocate,
         })
     }
 }
@@ -69,7 +76,11 @@ impl TorrentStorage for FilesystemStorage {
     fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
-        return of.try_mark_sparse()?.pwrite_all(offset, buf);
+        if !self.preallocate {
+            return of.try_mark_sparse()?.pwrite_all(offset, buf);
+        }
+        #[cfg(windows)]
+        return of.lock_read()?.pwrite_all(offset, buf);
         #[cfg(not(windows))]
         return of.lock_read()?.pwrite_all(offset, buf);
     }
@@ -82,7 +93,11 @@ impl TorrentStorage for FilesystemStorage {
     ) -> anyhow::Result<usize> {
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
-        return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
+        if !self.preallocate {
+            return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
+        }
+        #[cfg(windows)]
+        return of.lock_read()?.pwrite_all_vectored(offset, bufs);
         #[cfg(not(windows))]
         return of.lock_read()?.pwrite_all_vectored(offset, bufs);
     }
@@ -93,6 +108,15 @@ impl TorrentStorage for FilesystemStorage {
 
     fn ensure_file_length(&self, file_id: usize, len: u64) -> anyhow::Result<()> {
         let f = &self.opened_files.get(file_id).context("no such file")?;
+        if self.preallocate {
+            // Reserves the blocks (fallocate on Linux, the file's allocation size on
+            // Windows), so a full disk shows up now rather than halfway through.
+            let file = f.lock_read()?;
+            if file.metadata()?.len() < len {
+                fs4::fs_std::FileExt::allocate(&*file, len)?;
+            }
+            return Ok(());
+        }
         #[cfg(windows)]
         f.try_mark_sparse()?;
         Ok(f.lock_read()?.set_len(len)?)
@@ -106,6 +130,7 @@ impl TorrentStorage for FilesystemStorage {
                 .map(|f| f.take_clone())
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
+            preallocate: self.preallocate,
         }))
     }
 
