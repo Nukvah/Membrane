@@ -16,24 +16,25 @@ Light sage background, rounded "bubbles", pastel accents, dense data inside.
 
 ```
 ┌──────┬───────────────────────────────────────────────────────────┐
-│ rail │ Header: title · ↓ speed · ↑ speed · free space · search · Add │
-│      ├───────────────────────────────────────────────────────────┤
-│      │ List bubble: filter chips · resume/pause/remove           │
+│ rail │ List bubble: filter chips · search · ▶ ❚❚ 🗑 · Add torrent │
 │      │   dense table, one row per torrent                         │
 │      ├───────────────────────────────────────────────────────────┤
 │      │ Detail bubble: [Overview|Trackers|Peers|Files] · selected  │
 │      │   tab content for the selected torrent                     │
+│      │                               ↓ speed  ↑ speed  free space │
 └──────┴───────────────────────────────────────────────────────────┘
 ```
 
 - **Rail** (64 px): logo, Torrents, Statistics, RSS/automation, Settings at the bottom.
-- **Header**: page title, global down/up speed pills, free disk space, search, primary "Add torrent" button.
+- **No header row** (changed Dec 2026): the list bubble starts at the top. Search, resume/pause/remove and
+  the primary "Add torrent" button sit right of the filter chips. Total down/up speed and free disk space
+  are plain dim text in the window's bottom right corner, under the detail bubble.
 - **List bubble**: chips All / Downloading / Seeding / Paused / Errors with counts; columns
   Name · Size · Progress (bar + %) · Status pill · Down · Up · ETA · Peers (connected / known) · Ratio.
   Selected row: tinted background + 2 px soft outline.
 - **Detail bubble** (follows the list selection), segmented tabs:
-  - **Overview**: speed chart (last 60 s, down + up) and the pieces island side by side; below, a row of
-    Downloaded, Uploaded/ratio, Time left, Availability, Save to, Info hash.
+  - **Overview**: pieces tile and a stats rail side by side, Save to and Info hash below (see
+    "Overview tab" below). The speed chart has its own Speed tab after Files.
   - **Trackers**: table URL · status pill · seeds · peers · next announce; cards for DHT, peer exchange,
     local discovery; "Add tracker".
   - **Peers**: country flag chips with counts above the table (click one to show only that country);
@@ -82,6 +83,25 @@ Chosen: **live swarm dots + rarity chart** (in the Overview mockup above).
 The four takes it came from (ribbon, platter, per file, live swarm):
 
 ![Pieces island takes](explorations/pieces-island.png)
+
+## Overview tab
+
+Chosen (Dec 2026): **A · pieces + stats rail**, together with the header-less top above.
+
+| Light | Dark |
+|---|---|
+| ![Overview, light](mockups/7-overview-rail.png) | ![Overview, dark](mockups/dark/7-overview-rail.png) |
+
+- Left: the pieces tile as before (ribbon over a dot grid, one dot per piece while they fit, 4–22 px,
+  no peer colours). It only covers the selected files.
+- Right, 280 px: big percent in the mono font with a progress bar and "done of total", then lines for
+  Time left, Down now, Up now, Peers (connected / known), Availability, Uploaded · ratio.
+- Below both: one line with Save to and Info hash (with copy button).
+- At 100 % the bottom island will switch to a seeding view (designed later).
+
+The other three takes (bento tiles, pieces by file, console sheet):
+
+![Overview takes](explorations/overview-variants.png)
 
 ## Flags
 
