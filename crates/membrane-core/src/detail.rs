@@ -324,15 +324,38 @@ fn offline_cells(t: &ManagedTorrent, cells: usize, d: &mut Detail) -> Vec<Cell> 
             }
         }
     });
-    d.have_pieces = have.iter().filter(|&&h| h).count() as u32;
+    // Only pieces of the files being downloaded, as for a running torrent.
+    let only = t.only_files();
+    let mut picked = vec![only.is_none(); total];
+    if let Some(only) = &only {
+        let _ = t.with_metadata(|m| {
+            for &f in only {
+                if let Some(fi) = m.file_infos.get(f) {
+                    for p in fi.piece_range_usize() {
+                        if let Some(b) = picked.get_mut(p) {
+                            *b = true;
+                        }
+                    }
+                }
+            }
+        });
+    }
+    let mut shown: Vec<usize> = (0..total).filter(|&p| picked[p]).collect();
+    if shown.is_empty() {
+        shown = (0..total).collect();
+    }
+    d.total_pieces = shown.len() as u32;
+    d.have_pieces = shown.iter().filter(|&&p| have[p]).count() as u32;
+    let count = shown.len();
     let n = cells.max(1);
     (0..n)
         .map(|c| {
-            let lo = c * total / n;
-            let hi = ((c + 1) * total / n).max(lo + 1).min(total);
+            let lo = c * count / n;
+            let hi = ((c + 1) * count / n).max(lo + 1).min(count);
+            let part = &shown[lo..hi];
             Cell {
-                pieces: (hi - lo) as u32,
-                have: have[lo..hi].iter().filter(|&&h| h).count() as u32,
+                pieces: part.len() as u32,
+                have: part.iter().filter(|&&p| have[p]).count() as u32,
                 ..Default::default()
             }
         })

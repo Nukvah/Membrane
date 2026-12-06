@@ -613,6 +613,8 @@ component CapTile inherits Tile {
             }
             Rectangle { horizontal-stretch: 1; }
             HorizontalLayout {
+                // Kept to its own width, so the spacer pushes it to the tile's right edge.
+                horizontal-stretch: 0;
                 spacing: 8px;
                 accessible-role: checkbox;
                 accessible-label: "Count uploads";
@@ -798,17 +800,22 @@ component ConnectionsTile inherits Tile {
     }
 }
 
+// Tiles keep their own height; only the last row takes spare room, and only up to a point,
+// so a fullscreen window doesn't stretch them into empty boxes.
 component SpeedPage inherits VerticalLayout {
     spacing: 14px;
-    CapTile { }
+    alignment: start;
+    CapTile { vertical-stretch: 0; }
     HorizontalLayout {
         spacing: 14px;
+        vertical-stretch: 0;
         LimitTile { index: 1; upload: false; horizontal-stretch: 1; }
         LimitTile { index: 2; upload: true; horizontal-stretch: 1; }
     }
     HorizontalLayout {
         spacing: 14px;
         vertical-stretch: 1;
+        max-height: 360px;
         ScheduleTile { horizontal-stretch: 1; }
         ConnectionsTile { horizontal-stretch: 1; }
     }
@@ -1038,15 +1045,18 @@ component GeneralPage inherits VerticalLayout {
     callback show-slint();
     callback show-licenses();
     spacing: 14px;
+    alignment: start;
     // Two equal columns, like the mockup.
     HorizontalLayout {
         spacing: 14px;
+        vertical-stretch: 0;
         DownloadsTile { horizontal-stretch: 1; preferred-width: 300px; }
         NetworkTile { horizontal-stretch: 1; preferred-width: 300px; }
     }
     HorizontalLayout {
         spacing: 14px;
         vertical-stretch: 1;
+        max-height: 420px;
         SeedingTile { horizontal-stretch: 1; preferred-width: 300px; }
         AppTile { horizontal-stretch: 1; preferred-width: 300px; }
     }

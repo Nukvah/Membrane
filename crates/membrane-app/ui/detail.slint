@@ -12,12 +12,6 @@ export struct PieceDot {
     ribbon: int,
 }
 
-export struct RarityBar {
-    // 0 to 1, relative to the most common column
-    level: float,
-    rare: bool,
-}
-
 export struct Sender {
     flag: image,
     label: string,
@@ -278,78 +272,33 @@ component SpeedTile inherits Rectangle {
     }
 }
 
-// Two small pills in the pieces tile's header: Ribbon | Live.
-component ViewSwitch inherits Rectangle {
-    in-out property <int> view;
-    callback changed(int);
-    height: 22px;
-    width: row.preferred-width + 4px;
-    border-radius: 8px;
-    background: Tokens.view-switch;
-    row := HorizontalLayout {
-        x: 2px;
-        padding-top: 2px;
-        padding-bottom: 2px;
-        for label[i] in ["Ribbon", "Live"]: Rectangle {
-            width: t.preferred-width + 16px;
-            border-radius: 6px;
-            background: root.view == i ? Tokens.raised : transparent;
-            accessible-role: button;
-            accessible-label: label;
-            t := Text {
-                text: label;
-                color: root.view == i ? Tokens.ink : Tokens.tile-ink;
-                font-size: 11px;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    if root.view != i {
-                        root.view = i;
-                        root.changed(i);
-                    }
-                }
-            }
-        }
-    }
-}
-
+// The pieces tile: the picked files as one ribbon (have, partly, being sent), and below it
+// the same stretch as a grid of dots, coloured by who is sending them right now.
 component PiecesTile inherits Rectangle {
     in property <[PieceDot]> dots;
-    in property <[RarityBar]> bars;
-    in property <[RarityBar]> ribbon-bars;
-    in property <int> rarest-bar: -1;
     in property <[Sender]> senders;
     in property <string> summary;
-    in property <string> rarest;
     in property <bool> live;
-    // 0 ribbon, 1 live swarm
-    in-out property <int> view: 1;
-    callback view-changed(int);
-    property <int> cols: 42;
+    // Columns that fit the grid's room with round dots; the app asks for that many.
+    out property <int> fit-cols: max(12, min(160, floor((area.width + root.gap) / (area.by-height + root.gap))));
     property <int> rows: 7;
+    property <int> cols: max(1, ceil(root.dots.length / root.rows));
     property <length> gap: 3px;
     border-radius: 18px;
-    background: root.view == 0 ? Tokens.ribbon-tile : Tokens.pieces-tile;
-
-    // ---- 1 · Ribbon: your pieces over the swarm ----
-    if root.view == 0: VerticalLayout {
+    background: Tokens.pieces-tile;
+    VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;
         padding-top: 14px;
         padding-bottom: 14px;
         spacing: 10px;
         HorizontalLayout {
-            spacing: 10px;
-            TileLabel { text: "PIECES"; color: Tokens.ribbon-ink; }
-            ViewSwitch { view <=> root.view; changed(v) => { root.view-changed(v); } }
+            TileLabel { text: root.live ? "PIECES, LIVE" : "PIECES"; }
             Rectangle { horizontal-stretch: 1; }
-            Text { text: root.summary; color: Tokens.ribbon-ink; font-size: 12px; vertical-alignment: center; }
+            Text { text: root.summary; color: Tokens.tile-ink; font-size: 12px; vertical-alignment: center; }
         }
         Rectangle {
-            height: 34px;
+            height: 30px;
             border-radius: 9px;
             background: Tokens.piece-missing;
             strip := Rectangle {
@@ -360,93 +309,34 @@ component PiecesTile inherits Rectangle {
                 border-radius: 6px;
                 clip: true;
                 property <length> w: self.width / max(1, root.dots.length);
-                // Ceil to whole pixels so neighbours touch without hairline gaps.
                 for d[i] in root.dots: Rectangle {
                     x: floor(i * strip.w / 1px) * 1px;
+                    // Whole pixels, one extra, so neighbours touch without hairline gaps.
                     width: ceil(strip.w / 1px + 1) * 1px;
                     height: strip.height;
                     visible: d.ribbon != 0;
-                    background: d.ribbon == 1 ? Tokens.ribbon-have : d.ribbon == 2 ? Tokens.ribbon-partly : Tokens.down;
+                    background: d.ribbon == 1 ? Tokens.ribbon-have : d.ribbon == 2 ? Tokens.ribbon-partly : Tokens.senders[d.slot];
                 }
             }
         }
-        TileLabel { text: "HOW MANY PEERS HAVE EACH PART"; color: Tokens.ribbon-ink; }
-        hist := Rectangle {
-            min-height: 30px;
+        // The grid takes the room that is left, and its dots shrink to fit it either way,
+        // so a fullscreen window can't push them out of the tile.
+        area := Rectangle {
             vertical-stretch: 1;
-            property <length> w: max(1px, (self.width - (root.ribbon-bars.length - 1) * 1px) / max(1, root.ribbon-bars.length));
-            property <length> base: self.height - 8px;
-            for b[i] in root.ribbon-bars: Rectangle {
-                x: i * (hist.w + 1px);
-                width: hist.w;
-                height: max(2px, b.level * (hist.base - 2px));
-                y: hist.base - self.height;
-                border-top-left-radius: 1px;
-                border-top-right-radius: 1px;
-                background: b.rare ? Tokens.up : Tokens.ribbon-bar;
-            }
-            if root.rarest-bar >= 0: Path {
-                x: root.rarest-bar * (hist.w + 1px) + hist.w / 2 - 4px;
-                y: hist.base + 2px;
-                width: 8px;
-                height: 6px;
-                viewbox-width: 8;
-                viewbox-height: 6;
-                commands: "M0 6 L4 0 L8 6 Z";
-                fill: Tokens.up;
-            }
-            if root.ribbon-bars.length == 0: Text {
-                text: root.live ? "Waiting for peers" : "Shown while the torrent runs";
-                color: Tokens.ribbon-ink;
-                font-size: 12px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                width: parent.width;
-                height: parent.height;
-            }
-        }
-        HorizontalLayout {
-            HorizontalLayout {
-                spacing: 14px;
-                alignment: start;
-                horizontal-stretch: 1;
-                Legend { fill: Tokens.ribbon-have; label: "Have"; }
-                Legend { fill: Tokens.ribbon-partly; label: "Partly"; }
-                Legend { fill: Tokens.down; label: "In flight"; }
-                Legend { fill: Tokens.up; label: "Rare"; }
-            }
-            Text { text: root.rarest; color: Tokens.rare-ink; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-        }
-    }
-
-    // ---- 4 · Live swarm: who is sending which piece right now ----
-    if root.view == 1: VerticalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 14px;
-        padding-bottom: 14px;
-        spacing: 10px;
-        HorizontalLayout {
-            spacing: 10px;
-            TileLabel { text: root.live ? "PIECES, LIVE" : "PIECES"; }
-            ViewSwitch { view <=> root.view; changed(v) => { root.view-changed(v); } }
-            Rectangle { horizontal-stretch: 1; }
-            Text { text: root.summary; color: Tokens.tile-ink; font-family: Tokens.num-font; font-size: 12px; vertical-alignment: center; }
-        }
-        grid := Rectangle {
-            property <length> size: max(2px, (self.width - (root.cols - 1) * root.gap) / root.cols);
-            height: root.rows * self.size + (root.rows - 1) * root.gap;
+            min-height: 40px;
+            property <length> by-width: (self.width - (root.cols - 1) * root.gap) / root.cols;
+            property <length> by-height: (self.height - (root.rows - 1) * root.gap) / root.rows;
+            property <length> size: max(2px, min(self.by-width, self.by-height));
             for d[i] in root.dots: Rectangle {
-                x: floor(i / root.rows) * (grid.size + root.gap);
-                y: mod(i, root.rows) * (grid.size + root.gap);
-                width: grid.size;
-                height: grid.size;
-                border-radius: grid.size / 2;
+                x: floor(i / root.rows) * (area.size + root.gap);
+                y: mod(i, root.rows) * (area.size + root.gap);
+                width: area.size;
+                height: area.size;
+                border-radius: area.size / 2;
                 background: d.state == 3 ? Tokens.senders[d.slot] : d.state == 2 ? Tokens.piece-new : d.state == 1 ? Tokens.piece-have : Tokens.piece-missing;
             }
         }
-        Rectangle { vertical-stretch: 1; }
-        // Senders in two columns, as many lines as they need (up to two).
+        // Senders in two columns (up to two lines), then what the colours mean.
         senders := Rectangle {
             height: ceil(root.senders.length / 2) * 20px;
             clip: true;
@@ -463,8 +353,9 @@ component PiecesTile inherits Rectangle {
         HorizontalLayout {
             spacing: 14px;
             alignment: start;
+            Legend { fill: Tokens.ribbon-have; label: "Have"; }
+            Legend { fill: Tokens.ribbon-partly; label: "Partly"; }
             Legend { fill: Tokens.piece-new; label: "Just finished"; }
-            Legend { fill: Tokens.piece-have; label: "Have"; }
             Legend { fill: Tokens.piece-missing; label: "Missing"; }
         }
     }
@@ -593,15 +484,10 @@ export global DetailData {
     in-out property <string> down-area;
     in-out property <string> up-line;
     in-out property <[PieceDot]> dots;
-    in-out property <[RarityBar]> bars;
-    in-out property <[RarityBar]> ribbon-bars;
-    in-out property <int> rarest-bar: -1;
-    // Pieces tile: 0 ribbon, 1 live swarm
-    in-out property <int> pieces-view: 1;
-    callback pieces-view-changed(int);
+    // Columns of the pieces grid that fit the tile (set by the tile).
+    in-out property <int> pieces-cols: 42;
     in-out property <[Sender]> senders;
     in-out property <string> pieces-summary;
-    in-out property <string> rarest;
     in-out property <bool> live;
     in-out property <string> stat-downloaded;
     in-out property <string> stat-uploaded;
@@ -722,15 +608,11 @@ export component DetailBubble inherits Rectangle {
                     width: parent.width - parent.speed-w - parent.gap;
                     height: parent.height;
                     dots: DetailData.dots;
-                    bars: DetailData.bars;
-                    ribbon-bars: DetailData.ribbon-bars;
-                    rarest-bar: DetailData.rarest-bar;
-                    view <=> DetailData.pieces-view;
-                    view-changed(v) => { DetailData.pieces-view-changed(v); }
                     senders: DetailData.senders;
                     summary: DetailData.pieces-summary;
-                    rarest: DetailData.rarest;
                     live: DetailData.live;
+                    changed fit-cols => { DetailData.pieces-cols = self.fit-cols; }
+                    init => { DetailData.pieces-cols = self.fit-cols; }
                 }
             }
             HorizontalLayout {

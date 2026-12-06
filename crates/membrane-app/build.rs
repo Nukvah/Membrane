@@ -1,3 +1,5 @@
 fn main() {
-    slint_build::compile("ui/app.slint").expect("compiling ui/app.slint");
+    // Fluent explicitly: Tokens reads its palette to tell a dark system apart.
+    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
+    slint_build::compile_with_config("ui/app.slint", config).expect("compiling ui/app.slint");
 }
