@@ -200,6 +200,23 @@ impl DetailView {
     fn overview(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
         self.pieces(detail, d);
 
+        // The rail: percent floored, so 100 only shows once it's really done.
+        let progress = row.progress();
+        d.set_stat_percent(format!("{:.0}", (progress * 100.0).floor()).into());
+        d.set_stat_progress(progress);
+        let running = matches!(row.status, Status::Downloading | Status::Seeding | Status::Stalled);
+        let speed = |v: f64| if running { format::speed(v) } else { "–".to_owned() };
+        d.set_stat_down(speed(row.down_speed).into());
+        d.set_stat_up(speed(row.up_speed).into());
+        d.set_stat_peers(
+            if detail.live {
+                format!("{} / {}", row.peers_live, row.peers_seen)
+            } else {
+                "–".to_owned()
+            }
+            .into(),
+        );
+
         d.set_stat_downloaded(
             format!(
                 "{} of {}",

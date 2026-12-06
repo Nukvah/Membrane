@@ -1,4 +1,5 @@
-// Membrane main window: rail, header and the torrent list bubble.
+// Membrane main window: rail, the torrent list bubble (filters, search, actions), the
+// detail bubble and the totals line.
 // Look: soft bento with Console density (see docs/design/README.md).
 
 import { ListView, Palette } from "std-widgets.slint";
@@ -66,22 +67,14 @@ component Bar inherits Rectangle {
     }
 }
 
-component SpeedPill inherits Rectangle {
+// "↓ 2.4 MB/s" in the totals line at the bottom right.
+component StatusText inherits HorizontalLayout {
     in property <string> arrow;
     in property <string> value;
     in property <color> tint;
-    height: 40px;
-    width: row.preferred-width + 28px;
-    border-radius: 14px;
-    background: Tokens.surface;
-    row := HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 8px;
-        alignment: center;
-        Text { text: arrow; color: tint; font-weight: 800; font-size: 14px; vertical-alignment: center; }
-        Text { text: value; color: Tokens.ink; font-family: Tokens.num-font; font-weight: 700; font-size: 13px; vertical-alignment: center; }
-    }
+    spacing: 5px;
+    Text { text: root.arrow; color: root.tint; font-weight: 800; font-size: 12px; vertical-alignment: center; }
+    Text { text: root.value; color: Tokens.ink-dim; font-family: Tokens.num-font; font-size: 12px; vertical-alignment: center; }
 }
 
 component RailIcon inherits Rectangle {
@@ -433,6 +426,8 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+                // Room for the totals line under the detail bubble.
+                if root.view == 0: Rectangle { height: 18px; }
             }
 
             if root.view == 1: VerticalLayout {
@@ -448,100 +443,6 @@ export component AppWindow inherits Window {
             if root.view == 0: VerticalLayout {
                 spacing: 14px;
 
-                // Header
-                HorizontalLayout {
-                    height: 44px;
-                    spacing: 10px;
-                    Text {
-                        text: "Library";
-                        color: Tokens.ink;
-                        font-size: 24px;
-                        font-weight: 800;
-                        vertical-alignment: center;
-                    }
-                    Rectangle { width: 6px; }
-                    SpeedPill { arrow: "↓"; value: root.total-down; tint: Tokens.down; }
-                    SpeedPill { arrow: "↑"; value: root.total-up; tint: Tokens.up; }
-                    if root.free-space != "": Rectangle {
-                        height: 40px;
-                        width: free.preferred-width + 28px;
-                        border-radius: 14px;
-                        background: Tokens.surface-soft;
-                        free := Text { text: root.free-space + " free"; color: Tokens.ink-dim; font-size: 13px; font-weight: 500; }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    // Search
-                    Rectangle {
-                        width: 220px;
-                        height: 42px;
-                        y: 1px;
-                        border-radius: 14px;
-                        background: Tokens.surface;
-                        HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 10px;
-                            spacing: 8px;
-                            Icon { d: Icons.search; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
-                            Rectangle {
-                            horizontal-stretch: 1;
-                            clip: true;
-                            search-input := TextInput {
-                                text <=> root.search;
-                                single-line: true;
-                                color: Tokens.ink;
-                                font-size: 14px;
-                                vertical-alignment: center;
-                                edited => { root.search-edited(self.text); }
-                                key-pressed(e) => {
-                                    if e.text == Key.Escape {
-                                        self.text = "";
-                                        root.search-edited("");
-                                        keys.focus();
-                                        return accept;
-                                    }
-                                    reject
-                                }
-                            }
-                            }
-                            if root.search != "": Rectangle {
-                                width: 20px;
-                                Icon { d: Icons.close; size: 14px; tint: Tokens.ink-dim; }
-                                TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => {
-                                        root.search = "";
-                                        root.search-edited("");
-                                    }
-                                }
-                            }
-                        }
-                        if root.search == "": Text {
-                            x: 39px;
-                            text: "Search";
-                            color: Tokens.ink-dim;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                        }
-                    }
-                    // Add torrent
-                    Rectangle {
-                        width: add-row.preferred-width + 32px;
-                        height: 42px;
-                        y: 1px;
-                        border-radius: 14px;
-                        background: add-ta.has-hover ? Tokens.ink-hover : Tokens.ink;
-                        accessible-role: button;
-                        accessible-label: "Add torrent";
-                        add-row := HorizontalLayout {
-                            spacing: 8px;
-                            alignment: center;
-                            Icon { d: Icons.plus; tint: Tokens.on-ink; stroke-width: 2.2px; y: (parent.height - self.height) / 2; }
-                            Text { text: "Add torrent"; color: Tokens.on-ink; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                        }
-                        add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-add(false); } }
-                    }
-                }
-
                 // List bubble
                 Rectangle {
                     border-radius: 24px;
@@ -554,6 +455,7 @@ export component AppWindow inherits Window {
 
                         HorizontalLayout {
                             spacing: 6px;
+                            height: 34px;
                             for chip[i] in root.chips: Chip {
                                 label: chip.label;
                                 count: chip.count;
@@ -565,9 +467,79 @@ export component AppWindow inherits Window {
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }
+                            // Search
+                            Rectangle {
+                                width: 230px;
+                                height: 34px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 11px;
+                                background: Tokens.surface-soft;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    Icon { d: Icons.search; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+                                    Rectangle {
+                                    horizontal-stretch: 1;
+                                    clip: true;
+                                    search-input := TextInput {
+                                        text <=> root.search;
+                                        single-line: true;
+                                        color: Tokens.ink;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        edited => { root.search-edited(self.text); }
+                                        key-pressed(e) => {
+                                            if e.text == Key.Escape {
+                                                self.text = "";
+                                                root.search-edited("");
+                                                keys.focus();
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+                                    }
+                                    }
+                                    if root.search != "": Rectangle {
+                                        width: 20px;
+                                        Icon { d: Icons.close; size: 14px; tint: Tokens.ink-dim; }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.search = "";
+                                                root.search-edited("");
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.search == "": Text {
+                                    x: 38px;
+                                    text: "Search torrents";
+                                    color: Tokens.ink-dim;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                            }
                             IconButton { icon: Icons.play; filled: true; label: "Resume"; enabled: root.can-resume; clicked => { root.resume-selected(); } }
                             IconButton { icon: Icons.pause; label: "Pause"; enabled: root.can-pause; clicked => { root.pause-selected(); } }
                             IconButton { icon: Icons.trash; label: "Remove"; enabled: root.can-remove; clicked => { root.remove-selected(); } }
+                            // Add torrent
+                            Rectangle {
+                                width: add-row.preferred-width + 28px;
+                                height: 34px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 11px;
+                                background: add-ta.has-hover ? Tokens.ink-hover : Tokens.ink;
+                                accessible-role: button;
+                                accessible-label: "Add torrent";
+                                add-row := HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Icon { d: Icons.plus; tint: Tokens.on-ink; stroke-width: 2.2px; y: (parent.height - self.height) / 2; }
+                                    Text { text: "Add torrent"; color: Tokens.on-ink; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                }
+                                add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-add(false); } }
+                            }
                         }
 
                         // Column headers
@@ -652,6 +624,23 @@ export component AppWindow inherits Window {
 
                 DetailBubble {
                     height: 400px;
+                }
+
+                // Totals as plain text in the bottom right corner.
+                HorizontalLayout {
+                    height: 14px;
+                    padding-right: 6px;
+                    spacing: 22px;
+                    alignment: end;
+                    StatusText { arrow: "↓"; tint: Tokens.down; value: root.total-down; }
+                    StatusText { arrow: "↑"; tint: Tokens.up; value: root.total-up; }
+                    if root.free-space != "": Text {
+                        text: root.free-space + " free";
+                        color: Tokens.ink-dim;
+                        font-family: Tokens.num-font;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
