@@ -45,5 +45,17 @@ keeps a `TrackerReport` with each tracker's last answer (working or the error, s
 peers handed out, next announce), and marks them stopped when the torrent pauses.
 `TrackerReport::reannounce` wakes every tracker that waits for its next announce (Force re-announce).
 
-These are worth offering upstream (github.com/ikatson/rqbit). Once upstream has them, or
-an equivalent, drop these folders and their `[patch.crates-io]` entries.
+## i-slint-backend-winit 1.19.1
+
+`i-slint-backend-winit/` is Slint's published winit backend (GPL-3.0-only OR the Slint
+royalty-free or software licence, texts in its `LICENSES/`; Membrane uses it under the
+royalty-free licence, like the rest of Slint), also used through `[patch.crates-io]`; its first
+commit is unchanged. Change, in `renderer/sw.rs`: a minimized window drops its softbuffer surface
+(the pixel buffer, window width × height × 4 bytes: 4.5 MB at 1240×900, 18 MB at 200 % scaling)
+and makes a new one at the next frame after it is restored. Hiding a window (closing it to the
+tray) already gave everything back through `SLINT_DESTROY_WINDOW_ON_HIDE`, which Membrane sets.
+Worth offering upstream (github.com/slint-ui/slint); once Slint frees it by itself, drop the folder
+and its `[patch.crates-io]` entry.
+
+These librqbit changes are worth offering upstream (github.com/ikatson/rqbit). Once upstream has them, or
+an equivalent, drop the librqbit folders and their `[patch.crates-io]` entries.

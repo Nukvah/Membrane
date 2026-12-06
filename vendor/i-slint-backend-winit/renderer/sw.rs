@@ -23,6 +23,8 @@ pub struct WinitSoftwareRenderer {
     surface: RefCell<
         Option<softbuffer::Surface<Arc<winit::window::Window>, Arc<winit::window::Window>>>,
     >,
+    /// Membrane: the window, to make a new surface after a minimized window dropped its own.
+    window: RefCell<Option<Arc<winit::window::Window>>>,
 }
 
 #[repr(transparent)]
@@ -81,6 +83,7 @@ impl WinitSoftwareRenderer {
             renderer: SoftwareRenderer::new(),
             _context: RefCell::new(None),
             surface: RefCell::new(None),
+            window: RefCell::new(None),
         }))
     }
 }
@@ -96,6 +99,21 @@ impl super::WinitCompatibleRenderer for WinitSoftwareRenderer {
         };
 
         let mut borrowed_surface = self.surface.borrow_mut();
+        // Membrane: the surface was dropped while minimized; make a new one once the window
+        // is back (nothing is on screen to draw before that).
+        if borrowed_surface.is_none()
+            && self.window.borrow().as_ref().is_some_and(|w| w.is_minimized() == Some(true))
+        {
+            return Ok(DrawOutcome::Success);
+        }
+        if borrowed_surface.is_none()
+            && let (Some(context), Some(window)) =
+                (self._context.borrow().as_ref(), self.window.borrow().clone())
+        {
+            *borrowed_surface = Some(softbuffer::Surface::new(context, window).map_err(|e| {
+                format!("Error creating softbuffer surface: {e}")
+            })?);
+        }
         let Some(surface) = borrowed_surface.as_mut() else {
             // Nothing to render
             return Ok(DrawOutcome::Success);
@@ -176,10 +194,17 @@ impl super::WinitCompatibleRenderer for WinitSoftwareRenderer {
         &self.renderer
     }
 
-    fn occluded(&self, _: bool) {
+    fn occluded(&self, occluded: bool) {
         // On X11 and Windows, the buffer is completely cleared when the window is hidden
         // and the buffer age doesn't respect that, so clean the partial rendering cache
         self.renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+        // Membrane: a minimized window gives back its pixel buffer (window size × 4 bytes,
+        // 18 MB for a 4K screen at 200 %); the next frame makes a new one.
+        if occluded
+            && self.window.borrow().as_ref().is_some_and(|w| w.is_minimized() == Some(true))
+        {
+            drop(self.surface.borrow_mut().take());
+        }
     }
 
     fn resume(
@@ -205,12 +230,14 @@ impl super::WinitCompatibleRenderer for WinitSoftwareRenderer {
 
         *self._context.borrow_mut() = Some(context);
         *self.surface.borrow_mut() = Some(surface);
+        *self.window.borrow_mut() = Some(winit_window.clone());
 
         Ok(winit_window)
     }
 
     fn suspend(&self) -> Result<(), PlatformError> {
         drop(self.surface.borrow_mut().take());
+        drop(self.window.borrow_mut().take());
         drop(self._context.borrow_mut().take());
         Ok(())
     }

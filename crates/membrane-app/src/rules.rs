@@ -255,12 +255,18 @@ impl Queue {
         let mut step = QueueStep::default();
         let unfinished =
             |r: &&TorrentRow| !r.pending && !(r.total_bytes > 0 && r.done_bytes >= r.total_bytes);
-        // Queued torrents that the user removed or that finished leave the queue.
+        // Queued torrents that the user started or that turn out finished leave the queue.
+        // A finished one the queue had paused goes on to seed: a torrent that was still
+        // checking its files (made with Create torrent, or restored at start) looked
+        // unfinished until the check was done.
         for r in rows.iter().filter(|r| !r.pending) {
             if meta.is_queued(&r.info_hash)
                 && (!unfinished(&r) || !matches!(r.status, Status::Paused | Status::Queued))
             {
                 meta.set_queued(&r.info_hash, false);
+                if !unfinished(&r) && matches!(r.status, Status::Paused | Status::Queued) && !hold {
+                    step.start.push(r.id);
+                }
             }
             if meta.get(&r.info_hash).is_some_and(|m| m.forced)
                 && (!unfinished(&r) || r.status == Status::Paused)
@@ -287,11 +293,11 @@ impl Queue {
             .iter()
             .filter(unfinished)
             .filter(|r| !meta.is_queued(&r.info_hash))
+            // A torrent checking its files doesn't download yet, and may well be complete:
+            // the queue decides about it once the check is done.
             .filter(|r| {
-                matches!(
-                    r.status,
-                    Status::Downloading | Status::Stalled | Status::Checking | Status::Fetching
-                ) || self.started.contains_key(&r.id)
+                matches!(r.status, Status::Downloading | Status::Stalled | Status::Fetching)
+                    || self.started.contains_key(&r.id)
             })
             .collect();
         let counted: Vec<&&TorrentRow> = running
@@ -458,6 +464,32 @@ mod tests {
         assert!(step.start.is_empty());
         let step = q.step(&rows, &mut meta, 3, false, t0 + Duration::from_secs(20));
         assert_eq!(step.start, vec![4]);
+    }
+
+    #[test]
+    fn checking_torrents_are_not_queued() {
+        // Three downloads running, and a torrent made with Create torrent checking its files.
+        let mut meta = Meta::load(None);
+        let mut q = Queue::default();
+        let t0 = Instant::now();
+        let mut rows: Vec<_> = (0..3).map(|i| row(i, Status::Downloading, 10)).collect();
+        rows.push(row(3, Status::Checking, 40));
+        let step = q.step(&rows, &mut meta, 3, false, t0);
+        assert_eq!(step, QueueStep::default());
+        assert!(!meta.is_queued("h3"));
+    }
+
+    #[test]
+    fn finished_queued_torrent_seeds() {
+        // Queued (and paused) by an older version while it checked, then found complete.
+        let mut meta = Meta::load(None);
+        let mut q = Queue::default();
+        let mut rows: Vec<_> = (0..3).map(|i| row(i, Status::Downloading, 10)).collect();
+        rows.push(row(3, Status::Paused, 100));
+        meta.set_queued("h3", true);
+        let step = q.step(&rows, &mut meta, 3, false, Instant::now());
+        assert_eq!(step.start, vec![3]);
+        assert!(!meta.is_queued("h3"));
     }
 
     #[test]
