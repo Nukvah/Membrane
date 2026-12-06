@@ -23,9 +23,9 @@ Rebuild: `python3 -I tools/geo/make_flags.py FLAG_ICONS/flags/4x3 crates/membran
 
 ## icon/
 
-The app icon, pre-scaled from the two 1024 px masters in `tools/icon/`:
-`app-N.png` (the M on its dark square: window, About bar, Linux menu entry),
-`tray-N.png` (the glass M alone, for the tray) and `membrane.ico` (the .exe icon on Windows,
-built in by `build.rs`). About 190 KB, of which about 90 KB goes into the binary.
+The app icon, pre-scaled from the 1024 px masters in `tools/icon/`:
+`app-N.png` (the M on its dark squircle: window, in-app logo, Linux menu entry),
+`tray-black-N.png` and `tray-white-N.png` (the M alone, for light and dark taskbars) and
+`membrane.ico` (the .exe icon on Windows, built in by `build.rs`).
 
 Rebuild: `python3 -I tools/icon/make_icons.py` (needs Pillow).

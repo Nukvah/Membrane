@@ -1032,13 +1032,11 @@ component AboutBar inherits Tile {
         padding-left: 14px;
         padding-right: 14px;
         spacing: 12px;
-        Rectangle {
+        Image {
             width: 38px;
             height: 38px;
             y: (parent.height - self.height) / 2;
-            border-radius: 12px;
-            background: Tokens.ink;
-            Text { text: "M"; color: Tokens.on-ink; font-size: 16px; font-weight: 800; }
+            source: Tokens.logo;
         }
         VerticalLayout {
             alignment: center;

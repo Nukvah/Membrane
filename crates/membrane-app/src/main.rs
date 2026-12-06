@@ -181,6 +181,7 @@ fn main() -> anyhow::Result<()> {
         window: window_state::WindowState::load(state.as_deref()),
         state: state.clone(),
         handler: handlers::Handler::Nobody,
+        logo_scale: 0.0,
     };
     drop(engine);
     app.after_engine_start();
@@ -639,6 +640,8 @@ struct App {
     state: Option<PathBuf>,
     /// Who opens magnet links and .torrent files, as last checked.
     handler: handlers::Handler,
+    /// The scale the in-app logo was last made for (0 before the first time).
+    logo_scale: f32,
 }
 
 impl App {
@@ -647,6 +650,7 @@ impl App {
     }
 
     fn refresh(&mut self, ui: &AppWindow) {
+        self.sync_logo(ui);
         let rows = self.engine().snapshot();
         let rows = self.tick(ui, rows);
         self.list.set_rows(rows);
@@ -1644,6 +1648,20 @@ impl App {
 // ---- Tray, window and the desktop ----
 
 impl App {
+    /// The in-app logo (44 px in the rail, 38 in the About bar) from the stored size that
+    /// fits the window's scale, so it stays sharp at 150% and 200%. Redone when the window
+    /// moves to a screen with another scale.
+    fn sync_logo(&mut self, ui: &AppWindow) {
+        let scale = ui.window().scale_factor();
+        if scale == self.logo_scale {
+            return;
+        }
+        self.logo_scale = scale;
+        let (size, px) = icon::rgba(icon::Kind::App, (44.0 * scale).ceil() as u32);
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        ui.global::<Tokens>().set_logo(slint::Image::from_rgba8(buf));
+    }
+
     /// Tray icon on while "Close to tray" is on, if the desktop has a tray.
     fn sync_tray(&mut self) {
         let want = self.settings.settings.app.close_to_tray;
