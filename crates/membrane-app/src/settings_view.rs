@@ -30,7 +30,7 @@ const TILE_WORDS: [&str; 10] = [
     "downloads save folder location unfinished incomplete separate start right away paused pre-allocate preallocate disk space",
     "network listening port upnp router dht peer exchange pex local discovery lsd encryption",
     "seeding ratio days stop seed pause remove goal",
-    "app open at login startup autostart close to tray notify notification finished theme dark light appearance",
+    "app open at login startup autostart close to tray notify notification finished theme dark light appearance magnet links torrent files default handler association",
     "about version licenses licence slint librqbit figtree credits",
 ];
 
@@ -246,6 +246,7 @@ impl SettingsView {
         };
 
         s.app.open_at_login = d.get_open_at_login();
+        s.app.close_to_tray = d.get_close_to_tray();
         s.app.notify_finished = d.get_notify_finished();
         s.app.theme = match d.get_theme() {
             0 => Theme::Light,

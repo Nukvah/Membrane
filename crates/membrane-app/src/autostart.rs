@@ -1,4 +1,5 @@
 //! "Open at login": a Run entry in the Windows registry, or an XDG autostart file on Linux.
+//! Either starts Membrane with `--background`, so it opens in the tray.
 
 const NAME: &str = "Membrane";
 
@@ -27,7 +28,7 @@ mod imp {
         // SAFETY: all strings are NUL-terminated UTF-16 buffers that outlive the calls.
         let status = unsafe {
             if on {
-                let value = wide(&format!("\"{}\"", exe.display()));
+                let value = wide(&format!("\"{}\" --background", exe.display()));
                 RegSetKeyValueW(
                     HKEY_CURRENT_USER,
                     key.as_ptr(),
@@ -71,7 +72,7 @@ mod imp {
             };
         }
         let text = format!(
-            "[Desktop Entry]\nType=Application\nName={NAME}\nComment=BitTorrent client\nExec=\"{}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+            "[Desktop Entry]\nType=Application\nName={NAME}\nComment=BitTorrent client\nExec=\"{}\" --background\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
             exe.display()
         );
         if let Some(dir) = file.parent() {

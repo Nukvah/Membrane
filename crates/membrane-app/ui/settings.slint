@@ -96,6 +96,10 @@ export global SettingsData {
     // App
     in-out property <bool> open-at-login;
     in-out property <bool> close-to-tray: true;
+    in property <string> tray-note: "Downloads go on with the window closed";
+    in property <bool> handler-is-membrane;
+    in property <string> handler-note;
+    callback use-membrane();
     in-out property <bool> notify-finished: true;
     in-out property <int> theme: 2; // 0 light, 1 dark, 2 follow system
 
@@ -974,8 +978,32 @@ component AppTile inherits Tile {
         }
         SettingRow {
             label: "Close to tray";
-            hint: "Comes with the tray icon in the next update";
-            Toggle { label: "Close to tray"; on <=> SettingsData.close-to-tray; enabled: false; }
+            hint: SettingsData.tray-note;
+            Toggle { label: "Close to tray"; on <=> SettingsData.close-to-tray; toggled => { SettingsData.changed(); } }
+        }
+        SettingRow {
+            label: "Open magnet links and .torrent files";
+            hint: SettingsData.handler-note;
+            VerticalLayout {
+                alignment: center;
+                if !SettingsData.handler-is-membrane: Rectangle {
+                    height: 30px;
+                    width: ut.preferred-width + 22px;
+                    border-radius: 10px;
+                    background: ua.has-hover ? Tokens.ink-hover : Tokens.ink;
+                    accessible-role: button;
+                    accessible-label: "Use Membrane";
+                    ut := Text { text: "Use Membrane"; color: Tokens.on-ink; font-size: 12.5px; font-weight: 700; }
+                    ua := TouchArea { mouse-cursor: pointer; clicked => { SettingsData.use-membrane(); } }
+                }
+                if SettingsData.handler-is-membrane: Rectangle {
+                    width: dt.preferred-width + 18px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: Tokens.mint-strong;
+                    dt := Text { text: "Default"; color: Tokens.ink-seeding; font-size: 11.5px; font-weight: 800; }
+                }
+            }
         }
         SettingRow {
             label: "Notify when a download finishes";

@@ -1,6 +1,9 @@
 //! Membrane desktop app: librqbit behind a Slint window.
 //!
-//! Usage: `membrane [--dir DOWNLOAD_DIR] [--state STATE_DIR | --no-state] [MAGNET | URL | FILE.torrent]...`
+//! Usage: `membrane [--dir DOWNLOAD_DIR] [--state STATE_DIR | --no-state] [--background] [MAGNET | URL | FILE.torrent]...`
+//!
+//! One Membrane runs per state folder: a second start hands its magnet links and files to the
+//! running one (see `instance`). `--background` starts in the tray (used when opening at login).
 //!
 //! Torrents and their progress are saved in the state folder (see `paths::state_dir`) and
 //! come back on the next start without a full recheck.
@@ -18,6 +21,9 @@ mod autostart;
 mod detail_view;
 mod format;
 mod geo;
+mod handlers;
+mod icon;
+mod instance;
 mod list;
 mod menus;
 mod notify;
@@ -26,9 +32,11 @@ mod paths;
 mod rules;
 mod settings;
 mod settings_view;
+mod tray;
 mod tree;
 mod tree_model;
 mod usage;
+mod window_state;
 
 use std::{
     cell::RefCell,
@@ -56,6 +64,10 @@ slint::include_modules!();
 const NOTICE_TIME: Duration = Duration::from_secs(8);
 
 fn main() -> anyhow::Result<()> {
+    // A hidden window (closed to the tray) gives back its pixel buffer: Slint drops the
+    // native window and its software-rendering surface, and makes a new one when shown.
+    // SAFETY: set before any other thread is started.
+    unsafe { std::env::set_var("SLINT_DESTROY_WINDOW_ON_HIDE", "1") };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -73,6 +85,7 @@ fn main() -> anyhow::Result<()> {
     let mut state: Option<PathBuf> = paths::state_dir();
     let mut settings_path = settings::default_path();
     let mut sources = Vec::new();
+    let mut background = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -85,9 +98,20 @@ fn main() -> anyhow::Result<()> {
                 state = None;
                 settings_path = None;
             }
+            "--background" => background = true,
             _ => sources.push(a),
         }
     }
+    let mut instance = match &state {
+        Some(dir) => match instance::claim(dir, &sources, background)? {
+            instance::Claim::Handed => {
+                tracing::info!("handed over to the running Membrane");
+                return Ok(());
+            }
+            instance::Claim::First(guard) => guard,
+        },
+        None => instance::Guard::none(),
+    };
     let store = settings::Store::load(settings_path);
     let env_limit = |k: &str| {
         std::env::var(k)
@@ -118,6 +142,7 @@ fn main() -> anyhow::Result<()> {
     let today = chrono::Local::now().date_naive();
 
     let ui = AppWindow::new()?;
+    ui.set_app_icon(app_icon());
     let mut app = App {
         engine: Some(engine.clone()),
         settings: store,
@@ -150,21 +175,14 @@ fn main() -> anyhow::Result<()> {
         applied: Default::default(),
         global_limits: (None, None),
         last_export: None,
+        tray: None,
+        tray_failed: false,
+        hidden: false,
+        window: window_state::WindowState::load(state.as_deref()),
+        state: state.clone(),
+        handler: handlers::Handler::Nobody,
     };
     drop(engine);
-    for s in &sources {
-        let req = app.prepare(AddRequest {
-            paused: !app.settings.settings.downloads.start_now,
-            ..match Source::parse(s) {
-                Some(src) => AddRequest::new(src),
-                None => {
-                    app.engine().add(s); // reports the bad source
-                    continue;
-                }
-            }
-        });
-        app.engine().add_with(req);
-    }
     app.after_engine_start();
     app.apply_theme(&ui);
     app.push_settings(&ui);
@@ -173,9 +191,28 @@ fn main() -> anyhow::Result<()> {
     ui.set_chips(ModelRc::from(app.chips_model.clone()));
     ui.set_add_files(ModelRc::from(app.files_model.clone()));
     ui.set_add_favorites(ModelRc::from(app.favorites_model.clone()));
+    app.window.apply(&ui);
+    app.sync_tray();
+    if app.settings.settings.app.open_at_login {
+        // Keep the entry pointing at this program, with --background.
+        let _ = autostart::set(true);
+    }
+    let start_hidden = background && sources.is_empty() && app.tray.is_some();
     APP.with(|a| *a.borrow_mut() = Some((app, ui.as_weak())));
     wire(&ui);
-    with_app(|app, ui| app.refresh(ui));
+    instance.listen(|args| with_app_later(move |app, ui| app.incoming(ui, args)));
+    with_app(|app, ui| {
+        app.refresh(ui);
+        app.check_handler(ui);
+    });
+    if start_hidden {
+        with_app(|app, _| app.hidden = true);
+    } else {
+        ui.show()?;
+    }
+    if !sources.is_empty() {
+        with_app(move |app, ui| app.open_sources(ui, sources, false));
+    }
 
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
@@ -184,17 +221,25 @@ fn main() -> anyhow::Result<()> {
 
     let _rss_timer = rss_logger(ui.as_weak());
 
-    ui.run()?;
+    slint::run_event_loop_until_quit()?;
     drop(timer);
     // Save what was counted, then drop the UI state and the engine.
     APP.with(|a| {
         if let Some((app, _)) = a.borrow_mut().as_mut() {
             app.usage.save();
             app.meta.save();
+            app.tray = None;
         }
         a.borrow_mut().take()
     });
+    drop(instance);
     Ok(())
+}
+
+fn app_icon() -> slint::Image {
+    let size = 64;
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&icon::rgba(size), size, size);
+    slint::Image::from_rgba8(buf)
 }
 
 thread_local! {
@@ -383,6 +428,11 @@ fn wire(ui: &AppWindow) {
     });
     ui.on_add_confirm(|| with_app(|app, ui| app.confirm_add(ui)));
     ui.on_add_cancel(|| with_app(|app, ui| app.close_add(ui)));
+
+    ui.window().on_close_requested(|| {
+        with_app(|app, ui| app.close_requested(ui));
+        slint::CloseRequestResponse::KeepWindowShown
+    });
 
     wire_detail(ui);
     menus::wire(ui);
@@ -579,6 +629,16 @@ struct App {
     global_limits: (Option<NonZeroU32>, Option<NonZeroU32>),
     /// Folder the last exported .torrent file went to.
     last_export: Option<PathBuf>,
+    /// The tray icon, while "Close to tray" is on and the desktop has a tray.
+    tray: Option<tray::Tray>,
+    /// The desktop has no tray: closing the window quits.
+    tray_failed: bool,
+    /// The window is closed to the tray.
+    hidden: bool,
+    window: window_state::WindowState,
+    state: Option<PathBuf>,
+    /// Who opens magnet links and .torrent files, as last checked.
+    handler: handlers::Handler,
 }
 
 impl App {
@@ -591,6 +651,14 @@ impl App {
         let rows = self.tick(ui, rows);
         self.list.set_rows(rows);
         self.detail.record_speeds(self.list.all());
+        self.push_tray();
+        if self.hidden {
+            // Nothing to draw into; everything is pushed again when the window comes back.
+            for n in self.engine().take_notices() {
+                self.notice(ui, n);
+            }
+            return;
+        }
         self.push_list(ui);
 
         for n in self.engine().take_notices() {
@@ -993,16 +1061,26 @@ impl App {
 
     fn take_drops(&mut self, ui: &AppWindow) {
         ui.set_drop_hover(false);
-        let drops = std::mem::take(&mut self.drops);
-        let sources: Vec<(String, Source)> = drops
+        let drops: Vec<String> = std::mem::take(&mut self.drops)
             .iter()
-            .filter_map(|p| {
-                let text = p.display().to_string();
-                Source::parse(&text).map(|s| (text, s))
-            })
+            .map(|p| p.display().to_string())
             .collect();
-        if sources.len() < drops.len() {
-            self.notice(ui, "Only .torrent files can be dropped here.".into());
+        self.open_sources(ui, drops, true);
+    }
+
+    /// Magnet links and .torrent files from a drop, the command line or another start:
+    /// one opens the add dialog, so files and folder can be picked; several are added.
+    fn open_sources(&mut self, ui: &AppWindow, texts: Vec<String>, dropped: bool) {
+        let sources: Vec<(String, Source)> = texts
+            .iter()
+            .filter_map(|text| Source::parse(text).map(|s| (text.clone(), s)))
+            .collect();
+        if sources.len() < texts.len() {
+            if dropped {
+                self.notice(ui, "Only .torrent files can be dropped here.".into());
+            } else if let Some(bad) = texts.iter().find(|t| Source::parse(t).is_none()) {
+                self.notice(ui, format!("Not a magnet link or .torrent file: {bad}"));
+            }
         }
         match sources.as_slice() {
             [] => {}
@@ -1015,14 +1093,22 @@ impl App {
                     self.open_add(ui, false);
                     ui.set_add_source(text.as_str().into());
                     self.source_edited(ui, text);
+                } else if !dropped {
+                    // The remove dialog is up: don't lose a link clicked in the browser.
+                    let req = self.prepare(AddRequest {
+                        paused: !self.settings.settings.downloads.start_now,
+                        ..AddRequest::new(sources[0].1.clone())
+                    });
+                    self.engine().add_with(req);
+                    self.notice(ui, "Added 1 torrent.".into());
                 }
             }
             many => {
                 for (_, s) in many {
-                    let req = AddRequest {
+                    let req = self.prepare(AddRequest {
                         paused: !self.settings.settings.downloads.start_now,
                         ..AddRequest::new(s.clone())
-                    };
+                    });
                     self.engine().add_with(req);
                 }
                 self.notice(ui, format!("Added {} torrents.", many.len()));
@@ -1434,6 +1520,14 @@ impl App {
         let folder = self.base.folder(&self.settings.settings);
         self.settings_view.push(ui, &self.settings.settings, &folder);
         let d = ui.global::<SettingsData>();
+        d.set_tray_note(
+            if self.tray_failed {
+                "This desktop shows no tray icons, so closing the window quits"
+            } else {
+                "Downloads go on with the window closed"
+            }
+            .into(),
+        );
         d.set_settings_file(
             self.settings
                 .path
@@ -1498,8 +1592,13 @@ impl App {
             self.usage.mark();
         }
         let restart = engine_key(&self.base, &new) != engine_key(&self.base, &old);
+        let tray_changed = new.app.close_to_tray != old.app.close_to_tray;
         self.settings.settings = new;
         self.settings.save();
+        if tray_changed {
+            self.sync_tray();
+            self.push_settings(ui);
+        }
         self.apply_theme(ui);
         if restart {
             self.restart_at = Some(Instant::now() + RESTART_DELAY);
@@ -1542,6 +1641,198 @@ impl App {
     }
 }
 
+// ---- Tray, window and the desktop ----
+
+impl App {
+    /// Tray icon on while "Close to tray" is on, if the desktop has a tray.
+    fn sync_tray(&mut self) {
+        let want = self.settings.settings.app.close_to_tray;
+        if !want {
+            self.tray = None;
+            return;
+        }
+        if self.tray.is_some() || self.tray_failed {
+            return;
+        }
+        let on_event: tray::OnEvent = std::sync::Arc::new(|ev| with_app_later(move |app, ui| app.tray_event(ui, ev)));
+        self.tray = tray::Tray::start(on_event);
+        self.tray_failed = self.tray.is_none();
+        self.push_tray();
+    }
+
+    fn push_tray(&mut self) {
+        let Some(tray) = &mut self.tray else { return };
+        let rows = self.list.all();
+        let down: f64 = rows.iter().map(|r| r.down_speed).sum();
+        let up: f64 = rows.iter().map(|r| r.up_speed).sum();
+        let count = |f: fn(Status) -> bool| rows.iter().filter(|r| !r.pending && f(r.status)).count();
+        let downloading = count(|s| matches!(s, Status::Downloading | Status::Stalled | Status::Fetching | Status::Checking));
+        let seeding = count(|s| s == Status::Seeding);
+        let mut counts = Vec::new();
+        if downloading > 0 {
+            counts.push(format!("{downloading} downloading"));
+        }
+        if seeding > 0 {
+            counts.push(format!("{seeding} seeding"));
+        }
+        if counts.is_empty() {
+            counts.push(match rows.len() {
+                0 => "No torrents".to_owned(),
+                1 => "1 torrent, nothing running".to_owned(),
+                n => format!("{n} torrents, nothing running"),
+            });
+        }
+        tray.set_status(tray::Status {
+            speeds: format!("↓ {}   ↑ {}", format::speed(down), format::speed(up)),
+            counts: counts.join(" · "),
+        });
+    }
+
+    fn tray_event(&mut self, ui: &AppWindow, ev: tray::TrayEvent) {
+        match ev {
+            tray::TrayEvent::Show => self.show_window(ui),
+            tray::TrayEvent::PauseAll => {
+                let rows: Vec<(usize, String)> = self.list.all().iter().filter(|r| !r.pending).map(|r| (r.id, r.info_hash.clone())).collect();
+                for (_, h) in &rows {
+                    self.meta.set_queued(h, false);
+                    self.meta.set_forced(h, false);
+                }
+                let ids: Vec<usize> = rows.iter().map(|(id, _)| *id).collect();
+                self.engine().pause(&ids);
+                after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+            }
+            tray::TrayEvent::ResumeAll => {
+                // Unfinished ones go through the download queue; finished ones seed again.
+                let mut ids = Vec::new();
+                let limit = self.settings.settings.connections.active_downloads > 0;
+                let paused: Vec<(usize, String, bool)> = self
+                    .list
+                    .all()
+                    .iter()
+                    .filter(|r| !r.pending && matches!(r.status, Status::Paused | Status::Error))
+                    .map(|r| (r.id, r.info_hash.clone(), r.done_bytes < r.total_bytes))
+                    .collect();
+                for (id, h, unfinished) in paused {
+                    if unfinished && limit && self.usage.month.paused_by_cap.is_empty() {
+                        self.meta.set_queued(&h, true);
+                    } else {
+                        ids.push(id);
+                    }
+                }
+                self.engine().resume(&ids);
+                after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+            }
+            tray::TrayEvent::Quit => self.quit(ui),
+        }
+    }
+
+    fn show_window(&mut self, ui: &AppWindow) {
+        use slint::winit_030::WinitWindowAccessor;
+        let was_hidden = self.hidden;
+        self.hidden = false;
+        if let Err(e) = ui.show() {
+            tracing::warn!("showing the window: {e}");
+        }
+        ui.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
+        if was_hidden {
+            self.push_list(ui);
+        }
+    }
+
+    /// The window's close button: to the tray if there is one, else quit.
+    fn close_requested(&mut self, ui: &AppWindow) {
+        self.window.remember(ui);
+        if self.tray.is_none() {
+            self.quit(ui);
+            return;
+        }
+        self.hidden = true;
+        if let Err(e) = ui.hide() {
+            tracing::warn!("hiding the window: {e}");
+        }
+        // Once the window and its buffers are gone, hand the freed memory back.
+        after(Duration::from_millis(500), |_, _| release_free_memory());
+        self.tell_about_tray();
+    }
+
+    /// Once: say that closing the window didn't stop the downloads.
+    fn tell_about_tray(&self) {
+        let marker = self.state.as_ref().map(|d| d.join("told-about-tray"));
+        if marker.as_ref().is_some_and(|m| m.exists()) {
+            return;
+        }
+        notify::send(
+            "Membrane is still running",
+            "Downloads go on in the tray. To quit, use Quit in the tray icon's menu.",
+        );
+        if let Some(m) = marker {
+            let _ = std::fs::write(m, "");
+        }
+    }
+
+    fn quit(&mut self, ui: &AppWindow) {
+        if !self.hidden {
+            self.window.remember(ui);
+        }
+        let _ = ui.hide();
+        let _ = slint::quit_event_loop();
+    }
+
+    /// Another start of Membrane handed over its arguments: show the window, add them.
+    fn incoming(&mut self, ui: &AppWindow, args: Vec<String>) {
+        self.show_window(ui);
+        if ui.get_view() != 0 && !args.is_empty() {
+            ui.set_view(0);
+        }
+        if !args.is_empty() {
+            self.open_sources(ui, args, false);
+        }
+    }
+
+    /// Ask the system who opens magnet links (on Linux that runs `xdg-mime`, so not on
+    /// the UI thread).
+    fn check_handler(&mut self, _ui: &AppWindow) {
+        std::thread::spawn(|| {
+            let handler = handlers::current();
+            with_app_later(move |app, ui| {
+                app.handler = handler;
+                app.push_handler(ui);
+            });
+        });
+    }
+
+    fn push_handler(&self, ui: &AppWindow) {
+        let d = ui.global::<SettingsData>();
+        d.set_handler_is_membrane(self.handler == handlers::Handler::Membrane);
+        d.set_handler_note(
+            match self.handler {
+                handlers::Handler::Membrane => "Membrane opens them",
+                handlers::Handler::Other => "Another app opens them now",
+                handlers::Handler::Nobody => "No app is set to open them",
+            }
+            .into(),
+        );
+    }
+
+    fn use_membrane_for_links(&mut self, ui: &AppWindow) {
+        match handlers::register() {
+            Ok(true) => self.notice(ui, "Magnet links and .torrent files now open in Membrane.".into()),
+            Ok(false) => self.notice(
+                ui,
+                "Pick Membrane for MAGNET and .torrent in the Default apps window that opened.".into(),
+            ),
+            Err(e) => self.notice(ui, format!("Could not set Membrane as the app for magnet links: {e}")),
+        }
+        self.handler = handlers::current();
+        self.push_handler(ui);
+        // Windows: the user may still be picking it in Settings.
+        after(Duration::from_secs(10), |app, ui| app.check_handler(ui));
+    }
+}
+
 fn wire_settings(ui: &AppWindow) {
     let d = ui.global::<SettingsData>();
     d.on_changed(|| with_app(|app, ui| app.settings_changed(ui)));
@@ -1559,6 +1850,7 @@ fn wire_settings(ui: &AppWindow) {
         })
     });
     d.on_change_folder(|| with_app(|app, ui| app.change_folder(ui)));
+    d.on_use_membrane(|| with_app(|app, ui| app.use_membrane_for_links(ui)));
     d.on_search_edited(|text| with_app(move |app, ui| app.settings_view.search(ui, &text)));
     ui.on_view_changed(|view| {
         with_app(move |app, ui| {
@@ -1627,6 +1919,17 @@ fn file_row(l: &Line) -> FileRow {
         checked: l.checked as i32,
         folder: l.folder,
         expanded: l.expanded,
+    }
+}
+
+/// glibc keeps freed memory (like a closed window's pixel buffer) for later use; give it back
+/// to the system so the app is small while it sits in the tray. Windows frees large blocks
+/// by itself.
+fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only walks the allocator's own free lists.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 

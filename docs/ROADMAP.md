@@ -125,6 +125,13 @@ Exit criteria
 - Idle in tray (window closed) is under 25 MB, since the pixel buffer can be released.
 - Light-use check inside budget at 150 % scaling.
 
+Progress (PR 13): single instance per state folder with hand-over of links and files; "Use
+Membrane" in Settings › General registers the magnet and .torrent handler; tray icon with speeds,
+Show, Pause all, Resume all and Quit; Close to tray; open at login starts in the tray; window
+size remembered; a hidden or minimized window gives back its pixel buffer. Linux numbers in
+`docs/ram/m5.md`: tray 25.0 MB PSS, light use at 150 % 35.7 MB. Left for the owner's Windows
+check: the tray, Default apps hand-over, a real browser click, Private Bytes in the tray.
+
 ## M6 · Packaging and first release (v0.1)
 
 Scope
