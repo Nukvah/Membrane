@@ -26,6 +26,7 @@ mod rules;
 mod settings;
 mod settings_view;
 mod tree;
+mod tree_model;
 mod usage;
 
 use std::{
@@ -45,7 +46,8 @@ use membrane_core::{
 use settings::{CapAction, SeedAction, Settings};
 use settings_view::SettingsView;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use tree::FileTree;
+use tree::{FileTree, Line};
+use tree_model::TreeModel;
 
 slint::include_modules!();
 
@@ -59,6 +61,8 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| "warn,membrane=info".into()),
         )
         .init();
+
+    raise_open_file_limit();
 
     let mut dir: Option<PathBuf> = None;
     let mut state: Option<PathBuf> = paths::state_dir();
@@ -125,7 +129,7 @@ fn main() -> anyhow::Result<()> {
         list: ListState::default(),
         rows_model: Rc::new(VecModel::default()),
         chips_model: Rc::new(VecModel::default()),
-        files_model: Rc::new(VecModel::default()),
+        files_model: Rc::new(TreeModel::new(file_row)),
         add: AddState::default(),
         last_folder: paths::LastFolder::new(state.as_deref()),
         favorites: paths::FavoriteFolders::new(state.as_deref()),
@@ -328,13 +332,22 @@ fn wire(ui: &AppWindow) {
     ui.on_add_save_dir_edited(|_| with_app(|app, ui| app.push_add(ui)));
     ui.on_add_toggle_file(|i| {
         with_app(move |app, ui| {
-            app.add.tree.toggle(i as usize);
+            app.files_model.tree.borrow_mut().toggle(i as usize);
+            app.files_model.changed();
             app.push_add(ui);
         })
     });
     ui.on_add_expand_file(|i| {
         with_app(move |app, ui| {
-            app.add.tree.expand(i as usize);
+            app.files_model.tree.borrow_mut().expand(i as usize);
+            app.files_model.reset();
+            app.push_add(ui);
+        })
+    });
+    ui.on_add_search_files(|q| {
+        with_app(move |app, ui| {
+            app.files_model.tree.borrow_mut().search(&q);
+            app.files_model.reset();
             app.push_add(ui);
         })
     });
@@ -457,7 +470,6 @@ struct AddState {
     preview: Option<Preview>,
     task: Option<PreviewTask>,
     error: Option<String>,
-    tree: FileTree,
     /// Bumped on every edit so late answers for old text are ignored.
     generation: u64,
 }
@@ -537,7 +549,7 @@ struct App {
     list: ListState,
     rows_model: Rc<VecModel<TorrentItem>>,
     chips_model: Rc<VecModel<FilterChip>>,
-    files_model: Rc<VecModel<FileRow>>,
+    files_model: Rc<TreeModel<FileRow>>,
     add: AddState,
     last_folder: paths::LastFolder,
     favorites: paths::FavoriteFolders,
@@ -723,7 +735,7 @@ impl App {
             ..Default::default()
         };
         ui.set_add_open(false);
-        self.files_model.clear();
+        self.set_add_tree(ui, FileTree::default());
         ui.invoke_focus_list();
     }
 
@@ -732,7 +744,7 @@ impl App {
         self.add.task = None;
         self.add.preview = None;
         self.add.error = None;
-        self.add.tree = FileTree::default();
+        self.set_add_tree(ui, FileTree::default());
         self.add.source = Source::parse(text);
         if self.add.source.is_none() && !text.trim().is_empty() {
             self.add.error =
@@ -767,8 +779,10 @@ impl App {
         self.add.task = None;
         match result {
             Ok(p) => {
-                self.add.tree =
-                    FileTree::new(&p.files, p.has_root_folder.then_some(p.name.as_str()));
+                self.set_add_tree(
+                    ui,
+                    FileTree::new(&p.files, p.has_root_folder.then_some(p.name.as_str())),
+                );
                 self.add.preview = Some(p);
             }
             Err(e) => {
@@ -780,6 +794,14 @@ impl App {
             }
         }
         self.push_add(ui);
+    }
+
+    /// A new file list for the add dialog; any search starts over.
+    fn set_add_tree(&self, ui: &AppWindow, t: FileTree) {
+        *self.files_model.tree.borrow_mut() = t;
+        self.files_model.reset();
+        ui.set_add_file_query(SharedString::new());
+        ui.set_add_file_matches(SharedString::new());
     }
 
     fn push_add(&self, ui: &AppWindow) {
@@ -798,23 +820,16 @@ impl App {
         ui.set_add_hint(hint.into());
         ui.set_add_hint_is_error(is_error);
 
-        let lines: Vec<FileRow> = a
-            .tree
-            .lines()
-            .map(|l| FileRow {
-                depth: l.depth as i32,
-                name: l.name.into(),
-                size: format::size(l.len).into(),
-                checked: l.checked as i32,
-                folder: l.folder,
-                expanded: l.expanded,
-            })
-            .collect();
-        sync_model(&self.files_model, lines);
-
-        let (checked, total) = (a.tree.checked_count(), a.tree.file_count());
+        let tree = self.files_model.tree.borrow();
+        ui.set_add_file_matches(match (tree.searching(), tree.match_count()) {
+            (false, _) => SharedString::new(),
+            (true, 0) => "No files match".into(),
+            (true, 1) => "1 file".into(),
+            (true, n) => format!("{n} files").into(),
+        });
+        let (checked, total) = (tree.checked_count(), tree.file_count());
         ui.set_add_selected_size(match a.preview {
-            Some(_) => format::size(a.tree.checked_bytes()).into(),
+            Some(_) => format::size(tree.checked_bytes()).into(),
             None => "–".into(),
         });
         let save_dir = PathBuf::from(ui.get_add_save_dir().trim());
@@ -864,7 +879,7 @@ impl App {
                 source: p.source(),
                 save_dir: None,
                 root_folder: p.has_root_folder.then(|| p.name.clone()),
-                only_files: self.add.tree.only_files(),
+                only_files: self.files_model.tree.borrow().only_files(),
                 paused: false,
             },
             None => AddRequest {
@@ -1551,4 +1566,32 @@ fn next_month_name() -> String {
         .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
         .unwrap_or(today);
     format!("{} 1", first.format("%B"))
+}
+
+fn file_row(l: &Line) -> FileRow {
+    FileRow {
+        depth: l.depth as i32,
+        name: l.name.as_str().into(),
+        size: format::size(l.len).into(),
+        checked: l.checked as i32,
+        folder: l.folder,
+        expanded: l.expanded,
+    }
+}
+
+/// librqbit keeps every file of a torrent open. Debian allows 1,024 open files by default
+/// (soft limit), so a torrent with thousands of files failed to start. Raise the soft limit
+/// to the hard one, as other clients do. Windows has no such limit.
+fn raise_open_file_limit() {
+    #[cfg(unix)]
+    // SAFETY: getrlimit/setrlimit with a valid, initialised struct.
+    unsafe {
+        let mut r = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) == 0 && r.rlim_cur < r.rlim_max {
+            r.rlim_cur = r.rlim_max;
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &r) != 0 {
+                tracing::info!("could not raise the open file limit");
+            }
+        }
+    }
 }

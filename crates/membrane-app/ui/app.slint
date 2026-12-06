@@ -298,6 +298,9 @@ export component AppWindow inherits Window {
     in property <string> add-selected-size: "–";
     in property <string> add-free-space: "–";
     in property <[FileRow]> add-files;
+    in-out property <string> add-file-query;
+    in property <string> add-file-matches;
+    callback add-search-files(string);
     in property <[SaveFolder]> add-favorites;
     in property <bool> add-save-dir-starred;
     callback add-pick-favorite(int);
@@ -650,6 +653,9 @@ export component AppWindow inherits Window {
         selected-size: root.add-selected-size;
         free-space: root.add-free-space;
         files: root.add-files;
+        file-query <=> root.add-file-query;
+        file-matches: root.add-file-matches;
+        search-files(q) => { root.add-search-files(q); }
         favorites: root.add-favorites;
         save-dir-starred: root.add-save-dir-starred;
         pick-favorite(i) => { root.add-pick-favorite(i); }

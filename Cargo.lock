@@ -3426,6 +3426,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "fs4",
+ "libc",
  "membrane-core",
  "notify-rust",
  "png",

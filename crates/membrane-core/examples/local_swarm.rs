@@ -6,6 +6,9 @@
 //! Writes COUNT files of SIZE_MB pseudo-random bytes into OUT_DIR/data, a .torrent
 //! for each into OUT_DIR, and seeds them on 127.0.0.1:PORT until killed.
 //!
+//! `LOCAL_SWARM_MANY=N` makes the first torrent a folder of N small files in nested folders
+//! (to try the Files tab and the add dialog on huge file lists).
+//!
 //! `LOCAL_SWARM_FOLDER=1` makes the first torrent a folder of several files (for the
 //! Files tab); `LOCAL_SWARM_TRACKERS=url,url` puts those trackers in every torrent.
 
@@ -60,7 +63,20 @@ async fn main() -> anyhow::Result<()> {
         };
         let path = data.join(&name);
         let folder = i == 0 && std::env::var_os("LOCAL_SWARM_FOLDER").is_some();
-        if folder && !path.exists() {
+        let many: usize = std::env::var("LOCAL_SWARM_MANY")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|_| i == 0)
+            .unwrap_or(0);
+        if many > 0 && !path.exists() {
+            for k in 0..many {
+                let dir = path
+                    .join(format!("Volume {:02}", k % 40))
+                    .join(format!("Chapter {:03}", k % 700));
+                std::fs::create_dir_all(&dir)?;
+                write_noise(&dir.join(format!("Mirelle page {k:05}.png")), 1024, k as u64 + 7)?;
+            }
+        } else if folder && !path.exists() {
             let bytes = size_mb * 1024 * 1024;
             std::fs::create_dir_all(path.join("checksums"))?;
             write_noise(&path.join("moonforge-25.04-desktop-amd64.iso"), bytes, 1)?;

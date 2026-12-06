@@ -18,6 +18,12 @@ struct Node {
     priority: Priority,
     /// While searching: this file matches, or this folder holds a file that does.
     matched: bool,
+    /// Folders: files under it, how many are checked, and whether their priorities
+    /// differ (`priority` then holds the first one's). Kept by `recount`, so a line costs
+    /// the same however many files sit under it.
+    total: u32,
+    on: u32,
+    mixed: bool,
 }
 
 /// One visible line.
@@ -44,12 +50,18 @@ pub struct FileTree {
     lines: Vec<usize>,
     /// Search words, lower case. Empty when not searching.
     words: Vec<String>,
+    /// Files shown by the search.
+    matches: usize,
+    /// Torrent file indexes, sorted, to notice a different file list cheaply.
+    ids: Vec<usize>,
 }
 
 #[derive(Default)]
 struct Build {
     name: String,
     folders: Vec<Build>,
+    /// Folder name to its place in `folders` (a linear search was quadratic in big folders).
+    index: std::collections::HashMap<String, usize>,
     files: Vec<(String, usize, u64)>,
 }
 
@@ -59,13 +71,14 @@ impl Build {
             [] => {}
             [name] => self.files.push((name.clone(), index, len)),
             [dir, rest @ ..] => {
-                let pos = match self.folders.iter().position(|f| &f.name == dir) {
-                    Some(p) => p,
+                let pos = match self.index.get(dir) {
+                    Some(&p) => p,
                     None => {
                         self.folders.push(Build {
                             name: dir.clone(),
                             ..Default::default()
                         });
+                        self.index.insert(dir.clone(), self.folders.len() - 1);
                         self.folders.len() - 1
                     }
                 };
@@ -92,6 +105,9 @@ impl Build {
                 done: 0,
                 priority: Priority::Normal,
                 matched: false,
+                total: 0,
+                on: 0,
+                mixed: false,
             });
             let len = f.flatten(depth + 1, expand, out);
             out[at].len = len;
@@ -111,6 +127,9 @@ impl Build {
                 done: 0,
                 priority: Priority::Normal,
                 matched: false,
+                total: 0,
+                on: 0,
+                mixed: false,
             });
             total += len;
         }
@@ -142,11 +161,16 @@ impl FileTree {
         {
             first.expanded = true;
         }
+        let mut ids: Vec<usize> = files.iter().map(|f| f.index).collect();
+        ids.sort_unstable();
         let mut t = Self {
             nodes,
             lines: Vec::new(),
             words: Vec::new(),
+            matches: 0,
+            ids,
         };
+        t.recount();
         t.relayout();
         t
     }
@@ -168,47 +192,72 @@ impl FileTree {
 
     /// Same files as this tree (by index)? If not, build a new one.
     pub fn same_files(&self, files: &[File]) -> bool {
-        let mut mine: Vec<usize> = self.files().filter_map(|n| n.file).collect();
+        if files.len() != self.ids.len() {
+            return false;
+        }
         let mut theirs: Vec<usize> = files.iter().map(|f| f.index).collect();
-        mine.sort_unstable();
         theirs.sort_unstable();
-        mine == theirs
+        self.ids == theirs
     }
 
     /// New progress and priorities, keeping what is expanded.
     pub fn update(&mut self, files: &[File]) {
+        // Where each torrent file index sits in `files` (finding it was quadratic).
+        let max = files.iter().map(|f| f.index + 1).max().unwrap_or(0);
+        let mut at = vec![usize::MAX; max];
+        for (k, f) in files.iter().enumerate() {
+            at[f.index] = k;
+        }
         for n in &mut self.nodes {
             if let Some(i) = n.file
-                && let Some(f) = files.iter().find(|f| f.index == i)
+                && let Some(f) = at.get(i).and_then(|&k| files.get(k))
             {
                 n.done = f.done;
                 n.priority = f.priority;
                 n.checked = f.priority != Priority::Skip;
             }
         }
-        for i in (0..self.nodes.len()).rev() {
+        self.recount();
+    }
+
+    /// Folder sums (done, checked, priorities) in one pass over the tree.
+    fn recount(&mut self) {
+        let mut stack: Vec<usize> = Vec::new();
+        for i in 0..self.nodes.len() {
+            let depth = self.nodes[i].depth;
+            stack.truncate(depth);
             if self.nodes[i].file.is_none() {
-                let end = self.nodes[i].end;
-                let done = self.nodes[i + 1..end]
-                    .iter()
-                    .filter(|c| c.file.is_some())
-                    .map(|c| c.done)
-                    .sum();
-                self.nodes[i].done = done;
+                let n = &mut self.nodes[i];
+                (n.total, n.on, n.mixed, n.done) = (0, 0, false, 0);
+                stack.push(i);
+                continue;
+            }
+            let (checked, done, prio) = {
+                let n = &self.nodes[i];
+                (n.checked, n.done, n.priority)
+            };
+            for &f in &stack {
+                let p = &mut self.nodes[f];
+                p.total += 1;
+                p.on += u32::from(checked);
+                p.done += done;
+                if p.total == 1 {
+                    p.priority = prio;
+                } else if p.priority != prio {
+                    p.mixed = true;
+                }
             }
         }
     }
 
-    /// Torrent file indexes under a visible line (just the file for a file line). While
-    /// searching, only the files that match.
+    /// Torrent file indexes under a visible line (just the file for a file line). A folder
+    /// found by a search still means everything in it, not only the files that matched.
     pub fn files_under(&self, line: usize) -> Vec<usize> {
         let Some(&i) = self.lines.get(line) else {
             return Vec::new();
         };
-        let searching = !self.words.is_empty();
         self.nodes[i..self.nodes[i].end]
             .iter()
-            .filter(|n| !searching || n.matched)
             .filter_map(|n| n.file)
             .collect()
     }
@@ -225,6 +274,7 @@ impl FileTree {
         if !self.words.is_empty() {
             // Depth-first order: the folders on the way to a node are the last ones seen
             // at each smaller depth.
+            self.matches = 0;
             let mut path: Vec<String> = Vec::new();
             let mut stack: Vec<usize> = Vec::new();
             for i in 0..self.nodes.len() {
@@ -243,6 +293,7 @@ impl FileTree {
                     .iter()
                     .all(|w| lower.contains(w.as_str()) || path.iter().any(|p| p.contains(w.as_str())));
                 if hit {
+                    self.matches += 1;
                     self.nodes[i].matched = true;
                     for &f in &stack {
                         self.nodes[f].matched = true;
@@ -259,7 +310,7 @@ impl FileTree {
 
     /// Files shown by the search.
     pub fn match_count(&self) -> usize {
-        self.files().filter(|n| n.matched).count()
+        if self.words.is_empty() { 0 } else { self.matches }
     }
 
     fn hits(&self, name: &str) -> Vec<(usize, usize)> {
@@ -297,12 +348,7 @@ impl FileTree {
         if n.file.is_some() {
             return Some(n.priority);
         }
-        let mut it = self.nodes[i + 1..n.end]
-            .iter()
-            .filter(|c| c.file.is_some())
-            .map(|c| c.priority);
-        let first = it.next()?;
-        it.all(|p| p == first).then_some(first)
+        (n.total > 0 && !n.mixed).then_some(n.priority)
     }
 
     fn relayout(&mut self) {
@@ -328,38 +374,41 @@ impl FileTree {
         if n.file.is_some() {
             return if n.checked { 2 } else { 0 };
         }
-        let (mut on, mut all) = (0, 0);
-        for c in &self.nodes[i + 1..n.end] {
-            if c.file.is_some() {
-                all += 1;
-                on += usize::from(c.checked);
-            }
-        }
-        match on {
+        match n.on {
             0 => 0,
-            x if x == all => 2,
+            x if x == n.total => 2,
             _ => 1,
         }
     }
 
-    pub fn lines(&self) -> impl Iterator<Item = Line> + '_ {
-        self.lines.iter().map(|&i| {
-            let n = &self.nodes[i];
-            Line {
-                depth: n.depth,
-                name: n.name.clone(),
-                len: n.len,
-                folder: n.file.is_none(),
-                expanded: n.expanded || !self.words.is_empty(),
-                checked: self.state(i),
-                done: n.done,
-                priority: self.priority(i),
-                hits: self.hits(&n.name),
-            }
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// One visible line. Cheap, so a list can ask only for the lines it shows.
+    pub fn line(&self, k: usize) -> Option<Line> {
+        let i = *self.lines.get(k)?;
+        let n = &self.nodes[i];
+        Some(Line {
+            depth: n.depth,
+            name: n.name.clone(),
+            len: n.len,
+            folder: n.file.is_none(),
+            expanded: n.expanded || !self.words.is_empty(),
+            checked: self.state(i),
+            done: n.done,
+            priority: self.priority(i),
+            hits: self.hits(&n.name),
         })
     }
 
-    /// Checkbox click on a visible line. A folder turns all its files on, or off if all were on.
+    #[cfg(test)]
+    pub fn lines(&self) -> impl Iterator<Item = Line> + '_ {
+        (0..self.lines.len()).filter_map(|k| self.line(k))
+    }
+
+    /// Checkbox click on a visible line. A folder turns all its files on, or off if all were
+    /// on; while searching too, everything in it.
     pub fn toggle(&mut self, line: usize) {
         let Some(&i) = self.lines.get(line) else {
             return;
@@ -369,6 +418,7 @@ impl FileTree {
         for n in &mut self.nodes[i..end] {
             n.checked = on;
         }
+        self.recount();
     }
 
     pub fn expand(&mut self, line: usize) {
@@ -534,8 +584,9 @@ mod tests {
         assert_eq!(t.match_count(), 2);
         let cover = t.lines().nth(2).unwrap();
         assert_eq!(cover.hits, [(0, 9)]);
-        // A folder acts on its matching files only.
-        assert_eq!(t.files_under(0), [0, 2]);
+        // A folder acts on everything in it, matched or not.
+        assert_eq!(t.files_under(0), [0, 1, 2, 3]);
+        assert_eq!(t.files_under(1), [0, 1]);
         assert_eq!(t.file_at(3), Some(2));
         assert_eq!(t.file_at(1), None);
         // Words can match the folder: "art png" finds both pictures.
@@ -544,5 +595,40 @@ mod tests {
         t.search("");
         assert!(!t.searching());
         assert_eq!(t.lines().count(), 6);
+    }
+
+    #[test]
+    fn toggling_a_folder_while_searching_takes_all_its_files() {
+        let files = [
+            file(0, "Art/Moonforge cover.png", 10),
+            file(1, "Art/Starfall map.png", 20),
+            file(2, "Moonforge.epub", 30),
+            file(3, "Notes.txt", 5),
+        ];
+        let mut t = FileTree::new(&files, Some("Mirelle"));
+        t.search("moonforge");
+        t.toggle(1); // "Art", which shows only the Moonforge cover
+        assert_eq!(t.only_files(), Some(vec![2, 3]));
+        t.toggle(1);
+        assert_eq!(t.only_files(), None);
+    }
+
+    #[test]
+    fn big_tree_stays_quick() {
+        let files: Vec<PreviewFile> = (0..60_000)
+            .map(|i| file(i, &format!("disc {}/part {}/track {i}.flac", i % 50, i % 600), 1))
+            .collect();
+        let start = std::time::Instant::now();
+        let mut t = FileTree::new(&files, Some("Starfall"));
+        let full: Vec<File> = files
+            .iter()
+            .map(|f| File { index: f.index, path: Vec::new(), len: 1, done: 1, priority: Priority::Normal })
+            .collect();
+        t.update(&full);
+        t.search("track 59999");
+        let _ = t.line(0);
+        // Was minutes (quadratic); now well under a second even in a debug build.
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(t.match_count(), 1);
     }
 }
