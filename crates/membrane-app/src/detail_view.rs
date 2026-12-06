@@ -19,12 +19,15 @@ use crate::{
     TrackerItem, TreeItem, format,
     geo::{self, Country},
     sync_model,
-    tree::FileTree,
+    tree::{FileTree, Line},
+    tree_model::TreeModel,
 };
 
 /// The pieces grid: 42 columns of 7 dots (docs/design).
 pub const COLS: usize = 42;
 pub const ROWS: usize = 7;
+/// Cells per bar in the ribbon's histogram (COLS * ROWS / 2 = 147 bars).
+const RIBBON_GROUP: usize = 2;
 /// Seconds of speed history in the chart.
 const HISTORY: usize = 60;
 /// How long a dot stays "just finished".
@@ -47,7 +50,8 @@ pub struct DetailView {
     /// Pieces we had per cell last time, and how long each cell stays "new".
     prev_have: Vec<u32>,
     new_ticks: Vec<u8>,
-    tree: Option<(usize, FileTree)>,
+    /// The torrent whose files `models.files` shows.
+    tree_id: Option<usize>,
     /// What the Files tab search box holds.
     file_query: String,
     flags: HashMap<Country, Option<Image>>,
@@ -60,12 +64,13 @@ pub struct DetailView {
 struct Models {
     dots: Rc<VecModel<PieceDot>>,
     bars: Rc<VecModel<RarityBar>>,
+    ribbon_bars: Rc<VecModel<RarityBar>>,
     senders: Rc<VecModel<Sender>>,
     trackers: Rc<VecModel<TrackerItem>>,
     sources: Rc<VecModel<SourceCard>>,
     countries: Rc<VecModel<CountryChip>>,
     peers: Rc<VecModel<PeerItem>>,
-    files: Rc<VecModel<TreeItem>>,
+    files: Rc<TreeModel<TreeItem>>,
 }
 
 impl Default for Models {
@@ -73,12 +78,13 @@ impl Default for Models {
         Self {
             dots: Rc::default(),
             bars: Rc::default(),
+            ribbon_bars: Rc::default(),
             senders: Rc::default(),
             trackers: Rc::default(),
             sources: Rc::default(),
             countries: Rc::default(),
             peers: Rc::default(),
-            files: Rc::default(),
+            files: Rc::new(TreeModel::new(tree_item)),
         }
     }
 }
@@ -89,6 +95,7 @@ impl DetailView {
         let m = &self.models;
         d.set_dots(ModelRc::from(m.dots.clone()));
         d.set_bars(ModelRc::from(m.bars.clone()));
+        d.set_ribbon_bars(ModelRc::from(m.ribbon_bars.clone()));
         d.set_senders(ModelRc::from(m.senders.clone()));
         d.set_trackers(ModelRc::from(m.trackers.clone()));
         d.set_sources(ModelRc::from(m.sources.clone()));
@@ -134,6 +141,8 @@ impl DetailView {
             peers: self.tab == OVERVIEW || self.tab == PEERS,
             trackers: self.tab == TRACKERS,
             files: self.tab == FILES,
+            // Paths only to build the tree; after that progress and priorities are enough.
+            file_paths: self.tab == FILES && self.tree_id != Some(row.id),
         };
         let Some(detail) = engine.detail(row.id, want) else {
             d.set_has_selection(false);
@@ -160,16 +169,21 @@ impl DetailView {
     fn clear(&mut self) {
         self.prev_have.clear();
         self.new_ticks.clear();
-        self.tree = None;
+        self.tree_id = None;
+        *self.models.files.tree.borrow_mut() = FileTree::default();
+        self.models.files.reset();
         let m = &self.models;
         m.dots.clear();
         m.bars.clear();
+        m.ribbon_bars.clear();
         m.senders.clear();
         m.trackers.clear();
         m.sources.clear();
         m.countries.clear();
         m.peers.clear();
-        m.files.clear();
+        self.tree_id = None;
+        *m.files.tree.borrow_mut() = FileTree::default();
+        m.files.reset();
     }
 
     fn flag(&mut self, c: Country) -> Image {
@@ -273,6 +287,13 @@ impl DetailView {
                 self.prev_have[i] = c.have;
                 let new = self.new_ticks[i] > 0;
                 self.new_ticks[i] = self.new_ticks[i].saturating_sub(1);
+                // The ribbon tells partly done apart from have and missing.
+                let ribbon = match (complete, c.inflight_from) {
+                    (true, _) => 1,
+                    (false, Some(_)) => 3,
+                    _ if c.have > 0 => 2,
+                    _ => 0,
+                };
                 let (state, slot) = match (complete, new, c.inflight_from) {
                     (true, true, _) => (2, 0),
                     (true, false, _) => (1, 0),
@@ -281,7 +302,7 @@ impl DetailView {
                     (false, _, None) if c.have * 2 >= c.pieces && c.pieces > 0 => (1, 0),
                     _ => (0, 0),
                 };
-                PieceDot { state, slot }
+                PieceDot { state, slot, ribbon }
             })
             .collect();
         sync_model(&self.models.dots, dots);
@@ -311,6 +332,37 @@ impl DetailView {
             Vec::new()
         };
         sync_model(&self.models.bars, bars);
+
+        // The ribbon's finer histogram: one bar per RIBBON_GROUP cells.
+        let groups: Vec<(f32, u32)> = cells
+            .chunks(RIBBON_GROUP)
+            .map(|g| {
+                let mean = g.iter().map(|c| c.mean_peers).sum::<f32>() / g.len() as f32;
+                let min = g.iter().map(|c| c.min_peers).min().unwrap_or(0);
+                (mean, min)
+            })
+            .collect();
+        let gmax = groups.iter().map(|g| g.0).fold(0.0f32, f32::max);
+        let ribbon_bars: Vec<RarityBar> = if live_peers && gmax > 0.0 {
+            let rare_below = (gmax * 0.3).max(1.0);
+            groups
+                .iter()
+                .map(|&(mean, min)| RarityBar {
+                    level: mean / gmax,
+                    rare: (min as f32) < rare_below || mean < rare_below,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Where the rarest part sits, for the marker under the histogram.
+        let rarest_at = groups
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, g)| g.1)
+            .map_or(-1, |(i, _)| i as i32);
+        d.set_rarest_bar(if ribbon_bars.is_empty() { -1 } else { rarest_at });
+        sync_model(&self.models.ribbon_bars, ribbon_bars);
         d.set_rarest(
             match (detail.live, rarest) {
                 (false, _) => String::new(),
@@ -524,37 +576,41 @@ impl DetailView {
     // ---- Files ----
 
     fn files(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
-        let rebuild = match &self.tree {
-            Some((id, t)) => *id != row.id || !t.same_files(&detail.files),
-            None => true,
-        };
+        let model = &self.models.files;
+        let rebuild = self.tree_id != Some(row.id) || !model.tree.borrow().same_files(&detail.files);
         if rebuild {
+            if detail.files.first().is_some_and(|f| f.path.is_empty()) {
+                // A different file list arrived without paths: fetch them next time.
+                self.tree_id = None;
+                return;
+            }
             let root = (detail.files.len() > 1).then_some(row.name.as_str());
             let mut t = FileTree::from_files(&detail.files, root);
             t.search(&self.file_query);
-            self.tree = Some((row.id, t));
-        } else if let Some((_, t)) = &mut self.tree {
-            t.update(&detail.files);
+            *model.tree.borrow_mut() = t;
+            self.tree_id = Some(row.id);
+            model.reset();
+        } else {
+            model.tree.borrow_mut().update(&detail.files);
+            model.changed();
         }
-        self.push_files(d);
+        self.push_matches(d);
     }
 
     pub fn search_files(&mut self, query: &str, d: &DetailData) {
         self.file_query = query.to_owned();
-        if let Some((_, t)) = &mut self.tree {
-            t.search(query);
-        }
-        self.push_files(d);
+        self.models.files.tree.borrow_mut().search(query);
+        self.models.files.reset();
+        self.push_matches(d);
     }
 
     /// The torrent and file index of a Files tab line, `None` for folders.
     pub fn file_at(&self, line: usize) -> Option<(usize, usize)> {
-        let (id, t) = self.tree.as_ref()?;
-        Some((*id, t.file_at(line)?))
+        Some((self.tree_id?, self.models.files.tree.borrow().file_at(line)?))
     }
 
-    pub fn push_files(&self, d: &DetailData) {
-        let Some((_, tree)) = &self.tree else { return };
+    fn push_matches(&self, d: &DetailData) {
+        let tree = self.models.files.tree.borrow();
         d.set_file_matches(if !tree.searching() {
             SharedString::new()
         } else {
@@ -564,59 +620,52 @@ impl DetailView {
                 n => format!("{} files", thousands(n as u32)).into(),
             }
         });
-        let items: Vec<TreeItem> = tree
-            .lines()
-            .map(|l| {
-                let progress = if l.len == 0 {
-                    1.0
-                } else {
-                    (l.done as f64 / l.len as f64) as f32
-                };
-                TreeItem {
-                    depth: l.depth as i32,
-                    name: l.name.as_str().into(),
-                    folder: l.folder,
-                    expanded: l.expanded,
-                    checked: l.checked as i32,
-                    size: format::size(l.len).into(),
-                    progress,
-                    percent: format!("{:.0}%", (progress * 100.0).floor()).into(),
-                    priority: match l.priority {
-                        Some(Priority::High) => 0,
-                        Some(Priority::Normal) => 1,
-                        Some(Priority::Skip) => 2,
-                        None => 3,
-                    },
-                    complete: l.done >= l.len,
-                    segs: ModelRc::new(VecModel::from(segments(&l.name, &l.hits))),
-                }
-            })
-            .collect();
-        sync_model(&self.models.files, items);
     }
 
-    pub fn expand(&mut self, line: usize, d: &DetailData) {
-        if let Some((_, t)) = &mut self.tree {
-            t.expand(line);
-        }
-        self.push_files(d);
+    pub fn expand(&mut self, line: usize, _d: &DetailData) {
+        self.models.files.tree.borrow_mut().expand(line);
+        self.models.files.reset();
     }
 
     /// Files a click on a line acts on, and the torrent they belong to.
     pub fn files_under(&self, line: usize) -> Option<(usize, Vec<usize>)> {
-        let (id, t) = self.tree.as_ref()?;
-        Some((*id, t.files_under(line)))
+        Some((self.tree_id?, self.models.files.tree.borrow().files_under(line)))
     }
 
     /// Checkbox click: on if anything under it was off, else off (Skip).
     pub fn toggle_priority(&self, line: usize) -> Option<Priority> {
-        let (_, t) = self.tree.as_ref()?;
-        let l = t.lines().nth(line)?;
+        let l = self.models.files.tree.borrow().line(line)?;
         Some(if l.checked == 2 {
             Priority::Skip
         } else {
             Priority::Normal
         })
+    }
+}
+
+fn tree_item(l: &Line) -> TreeItem {
+    let progress = if l.len == 0 {
+        1.0
+    } else {
+        (l.done as f64 / l.len as f64) as f32
+    };
+    TreeItem {
+        depth: l.depth as i32,
+        name: l.name.as_str().into(),
+        folder: l.folder,
+        expanded: l.expanded,
+        checked: l.checked as i32,
+        size: format::size(l.len).into(),
+        progress,
+        percent: format!("{:.0}%", (progress * 100.0).floor()).into(),
+        priority: match l.priority {
+            Some(Priority::High) => 0,
+            Some(Priority::Normal) => 1,
+            Some(Priority::Skip) => 2,
+            None => 3,
+        },
+        complete: l.done >= l.len,
+        segs: ModelRc::new(VecModel::from(segments(&l.name, &l.hits))),
     }
 }
 

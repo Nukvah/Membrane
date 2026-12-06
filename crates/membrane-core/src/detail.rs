@@ -22,6 +22,9 @@ pub struct Want {
     pub peers: bool,
     pub trackers: bool,
     pub files: bool,
+    /// With `files`: fill in each file's path too. Leave off once the tree is built; a
+    /// torrent with 60,000 files spent most of each refresh copying paths.
+    pub file_paths: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -291,7 +294,7 @@ pub(crate) fn build(
     }
 
     if want.files {
-        d.files = files(t, high);
+        d.files = files(t, high, want.file_paths);
     }
     d
 }
@@ -429,24 +432,37 @@ pub fn tracker_error(e: &str) -> String {
     crate::friendly_error(e)
 }
 
-fn files(t: &ManagedTorrent, high: &[usize]) -> Vec<File> {
+fn files(t: &ManagedTorrent, high: &[usize], paths: bool) -> Vec<File> {
     let stats = t.stats();
-    let only = t.only_files();
+    // Look-up tables: `contains` on the lists was quadratic for big torrents.
+    let mark = |list: &[usize]| {
+        let mut v = vec![false; list.iter().max().map_or(0, |m| m + 1)];
+        for &i in list {
+            if let Some(b) = v.get_mut(i) {
+                *b = true;
+            }
+        }
+        v
+    };
+    let only = t.only_files().map(|o| mark(&o));
+    let high = mark(high);
     t.with_metadata(|m| {
         m.info
             .iter_file_details()
             .enumerate()
             .filter(|(_, fd)| !fd.attrs().padding)
             .map(|(index, fd)| {
-                let skipped = only.as_ref().is_some_and(|o| !o.contains(&index));
+                let skipped = only
+                    .as_ref()
+                    .is_some_and(|o| !o.get(index).copied().unwrap_or(false));
                 File {
                     index,
-                    path: fd.filename.to_vec(),
+                    path: if paths { fd.filename.to_vec() } else { Vec::new() },
                     len: fd.len,
                     done: stats.file_progress.get(index).copied().unwrap_or(0),
                     priority: if skipped {
                         Priority::Skip
-                    } else if high.contains(&index) {
+                    } else if high.get(index).copied().unwrap_or(false) {
                         Priority::High
                     } else {
                         Priority::Normal

@@ -671,7 +671,8 @@ impl Engine {
         let high = {
             let mut store = self.priorities.lock().unwrap();
             let high = store.map.entry(hash.clone()).or_default();
-            high.retain(|i| !files.contains(i));
+            let set: std::collections::HashSet<usize> = files.iter().copied().collect();
+            high.retain(|i| !set.contains(i));
             if priority == Priority::High {
                 high.extend_from_slice(files);
             }

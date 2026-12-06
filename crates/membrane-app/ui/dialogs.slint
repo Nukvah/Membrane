@@ -98,6 +98,9 @@ export component AddDialog inherits Rectangle {
     in property <string> selected-size: "–";
     in property <string> free-space: "–";
     in property <[FileRow]> files;
+    // Search in the file list, behind a loupe (rarely needed, so it stays small).
+    in-out property <string> file-query;
+    in property <string> file-matches;
     in property <[SaveFolder]> favorites;
     in property <bool> save-dir-starred;
     in property <string> confirm-label: "Add";
@@ -112,12 +115,14 @@ export component AddDialog inherits Rectangle {
     callback pick-favorite(int);
     callback star-save-dir();
     callback toggle-file(int);
+    callback search-files(string);
     callback expand-file(int);
     callback confirm();
     callback cancel();
 
     // Short windows drop the two big tiles for a one-line summary, so the dialog fits.
     property <bool> compact: root.height < 640px;
+    property <bool> searching;
 
     Scrim { }
 
@@ -262,6 +267,78 @@ export component AddDialog inherits Rectangle {
                             spacing: 6px;
                             alignment: start;
                             for f[i] in root.favorites: FolderChip { folder: f; clicked => { root.pick-favorite(i); } }
+                        }
+                    }
+                }
+
+                if root.files.length > 1 || root.file-query != "": HorizontalLayout {
+                    height: 30px;
+                    spacing: 8px;
+                    FieldLabel { text: "Files"; vertical-alignment: center; }
+                    Text { text: root.file-matches; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: root.searching ? 220px : 30px;
+                        animate width { duration: 180ms; easing: ease-out; }
+                        border-radius: 10px;
+                        background: root.searching ? Tokens.field : loupe-ta.has-hover ? Tokens.line : transparent;
+                        clip: true;
+                        accessible-role: button;
+                        accessible-label: "Search files";
+                        loupe-ta := TouchArea {
+                            enabled: !root.searching;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.searching = true;
+                                query.focus();
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 6px;
+                            spacing: 6px;
+                            Icon { d: Icons.search; size: 14px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                visible: root.searching;
+                                query := TextInput {
+                                    text <=> root.file-query;
+                                    single-line: true;
+                                    color: Tokens.ink;
+                                    font-size: 12.5px;
+                                    vertical-alignment: center;
+                                    edited => { root.search-files(self.text); }
+                                    key-pressed(e) => {
+                                        if e.text == Key.Escape {
+                                            self.text = "";
+                                            root.search-files("");
+                                            root.searching = false;
+                                            fs.focus();
+                                            return accept;
+                                        }
+                                        reject
+                                    }
+                                }
+                                if root.file-query == "": Text {
+                                    x: 0;
+                                    text: "Search files";
+                                    color: Tokens.ink-dim;
+                                    font-size: 12.5px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if root.searching: Rectangle {
+                                width: 16px;
+                                Icon { d: Icons.close; size: 12px; tint: Tokens.ink-dim; }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.file-query = "";
+                                        root.search-files("");
+                                        root.searching = false;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
