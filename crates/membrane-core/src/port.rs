@@ -19,11 +19,10 @@ pub fn port_free(port: u16) -> bool {
         let addr = SocketAddr::new(ip, port);
         TcpListener::bind(addr).is_ok() && UdpSocket::bind(addr).is_ok()
     };
-    // Dual-stack where IPv6 exists, else plain IPv4.
-    match UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)) {
-        Ok(_) => both(Ipv6Addr::UNSPECIFIED.into()),
-        Err(_) => both(Ipv4Addr::UNSPECIFIED.into()),
-    }
+    // IPv4 always. IPv6 too where it exists: on Windows a [::] socket is IPv6-only, so a
+    // port busy on IPv4 would still look free if only [::] were tried.
+    let v6 = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).is_ok();
+    both(Ipv4Addr::UNSPECIFIED.into()) && (!v6 || both(Ipv6Addr::UNSPECIFIED.into()))
 }
 
 /// A random port in [`RANDOM_RANGE`] that is free for TCP and UDP.
