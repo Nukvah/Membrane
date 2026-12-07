@@ -85,6 +85,25 @@ impl ListState {
         self.recompute();
     }
 
+    /// Sort button: sort by this column (`None`: the order torrents were added in),
+    /// starting in the column's natural order; picking the current column keeps the order.
+    pub fn pick_sort(&mut self, col: Option<Column>) {
+        self.sort = match (col, self.sort) {
+            (Some(c), Some((cur, desc))) if c == cur => Some((c, desc)),
+            (Some(c), _) => Some((c, c.starts_descending())),
+            (None, _) => None,
+        };
+        self.recompute();
+    }
+
+    /// Sort button: ascending or descending. Nothing to flip in the added order.
+    pub fn set_sort_desc(&mut self, desc: bool) {
+        if let Some((c, _)) = self.sort {
+            self.sort = Some((c, desc));
+            self.recompute();
+        }
+    }
+
     fn recompute(&mut self) {
         let mut visible: Vec<usize> = (0..self.rows.len())
             .filter(|&i| {
@@ -310,6 +329,19 @@ mod tests {
         assert_eq!(ids(&s), [1]);
         s.set_search("");
         assert_eq!(ids(&s), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn sort_button_picks_and_flips() {
+        let mut l = ListState::default();
+        l.pick_sort(Some(Column::Size));
+        assert_eq!(l.sort, Some((Column::Size, Column::Size.starts_descending())));
+        l.set_sort_desc(false);
+        l.pick_sort(Some(Column::Size));
+        assert_eq!(l.sort, Some((Column::Size, false)));
+        l.pick_sort(None);
+        l.set_sort_desc(true);
+        assert_eq!(l.sort, None);
     }
 
     #[test]
