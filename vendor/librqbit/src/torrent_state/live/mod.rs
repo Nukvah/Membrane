@@ -86,6 +86,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, debug_span, error, info, trace, warn};
 
 use crate::{
+    storage::filesystem::OutsideChange,
     Error,
     chunk_tracker::{ChunkMarkingResult, ChunkTracker, HaveNeededSelected},
     file_ops::FileOps,
@@ -193,6 +194,12 @@ impl TorrentStateLocked {
 }
 
 const FLUSH_BITV_EVERY_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Membrane: how often to close idle file handles and look for files other programs
+/// deleted or changed, and how long a file must go unused before its handle is closed,
+/// so seeding doesn't keep files open for good.
+const MEMBRANE_FILE_IDLE_CHECK: Duration = Duration::from_secs(10);
+const MEMBRANE_FILE_IDLE_CLOSE: Duration = Duration::from_secs(30);
 
 pub enum AddIncomingPeerResult {
     Added,
@@ -362,6 +369,27 @@ impl TorrentStateLive {
                             .up_speed_estimator
                             .add_snapshot(stats.uploaded_bytes, None, now);
                         tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+            },
+        );
+
+        state.spawn(
+            debug_span!(parent: state.shared.span.clone(), "file_handle_closer"),
+            format!("[{}]file_handle_closer", state.shared.id),
+            {
+                let state = Arc::downgrade(&state);
+                async move {
+                    loop {
+                        tokio::time::sleep(MEMBRANE_FILE_IDLE_CHECK).await;
+                        let Some(state) = state.upgrade() else {
+                            return Ok(());
+                        };
+                        state.files.release_idle_file_handles(MEMBRANE_FILE_IDLE_CLOSE);
+                        if let Err(e) = state.files.check_files_unchanged() {
+                            let _ = state.on_fatal_error(e);
+                            return Ok(());
+                        }
                     }
                 }
             },
@@ -920,10 +948,15 @@ impl TorrentStateLive {
         // into_chunks() will requeue any in-flight pieces
         let chunk_tracker = piece_tracker.into_chunks();
 
+        let files = self.files.take()?;
+        // Membrane: a paused torrent holds no files open, so other programs can open,
+        // move or delete them. They are reopened when the torrent next needs them.
+        files.release_file_handles(None);
+
         Ok(TorrentStatePaused {
             shared: self.shared.clone(),
             metadata: self.metadata.clone(),
-            files: self.files.take()?,
+            files,
             chunk_tracker,
             streams: self.streams.clone(),
         })
@@ -997,7 +1030,12 @@ impl TorrentStateLive {
             .skip_while(|(_, fi)| !fi.piece_range.contains(&id.get()))
             .take_while(|(_, fi)| fi.piece_range.contains(&id.get()))
         {
-            let _remaining = pieces.update_file_have_on_piece_completed(id, idx, file_info);
+            let remaining = pieces.update_file_have_on_piece_completed(id, idx, file_info);
+            // Membrane: close the finished file's write handle; reads (seeding) reopen
+            // it read-only, which other programs can open alongside.
+            if remaining == 0 {
+                self.files.release_file_handles(Some(idx));
+            }
         }
 
         self.streams
@@ -1305,7 +1343,15 @@ impl PeerConnectionHandler for &'_ PeerHandler {
     }
 
     fn read_chunk(&self, chunk: &ChunkInfo, buf: &mut [u8]) -> anyhow::Result<()> {
-        self.state.file_ops().read_chunk(self.addr, chunk, buf)
+        let r = self.state.file_ops().read_chunk(self.addr, chunk, buf);
+        // Membrane: a file deleted or changed by another program stops the torrent
+        // with an error, like a failed write does, instead of failing peer by peer.
+        if let Err(e) = &r {
+            if e.downcast_ref::<OutsideChange>().is_some() {
+                let _ = self.state.on_fatal_error(anyhow::anyhow!("{e:#}"));
+            }
+        }
+        r
     }
 
     fn on_extended_handshake(&self, hs: &ExtendedHandshake<ByteBuf>) -> anyhow::Result<()> {

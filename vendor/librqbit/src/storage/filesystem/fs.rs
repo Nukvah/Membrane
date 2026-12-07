@@ -84,9 +84,9 @@ impl TorrentStorage for FilesystemStorage {
             return of.try_mark_sparse()?.pwrite_all(offset, buf);
         }
         #[cfg(windows)]
-        return of.lock_read()?.pwrite_all(offset, buf);
+        return of.lock_for_writing()?.pwrite_all(offset, buf);
         #[cfg(not(windows))]
-        return of.lock_read()?.pwrite_all(offset, buf);
+        return of.lock_for_writing()?.pwrite_all(offset, buf);
     }
 
     fn pwrite_all_vectored(
@@ -101,12 +101,15 @@ impl TorrentStorage for FilesystemStorage {
             return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
         }
         #[cfg(windows)]
-        return of.lock_read()?.pwrite_all_vectored(offset, bufs);
+        return of.lock_for_writing()?.pwrite_all_vectored(offset, bufs);
         #[cfg(not(windows))]
-        return of.lock_read()?.pwrite_all_vectored(offset, bufs);
+        return of.lock_for_writing()?.pwrite_all_vectored(offset, bufs);
     }
 
     fn remove_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
+        if let Some(f) = self.opened_files.get(file_id) {
+            f.release();
+        }
         let filename = self.renamed.get(&file_id).map_or(filename, PathBuf::as_path);
         Ok(std::fs::remove_file(self.output_folder.join(filename))?)
     }
@@ -116,15 +119,15 @@ impl TorrentStorage for FilesystemStorage {
         if self.preallocate {
             // Reserves the blocks (fallocate on Linux, the file's allocation size on
             // Windows), so a full disk shows up now rather than halfway through.
-            let file = f.lock_read()?;
+            let file = f.lock_for_writing()?;
             if file.metadata()?.len() < len {
                 fs4::fs_std::FileExt::allocate(&*file, len)?;
             }
             return Ok(());
         }
         #[cfg(windows)]
-        f.try_mark_sparse()?;
-        Ok(f.lock_read()?.set_len(len)?)
+        drop(f.try_mark_sparse()?);
+        Ok(f.lock_for_writing()?.set_len(len)?)
     }
 
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
@@ -138,6 +141,30 @@ impl TorrentStorage for FilesystemStorage {
             preallocate: self.preallocate,
             renamed: self.renamed.clone(),
         }))
+    }
+
+    fn release_file_handles(&self, file_id: Option<usize>) {
+        match file_id {
+            Some(id) => {
+                if let Some(f) = self.opened_files.get(id) {
+                    f.try_release();
+                }
+            }
+            None => self.opened_files.iter().for_each(OpenedFile::release),
+        }
+    }
+
+    fn release_idle_file_handles(&self, idle: std::time::Duration) {
+        for f in &self.opened_files {
+            f.release_if_idle(idle);
+        }
+    }
+
+    fn check_files_unchanged(&self) -> anyhow::Result<()> {
+        for f in &self.opened_files {
+            f.check_unchanged()?;
+        }
+        Ok(())
     }
 
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {

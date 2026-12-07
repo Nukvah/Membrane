@@ -180,6 +180,20 @@ pub trait TorrentStorage: Send + Sync {
     fn on_piece_completed(&self, _piece_index: ValidPieceIndex) -> anyhow::Result<()> {
         Ok(())
     }
+
+    /// Membrane: close the OS handles of one file (`Some`) or of all of them (`None`),
+    /// so other programs can use the files freely. A storage reopens a file the next
+    /// time it is read or written. Called when a file completes and when pausing.
+    fn release_file_handles(&self, _file_id: Option<usize>) {}
+
+    /// Membrane: close the handles of files nobody read or wrote for `idle`.
+    fn release_idle_file_handles(&self, _idle: std::time::Duration) {}
+
+    /// Membrane: fail if another program deleted or changed a file while its handle
+    /// was closed. The torrent then stops with that error.
+    fn check_files_unchanged(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
@@ -226,6 +240,18 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn on_piece_completed(&self, piece_id: ValidPieceIndex) -> anyhow::Result<()> {
         (**self).on_piece_completed(piece_id)
+    }
+
+    fn release_file_handles(&self, file_id: Option<usize>) {
+        (**self).release_file_handles(file_id)
+    }
+
+    fn release_idle_file_handles(&self, idle: std::time::Duration) {
+        (**self).release_idle_file_handles(idle)
+    }
+
+    fn check_files_unchanged(&self) -> anyhow::Result<()> {
+        (**self).check_files_unchanged()
     }
 }
 

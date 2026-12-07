@@ -328,16 +328,17 @@ impl ManagedTorrent {
     pub(crate) fn membrane_reset_to_checking(&self) -> anyhow::Result<()> {
         let metadata = self.metadata.load_full().context("no file list yet")?;
         let mut g = self.locked.write();
+        // Membrane: always with freshly opened storage, which recreates files another
+        // program deleted (a paused torrent's storage only reopens existing ones).
         let files = match g.state.take() {
-            ManagedTorrentState::Paused(p) => p.files,
-            ManagedTorrentState::Error(e) => match self
+            prev @ (ManagedTorrentState::Paused(_) | ManagedTorrentState::Error(_)) => match self
                 .shared
                 .storage_factory
                 .create_and_init(self.shared(), &metadata)
             {
                 Ok(f) => f,
                 Err(err) => {
-                    g.state = ManagedTorrentState::Error(e);
+                    g.state = prev;
                     return Err(err);
                 }
             },
@@ -469,6 +470,12 @@ impl ManagedTorrent {
 
                             let check_result = init.check().await;
                             init.finish_check();
+                            // Membrane: don't keep files open while waiting (paused,
+                            // errored, or queued); they reopen when needed.
+                            match &check_result {
+                                Ok(paused) => paused.files.release_file_handles(None),
+                                Err(_) => init.files.release_file_handles(None),
+                            }
 
                             match check_result {
                                 Ok(paused) => {
