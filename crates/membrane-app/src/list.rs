@@ -7,7 +7,7 @@ use membrane_core::{Status, TorrentRow};
 
 pub const FILTERS: [&str; 5] = ["All", "Downloading", "Seeding", "Paused", "Errors"];
 
-/// Sortable columns, in the order the header shows them.
+/// Sort keys, in the order the sort button lists them (index shared with the UI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     Name,
@@ -71,17 +71,6 @@ impl ListState {
 
     pub fn set_filter(&mut self, filter: usize) {
         self.filter = filter;
-        self.recompute();
-    }
-
-    /// Header click: sort by this column, or flip the order if it already is.
-    /// A third click goes back to the order torrents were added in.
-    pub fn click_column(&mut self, col: Column) {
-        self.sort = match self.sort {
-            Some((c, desc)) if c == col && desc == col.starts_descending() => Some((col, !desc)),
-            Some((c, _)) if c == col => None,
-            _ => Some((col, col.starts_descending())),
-        };
         self.recompute();
     }
 
@@ -347,13 +336,13 @@ mod tests {
     #[test]
     fn sorting_cycles() {
         let mut s = state();
-        s.click_column(Column::Size);
+        s.pick_sort(Some(Column::Size));
         assert_eq!(ids(&s), [0, 2, 1, 3]);
-        s.click_column(Column::Size);
+        s.set_sort_desc(false);
         assert_eq!(ids(&s), [3, 1, 2, 0]);
-        s.click_column(Column::Size);
+        s.pick_sort(None);
         assert_eq!(ids(&s), [0, 1, 2, 3]);
-        s.click_column(Column::Name);
+        s.pick_sort(Some(Column::Name));
         assert_eq!(ids(&s), [3, 2, 0, 1]);
     }
 
@@ -375,9 +364,9 @@ mod tests {
         }
         let mut s = ListState::default();
         s.set_rows(rows);
-        s.click_column(Column::Eta);
+        s.pick_sort(Some(Column::Eta));
         assert_eq!(ids(&s), [2, 3, 0, 1, 4]);
-        s.click_column(Column::Eta);
+        s.set_sort_desc(false);
         assert_eq!(ids(&s), [4, 1, 0, 3, 2]);
     }
 

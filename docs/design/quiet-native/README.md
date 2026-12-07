@@ -93,8 +93,11 @@ and `render.sh` (headless Chrome, 2x).
 | Wave | Scope | State |
 |---|---|---|
 | 1 | Shell: frameless window, own title bar and resize edges, scale detection + Interface size, palette, fonts | **Built** (PR 20) |
-| 2a | Sort button on the current list (menu with keys + Ascending / Descending) | **Built** (PR 20) |
-| 2 | Sidebar (filters, folders, totals), two-line list rows, new toolbar, list file icons; remove column headers; Peers/Ratio slot while sorting by them | Next |
+| 2a | Sort button on the current list (menu with keys + Ascending / Descending) | **Built** (PR 21) |
+| 2b | Sidebar (status filters, starred folders, totals, Settings) | To do |
+| 2c | Two-line 58 px list rows, no column headers, Peers / Ratio slot while sorting by them; placeholder icon slot | **Built** (PR 22) |
+| 2d | New toolbar ("All torrents" title, resume / pause / remove, sort, search, blue Add) | To do |
+| 2e | List file-type icons from the system | To do |
 | 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | To do |
 | 4 | Add torrent and other dialogs, file-tree icons, Settings pages (Back / sections / About) | To do |
 | 5 | Dark theme, polish | To do |
@@ -114,6 +117,21 @@ and `render.sh` (headless Chrome, 2x).
 - `ui/theme.slint`: light palette replaced, dark untouched. Fonts in `ui/fonts/`
   (Funnel Sans static TTFs, Roboto Mono subset, OFL texts).
 - Minimum window 960×640; default 1240×800.
+
+### What wave 2c changed (code map)
+- `ui/app.slint` `Row`: 58 px, icon slot (32 px, `Icons.file` tinted; real icons in 2e),
+  name + size, 4 px bar, then percentage + `item.line`. The right slot shows
+  `item.peers` / `"ratio " + item.ratio` only while `sort-column` is 7 / 8.
+  Column headers, `HeaderCell`, `Pill`, `Num`, `Cols` and the `sort-by` callback are gone
+  (and `ListState::click_column`).
+- Colours: `TorrentItem.tone` (main.rs `row_tone`) indexes `Tone.colors`: downloading blue,
+  done green (seeding, or paused at 100 % = "Completed"), paused grey, queued / checking
+  purple, stalled orange, error red. `row_line` builds the second line; an error text wins.
+- New tokens in `theme.slint`: `green`, `purple`, `row-paused`, `ink-faint`, `track`,
+  `row-icon`, `row-icon-selected` (dark values are stand-ins until wave 5).
+- Search field in the old toolbar now shrinks (120 to 230 px) so the toolbar fits at
+  1240 px since 2a's sort button; 2d replaces that toolbar.
+- Screens: `docs/app/quiet-native-rows/`.
 
 ### Open items
 - Owner still to check wave 1 on Windows (drag, buttons, Snap with Win+arrows, shadow)

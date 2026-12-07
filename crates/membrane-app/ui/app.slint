@@ -32,9 +32,14 @@ export struct TorrentItem {
     down: string,
     up: string,
     eta: string,
+    // "12 peers" while running, empty otherwise; shown only while sorting by Peers.
     peers: string,
     ratio: string,
     error: string,
+    // Second line after the percentage: "8.4 MB/s · 3 min left", "Paused"...
+    line: string,
+    // Colour of bar, percentage and icon; see `Tone` (main.rs `row_tone`).
+    tone: int,
     selected: bool,
 }
 
@@ -43,34 +48,23 @@ export struct FilterChip {
     count: int,
 }
 
-component Pill inherits Rectangle {
-    in property <int> status;
-    property <[string]> labels: ["Queued", "Downloading", "Seeding", "Paused", "Stalled", "Error", "Checking", "Fetching"];
-    property <[color]> fills: [Tokens.lilac, Tokens.sky, Tokens.mint, Tokens.paused-fill, Tokens.peach, Tokens.danger-fill, Tokens.lilac, Tokens.lilac];
-    property <[color]> inks: [Tokens.ink-queued, Tokens.ink-downloading, Tokens.ink-seeding, Tokens.ink-paused, Tokens.ink-stalled, Tokens.danger, Tokens.ink-queued, Tokens.ink-queued];
-    height: 20px;
-    width: t.preferred-width + 16px;
-    border-radius: self.height / 2;
-    background: fills[status];
-    t := Text {
-        text: labels[status];
-        color: inks[status];
-        font-size: 11px;
-        font-weight: 700;
-    }
+// Row tones, shared with Rust `row_tone`: downloading, done, paused, queued, stalled, error.
+global Tone {
+    out property <[color]> colors: [Tokens.accent, Tokens.green, Tokens.row-paused, Tokens.purple, Tokens.up, Tokens.danger];
 }
 
 component Bar inherits Rectangle {
     in property <float> value;
-    in property <int> status;
-    height: 5px;
-    border-radius: 3px;
-    background: Tokens.line;
+    in property <color> tint;
+    height: 4px;
+    border-radius: 2px;
+    background: Tokens.track;
     Rectangle {
         x: 0;
-        width: parent.width * clamp(value, 0, 1);
+        // A sliver even at 0 % so a waiting torrent still shows its colour.
+        width: max(parent.width * clamp(value, 0, 1), 4px);
         border-radius: parent.border-radius;
-        background: status == 2 ? Tokens.accent : status == 4 ? Tokens.up : status == 5 ? Tokens.danger : status == 3 ? Tokens.paused-bar : Tokens.down;
+        background: root.tint;
     }
 }
 
@@ -121,71 +115,21 @@ component Chip inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// Column header; click to sort by it, click again to flip the order.
-component HeaderCell inherits Rectangle {
-    in property <string> text;
-    in property <int> column;
-    in property <int> sort-column;
-    in property <bool> sort-desc;
-    in property <bool> right;
-    callback sort(int);
-    property <bool> active: column == sort-column;
-    accessible-role: button;
-    accessible-label: text;
-    HorizontalLayout {
-        alignment: right ? end : start;
-        spacing: 2px;
-        Text {
-            text: root.text;
-            color: active ? Tokens.ink : Tokens.ink-dim;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.44px;
-            vertical-alignment: center;
-        }
-        if active: Icon {
-            d: sort-desc ? Icons.arrow-down : Icons.arrow-up;
-            size: 13px;
-            stroke-width: 2.2px;
-            tint: Tokens.ink;
-            y: (parent.height - self.height) / 2;
-        }
-    }
-    TouchArea { mouse-cursor: pointer; clicked => { root.sort(root.column); } }
-}
-
-component Num inherits Text {
-    font-family: Tokens.num-font;
-    font-size: 13px;
-    font-weight: 500;
-    color: Tokens.ink;
-    horizontal-alignment: right;
-    vertical-alignment: center;
-}
-
-// Column widths, shared by the header and the rows.
-global Cols {
-    out property <length> size: 72px;
-    out property <length> progress: 130px;
-    out property <length> status: 104px;
-    out property <length> down: 86px;
-    out property <length> up: 86px;
-    out property <length> eta: 100px;
-    out property <length> peers: 76px;
-    out property <length> ratio: 56px;
-    out property <length> gap: 12px;
-}
-
+// Quiet native list row, 58 px: icon slot, then name and size over a bar over
+// "63 % · 8.4 MB/s · 3 min left". The right slot shows peers or ratio only while the
+// list is sorted by them (sort keys 7 and 8, see list.rs `Column`).
 component Row inherits Rectangle {
     in property <TorrentItem> item;
+    in property <int> sort-column;
     callback pressed(bool /* ctrl */, bool /* shift */);
     callback menu-pressed();
     callback opened();
-    height: 36px;
-    border-radius: 11px;
+    property <color> tint: Tone.colors[item.tone];
+    property <string> slot: sort-column == 7 ? item.peers : sort-column == 8 ? "ratio " + item.ratio : "";
+    height: 58px;
     background: item.selected ? Tokens.row-selected : ta.has-hover ? Tokens.surface-soft : transparent;
-    border-width: item.selected ? 2px : 0px;
-    border-color: Tokens.row-selected-line;
+    accessible-role: list-item;
+    accessible-label: item.name;
     ta := TouchArea {
         double-clicked => { root.opened(); }
         pointer-event(e) => {
@@ -199,53 +143,52 @@ component Row inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: Cols.gap;
-        HorizontalLayout {
-            horizontal-stretch: 1;
-            min-width: 120px;
-            spacing: 8px;
-            Text {
-                text: item.name;
-                font-size: 13px;
-                font-weight: 500;
-                color: Tokens.ink;
-                overflow: elide;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                min-width: 120px;
+        padding-left: 16px;
+        padding-right: 18px;
+        spacing: 13px;
+        // File-type icon slot; system icons come in wave 2e.
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: item.selected ? Tokens.row-icon-selected : Tokens.row-icon;
+            Icon { d: Icons.file; size: 16px; tint: root.tint; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: item.name;
+                    font-size: 13.5px;
+                    font-weight: 500;
+                    color: Tokens.ink;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    min-width: 60px;
+                }
+                Text { text: item.size; font-size: 12.5px; color: Tokens.ink-dim; vertical-alignment: bottom; }
             }
-            if item.error != "": Text {
-                text: item.error;
-                font-size: 12px;
-                font-weight: 600;
-                color: Tokens.danger;
-                overflow: elide;
-                vertical-alignment: center;
-                horizontal-alignment: right;
-                max-width: 200px;
+            Bar { value: item.progress; tint: root.tint; }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: item.percent; font-size: 12.5px; font-weight: 500; color: root.tint; }
+                Text {
+                    text: item.line;
+                    font-size: 12.5px;
+                    color: item.tone == 5 ? Tokens.danger : Tokens.ink-dim;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                }
+                if root.slot != "": Text { text: root.slot; font-size: 12.5px; color: Tokens.ink-faint; horizontal-alignment: right; }
             }
         }
-        Num { text: item.size; width: Cols.size; color: Tokens.ink-dim; }
-        HorizontalLayout {
-            width: Cols.progress;
-            spacing: 8px;
-            alignment: stretch;
-            Bar { value: item.progress; status: item.status; y: (parent.height - self.height) / 2; horizontal-stretch: 1; }
-            Num { text: item.percent; width: 38px; }
-        }
-        HorizontalLayout {
-            width: Cols.status;
-            alignment: start;
-            Pill { status: item.status; y: (parent.height - self.height) / 2; }
-        }
-        Num { text: item.down; width: Cols.down; color: item.status == 1 ? Tokens.down : Tokens.ink-dim; }
-        Num { text: item.up; width: Cols.up; color: item.up == "–" ? Tokens.ink-dim : Tokens.up; }
-        Num { text: item.eta; width: Cols.eta; color: Tokens.ink-dim; }
-        Num { text: item.peers; width: Cols.peers; color: Tokens.ink-dim; }
-        Num { text: item.ratio; width: Cols.ratio; color: Tokens.ink-dim; }
     }
+    // Hairline between rows.
+    Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.line; }
 }
 
 export component AppWindow inherits Window {
@@ -291,7 +234,6 @@ export component AppWindow inherits Window {
 
     callback filter-changed(int);
     callback search-edited(string);
-    callback sort-by(int);
     callback sort-pick(int);
     callback sort-order(bool);
     callback row-pressed(int /* id */, bool /* ctrl */, bool /* shift */);
@@ -486,9 +428,13 @@ export component AppWindow inherits Window {
                                 }
                             }
                             Rectangle { horizontal-stretch: 1; }
-                            // Search
+                            // Search; gives up width first when the toolbar is tight
+                            // (the new toolbar comes in wave 2b).
                             Rectangle {
-                                width: 230px;
+                                min-width: 120px;
+                                preferred-width: 230px;
+                                max-width: 230px;
+                                horizontal-stretch: 1;
                                 height: 34px;
                                 y: (parent.height - self.height) / 2;
                                 border-radius: 11px;
@@ -568,22 +514,6 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Column headers
-                        HorizontalLayout {
-                            height: 26px;
-                            padding-left: 14px;
-                            padding-right: 14px;
-                            spacing: Cols.gap;
-                            HeaderCell { text: "NAME"; column: 0; horizontal-stretch: 1; min-width: 120px; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "SIZE"; column: 1; width: Cols.size; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "PROGRESS"; column: 2; width: Cols.progress; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "STATUS"; column: 3; width: Cols.status; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "DOWN"; column: 4; width: Cols.down; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "UP"; column: 5; width: Cols.up; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "ETA · DONE"; column: 6; width: Cols.eta; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "PEERS"; column: 7; width: Cols.peers; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                            HeaderCell { text: "RATIO"; column: 8; width: Cols.ratio; right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; sort(c) => { root.sort-by(c); } }
-                        }
                         Rectangle { height: 1px; background: Tokens.line; }
 
                         if root.torrents.length == 0: Text {
@@ -619,6 +549,7 @@ export component AppWindow inherits Window {
                             ListView {
                                 for t in root.torrents: Row {
                                     item: t;
+                                    sort-column: root.sort-column;
                                     pressed(ctrl, shift) => {
                                         keys.focus();
                                         root.row-pressed(t.id, ctrl, shift);
