@@ -334,6 +334,18 @@ fn wire(ui: &AppWindow) {
             }
         })
     });
+    ui.on_sort_pick(|col| {
+        with_app(move |app, ui| {
+            app.list.pick_sort(Column::from_index(col));
+            app.push_list(ui);
+        })
+    });
+    ui.on_sort_order(|desc| {
+        with_app(move |app, ui| {
+            app.list.set_sort_desc(desc);
+            app.push_list(ui);
+        })
+    });
     ui.on_row_pressed(|id, ctrl, shift| {
         let Ok(id) = usize::try_from(id) else { return };
         with_app(move |app, ui| {

@@ -1,3 +1,7 @@
+> **Replaced (Dec 2026):** the app is moving to the **Quiet native** design.
+> Goals, approved mockups, build waves and progress: [quiet-native/README.md](quiet-native/README.md).
+> The soft bento notes below describe the UI that is being replaced.
+
 # Membrane UI design
 
 Chosen direction: **soft bento look with Console's functionality**.

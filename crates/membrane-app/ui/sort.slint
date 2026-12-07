@@ -1,0 +1,132 @@
+// The list's one sort button (Quiet native): shows the current key and order; its menu
+// picks the key and Ascending / Descending.
+
+import { Tokens, Icon, Icons } from "theme.slint";
+
+component SortItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    callback picked();
+    height: 28px;
+    border-radius: 5px;
+    background: current ? Tokens.row-selected : ta.has-hover ? Tokens.surface-soft : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        Rectangle {
+            width: 14px;
+            if root.current: Icon { d: Icons.check; size: 13px; stroke-width: 2.4px; tint: Tokens.accent; }
+        }
+        Text { text: root.label; color: Tokens.ink; font-size: 13px; vertical-alignment: center; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+}
+
+component OrderHalf inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> current;
+    callback picked();
+    height: 24px;
+    border-radius: 4px;
+    background: current ? Tokens.raised : transparent;
+    drop-shadow-blur: current ? 2px : 0px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: current ? #00000014 : transparent;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        Icon { d: root.icon; size: 12px; stroke-width: 2.2px; tint: root.current ? Tokens.ink : Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: root.current ? 500 : 300;
+            color: root.current ? Tokens.ink : Tokens.ink-dim;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+}
+
+export component SortButton inherits Rectangle {
+    // Column numbers as the list uses them: 1 Size … 8 Ratio; -1 the added order.
+    in property <int> column: -1;
+    in property <bool> desc;
+    callback pick(int);
+    callback order(bool /* descending */);
+    property <[{label: string, column: int}]> keys: [
+        { label: "Added", column: -1 },
+        { label: "Size", column: 1 },
+        { label: "Progress", column: 2 },
+        { label: "Status", column: 3 },
+        { label: "Down", column: 4 },
+        { label: "Up", column: 5 },
+        { label: "ETA · Done", column: 6 },
+        { label: "Peers", column: 7 },
+        { label: "Ratio", column: 8 },
+        { label: "Name", column: 0 },
+    ];
+    property <string> current-label:
+        column == 0 ? "Name" : column == 1 ? "Size" : column == 2 ? "Progress" : column == 3 ? "Status"
+            : column == 4 ? "Down" : column == 5 ? "Up" : column == 6 ? "ETA · Done" : column == 7 ? "Peers"
+            : column == 8 ? "Ratio" : "Added";
+    width: row.preferred-width;
+    height: 34px;
+    border-radius: 11px;
+    background: ta.has-hover ? Tokens.field : Tokens.surface-soft;
+    accessible-role: button;
+    accessible-label: "Sort by " + current-label;
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 7px;
+        Icon { d: Icons.sort; size: 15px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+        Text { text: root.current-label; color: Tokens.ink; font-size: 13px; vertical-alignment: center; }
+        Icon {
+            d: root.column >= 0 && !root.desc ? Icons.arrow-up : Icons.arrow-down;
+            size: 12px;
+            stroke-width: 2.2px;
+            tint: Tokens.ink-dim;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
+    menu := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: 220px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: 9px;
+            background: Tokens.raised;
+            border-width: 1px;
+            border-color: Tokens.box-line;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Tokens.shadow;
+            VerticalLayout {
+                padding: 5px;
+                HorizontalLayout { padding-left: 8px; height: 24px; Text { text: "Sort torrents by"; font-size: 11.5px; font-weight: 500; color: Tokens.ink-dim; vertical-alignment: center; } }
+                for k in root.keys: SortItem {
+                    label: k.label;
+                    current: k.column == root.column;
+                    picked => { root.pick(k.column); menu.close(); }
+                }
+                Rectangle { height: 11px; Rectangle { height: 1px; background: Tokens.line; } }
+                Rectangle {
+                    height: 28px;
+                    border-radius: 6px;
+                    background: Tokens.field;
+                    opacity: root.column >= 0 ? 1 : 0.5;
+                    HorizontalLayout {
+                        padding: 2px;
+                        spacing: 2px;
+                        OrderHalf { label: "Ascending"; icon: Icons.arrow-up-long; current: root.column >= 0 && !root.desc; picked => { root.order(false); } }
+                        OrderHalf { label: "Descending"; icon: Icons.arrow-down-long; current: root.column >= 0 && root.desc; picked => { root.order(true); } }
+                    }
+                }
+            }
+        }
+    }
+}
