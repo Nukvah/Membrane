@@ -326,14 +326,6 @@ fn wire(ui: &AppWindow) {
             app.push_list(ui);
         })
     });
-    ui.on_sort_by(|col| {
-        with_app(move |app, ui| {
-            if let Some(c) = Column::from_index(col) {
-                app.list.click_column(c);
-                app.push_list(ui);
-            }
-        })
-    });
     ui.on_sort_pick(|col| {
         with_app(move |app, ui| {
             app.list.pick_sort(Column::from_index(col));
@@ -1210,8 +1202,7 @@ fn status_code(s: Status) -> i32 {
 /// The time column: time left while downloading, when it finished once done, ∞ for a
 /// download that won't finish by itself (stalled, paused, waiting in the queue).
 fn when(r: &TorrentRow) -> String {
-    let finished = r.total_bytes > 0 && r.done_bytes >= r.total_bytes;
-    if finished {
+    if finished(r) {
         return r
             .completed_at
             .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
@@ -1222,6 +1213,49 @@ fn when(r: &TorrentRow) -> String {
         (Status::Stalled | Status::Paused | Status::Queued | Status::Error, _) => "∞".into(),
         (_, Some(d)) => format::left(d),
         _ => "–".into(),
+    }
+}
+
+fn finished(r: &TorrentRow) -> bool {
+    r.total_bytes > 0 && r.done_bytes >= r.total_bytes
+}
+
+/// The list row's second line, after the percentage: "8.4 MB/s · 3 min left",
+/// "Seeding · ↑ 1.1 MB/s", "Paused", "Completed"...
+fn row_line(r: &TorrentRow) -> String {
+    if let Some(e) = r.error.as_deref().filter(|e| !e.is_empty()) {
+        return e.into();
+    }
+    match r.status {
+        Status::Downloading => match r.eta {
+            Some(d) => format!("{} · {} left", format::speed(r.down_speed), format::eta(d)),
+            None => format::speed(r.down_speed),
+        },
+        Status::Seeding => format!("Seeding · ↑ {}", format::speed(r.up_speed)),
+        Status::Paused if finished(r) => "Completed".into(),
+        Status::Paused => "Paused".into(),
+        Status::Queued => "Waiting in queue".into(),
+        Status::Stalled => "No peers available".into(),
+        Status::Checking => "Checking files".into(),
+        Status::Fetching => "Fetching file list".into(),
+        Status::Error => "Error".into(),
+    }
+}
+
+/// Row colour (bar, percentage, icon), shared with app.slint `Tone`:
+/// 0 downloading blue, 1 done green, 2 paused grey, 3 queued purple, 4 stalled orange, 5 error.
+fn row_tone(r: &TorrentRow) -> i32 {
+    if r.error.as_deref().is_some_and(|e| !e.is_empty()) {
+        return 5;
+    }
+    match r.status {
+        Status::Downloading => 0,
+        Status::Seeding => 1,
+        Status::Paused if finished(r) => 1,
+        Status::Paused => 2,
+        Status::Queued | Status::Checking | Status::Fetching => 3,
+        Status::Stalled => 4,
+        Status::Error => 5,
     }
 }
 
@@ -1257,10 +1291,12 @@ fn to_item(r: &TorrentRow, selected: bool) -> TorrentItem {
         },
         eta: when(r).into(),
         peers: if live {
-            format!("{} / {}", r.peers_live, r.peers_seen).into()
+            format!("{} {}", r.peers_live, if r.peers_live == 1 { "peer" } else { "peers" }).into()
         } else {
-            "–".into()
+            "".into()
         },
+        line: row_line(r).into(),
+        tone: row_tone(r),
         ratio: if r.pending {
             "–".into()
         } else {
