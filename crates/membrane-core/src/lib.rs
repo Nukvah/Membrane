@@ -1256,6 +1256,9 @@ pub fn friendly_error(e: &str) -> String {
     if lower.contains("files missing") {
         return "Files missing".into();
     }
+    if lower.contains("files changed") {
+        return "Files changed by another program".into();
+    }
     // ENOENT, ERROR_PATH_NOT_FOUND, ERROR_NOT_READY (drive gone).
     if lower.contains("os error 2)")
         || lower.contains("os error 3)")
@@ -1303,6 +1306,10 @@ mod tests {
         assert_eq!(
             friendly_error("files missing: \"/x/Starfall/a.flac\" is gone"),
             "Files missing"
+        );
+        assert_eq!(
+            friendly_error("fatal error: files changed: \"/x/Starfall/a.flac\" was changed by another program"),
+            "Files changed by another program"
         );
         assert_eq!(
             friendly_error(

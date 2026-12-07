@@ -30,6 +30,8 @@ pub(crate) fn piece(id: u32) -> ValidPieceIndex {
 pub(crate) struct Probe {
     /// The pieces on_piece_completed() was called for, in order.
     pub completed: Mutex<Vec<u32>>,
+    /// What release_file_handles() and release_idle_file_handles() were called with.
+    pub released: Mutex<Vec<String>>,
 }
 
 impl TorrentStorage for Probe {
@@ -69,6 +71,18 @@ impl TorrentStorage for Probe {
         self.completed.lock().push(piece_index.get());
         Ok(())
     }
+
+    fn release_file_handles(&self, file_id: Option<usize>) {
+        self.released.lock().push(format!("file {file_id:?}"));
+    }
+
+    fn release_idle_file_handles(&self, idle: std::time::Duration) {
+        self.released.lock().push(format!("idle {idle:?}"));
+    }
+
+    fn check_files_unchanged(&self) -> anyhow::Result<()> {
+        anyhow::bail!("probe: files changed")
+    }
 }
 
 // Everything a wrapper has to pass through to the storage it wraps and can't decide on
@@ -80,5 +94,17 @@ pub(crate) fn assert_forwards_defaults<S: TorrentStorage>(storage: &S, probe: &P
         vec![1],
         "on_piece_completed() didn't reach the storage: a store that makes a piece \
          visible there never gets told"
+    );
+    storage.release_file_handles(Some(3));
+    storage.release_file_handles(None);
+    storage.release_idle_file_handles(std::time::Duration::from_secs(7));
+    assert_eq!(
+        *probe.released.lock(),
+        vec!["file Some(3)", "file None", "idle 7s"],
+        "releasing file handles didn't reach the storage: files would stay locked"
+    );
+    assert!(
+        storage.check_files_unchanged().is_err(),
+        "check_files_unchanged() didn't reach the storage: deleted files would go unnoticed"
     );
 }

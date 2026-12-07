@@ -122,6 +122,18 @@ impl<U: TorrentStorage> TorrentStorage for TimingStorage<U> {
     fn on_piece_completed(&self, piece_index: ValidPieceIndex) -> anyhow::Result<()> {
         self.underlying.on_piece_completed(piece_index)
     }
+
+    fn release_file_handles(&self, file_id: Option<usize>) {
+        self.underlying.release_file_handles(file_id)
+    }
+
+    fn release_idle_file_handles(&self, idle: std::time::Duration) {
+        self.underlying.release_idle_file_handles(idle)
+    }
+
+    fn check_files_unchanged(&self) -> anyhow::Result<()> {
+        self.underlying.check_files_unchanged()
+    }
 }
 
 #[cfg(test)]
