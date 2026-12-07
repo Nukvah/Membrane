@@ -7,6 +7,7 @@ import { Tokens, Icons, Icon, IconButton } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
 import { DetailBubble, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import { TitleBar, ResizeEdges, Chrome } from "chrome.slint";
+import { SortButton } from "sort.slint";
 import { SettingsView, SettingsHeader, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
 import { OptionsDialog, OptionsData, CreateDialog, CreateData, PromptDialog } from "torrent_dialogs.slint";
 import "fonts/FunnelSans-Light.ttf";
@@ -291,6 +292,8 @@ export component AppWindow inherits Window {
     callback filter-changed(int);
     callback search-edited(string);
     callback sort-by(int);
+    callback sort-pick(int);
+    callback sort-order(bool);
     callback row-pressed(int /* id */, bool /* ctrl */, bool /* shift */);
     callback row-menu(int /* id */);
     callback row-opened(int);
@@ -535,6 +538,13 @@ export component AppWindow inherits Window {
                                     font-size: 13px;
                                     vertical-alignment: center;
                                 }
+                            }
+                            SortButton {
+                                y: (parent.height - self.height) / 2;
+                                column: root.sort-column;
+                                desc: root.sort-desc;
+                                pick(c) => { root.sort-pick(c); }
+                                order(d) => { root.sort-order(d); }
                             }
                             IconButton { icon: Icons.play; filled: true; label: "Resume"; enabled: root.can-resume; clicked => { root.resume-selected(); } }
                             IconButton { icon: Icons.pause; label: "Pause"; enabled: root.can-pause; clicked => { root.pause-selected(); } }

@@ -1,0 +1,138 @@
+# Quiet native: redesign plan and handoff
+
+Membrane is moving from the soft bento look (see `../README.md`) to **Quiet native**: a calm,
+dense, light UI that looks at home on Windows 11 and GNOME. This file is the single place
+to pick the work up from: the goals, every design decision the owner approved, the build
+waves and where each one stands.
+
+**Working rule:** the owner approves every design before it is built. If something isn't
+drawn in `mockups/`, draw it first (see `source/`) and get it approved.
+
+## Goals
+
+1. Look like the mockups below. **Light theme only** until wave 5.
+2. Our own window frame: no system title bar. Our own minimize, maximize and close.
+3. Sort the torrent list with **one sort button**: Size, Progress, Status, Down, Up,
+   ETA · Done, Peers, Ratio (plus Added order and Name).
+4. Dense UI whose **geometry scales the same** at 1080p, 1440p and on a 4K TV at 300 %
+   (4K at 300 % is 1280×720 logical: the smallest layout we design for).
+5. Keep RAM in budget: under 40 MB idle or light use (wave 1 measured 27 MB PSS idle).
+
+## Approved design
+
+![Main window](mockups/main-overview.webp)
+
+| Screen | Mockups |
+|---|---|
+| Main window | `main-overview`, `main-1280x720`, `main-sort-ratio` |
+| Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
+| Trackers tab | `trackers`, `trackers-sort`, `trackers-1280x720` |
+| Peers tab | `peers`, `peers-1280x720` |
+| Files tab | `files`, `files-1280x720` |
+| Settings | `settings-speed` (+`-full`, `-1280x720`), `settings-general` (+`-full`), `settings-about` |
+
+Mockups are `.webp` at 1x in `mockups/`. `source/` has the Python generators (HTML)
+and `render.sh` (headless Chrome, 2x).
+
+### Look
+- Palette (light): background #F4F4F5 (sidebar), surface #FFFFFF, line #E7E7EA,
+  ink #18181B, dim #5F6168, accent / download #2459D6, upload #C2570C, green #15803D,
+  purple #6D28D9, selected row #EAF0FD. Tokens live in `crates/membrane-app/ui/theme.slint`.
+- Font: **Funnel Sans**, weight 300 by default. Its default digits are tabular, so live
+  numbers use it too (no mono for numbers). **Roboto Mono** only where mono is needed
+  (today: the info hash); it is a placeholder.
+- No glass / Mica, no Tauri: stay on Slint.
+
+### Layout
+- **Sidebar** 208 px: status filters with counts (All, Downloading, Seeding, Paused,
+  Completed), then starred save folders as filters (section hidden when none is starred),
+  totals at the bottom (Download, Upload, Free space, This month) and Settings.
+- **List**: two-line rows, 58 px. Line 1: file-type icon, name, size. Line 2: progress bar,
+  then "63 % · 8.4 MB/s · 3 min left" style text. No column headers.
+  Rows show **no peers or ratio**, except while sorting by Peers or Ratio: then that value
+  shows in the row's right slot (`main-sort-ratio`).
+- **Toolbar** over the list: "All torrents" title, resume / pause / remove, the sort button,
+  search, blue Add.
+- **Inspector** on the right, 400 px: name and size/added line, a speed card (last 60 s,
+  down and up), key/values (Progress, Peers, Ratio, Save to), then tabs
+  **Overview, Trackers, Peers, Files**. The Speed tab is **removed**. Window buttons sit
+  at the inspector's top right.
+- **File-type icons** from the system: Windows `SHGetFileInfoW` by extension (cached per
+  extension), Debian freedesktop MIME + icon theme. Single-file torrents show the file's
+  icon, multi-file a folder. List icons in wave 2, file-tree icons in wave 4.
+
+### Inspector tabs
+- **Overview**: pieces grid, fastest peers.
+- **Trackers**: rows read "seeds · leeches · peers". Small sort button: Status, Peers,
+  Seeds, Leeches, Next announce, plus Ascending / Descending. Note: the core maps
+  `Tracker.peers = r.leechers` today; the tracker report also has the peers returned, wire both.
+- **Peers**: small sort button (Down, Up, Progress, Client, Country), one line of country
+  chips with a "+N more" chip, 36 px rows (flag, client + ip · transport, has-bar with
+  "Seed" at 100 %, down, up). Under each speed a small grey total downloaded / uploaded
+  with that peer (librqbit `PeerCounters` fetched / uploaded bytes).
+- **Files**: small sort button (Name, Size, Progress, Priority), search, two-line tree rows
+  (name over "size · %"), mini bar, priority. Hovering a cut-off name slides it left to
+  show the end / extension, and back on leave (clip + animate the Text's x).
+
+### Dialogs and Settings
+- **Add torrent** (600 px modal): the "Magnet link or .torrent file" row shows **only**
+  when opened from the in-app Add button. It is hidden when Windows or a browser hands a
+  torrent or magnet over (`add-torrent-handoff`). Save to + starred folder chips, disk bar
+  (selected / free), file tree with search, options.
+- The other dialogs (Remove, Torrent options, Create torrent, Rename) follow the Add
+  torrent style; no separate mockups.
+- **Settings** replaces the main area. The sidebar becomes "‹ Back to torrents" plus
+  Speed & data, General, About. Content: a centred 720 px column of white groups, rows
+  with label + hint on the left and the control on the right, blue switches.
+  - General › App gets **Interface size**: Auto, 100, 150, 200, 300 % (applies on restart).
+  - About: version and licence (MIT OR Apache-2.0); Built with librqbit, Slint (official
+    "Made with Slint" badge), Funnel Sans; View licences; Your files with Open folder.
+
+## Build waves
+
+| Wave | Scope | State |
+|---|---|---|
+| 1 | Shell: frameless window, own title bar and resize edges, scale detection + Interface size, palette, fonts | **Built** (PR 20) |
+| 2a | Sort button on the current list (menu with keys + Ascending / Descending) | **Built** (PR 20) |
+| 2 | Sidebar (filters, folders, totals), two-line list rows, new toolbar, list file icons; remove column headers; Peers/Ratio slot while sorting by them | Next |
+| 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | To do |
+| 4 | Add torrent and other dialogs, file-tree icons, Settings pages (Back / sections / About) | To do |
+| 5 | Dark theme, polish | To do |
+
+### What wave 1 and 2a changed (code map)
+- `ui/chrome.slint`, `src/chrome.rs`: `TitleBar` (36 px, drag after a 3 px move so
+  double-click still maximizes), `ResizeEdges` (5 px edges, 12 px corners, hidden while
+  maximized). winit `drag_window` / `drag_resize_window`. After the system takes over a
+  move or resize it keeps the mouse release, so `chrome.rs` hands the UI a synthetic
+  `PointerReleased`; without it every later click goes to the old edge. A window bigger
+  than its screen is maximized at its first resize event (`fit_to_screen`). Windows:
+  undecorated shadow + DWM rounded corners.
+- `src/scale.rs`: sets `SLINT_SCALE_FACTOR` before the backend starts. Interface size
+  setting wins; Auto on X11 takes the larger of `GDK_SCALE` / GNOME or Cinnamon
+  `scaling-factor` and `Xft.dpi / 96`. Wayland and Windows keep the system scale.
+- `ui/sort.slint`: `SortButton`. `ListState::pick_sort` / `set_sort_desc` in `src/list.rs`.
+- `ui/theme.slint`: light palette replaced, dark untouched. Fonts in `ui/fonts/`
+  (Funnel Sans static TTFs, Roboto Mono subset, OFL texts).
+- Minimum window 960×640; default 1240×800.
+
+### Open items
+- Owner still to check wave 1 on Windows (drag, buttons, Snap with Win+arrows, shadow)
+  and on the Debian TV. The TV showed the app far too small before; the cause is probably
+  GNOME on X11 keeping its window scale out of `Xft.dpi` (not confirmed). Ask for
+  `echo $XDG_SESSION_TYPE; xrdb -query | grep -i dpi; gsettings get org.gnome.desktop.interface scaling-factor`.
+- The speed row in `ui/detail.slint` lifts small texts for the old mono font's baseline;
+  it goes away with the wave 3 speed card.
+
+## Testing in a Linux container
+- `Xvfb :9 -screen 0 1920x1080x24` plus `openbox`; drive with `xdotool`, screenshot with
+  ImageMagick `import -window root`. Use a 3840×2160 Xvfb for 300 %.
+- Scale: `SLINT_SCALE_FACTOR=1.5` (or 3) overrides everything.
+- Containers without IPv6 need an `LD_PRELOAD` shim that maps IPv6 sockets to IPv4,
+  otherwise the engine fails with "error starting listeners" (not in the repo).
+- Local torrents without internet peers:
+  `cargo run --release -p membrane-core --example local_swarm -- OUT 5 40 47001`,
+  then pass the `.torrent` files to the app.
+- Don't run `cargo fmt` over the whole repo: there is no `rustfmt.toml` and the code is
+  formatted wider than the default, so it rewrites unrelated files.
+- Windows cross-check: `rustup target add x86_64-pc-windows-gnu` and `gcc-mingw-w64`,
+  then `cargo build --release -p membrane-app --target x86_64-pc-windows-gnu`.

@@ -102,7 +102,7 @@ Scope
 - Seeding rules (stop at ratio or after N days, then pause or remove).
 - Network: listening port with open/closed check, UPnP, DHT/PEX/LSD switches. Encryption shown as
   not available.
-- About: versions, licences (librqbit Apache-2.0, Figtree and Atkinson Hyperlegible Mono OFL) and the "Made with Slint" credit.
+- About: versions, licences (librqbit Apache-2.0, Funnel Sans and Roboto Mono OFL) and the "Made with Slint" credit.
 
 Exit criteria
 - Every setting in the two settings mockups works and survives a restart.

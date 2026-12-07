@@ -217,8 +217,8 @@ component SpeedTile inherits Rectangle {
             spacing: 6px;
             height: 32px;
             Text { text: root.down-value; color: Tokens.down; font-family: Tokens.num-font; font-size: 26px; font-weight: 800; vertical-alignment: bottom; }
-            // The smaller texts are lifted so their baselines meet the big mono number's
-            // (the mono font's descender is 0.316 em, Figtree's 0.25 em).
+            // The smaller texts are lifted so their baselines meet the big number's. Tuned for
+            // the old mono font; the Quiet native speed card replaces this row in wave 3.
             VerticalLayout { alignment: end; padding-bottom: 5px; Text { text: root.down-unit; color: Tokens.down; font-size: 13px; font-weight: 800; } }
             Rectangle { width: 8px; }
             VerticalLayout { alignment: end; padding-bottom: 3.5px; Text { text: root.up-value; color: Tokens.up; font-family: Tokens.num-font; font-size: 15px; font-weight: 700; } }
