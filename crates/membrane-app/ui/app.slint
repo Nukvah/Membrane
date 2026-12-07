@@ -6,10 +6,16 @@ import { ListView, Palette } from "std-widgets.slint";
 import { Tokens, Icons, Icon, IconButton } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
 import { DetailBubble, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
+import { TitleBar, ResizeEdges, Chrome } from "chrome.slint";
 import { SettingsView, SettingsHeader, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
 import { OptionsDialog, OptionsData, CreateDialog, CreateData, PromptDialog } from "torrent_dialogs.slint";
-import "fonts/Figtree.ttf";
-import "fonts/AtkinsonHyperlegibleMono.ttf";
+import "fonts/FunnelSans-Light.ttf";
+import "fonts/FunnelSans-Regular.ttf";
+import "fonts/FunnelSans-Medium.ttf";
+import "fonts/FunnelSans-SemiBold.ttf";
+import "fonts/FunnelSans-Bold.ttf";
+import "fonts/FunnelSans-ExtraBold.ttf";
+import "fonts/RobotoMono-Regular.ttf";
 
 export { OptionsData, CreateData, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
 
@@ -243,14 +249,24 @@ component Row inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Membrane";
+    // Membrane draws its own frame (chrome.slint).
+    no-frame: true;
+    in property <bool> window-maximized;
+    callback window-drag();
+    callback window-resize(int);
+    callback window-toggle-maximized();
+    callback window-minimize();
+    callback window-close();
     in property <image> app-icon;
     icon: app-icon;
     preferred-width: 1240px;
-    preferred-height: 900px;
-    min-width: 1000px;
-    min-height: 700px;
+    preferred-height: 800px;
+    // Fits a 1280 × 720 work area (a 4K TV at 300 %, 1080p at 150 %) with a taskbar.
+    min-width: 960px;
+    min-height: 640px;
     background: Tokens.bg;
-    default-font-family: "Figtree";
+    default-font-family: "Funnel Sans";
+    default-font-weight: 300;
 
     // List
     in property <[TorrentItem]> torrents;
@@ -354,6 +370,8 @@ export component AppWindow inherits Window {
     }
 
     keys := FocusScope {
+        y: Chrome.bar-height;
+        height: root.height - Chrome.bar-height;
         key-pressed(e) => {
             if (e.modifiers.control || e.modifiers.meta) && (e.text == "v" || e.text == "V" || e.text == "\u{16}") {
                 root.open-add(true);
@@ -752,5 +770,24 @@ export component AppWindow inherits Window {
     init => {
         root.apply-scheme();
         keys.focus();
+    }
+
+    // Drawn last, so the title bar and the resize edges stay usable over dialogs.
+    TitleBar {
+        x: 0;
+        y: 0;
+        width: root.width;
+        maximized: root.window-maximized;
+        drag => { root.window-drag(); }
+        toggle-maximized => { root.window-toggle-maximized(); }
+        minimize => { root.window-minimize(); }
+        close => { root.window-close(); }
+    }
+    if !root.window-maximized: ResizeEdges {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        resize(e) => { root.window-resize(e); }
     }
 }

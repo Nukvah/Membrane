@@ -292,6 +292,8 @@ pub struct AppOptions {
     pub close_to_tray: bool,
     pub notify_finished: bool,
     pub theme: Theme,
+    /// Interface size in percent; 0 follows the system's scale. Read at start.
+    pub interface_size: u32,
 }
 
 impl Default for AppOptions {
@@ -301,6 +303,7 @@ impl Default for AppOptions {
             close_to_tray: true,
             notify_finished: true,
             theme: Theme::System,
+            interface_size: 0,
         }
     }
 }

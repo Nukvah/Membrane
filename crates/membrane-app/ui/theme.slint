@@ -1,13 +1,16 @@
 // Colours and small building blocks shared by the window and its dialogs.
-// Values come from the token table in docs/design/README.md.
+// Light values follow the Quiet native mockups (docs/design/quiet-native/); dark ones are
+// still the earlier design until the dark-theme wave.
 
 import { Palette } from "std-widgets.slint";
 
 // Light and dark values side by side; `dark` follows the system unless the app sets it.
 export global Tokens {
-    // Live numbers (speeds, sizes, times, counts) use a monospaced font so they keep their
-    // width as they change; Slint cannot switch on Figtree's tabular figures.
-    out property <string> num-font: "Atkinson Hyperlegible Mono";
+    // Live numbers (speeds, sizes, times, counts). Funnel Sans's default digits are
+    // tabular, so numbers keep their width as they change without a monospaced font.
+    out property <string> num-font: "Funnel Sans";
+    // For the rare text that wants fixed-width letters too (the info hash).
+    out property <string> mono-font: "Roboto Mono";
     // The app icon for the in-app logo (rail, About bar), set from Rust at the window's scale.
     in property <image> logo;
 
@@ -17,66 +20,66 @@ export global Tokens {
     // widgets follow the system too; Fluent's background then tells which one it is.
     out property <bool> dark: theme == 1 || (theme == 2 && (Palette.color-scheme == ColorScheme.dark || Palette.background == #1C1C1C));
 
-    out property <color> bg: dark ? #0E0E0E : #E9ECE6;
-    out property <color> surface: dark ? #181818 : #FBFBF8;
-    out property <color> surface-soft: dark ? #242424 : #F2F4EF;
-    out property <color> field: dark ? #242424 : #EEF1EB;
+    out property <color> bg: dark ? #0E0E0E : #F4F4F5;
+    out property <color> surface: dark ? #181818 : #FFFFFF;
+    out property <color> surface-soft: dark ? #242424 : #F4F4F5;
+    out property <color> field: dark ? #242424 : #F1F1F3;
     out property <color> raised: dark ? #2E2E2E : #FFFFFF;
-    out property <color> ink: dark ? #EDEDED : #1D2420;
+    out property <color> ink: dark ? #EDEDED : #18181B;
     out property <color> on-ink: dark ? #2E2E2E : #FFFFFF;
-    out property <color> ink-hover: dark ? #D2D2D2 : #333C37;
-    out property <color> ink-dim: dark ? #A3A3A3 : #5A645E;
-    out property <color> line: dark ? #2C2C2C : #E2E6DF;
-    out property <color> down: dark ? #6E9BF5 : #2F62C9;
-    out property <color> up: dark ? #F0954F : #C8641E;
-    out property <color> accent: dark ? #5DBB8A : #2E6B4E;
-    out property <color> mint: dark ? #202020 : #D6EADB;
-    out property <color> sky: dark ? #202020 : #D9E6F5;
-    out property <color> peach: dark ? #202020 : #F5DCCB;
-    out property <color> lilac: dark ? #202020 : #E1DEF3;
+    out property <color> ink-hover: dark ? #D2D2D2 : #27272A;
+    out property <color> ink-dim: dark ? #A3A3A3 : #5F6168;
+    out property <color> line: dark ? #2C2C2C : #E7E7EA;
+    out property <color> down: dark ? #6E9BF5 : #2459D6;
+    out property <color> up: dark ? #F0954F : #C2570C;
+    out property <color> accent: dark ? #5DBB8A : #2459D6;
+    out property <color> mint: dark ? #202020 : #F4F4F5;
+    out property <color> sky: dark ? #202020 : #F4F4F5;
+    out property <color> peach: dark ? #202020 : #F4F4F5;
+    out property <color> lilac: dark ? #202020 : #F4F4F5;
     out property <color> danger: dark ? #F28B82 : #9A2B22;
     out property <color> danger-fill: dark ? #3A2422 : #F4D6D3;
-    out property <color> box-line: dark ? #5A5A5A : #AEB7B0;
-    out property <color> scrim: dark ? #000000A6 : #1D242059;
-    out property <color> shadow: dark ? #00000080 : #1E281E40;
+    out property <color> box-line: dark ? #5A5A5A : #B4B6BC;
+    out property <color> scrim: dark ? #000000A6 : #18181B52;
+    out property <color> shadow: dark ? #00000080 : #14141E40;
 
     // List rows and pills
-    out property <color> row-selected: dark ? #232323 : #EEF3EC;
-    out property <color> row-selected-line: dark ? #3A3A3A : #C9D8CC;
-    out property <color> paused-fill: dark ? #242424 : #ECECE6;
-    out property <color> paused-bar: dark ? #6B6B6B : #A3AAA5;
-    out property <color> ink-downloading: dark ? #9DBDF7 : #1F4C9E;
-    out property <color> ink-seeding: dark ? #8FD6AE : #24583F;
-    out property <color> ink-paused: dark ? #BDBDBD : #4D5550;
-    out property <color> ink-queued: dark ? #C3BAF7 : #4A3F92;
+    out property <color> row-selected: dark ? #232323 : #EAF0FD;
+    out property <color> row-selected-line: dark ? #3A3A3A : #C7D6F6;
+    out property <color> paused-fill: dark ? #242424 : #F1F1F3;
+    out property <color> paused-bar: dark ? #6B6B6B : #8A8C93;
+    out property <color> ink-downloading: dark ? #9DBDF7 : #1E4BB0;
+    out property <color> ink-seeding: dark ? #8FD6AE : #166534;
+    out property <color> ink-paused: dark ? #BDBDBD : #4B4D54;
+    out property <color> ink-queued: dark ? #C3BAF7 : #5B21B6;
     out property <color> ink-stalled: dark ? #F2B48A : #8A4313;
     out property <color> notice-ink: dark ? #F2B48A : #5C2E0E;
-    out property <color> mint-ink: dark ? #B5B5B5 : #2F4A3B;
-    out property <color> sky-ink: dark ? #B5B5B5 : #24406F;
-    out property <color> drop-fill: dark ? #181818D9 : #D6EADBD9;
+    out property <color> mint-ink: dark ? #B5B5B5 : #3F3F46;
+    out property <color> sky-ink: dark ? #B5B5B5 : #1E4BB0;
+    out property <color> drop-fill: dark ? #181818D9 : #EAF0FDD9;
 
     // Settings
-    out property <color> cap-tile: dark ? #202020 : #D9E6F5;
-    out property <color> limit-tile: dark ? #202020 : #E8EEF6;
-    out property <color> cap-dash: dark ? #3A3A3A : #B9C9DD;
-    out property <color> tile-title: dark ? #CFCFCF : #2B3A33;
-    out property <color> toggle-off: dark ? #3A3A3A : #D3D8D1;
-    out property <color> slider-track: dark ? #333333 : #FFFFFF;
-    out property <color> peach-strong: dark ? #3A2A1E : #F5DCCB;
-    out property <color> mint-strong: dark ? #1F3328 : #D6EADB;
+    out property <color> cap-tile: dark ? #202020 : #F4F4F5;
+    out property <color> limit-tile: dark ? #202020 : #F4F4F5;
+    out property <color> cap-dash: dark ? #3A3A3A : #D4D4D8;
+    out property <color> tile-title: dark ? #CFCFCF : #27272A;
+    out property <color> toggle-off: dark ? #3A3A3A : #D4D4D8;
+    out property <color> slider-track: dark ? #333333 : #E4E4E7;
+    out property <color> peach-strong: dark ? #3A2A1E : #FBE7D9;
+    out property <color> mint-strong: dark ? #1F3328 : #E3F2E8;
 
     // Detail bubble
-    out property <color> speed-tile: dark ? #202020 : #EEF3F9;
-    out property <color> pieces-tile: dark ? #202020 : #D6EADB;
-    out property <color> tile-ink: dark ? #B5B5B5 : #3F4842;
-    out property <color> tile-line: dark ? #3A3A3A : #B5CDBD;
-    out property <color> piece-have: dark ? #3E6B52 : #A9C7B3;
-    out property <color> piece-new: dark ? #7EE0A8 : #3FA36D;
+    out property <color> speed-tile: dark ? #202020 : #F4F4F5;
+    out property <color> pieces-tile: dark ? #202020 : #F4F4F5;
+    out property <color> tile-ink: dark ? #B5B5B5 : #3F3F46;
+    out property <color> tile-line: dark ? #3A3A3A : #D4D4D8;
+    out property <color> piece-have: dark ? #3E6B52 : #9DB9F0;
+    out property <color> piece-new: dark ? #7EE0A8 : #2459D6;
     out property <color> piece-missing: dark ? #333333 : #FFFFFF;
-    out property <color> rarity-bar: dark ? #5E5E5E : #8FB59D;
+    out property <color> rarity-bar: dark ? #5E5E5E : #C9CBD1;
     // Pieces tile ribbon
-    out property <color> ribbon-have: dark ? #5DBB8A : #2E6B4E;
-    out property <color> ribbon-partly: dark ? #3E6B52 : #A9C7B3;
+    out property <color> ribbon-have: dark ? #5DBB8A : #2459D6;
+    out property <color> ribbon-partly: dark ? #3E6B52 : #9DB9F0;
     // Search matches in file names.
     out property <color> hit: dark ? #5C4A1C : #F8E3A0;
     out property <color> rare-ink: dark ? #F2B48A : #8A4313;
@@ -91,6 +94,9 @@ export global Icons {
     out property <string> search: "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5";
     out property <string> plus: "M12 5v14M5 12h14";
     out property <string> close: "M6 6l12 12M18 6L6 18";
+    out property <string> window-min: "M6 12h12";
+    out property <string> window-max: "M6.5 6.5h11v11h-11z";
+    out property <string> window-restore: "M6.5 9h8.5v8.5h-8.5zM9 9V6.5h8.5V15H15";
     out property <string> folder: "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z";
     out property <string> file: "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5";
     out property <string> link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1";

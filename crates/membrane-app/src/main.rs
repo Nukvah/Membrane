@@ -23,6 +23,7 @@
 //! they are kept in that folder instead, and `--no-state` keeps nothing.
 
 mod autostart;
+mod chrome;
 mod detail_view;
 mod format;
 mod geo;
@@ -35,6 +36,7 @@ mod notify;
 mod open;
 mod paths;
 mod rules;
+mod scale;
 mod settings;
 mod settings_view;
 mod tray;
@@ -129,6 +131,8 @@ fn main() -> anyhow::Result<()> {
         None => instance::Guard::none(),
     };
     let store = settings::Store::load(settings_path);
+    scale::apply(store.settings.app.interface_size);
+    chrome::select_backend();
     let env_limit = |k: &str| {
         std::env::var(k)
             .ok()
@@ -226,6 +230,7 @@ fn main() -> anyhow::Result<()> {
         with_app(|app, _| app.hidden = true);
     } else {
         ui.show()?;
+        chrome::fit_to_screen();
     }
     if !sources.is_empty() {
         with_app(move |app, ui| app.open_sources(ui, sources, false));
@@ -467,6 +472,7 @@ fn wire(ui: &AppWindow) {
         slint::CloseRequestResponse::KeepWindowShown
     });
 
+    chrome::wire(ui);
     wire_detail(ui);
     menus::wire(ui);
     wire_drops(ui);
@@ -541,6 +547,7 @@ fn wire_drops(ui: &AppWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     ui.window().on_winit_window_event(|_, event| {
         match event {
+            WindowEvent::Resized(_) => with_app(|_, ui| chrome::sync(ui)),
             WindowEvent::HoveredFile(_) => with_app(|_, ui| ui.set_drop_hover(true)),
             WindowEvent::HoveredFileCancelled => with_app(|_, ui| ui.set_drop_hover(false)),
             WindowEvent::DroppedFile(path) => {
@@ -1783,6 +1790,7 @@ impl App {
         if let Err(e) = ui.show() {
             tracing::warn!("showing the window: {e}");
         }
+        chrome::fit_to_screen();
         ui.window().with_winit_window(|w| {
             w.set_minimized(false);
             w.focus_window();

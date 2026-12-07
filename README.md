@@ -145,6 +145,6 @@ option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` wit
 
 - librqbit is Apache-2.0. A patched copy lives in `vendor/librqbit`, see [vendor/README.md](vendor/README.md).
 - Slint is used under its royalty-free desktop licence; the app credits it in Settings › About.
-- The Figtree and Atkinson Hyperlegible Mono fonts are under the SIL Open Font License, see
+- The Funnel Sans and Roboto Mono fonts are under the SIL Open Font License, see
   [crates/membrane-app/ui/fonts](crates/membrane-app/ui/fonts/README.md).
 - Country data and flags: see [crates/membrane-app/data](crates/membrane-app/data/README.md).
