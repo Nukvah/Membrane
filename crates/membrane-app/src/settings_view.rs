@@ -30,8 +30,8 @@ const TILE_WORDS: [&str; 10] = [
     "downloads save folder location unfinished incomplete separate start right away paused pre-allocate preallocate disk space",
     "network listening port upnp router dht peer exchange pex local discovery lsd encryption",
     "seeding ratio days stop seed pause remove goal",
-    "app open at login startup autostart close to tray notify notification finished theme dark light appearance magnet links torrent files default handler association",
-    "about version licenses licence slint librqbit figtree credits",
+    "app open at login startup autostart close to tray notify notification finished theme dark light appearance interface size scale scaling zoom dpi magnet links torrent files default handler association",
+    "about version licenses licence slint librqbit funnel sans roboto mono fonts credits",
 ];
 
 impl SettingsView {
@@ -46,7 +46,9 @@ impl SettingsView {
         d.set_sched_days(ModelRc::from(v.sched_days.clone()));
         d.set_hits(ModelRc::from(v.hits.clone()));
         d.set_version(format!("Membrane {}", env!("CARGO_PKG_VERSION")).into());
-        d.set_engine_line("Engine: librqbit 9.1 (Apache-2.0) · Fonts: Figtree, Atkinson Hyperlegible Mono (OFL)".into());
+        d.set_engine_line(
+            "Engine: librqbit 9.1 (Apache-2.0) · Fonts: Funnel Sans, Roboto Mono (OFL)".into(),
+        );
         let lines = [
             (
                 "librqbit 9.1",
@@ -58,12 +60,8 @@ impl SettingsView {
                 "Royalty-free 2.0",
                 "The user interface toolkit",
             ),
-            ("Figtree", "SIL OFL 1.1", "The font"),
-            (
-                "Atkinson Hyperlegible Mono",
-                "SIL OFL 1.1",
-                "The font for live numbers",
-            ),
+            ("Funnel Sans", "SIL OFL 1.1", "The font"),
+            ("Roboto Mono", "SIL OFL 1.1", "The font for the info hash"),
             ("flag-icons 7.6", "MIT", "Country flags in the Peers tab"),
             ("ip-location-db", "PDDL 1.0", "Which country a peer is in"),
             (
@@ -162,6 +160,7 @@ impl SettingsView {
         d.set_close_to_tray(s.app.close_to_tray);
         d.set_notify_finished(s.app.notify_finished);
         d.set_theme(theme_index(s.app.theme));
+        d.set_interface_size(crate::scale::size_index(s.app.interface_size));
     }
 
     /// The settings as the pages show them now. Text that doesn't read as a valid value
@@ -253,6 +252,7 @@ impl SettingsView {
             1 => Theme::Dark,
             _ => Theme::System,
         };
+        s.app.interface_size = crate::scale::size_value(d.get_interface_size());
         s
     }
 

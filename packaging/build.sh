@@ -21,11 +21,11 @@ licenses() {
     app="$root/crates/membrane-app"
     {
         printf '\n%s\n' "------------------------------------------------------------------------------------------"
-        printf '%s\n' "Fonts: Figtree and Atkinson Hyperlegible Mono (SIL Open Font License 1.1)"
+        printf '%s\n' "Fonts: Funnel Sans and Roboto Mono (SIL Open Font License 1.1)"
         printf '%s\n\n' "------------------------------------------------------------------------------------------"
-        cat "$app/ui/fonts/OFL.txt"
+        cat "$app/ui/fonts/OFL-FunnelSans.txt"
         printf '\n\n'
-        cat "$app/ui/fonts/OFL-AtkinsonHyperlegibleMono.txt"
+        cat "$app/ui/fonts/OFL-RobotoMono.txt"
         printf '\n%s\n' "------------------------------------------------------------------------------------------"
         printf '%s\n' "Country flags: drawn from flag-icons (MIT)"
         printf '%s\n\n' "------------------------------------------------------------------------------------------"

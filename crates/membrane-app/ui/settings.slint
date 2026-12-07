@@ -102,6 +102,8 @@ export global SettingsData {
     callback use-membrane();
     in-out property <bool> notify-finished: true;
     in-out property <int> theme: 2; // 0 light, 1 dark, 2 follow system
+    // 0 auto (the system's scale), then 100 %, 150 %, 200 %, 300 %. Read at start.
+    in-out property <int> interface-size: 0;
 
     // About
     in property <string> version: "Membrane";
@@ -1011,10 +1013,20 @@ component AppTile inherits Tile {
         }
         SettingRow {
             label: "Theme";
-            last: true;
             Segmented {
                 options: ["Light", "Dark", "Follow system"];
                 current <=> SettingsData.theme;
+                track: Tokens.raised.with-alpha(0.55);
+                picked => { SettingsData.changed(); }
+            }
+        }
+        SettingRow {
+            label: "Interface size";
+            hint: "Auto follows the system's scale. Applies after a restart.";
+            last: true;
+            Segmented {
+                options: ["Auto", "100%", "150%", "200%", "300%"];
+                current <=> SettingsData.interface-size;
                 track: Tokens.raised.with-alpha(0.55);
                 picked => { SettingsData.changed(); }
             }
