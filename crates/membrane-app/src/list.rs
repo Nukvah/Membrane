@@ -1,11 +1,33 @@
-//! The torrent list: filter chips, search, sorting and selection. No UI types here,
+//! The torrent list: sidebar filters, search, sorting and selection. No UI types here,
 //! so it can be tested on its own.
 
-use std::{cmp::Ordering, collections::BTreeSet};
+use std::{
+    cmp::Ordering,
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use membrane_core::{Status, TorrentRow};
 
-pub const FILTERS: [&str; 5] = ["All", "Downloading", "Seeding", "Paused", "Errors"];
+/// The sidebar's status filters, in order (index shared with the UI). Errors shows only
+/// while some torrent has one.
+pub const FILTERS: [&str; 6] = ["All torrents", "Downloading", "Seeding", "Paused", "Completed", "Errors"];
+pub const ERRORS: usize = 5;
+/// Sidebar keys from here up are starred folders (index into the favourites).
+pub const FOLDER_KEY: usize = 100;
+
+/// What the list shows: torrents in a state, or those saved under a starred folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Filter {
+    Status(usize),
+    Folder(PathBuf),
+}
+
+impl Default for Filter {
+    fn default() -> Self {
+        Filter::Status(0)
+    }
+}
 
 /// Sort keys, in the order the sort button lists them (index shared with the UI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +64,7 @@ impl Column {
 
 #[derive(Default)]
 pub struct ListState {
-    pub filter: usize,
+    pub filter: Filter,
     search: String,
     /// `None` keeps the order torrents were added in.
     pub sort: Option<(Column, bool)>,
@@ -69,7 +91,7 @@ impl ListState {
         self.recompute();
     }
 
-    pub fn set_filter(&mut self, filter: usize) {
+    pub fn set_filter(&mut self, filter: Filter) {
         self.filter = filter;
         self.recompute();
     }
@@ -97,7 +119,7 @@ impl ListState {
         let mut visible: Vec<usize> = (0..self.rows.len())
             .filter(|&i| {
                 let r = &self.rows[i];
-                matches_filter(r, self.filter)
+                matches_filter(r, &self.filter)
                     && (self.search.is_empty() || r.name.to_lowercase().contains(&self.search))
             })
             .collect();
@@ -205,7 +227,24 @@ impl ListState {
     }
 }
 
-pub fn matches_filter(r: &TorrentRow, filter: usize) -> bool {
+fn finished(r: &TorrentRow) -> bool {
+    !r.pending && r.total_bytes > 0 && r.done_bytes >= r.total_bytes
+}
+
+fn has_error(r: &TorrentRow) -> bool {
+    r.status == Status::Error || r.error.as_deref().is_some_and(|e| !e.is_empty())
+}
+
+/// Saved in this folder or below it (a multi-file torrent's own folder sits inside it).
+pub fn in_folder(r: &TorrentRow, folder: &Path) -> bool {
+    !r.folder.as_os_str().is_empty() && r.folder.starts_with(folder)
+}
+
+pub fn matches_filter(r: &TorrentRow, filter: &Filter) -> bool {
+    let filter = match filter {
+        Filter::Folder(f) => return in_folder(r, f),
+        Filter::Status(i) => *i,
+    };
     match filter {
         1 => matches!(
             r.status,
@@ -216,8 +255,10 @@ pub fn matches_filter(r: &TorrentRow, filter: usize) -> bool {
                 | Status::Fetching
         ),
         2 => r.status == Status::Seeding,
-        3 => r.status == Status::Paused,
-        4 => r.status == Status::Error,
+        // Paused at 100 % reads "Completed" in the row, so it is counted there.
+        3 => r.status == Status::Paused && !finished(r),
+        4 => finished(r),
+        ERRORS => has_error(r),
         _ => true,
     }
 }
@@ -290,6 +331,8 @@ mod tests {
             peers_seen: 0,
             error: None,
             pending: false,
+            folder: PathBuf::from(format!("/data/{}", if id % 2 == 0 { "Video" } else { "Audio" })),
+            shape: Default::default(),
         }
     }
 
@@ -311,9 +354,15 @@ mod tests {
     #[test]
     fn filters_and_search() {
         let mut s = state();
-        s.set_filter(3);
+        s.set_filter(Filter::Status(3));
         assert_eq!(ids(&s), [2]);
-        s.set_filter(0);
+        s.set_filter(Filter::Status(ERRORS));
+        assert_eq!(ids(&s), [3]);
+        s.set_filter(Filter::Folder("/data/Audio".into()));
+        assert_eq!(ids(&s), [1, 3]);
+        s.set_filter(Filter::Folder("/data/Aud".into()));
+        assert_eq!(ids(&s), [] as [usize; 0]);
+        s.set_filter(Filter::Status(0));
         s.set_search("  STAR ");
         assert_eq!(ids(&s), [1]);
         s.set_search("");

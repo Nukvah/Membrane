@@ -94,10 +94,10 @@ and `render.sh` (headless Chrome, 2x).
 |---|---|---|
 | 1 | Shell: frameless window, own title bar and resize edges, scale detection + Interface size, palette, fonts | **Built** (PR 20) |
 | 2a | Sort button on the current list (menu with keys + Ascending / Descending) | **Built** (PR 21) |
-| 2b | Sidebar (status filters, starred folders, totals, Settings) | To do |
+| 2b | Sidebar (status filters, starred folders, totals, Settings); icon strokes and sort arrow matched to the mockups | **Built** (PR 24) |
 | 2c | Two-line 58 px list rows, no column headers, Peers / Ratio slot while sorting by them; placeholder icon slot | **Built** (PR 22) |
 | 2d | New toolbar ("All torrents" title, resume / pause / remove, sort, search, blue Add), doubling as the title bar; Space starts / pauses the selection | **Built** (PR 23) |
-| 2e | List file-type icons from the system | To do |
+| 2e | List file-type icons from the system | **Built** (PR 24) |
 | 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | To do |
 | 4 | Add torrent and other dialogs, file-tree icons, Settings pages (Back / sections / About) | To do |
 | 5 | Dark theme, polish | To do |
@@ -152,7 +152,47 @@ and `render.sh` (headless Chrome, 2x).
 - New tokens: `accent-hover`, `accent-pressed`, `on-accent`.
 - Screens: `docs/app/quiet-native-toolbar/`.
 
+### What wave 2b and 2e changed (code map)
+- **Icon strokes** (`theme.slint` `Icon`): Slint's `stroke-width` is in logical pixels, not
+  in the 24-unit viewBox, so 1.8 px on a 16 px icon drew 1.5× heavier than the mockups'
+  SVGs. `Icon` now has `weight` (SVG units, default 1.8) and draws
+  `size * weight / 24` with round caps and joins, like `ic()` in `source/gen.py`. Set
+  `weight`, never `stroke-width`, on an `Icon`. The sort button's direction arrow is the
+  mockup's long arrow (`arrow-up-long` / `arrow-down-long`), not the chevron.
+- `ui/sidebar.slint`: `Sidebar` (208 px, `Tokens.side`, hairline on the right). Brand strip
+  52 px and part of the title bar (`DragArea`); the mark is the tray's black M
+  (`Tokens.mark`, set in `sync_logo`). `NavItem` 30 px, radius 7, 16 px icon, 13.5 px
+  label (500 when current), 12 px count. "Folders" heading and items only when a folder
+  is starred. Totals: Download, Upload, Free space, This month (+ "of 2 TB" with a cap).
+  Settings at the bottom opens Settings; any filter goes back to the list.
+- Filters (`list.rs`): `Filter::Status(i)` over `FILTERS` = All torrents, Downloading,
+  Seeding, Paused (not finished), Completed (100 %, seeding or not), Errors (shown only
+  while some torrent has an error), and `Filter::Folder(path)`: torrents whose folder
+  (`TorrentRow.folder`, librqbit's output folder) is the starred folder or inside it.
+  UI keys: status index, starred folders from `FOLDER_KEY` (100). `App::push_sidebar`
+  fills both models and the toolbar title (the filter's label). Unstarring the current
+  folder falls back to All torrents.
+- The rail, the filter chips and the totals line under the detail bubble are gone. The
+  rail's "Create torrent" moved to the list's right-click menu ("Create new torrent…")
+  and Ctrl+N. The list is full-bleed white; the detail bubble sits under it in a grey
+  424 px strip until the wave 3 inspector. Notices are a 36 px strip under the list.
+- `src/file_icons.rs`: `FileIcons::get(shape, px)`, cached per extension and size.
+  `TorrentRow.shape` (`membrane_core::Shape`): `File(name)` for single-file torrents,
+  `Folder`, `Unknown` while a magnet fetches its file list (drawn stand-in, row tint).
+  Windows: `SHGetFileInfoW` with `SHGFI_USEFILEATTRIBUTES` (no file needed) for the icon
+  location, `SHDefExtractIconW` at the exact pixel size, else the shell's 16 / 32 px icon;
+  HICON to RGBA through `GetIconInfo` + `GetDIBits`. Linux: extension → MIME (`globs2`,
+  highest weight), names from `mime/icons`, the MIME name, `generic-icons`,
+  `<media>-x-generic`, then generic text; theme from gsettings or kdeglobals, its
+  `Inherits`, then Adwaita and hicolor; nearest size per the icon theme spec. SVGs load
+  through Slint (drawn at shown size), PNGs through `icon::decode_png`. Rows ask for
+  `16 × scale` px.
+- `local_swarm` takes `LOCAL_SWARM_NAMES=a.flac,b.mkv` to try the icons.
+- Screens and side-by-side comparisons with the mockups: `docs/app/quiet-native-sidebar/`.
+
 ### Open items
+- Owner to check the list's file icons on Windows (built and cross-compiled, not run
+  there yet) and on the Debian desktop's own icon theme.
 - Owner still to check wave 1 on Windows (drag, buttons, Snap with Win+arrows, shadow)
   and on the Debian TV. The TV showed the app far too small before; the cause is probably
   GNOME on X11 keeping its window scale out of `Xft.dpi` (not confirmed). Ask for

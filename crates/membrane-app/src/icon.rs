@@ -1,13 +1,13 @@
 //! The app icons, built by `tools/icon/make_icons.py` and embedded in the binary.
 //! `App` is the M on its dark squircle (window, in-app logo, Linux menu entry); the tray
-//! uses the M alone, black on light taskbars and white on dark ones. Each comes in a few
-//! pre-scaled sizes; only the one asked for is decoded.
+//! uses the M alone, black on light taskbars and white on dark ones (the black one is also
+//! the sidebar's mark). Each comes in a few pre-scaled sizes; only the one asked for is
+//! decoded.
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     App,
-    // Linux always shows the white one (see tray.rs).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    // Also the sidebar's mark next to the app name.
     TrayBlack,
     TrayWhite,
 }
@@ -44,17 +44,25 @@ pub fn rgba(kind: Kind, size: u32) -> (u32, Vec<u8>) {
 }
 
 fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
+    decode_png(bytes).map(|(_, _, px)| px)
+}
+
+/// Any 8-bit RGB or RGBA PNG as straight RGBA, with its width and height.
+pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = dec.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     buf.truncate(info.buffer_size());
-    match info.color_type {
-        png::ColorType::Rgba => Some(buf),
-        png::ColorType::Rgb => Some(buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()),
-        _ => None,
-    }
+    let px = match info.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        _ => return None,
+    };
+    Some((info.width, info.height, px))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
-// Membrane main window: rail, the torrent list bubble (filters, search, actions), the
-// detail bubble and the totals line.
-// Look: soft bento with Console density (see docs/design/README.md).
+// Membrane main window: sidebar, toolbar, the torrent list and, until the inspector
+// (wave 3), the detail bubble under it.
+// Look: Quiet native (see docs/design/quiet-native/README.md).
 
 import { ListView, Palette } from "std-widgets.slint";
 import { Tokens, Icons, Icon } from "theme.slint";
@@ -8,6 +8,7 @@ import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
 import { DetailBubble, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
+import { Sidebar, SideItem } from "sidebar.slint";
 import { SettingsView, SettingsHeader, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
 import { OptionsDialog, OptionsData, CreateDialog, CreateData, PromptDialog } from "torrent_dialogs.slint";
 import "fonts/FunnelSans-Light.ttf";
@@ -18,7 +19,7 @@ import "fonts/FunnelSans-Bold.ttf";
 import "fonts/FunnelSans-ExtraBold.ttf";
 import "fonts/RobotoMono-Regular.ttf";
 
-export { OptionsData, CreateData, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
+export { SideItem, OptionsData, CreateData, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -40,12 +41,11 @@ export struct TorrentItem {
     line: string,
     // Colour of bar, percentage and icon; see `Tone` (main.rs `row_tone`).
     tone: int,
+    // The system's file-type icon (`has-icon`); else a drawn file, or folder for `folder`.
+    icon: image,
+    has-icon: bool,
+    folder: bool,
     selected: bool,
-}
-
-export struct FilterChip {
-    label: string,
-    count: int,
 }
 
 // Row tones, shared with Rust `row_tone`: downloading, done, paused, queued, stalled, error.
@@ -66,53 +66,6 @@ component Bar inherits Rectangle {
         border-radius: parent.border-radius;
         background: root.tint;
     }
-}
-
-// "↓ 2.4 MB/s" in the totals line at the bottom right.
-component StatusText inherits HorizontalLayout {
-    in property <string> arrow;
-    in property <string> value;
-    in property <color> tint;
-    spacing: 5px;
-    Text { text: root.arrow; color: root.tint; font-weight: 800; font-size: 12px; vertical-alignment: center; }
-    Text { text: root.value; color: Tokens.ink-dim; font-family: Tokens.num-font; font-size: 12px; vertical-alignment: center; }
-}
-
-component RailIcon inherits Rectangle {
-    in property <string> icon;
-    in property <bool> active;
-    in property <string> label;
-    callback clicked;
-    width: 44px;
-    height: 44px;
-    border-radius: 14px;
-    background: active ? Tokens.surface : ta.has-hover ? Tokens.surface-soft : transparent;
-    accessible-role: tab;
-    accessible-label: label;
-    Icon { d: root.icon; size: 19px; tint: root.active ? Tokens.ink : Tokens.ink-dim; }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
-component Chip inherits Rectangle {
-    in property <string> label;
-    in property <int> count;
-    in property <bool> active;
-    callback clicked;
-    height: 30px;
-    width: row.preferred-width + 26px;
-    border-radius: 15px;
-    background: active ? Tokens.ink : ta.has-hover ? Tokens.line : Tokens.surface-soft;
-    accessible-role: button;
-    accessible-label: label;
-    row := HorizontalLayout {
-        padding-left: 13px;
-        padding-right: 13px;
-        spacing: 5px;
-        alignment: center;
-        Text { text: label; color: active ? Tokens.on-ink : Tokens.ink-dim; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
-        Text { text: count; color: active ? Tokens.on-ink.with-alpha(0.6) : Tokens.ink-dim.with-alpha(0.6); font-family: Tokens.num-font; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
-    }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 // Quiet native list row, 58 px: icon slot, then name and size over a bar over
@@ -146,14 +99,20 @@ component Row inherits Rectangle {
         padding-left: 16px;
         padding-right: 18px;
         spacing: 13px;
-        // File-type icon slot; system icons come in wave 2e.
+        // File-type icon: the system's (file_icons.rs), else a drawn one in the row's colour.
         Rectangle {
             width: 32px;
             height: 32px;
             y: (parent.height - self.height) / 2;
             border-radius: 8px;
             background: item.selected ? Tokens.row-icon-selected : Tokens.row-icon;
-            Icon { d: Icons.file; size: 16px; tint: root.tint; }
+            if item.has-icon: Image {
+                source: item.icon;
+                width: 16px;
+                height: 16px;
+                image-rendering: smooth;
+            }
+            if !item.has-icon: Icon { d: item.folder ? Icons.folder : Icons.file; size: 16px; tint: root.tint; }
         }
         VerticalLayout {
             alignment: center;
@@ -208,13 +167,16 @@ export component AppWindow inherits Window {
     // Fits a 1280 × 720 work area (a 4K TV at 300 %, 1080p at 150 %) with a taskbar.
     min-width: 960px;
     min-height: 640px;
-    background: Tokens.bg;
+    background: Tokens.surface;
     default-font-family: "Funnel Sans";
     default-font-weight: 300;
 
     // List
     in property <[TorrentItem]> torrents;
-    in property <[FilterChip]> chips;
+    // Sidebar: status filters and starred folders; `filter` is the current one's key.
+    in property <[SideItem]> side-statuses;
+    in property <[SideItem]> side-folders;
+    in property <string> list-title: "All torrents";
     in property <int> torrent-count;
     in-out property <int> filter: 0;
     in-out property <string> search;
@@ -226,6 +188,8 @@ export component AppWindow inherits Window {
     in property <string> total-down: "0 B/s";
     in property <string> total-up: "0 B/s";
     in property <string> free-space: "";
+    in property <string> month-used: "0 B";
+    in property <string> month-cap;
     in property <string> notice;
     in property <bool> drop-hover;
     // 0 library, 1 settings
@@ -342,6 +306,10 @@ export component AppWindow inherits Window {
                 root.open-add(false);
                 return accept;
             }
+            if (e.modifiers.control || e.modifiers.meta) && (e.text == "n" || e.text == "N" || e.text == "\u{e}") {
+                root.create-torrent();
+                return accept;
+            }
             if e.text == Key.Delete && root.can-remove {
                 if e.modifiers.shift {
                     root.remove-selected-with-files();
@@ -353,206 +321,146 @@ export component AppWindow inherits Window {
             reject
         }
 
-        VerticalLayout {
-            Toolbar {
-                // Settings has its own big header (until wave 4).
-                title: root.view == 1 ? "" : root.filter == 0 || root.filter >= root.chips.length ? "All torrents" : root.chips[root.filter].label;
-                list-tools: root.view == 0;
-                can-resume: root.can-resume;
-                can-pause: root.can-pause;
-                can-remove: root.can-remove;
-                sort-column: root.sort-column;
-                sort-desc: root.sort-desc;
-                search <=> root.search;
-                maximized: root.window-maximized;
-                resume => { root.resume-selected(); }
-                pause => { root.pause-selected(); }
-                remove => { root.remove-selected(); }
-                sort-pick(c) => { root.sort-pick(c); }
-                sort-order(d) => { root.sort-order(d); }
-                search-edited(t) => { root.search-edited(t); }
-                search-done => { keys.focus(); }
-                add => { root.open-add(false); }
+        HorizontalLayout {
+            Sidebar {
+                statuses: root.side-statuses;
+                folders: root.side-folders;
+                current: root.filter;
+                settings-open: root.view == 1;
+                total-down: root.total-down;
+                total-up: root.total-up;
+                free-space: root.free-space;
+                month-used: root.month-used;
+                month-cap: root.month-cap;
+                pick(k) => {
+                    root.filter = k;
+                    root.filter-changed(k);
+                    if root.view != 0 {
+                        root.view = 0;
+                        root.view-changed(0);
+                    }
+                }
+                settings => {
+                    root.view = root.view == 1 ? 0 : 1;
+                    root.view-changed(root.view);
+                }
                 drag => { root.window-drag(); }
                 toggle-maximized => { root.window-toggle-maximized(); }
-                minimize => { root.window-minimize(); }
-                close => { root.window-close(); }
             }
 
-            HorizontalLayout {
-                padding: 18px;
-                spacing: 14px;
-
-                // Rail
-                VerticalLayout {
-                    width: 64px;
-                    spacing: 10px;
-                    Image {
-                        width: 44px;
-                        height: 44px;
-                        source: Tokens.logo;
-                    }
-                    Rectangle { height: 14px; }
-                    RailIcon {
-                        icon: Icons.list;
-                        label: "Library";
-                        active: root.view == 0;
-                        clicked => {
-                            root.view = 0;
-                            root.view-changed(0);
-                        }
-                    }
-                    RailIcon {
-                        icon: Icons.plus;
-                        label: "Create torrent";
-                        active: root.create-open;
-                        clicked => { root.create-torrent(); }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                    Rectangle {
-                        width: 44px;
-                        height: 44px;
-                        border-radius: 14px;
-                        background: root.view == 1 ? Tokens.ink : gear-ta.has-hover ? Tokens.line : Tokens.surface;
-                        accessible-role: button;
-                        accessible-label: "Settings";
-                        Icon { d: Icons.gear; size: 19px; tint: root.view == 1 ? Tokens.on-ink : Tokens.ink; }
-                        gear-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.view = root.view == 1 ? 0 : 1;
-                                root.view-changed(root.view);
-                            }
-                        }
-                    }
-                    // Room for the totals line under the detail bubble.
-                    if root.view == 0: Rectangle { height: 18px; }
+            VerticalLayout {
+                Toolbar {
+                    // Settings has its own big header (until wave 4).
+                    title: root.view == 1 ? "" : root.list-title;
+                    list-tools: root.view == 0;
+                    can-resume: root.can-resume;
+                    can-pause: root.can-pause;
+                    can-remove: root.can-remove;
+                    sort-column: root.sort-column;
+                    sort-desc: root.sort-desc;
+                    search <=> root.search;
+                    maximized: root.window-maximized;
+                    resume => { root.resume-selected(); }
+                    pause => { root.pause-selected(); }
+                    remove => { root.remove-selected(); }
+                    sort-pick(c) => { root.sort-pick(c); }
+                    sort-order(d) => { root.sort-order(d); }
+                    search-edited(t) => { root.search-edited(t); }
+                    search-done => { keys.focus(); }
+                    add => { root.open-add(false); }
+                    drag => { root.window-drag(); }
+                    toggle-maximized => { root.window-toggle-maximized(); }
+                    minimize => { root.window-minimize(); }
+                    close => { root.window-close(); }
                 }
 
-                if root.view == 1: VerticalLayout {
-                    spacing: 14px;
-                    SettingsHeader { }
-                    SettingsView {
-                        vertical-stretch: 1;
-                        about-slint-open <=> root.about-slint-open;
-                        licenses-open <=> root.licenses-open;
+                if root.view == 1: Rectangle {
+                    vertical-stretch: 1;
+                    background: Tokens.bg;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        SettingsHeader { }
+                        SettingsView {
+                            vertical-stretch: 1;
+                            about-slint-open <=> root.about-slint-open;
+                            licenses-open <=> root.licenses-open;
+                        }
                     }
                 }
 
-                if root.view == 0: VerticalLayout {
-                    spacing: 14px;
-
-                    // List bubble
-                    Rectangle {
-                        border-radius: 24px;
-                        background: Tokens.surface;
-                        vertical-stretch: 1;
-                        VerticalLayout {
-                            padding: 16px;
-                            padding-bottom: 10px;
-                            spacing: 8px;
-
-                            HorizontalLayout {
-                                spacing: 6px;
-                                height: 34px;
-                                for chip[i] in root.chips: Chip {
-                                    label: chip.label;
-                                    count: chip.count;
-                                    active: i == root.filter;
-                                    y: (parent.height - self.height) / 2;
-                                    clicked => {
-                                        root.filter = i;
-                                        root.filter-changed(i);
-                                    }
-                                }
-                                Rectangle { horizontal-stretch: 1; }
+                if root.view == 0 && root.torrents.length == 0: Text {
+                    vertical-stretch: 1;
+                    text: root.torrent-count == 0
+                        ? "No torrents yet. Click Add, paste a magnet link with Ctrl+V, or drop a .torrent file here."
+                        : "Nothing matches.";
+                    color: Tokens.ink-dim;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.view == 0 && root.torrents.length > 0: ContextMenuArea {
+                    vertical-stretch: 1;
+                    Menu {
+                        MenuItem { title: "Open folder"; activated => { root.open-folder-selected(); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Resume"; enabled: root.can-resume; activated => { root.resume-selected(); } }
+                        MenuItem { title: "Pause"; enabled: root.can-pause; activated => { root.pause-selected(); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Move location…"; enabled: root.can-recheck; activated => { root.move-selected(); } }
+                        MenuItem { title: "Rename…"; enabled: root.one-selected; activated => { root.rename-selected(); } }
+                        MenuItem { title: "Torrent options…"; enabled: root.one-selected; activated => { root.options-selected(); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Force re-check"; enabled: root.can-recheck; activated => { root.recheck-selected(); } }
+                        MenuItem { title: "Force re-announce"; enabled: root.can-reannounce; activated => { root.reannounce-selected(); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Create .torrent file…"; enabled: root.one-selected; activated => { root.export-selected(); } }
+                        MenuItem { title: "Create new torrent…"; activated => { root.create-torrent(); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Remove…"; enabled: root.can-remove; activated => { root.remove-selected(); } }
+                    }
+                    ListView {
+                        for t in root.torrents: Row {
+                            item: t;
+                            sort-column: root.sort-column;
+                            pressed(ctrl, shift) => {
+                                keys.focus();
+                                root.row-pressed(t.id, ctrl, shift);
                             }
-
-                            Rectangle { height: 1px; background: Tokens.line; }
-
-                            if root.torrents.length == 0: Text {
-                                vertical-stretch: 1;
-                                text: root.torrent-count == 0
-                                    ? "No torrents yet. Click Add torrent, paste a magnet link with Ctrl+V, or drop a .torrent file here."
-                                    : "Nothing matches.";
-                                color: Tokens.ink-dim;
-                                font-size: 13px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                wrap: word-wrap;
-                            }
-                            if root.torrents.length > 0: ContextMenuArea {
-                                vertical-stretch: 1;
-                                Menu {
-                                    MenuItem { title: "Open folder"; activated => { root.open-folder-selected(); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: "Resume"; enabled: root.can-resume; activated => { root.resume-selected(); } }
-                                    MenuItem { title: "Pause"; enabled: root.can-pause; activated => { root.pause-selected(); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: "Move location…"; enabled: root.can-recheck; activated => { root.move-selected(); } }
-                                    MenuItem { title: "Rename…"; enabled: root.one-selected; activated => { root.rename-selected(); } }
-                                    MenuItem { title: "Torrent options…"; enabled: root.one-selected; activated => { root.options-selected(); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: "Force re-check"; enabled: root.can-recheck; activated => { root.recheck-selected(); } }
-                                    MenuItem { title: "Force re-announce"; enabled: root.can-reannounce; activated => { root.reannounce-selected(); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: "Create .torrent file…"; enabled: root.one-selected; activated => { root.export-selected(); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: "Remove…"; enabled: root.can-remove; activated => { root.remove-selected(); } }
-                                }
-                                ListView {
-                                    for t in root.torrents: Row {
-                                        item: t;
-                                        sort-column: root.sort-column;
-                                        pressed(ctrl, shift) => {
-                                            keys.focus();
-                                            root.row-pressed(t.id, ctrl, shift);
-                                        }
-                                        menu-pressed => { root.row-menu(t.id); }
-                                        opened => { root.row-opened(t.id); }
-                                    }
-                                }
-                            }
-
-                            if root.notice != "": Rectangle {
-                                height: 36px;
-                                border-radius: 12px;
-                                background: Tokens.peach;
-                                HorizontalLayout {
-                                    padding-left: 14px;
-                                    padding-right: 6px;
-                                    spacing: 8px;
-                                    Text { text: root.notice; color: Tokens.notice-ink; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                    Rectangle {
-                                        width: 28px;
-                                        Icon { d: Icons.close; size: 14px; tint: Tokens.notice-ink; }
-                                        TouchArea { mouse-cursor: pointer; clicked => { root.dismiss-notice(); } }
-                                    }
-                                }
-                            }
+                            menu-pressed => { root.row-menu(t.id); }
+                            opened => { root.row-opened(t.id); }
                         }
                     }
+                }
 
-                    DetailBubble {
-                        height: 400px;
-                    }
-
-                    // Totals as plain text in the bottom right corner.
+                if root.view == 0 && root.notice != "": Rectangle {
+                    height: 36px;
+                    background: Tokens.field;
                     HorizontalLayout {
-                        height: 14px;
-                        padding-right: 6px;
-                        spacing: 22px;
-                        alignment: end;
-                        StatusText { arrow: "↓"; tint: Tokens.down; value: root.total-down; }
-                        StatusText { arrow: "↑"; tint: Tokens.up; value: root.total-up; }
-                        if root.free-space != "": Text {
-                            text: root.free-space + " free";
-                            color: Tokens.ink-dim;
-                            font-family: Tokens.num-font;
-                            font-size: 12px;
-                            vertical-alignment: center;
+                        padding-left: 16px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Icon { d: Icons.alert; size: 15px; tint: Tokens.up; y: (parent.height - self.height) / 2; }
+                        Text { text: root.notice; color: Tokens.notice-ink; font-size: 13px; font-weight: 500; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        Rectangle {
+                            width: 28px;
+                            Icon { d: Icons.close; size: 14px; tint: Tokens.notice-ink; }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.dismiss-notice(); } }
                         }
                     }
+                    Rectangle { y: 0; height: 1px; background: Tokens.line; }
+                }
+
+                // Detail bubble under the list until the wave 3 inspector replaces it.
+                if root.view == 0: Rectangle {
+                    height: 424px;
+                    background: Tokens.bg;
+                    VerticalLayout {
+                        padding: 12px;
+                        DetailBubble { height: 400px; }
+                    }
+                    Rectangle { y: 0; height: 1px; background: Tokens.line; }
                 }
             }
         }

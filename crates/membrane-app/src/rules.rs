@@ -426,6 +426,8 @@ mod tests {
             error: None,
             pending: false,
             completed_at: None,
+            folder: Default::default(),
+            shape: Default::default(),
         }
     }
 

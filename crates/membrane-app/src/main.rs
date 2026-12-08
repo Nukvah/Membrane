@@ -25,6 +25,7 @@
 mod autostart;
 mod chrome;
 mod detail_view;
+mod file_icons;
 mod format;
 mod geo;
 mod handlers;
@@ -55,7 +56,7 @@ use std::{
 };
 
 use detail_view::DetailView;
-use list::{Column, FILTERS, ListState};
+use list::{Column, FILTERS, Filter, ListState};
 use membrane_core::{
     AddRequest, Engine, EngineOptions, Preview, PreviewTask, Priority, Source, Status, TorrentRow,
 };
@@ -178,7 +179,9 @@ fn main() -> anyhow::Result<()> {
         port_note: String::new(),
         list: ListState::default(),
         rows_model: Rc::new(VecModel::default()),
-        chips_model: Rc::new(VecModel::default()),
+        file_icons: Default::default(),
+        statuses_model: Rc::new(VecModel::default()),
+        folders_model: Rc::new(VecModel::default()),
         files_model: Rc::new(TreeModel::new(file_row)),
         add: AddState::default(),
         last_folder: paths::LastFolder::new(state.as_deref()),
@@ -209,7 +212,8 @@ fn main() -> anyhow::Result<()> {
     app.push_settings(&ui);
     app.detail.attach(&ui);
     ui.set_torrents(ModelRc::from(app.rows_model.clone()));
-    ui.set_chips(ModelRc::from(app.chips_model.clone()));
+    ui.set_side_statuses(ModelRc::from(app.statuses_model.clone()));
+    ui.set_side_folders(ModelRc::from(app.folders_model.clone()));
     ui.set_add_files(ModelRc::from(app.files_model.clone()));
     ui.set_add_favorites(ModelRc::from(app.favorites_model.clone()));
     app.window.apply(&ui);
@@ -316,7 +320,14 @@ fn after(delay: Duration, f: impl FnOnce(&mut App, &AppWindow) + 'static) {
 fn wire(ui: &AppWindow) {
     ui.on_filter_changed(|i| {
         with_app(move |app, ui| {
-            app.list.set_filter(i.max(0) as usize);
+            let filter = match usize::try_from(i).unwrap_or(0) {
+                k if k >= list::FOLDER_KEY => match app.favorites.list.get(k - list::FOLDER_KEY) {
+                    Some(f) => Filter::Folder(f.clone()),
+                    None => Filter::default(),
+                },
+                k => Filter::Status(k),
+            };
+            app.list.set_filter(filter);
             app.push_list(ui);
         })
     });
@@ -654,7 +665,9 @@ struct App {
     port_note: String,
     list: ListState,
     rows_model: Rc<VecModel<TorrentItem>>,
-    chips_model: Rc<VecModel<FilterChip>>,
+    file_icons: file_icons::FileIcons,
+    statuses_model: Rc<VecModel<SideItem>>,
+    folders_model: Rc<VecModel<SideItem>>,
     files_model: Rc<TreeModel<FileRow>>,
     add: AddState,
     last_folder: paths::LastFolder,
@@ -721,6 +734,16 @@ impl App {
         let up: f64 = rows.iter().map(|r| r.up_speed).sum();
         ui.set_total_down(format::speed(down).into());
         ui.set_total_up(format::speed(up).into());
+        let cap = &self.settings.settings.cap;
+        ui.set_month_used(format::size(self.usage.month.used(cap.count_uploads)).into());
+        ui.set_month_cap(
+            if cap.on && cap.bytes() > 0 {
+                format!("of {}", format::size(cap.bytes()).replace(".0 ", " "))
+            } else {
+                String::new()
+            }
+            .into(),
+        );
         ui.set_free_space(
             paths::free_space(self.engine().download_dir())
                 .map(format::size)
@@ -772,22 +795,66 @@ impl App {
         )
     }
 
-    fn push_list(&mut self, ui: &AppWindow) {
-        let rows = self.list.all();
-        for (i, label) in FILTERS.iter().enumerate() {
-            let chip = FilterChip {
-                label: SharedString::from(*label),
-                count: rows.iter().filter(|r| list::matches_filter(r, i)).count() as i32,
-            };
-            set_row(&self.chips_model, i, chip);
+    /// Sidebar filters with their counts, starred folders, and the toolbar's title.
+    fn push_sidebar(&mut self, ui: &AppWindow) {
+        // A folder that is no longer starred can't stay the filter.
+        if let Filter::Folder(f) = &self.list.filter
+            && !self.favorites.list.contains(f)
+        {
+            self.list.set_filter(Filter::default());
         }
+        let rows = self.list.all();
+        let count = |f: &Filter| rows.iter().filter(|r| list::matches_filter(r, f)).count() as i32;
+        let statuses: Vec<SideItem> = FILTERS
+            .iter()
+            .enumerate()
+            .map(|(i, label)| SideItem {
+                label: (*label).into(),
+                count: count(&Filter::Status(i)),
+                key: i as i32,
+            })
+            // Errors only while there are some (or it is the current filter).
+            .filter(|it| {
+                it.key != list::ERRORS as i32 || it.count > 0 || self.list.filter == Filter::Status(list::ERRORS)
+            })
+            .collect();
+        let labels = paths::favorite_labels(&self.favorites.list);
+        let folders: Vec<SideItem> = self
+            .favorites
+            .list
+            .iter()
+            .zip(labels)
+            .enumerate()
+            .map(|(i, (f, label))| SideItem {
+                label: label.into(),
+                count: count(&Filter::Folder(f.clone())),
+                key: (list::FOLDER_KEY + i) as i32,
+            })
+            .collect();
+        let (key, title) = match &self.list.filter {
+            Filter::Status(i) => (*i, FILTERS.get(*i).copied().unwrap_or(FILTERS[0]).to_string()),
+            Filter::Folder(f) => {
+                let i = self.favorites.list.iter().position(|x| x == f).unwrap_or(0);
+                (list::FOLDER_KEY + i, folders.get(i).map(|it| it.label.to_string()).unwrap_or_default())
+            }
+        };
+        sync_model(&self.statuses_model, statuses);
+        sync_model(&self.folders_model, folders);
+        ui.set_filter(key as i32);
+        ui.set_list_title(title.into());
+    }
+
+    fn push_list(&mut self, ui: &AppWindow) {
+        self.push_sidebar(ui);
+        // List icons are 16 px; asked for at the window's scale so they stay sharp.
+        let px = (16.0 * ui.window().scale_factor()).ceil() as u32;
         let items: Vec<TorrentItem> = self
             .list
             .visible()
-            .map(|r| to_item(r, self.list.is_selected(r.id)))
+            .map(|r| to_item(r, self.list.is_selected(r.id), self.file_icons.get(&r.shape, px)))
             .collect();
         sync_model(&self.rows_model, items);
-        ui.set_torrent_count(rows.len() as i32);
+        ui.set_torrent_count(self.list.all().len() as i32);
         ui.set_can_resume(self.list.can_resume());
         ui.set_can_pause(self.list.can_pause());
         ui.set_can_remove(self.list.can_remove());
@@ -1259,7 +1326,7 @@ fn row_tone(r: &TorrentRow) -> i32 {
     }
 }
 
-fn to_item(r: &TorrentRow, selected: bool) -> TorrentItem {
+fn to_item(r: &TorrentRow, selected: bool, icon: Option<slint::Image>) -> TorrentItem {
     let live = matches!(
         r.status,
         Status::Downloading | Status::Seeding | Status::Stalled
@@ -1297,6 +1364,9 @@ fn to_item(r: &TorrentRow, selected: bool) -> TorrentItem {
         },
         line: row_line(r).into(),
         tone: row_tone(r),
+        has_icon: icon.is_some(),
+        icon: icon.unwrap_or_default(),
+        folder: r.shape == membrane_core::Shape::Folder,
         ratio: if r.pending {
             "–".into()
         } else {
@@ -1747,6 +1817,9 @@ impl App {
         let (size, px) = icon::rgba(icon::Kind::App, (44.0 * scale).ceil() as u32);
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
         ui.global::<Tokens>().set_logo(slint::Image::from_rgba8(buf));
+        let (size, px) = icon::rgba(icon::Kind::TrayBlack, (18.0 * scale).ceil() as u32);
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        ui.global::<Tokens>().set_mark(slint::Image::from_rgba8(buf));
     }
 
     /// Tray icon on while "Close to tray" is on, if the desktop has a tray.

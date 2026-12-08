@@ -224,7 +224,7 @@ component UnitPicker inherits Rectangle {
         spacing: 3px;
         alignment: center;
         label := Text { text: root.units[root.current]; color: Tokens.ink-dim; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-        Icon { d: Icons.chevron-down; size: 13px; stroke-width: 2px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+        Icon { d: Icons.chevron-down; size: 13px; weight: 2; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
     menu := PopupWindow {

@@ -145,6 +145,21 @@ pub struct TorrentRow {
     /// When it finished downloading (Unix seconds). The engine doesn't know; the app
     /// fills it in from what it remembers.
     pub completed_at: Option<i64>,
+    /// Where its files go: the save folder, or the torrent's own folder inside it.
+    /// Empty while the file list is still being fetched.
+    pub folder: PathBuf,
+    /// What the list's file-type icon shows.
+    pub shape: Shape,
+}
+
+/// Single file or a folder of files; unknown until a magnet link has its file list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    Unknown,
+    /// One file: its name (for the extension).
+    File(String),
+    Folder,
 }
 
 impl TorrentRow {
@@ -992,6 +1007,8 @@ impl Engine {
                 error: None,
                 pending: true,
                 completed_at: None,
+                folder: PathBuf::new(),
+                shape: Shape::Unknown,
             });
         }
         rows
@@ -1238,6 +1255,15 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
         error: stats.error.as_deref().map(friendly_error),
         pending: false,
         completed_at: None,
+        folder: t.output_folder().to_owned(),
+        shape: t
+            .with_metadata(|m| match &m.info.info().files {
+                Some(_) => Shape::Folder,
+                None => Shape::File(
+                    m.file_infos.first().map(|f| f.relative_filename.to_string_lossy().into_owned()).unwrap_or_default(),
+                ),
+            })
+            .unwrap_or_default(),
     }
 }
 
