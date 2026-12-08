@@ -20,6 +20,12 @@ export struct LicenseLine {
     note: string,
 }
 
+// A Membrane paired to control this one.
+export struct ControllerRow {
+    name: string,
+    note: string,
+}
+
 export global SettingsData {
     // 0 Speed & data, 1 General, 2 Remote, 3 About (always last).
     in-out property <int> page: 0;
@@ -125,6 +131,23 @@ export global SettingsData {
     in property <string> web-note;
     // A new password was typed (Enter or leaving the field); Rust hashes it and empties it.
     callback set-web-password(string);
+    // Linked, the side being controlled: this computer's name (empty: `system-name`), whether
+    // paired Membranes may control it, its port and address with an On / Off / Problem state,
+    // the pairing code while one is shown, and the Membranes paired to control it.
+    in-out property <string> computer-name;
+    in property <string> system-name;
+    in-out property <bool> allow-control;
+    in-out property <string> link-port: "8081";
+    in property <string> link-address;
+    in property <int> link-state: 1;
+    in property <string> link-state-label: "Off";
+    in property <string> link-note;
+    in property <string> pairing-code;
+    in property <string> pairing-note;
+    in property <[ControllerRow]> controllers;
+    callback show-pairing-code();
+    callback cancel-pairing();
+    callback forget-controller(int);
 
     // About
     in property <[LicenseLine]> licenses;
@@ -1139,25 +1162,6 @@ component ModeRow inherits VerticalLayout {
     if !root.last: Rectangle { height: 1px; background: Tokens.line; }
 }
 
-// A grey box standing in for a value that isn't there yet ("http://this-computer:8080").
-component Placeholder inherits Rectangle {
-    in property <string> text;
-    in property <string> icon;
-    width: min(chip.preferred-width, 260px);
-    height: 32px;
-    border-radius: 8px;
-    background: Tokens.surface-soft;
-    border-width: 1px;
-    border-color: Tokens.line;
-    chip := HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 12px;
-        spacing: 8px;
-        if root.icon != "": Icon { d: root.icon; size: 15px; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
-        Text { text: root.text; color: Tokens.ink-faint; font-size: 13px; vertical-alignment: center; overflow: elide; }
-    }
-}
-
 component ModeGroup inherits Group {
     index: 9;
     GroupHead {
@@ -1176,7 +1180,6 @@ component ModeGroup inherits Group {
         icon: Icons.link;
         title: "Linked";
         text: "Pair with Membrane on another computer. Control it from here, or let it control this one after signing in.";
-        badge: "Coming later";
     }
     ModeRow {
         mode: 2;
@@ -1185,34 +1188,6 @@ component ModeGroup inherits Group {
         text: "Serve a page that any browser on your network can open, for a phone or a computer without Membrane";
         last: true;
     }
-}
-
-component LinkedGroup inherits Group {
-    index: 10;
-    GroupHead {
-        title: "Linked";
-        hint: "Both computers run Membrane. Each pairing is approved once, on the computer being controlled.";
-    }
-    SettingRow {
-        inset: 18px;
-        label: "Name of this computer";
-        hint: "How other Membranes see it";
-        Placeholder { text: "this-computer"; icon: Icons.monitor; }
-    }
-    SettingRow {
-        inset: 18px;
-        label: "Let other Membranes control this one";
-        hint: "They sign in with a pairing code shown here";
-        Toggle { label: "Let other Membranes control this one"; enabled: false; }
-    }
-    SettingRow {
-        inset: 18px;
-        label: "Membranes you control";
-        hint: "None paired yet";
-        last: true;
-        DialogButton { height: 32px; text: "Pair…"; enabled: false; }
-    }
-    GroupNote { text: "Not working yet: this is what the Linked mode will offer."; }
 }
 
 // The web page's address, selectable so it can be copied.
@@ -1280,6 +1255,113 @@ component PasswordBox inherits Rectangle {
             vertical-alignment: center;
         }
     }
+}
+
+// The pairing code, big and spaced, for typing on the other computer.
+component CodeBox inherits Rectangle {
+    in property <string> code;
+    width: t.preferred-width + 28px;
+    height: 40px;
+    border-radius: 9px;
+    background: Tokens.row-selected;
+    border-width: 1px;
+    border-color: Tokens.row-selected-line;
+    t := TextInput {
+        text: root.code;
+        read-only: true;
+        single-line: true;
+        font-family: "Roboto Mono";
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: 2px;
+        color: Tokens.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-label: "Pairing code";
+    }
+}
+
+component LinkedGroup inherits Group {
+    index: 10;
+    GroupHead {
+        title: "Linked";
+        hint: "Both computers run Membrane. Each pairing is approved once, on the computer being controlled.";
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Name of this computer";
+        hint: "How other Membranes see it";
+        NumberBox {
+            width: 200px;
+            label: "Name of this computer";
+            text <=> SettingsData.computer-name;
+            placeholder: SettingsData.system-name;
+            done => { SettingsData.commit(); }
+        }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Let other Membranes control this one";
+        hint: "Only the ones paired with a code shown here";
+        Toggle { label: "Let other Membranes control this one"; on <=> SettingsData.allow-control; toggled => { SettingsData.changed(); } }
+    }
+    if SettingsData.allow-control: SettingRow {
+        inset: 18px;
+        label: "Address";
+        hint: SettingsData.link-note;
+        HorizontalLayout {
+            spacing: 10px;
+            AddressBox { text: SettingsData.link-address; live: SettingsData.link-state == 0; }
+            Middle {
+                Pill {
+                    text: SettingsData.link-state-label;
+                    ink: SettingsData.link-state == 0 ? Tokens.ink-seeding : SettingsData.link-state == 2 ? Tokens.danger : Tokens.ink-dim;
+                    fill: SettingsData.link-state == 0 ? Tokens.pill-ok : SettingsData.link-state == 2 ? Tokens.pill-error : Tokens.field;
+                }
+            }
+        }
+    }
+    if SettingsData.allow-control: SettingRow {
+        inset: 18px;
+        label: "Port";
+        hint: "1024 to 65535";
+        NumberBox { width: 72px; label: "Linked port"; text <=> SettingsData.link-port; done => { SettingsData.commit(); } }
+    }
+    if SettingsData.allow-control && SettingsData.pairing-code == "": SettingRow {
+        inset: 18px;
+        label: "Pair another Membrane";
+        hint: "Shows a code to type on the other computer";
+        DialogButton {
+            height: 32px;
+            text: "Show pairing code";
+            enabled: SettingsData.link-state == 0;
+            clicked => { SettingsData.show-pairing-code(); }
+        }
+    }
+    if SettingsData.allow-control && SettingsData.pairing-code != "": SettingRow {
+        inset: 18px;
+        label: "Pairing code";
+        hint: SettingsData.pairing-note;
+        HorizontalLayout {
+            spacing: 10px;
+            CodeBox { code: SettingsData.pairing-code; }
+            Middle { DialogButton { height: 32px; text: "Cancel"; clicked => { SettingsData.cancel-pairing(); } } }
+        }
+    }
+    if SettingsData.allow-control: SettingRow {
+        inset: 18px;
+        label: "Paired to control this one";
+        hint: SettingsData.controllers.length == 0 ? "None yet" : "Remove one to refuse it from now on";
+        last: SettingsData.controllers.length == 0;
+    }
+    for c[i] in SettingsData.allow-control ? SettingsData.controllers : []: SettingRow {
+        inset: 18px;
+        label: c.name;
+        hint: c.note;
+        last: i == SettingsData.controllers.length - 1;
+        DialogButton { height: 30px; text: "Remove"; clicked => { SettingsData.forget-controller(i); } }
+    }
+    GroupNote { text: "Controlling another Membrane from this window comes in the next update."; }
 }
 
 component WebGroup inherits Group {

@@ -214,9 +214,13 @@ fn main() -> anyhow::Result<()> {
         state: state.clone(),
         handler: handlers::Handler::Nobody,
         logo_scale: 0.0,
-        web: None,
-        web_problem: String::new(),
-        web_retry: None,
+        remote: None,
+        remote_kind: None,
+        remote_problem: String::new(),
+        remote_retry: None,
+        identity: None,
+        pairing: None,
+        controllers_model: Rc::new(VecModel::default()),
     };
     drop(engine);
     app.after_engine_start();
@@ -224,6 +228,7 @@ fn main() -> anyhow::Result<()> {
     app.apply_theme(&ui);
     app.push_settings(&ui);
     app.detail.attach(&ui);
+    ui.global::<SettingsData>().set_controllers(ModelRc::from(app.controllers_model.clone()));
     ui.set_torrents(ModelRc::from(app.rows_model.clone()));
     ui.set_side_statuses(ModelRc::from(app.statuses_model.clone()));
     ui.set_side_folders(ModelRc::from(app.folders_model.clone()));
@@ -715,12 +720,19 @@ struct App {
     handler: handlers::Handler,
     /// The scale the in-app logo was last made for (0 before the first time).
     logo_scale: f32,
-    /// The web interface, while Settings › Remote has it on.
-    web: Option<remote::WebServer>,
-    /// Why the web interface isn't running although it is on (port taken…).
-    web_problem: String,
-    /// When to try the web interface's port again after it was taken.
-    web_retry: Option<Instant>,
+    /// The web interface or the Linked server, while Settings › Remote has one on.
+    remote: Option<remote::Server>,
+    /// Which one runs, on which port.
+    remote_kind: Option<(settings::RemoteMode, u16)>,
+    /// Why it isn't running although it is on (port taken…).
+    remote_problem: String,
+    /// When to try its port again after it was taken.
+    remote_retry: Option<Instant>,
+    /// This Membrane's certificate for Linked, once needed.
+    identity: Option<std::sync::Arc<remote::link::Identity>>,
+    /// The pairing code shown on the Remote page, and until when.
+    pairing: Option<(String, Instant)>,
+    controllers_model: Rc<VecModel<ControllerRow>>,
 }
 
 impl App {
@@ -735,9 +747,12 @@ impl App {
         self.list.set_rows(rows);
         self.detail.record_speeds(self.list.all());
         self.push_tray();
-        if self.web_retry.is_some_and(|t| Instant::now() >= t) {
+        if self.remote_retry.is_some_and(|t| Instant::now() >= t) {
             self.sync_remote();
             self.push_remote(ui);
+        }
+        if self.pairing.is_some() {
+            self.push_pairing(ui);
         }
         self.publish_remote();
         if self.hidden {
@@ -1771,57 +1786,113 @@ impl App {
 
     // ---- Remote ----
 
-    /// Start, stop or update the web interface to match the settings.
-    fn sync_remote(&mut self) {
+    /// The server the remote settings ask for: its mode and port.
+    fn wanted_remote(&self) -> Option<(settings::RemoteMode, u16)> {
         let r = &self.settings.settings.remote;
-        let wanted = r.mode == settings::RemoteMode::Web && !r.web_password.is_empty();
-        self.web_retry = None;
-        if !wanted {
-            self.web = None;
-            self.web_problem.clear();
-            return;
+        match r.mode {
+            settings::RemoteMode::Web if !r.web_password.is_empty() => Some((r.mode, r.web_port)),
+            settings::RemoteMode::Linked if r.allow_control => Some((r.mode, r.link_port)),
+            _ => None,
         }
-        if let Some(w) = &self.web
-            && w.port == r.web_port
+    }
+
+    /// This Membrane's certificate for Linked, made the first time it is needed.
+    fn identity(&mut self) -> anyhow::Result<std::sync::Arc<remote::link::Identity>> {
+        if let Some(id) = &self.identity {
+            return Ok(id.clone());
+        }
+        let id = std::sync::Arc::new(remote::link::Identity::load_or_create(self.state.as_deref())?);
+        self.identity = Some(id.clone());
+        Ok(id)
+    }
+
+    fn computer_name(&self) -> String {
+        let n = &self.settings.settings.remote.computer_name;
+        if n.is_empty() { remote::link::system_name() } else { n.clone() }
+    }
+
+    fn controller_prints(&self) -> Vec<remote::link::Fingerprint> {
+        self.settings
+            .settings
+            .remote
+            .controllers
+            .iter()
+            .filter_map(|c| remote::link::parse_fingerprint(&c.fingerprint))
+            .collect()
+    }
+
+    /// Start, stop or update the remote server to match the settings.
+    fn sync_remote(&mut self) {
+        self.remote_retry = None;
+        let Some(wanted) = self.wanted_remote() else {
+            self.remote = None;
+            self.remote_kind = None;
+            self.remote_problem.clear();
+            self.pairing = None;
+            return;
+        };
+        let r = self.settings.settings.remote.clone();
+        if let Some(server) = &self.remote
+            && self.remote_kind == Some(wanted)
         {
-            w.set_password(&r.web_password);
-            w.set_local_only(r.local_only);
+            server.set_password(&r.web_password);
+            server.set_local_only(r.local_only);
+            server.set_paired(self.controller_prints());
+            server.set_name(&self.computer_name());
             return;
         }
         // Let go of the old port first, in case the new one is the same after an error.
-        self.web = None;
+        self.remote = None;
+        self.remote_kind = None;
+        self.pairing = None;
+        let kind = match wanted.0 {
+            settings::RemoteMode::Linked => match self.identity() {
+                Ok(identity) => remote::Kind::Linked {
+                    identity,
+                    paired: self.controller_prints(),
+                    name: self.computer_name(),
+                },
+                Err(e) => {
+                    tracing::warn!("linked: {e:#}");
+                    self.remote_problem = format!("Could not make this computer's certificate: {e}");
+                    return;
+                }
+            },
+            _ => remote::Kind::Web { password: r.web_password.clone(), local_only: r.local_only },
+        };
         let send = |cmd| with_app_later(move |app, ui| app.remote_command(ui, cmd));
-        match remote::WebServer::start(r.web_port, r.web_password.clone(), r.local_only, send) {
-            Ok(w) => {
-                self.web = Some(w);
-                self.web_problem.clear();
+        match remote::Server::start(wanted.1, kind, send) {
+            Ok(server) => {
+                self.remote = Some(server);
+                self.remote_kind = Some(wanted);
+                self.remote_problem.clear();
                 self.publish_remote();
             }
             Err(e) => {
-                tracing::warn!("web interface on port {}: {e}", r.web_port);
-                self.web_problem = if e.kind() == std::io::ErrorKind::AddrInUse {
-                    format!("Port {} is used by another program: pick another one", r.web_port)
+                tracing::warn!("remote on port {}: {e}", wanted.1);
+                self.remote_problem = if e.kind() == std::io::ErrorKind::AddrInUse {
+                    format!("Port {} is used by another program: pick another one", wanted.1)
                 } else {
-                    format!("Could not open port {}: {e}", r.web_port)
+                    format!("Could not open port {}: {e}", wanted.1)
                 };
-                self.web_retry = Some(Instant::now() + Duration::from_secs(10));
+                self.remote_retry = Some(Instant::now() + Duration::from_secs(10));
             }
         }
     }
 
-    /// Hand the list to the web interface (every second, while it runs).
+    /// Hand the list to the remote server (every second, while it runs).
     fn publish_remote(&self) {
-        let Some(w) = &self.web else { return };
+        let Some(server) = &self.remote else { return };
         let cap = &self.settings.settings.cap;
         let totals = remote::Totals {
             month_used: self.usage.month.used(cap.count_uploads),
             month_cap: if cap.on { cap.bytes() } else { 0 },
             free_space: self.engine.as_ref().and_then(|e| paths::free_space(e.download_dir())),
         };
-        w.set_state(remote::state_json(self.list.all(), totals));
+        server.set_state(remote::state_json(self.list.all(), totals));
     }
 
-    /// Something pressed on the web page.
+    /// Something asked for from a browser or another Membrane.
     fn remote_command(&mut self, ui: &AppWindow, cmd: remote::Command) {
         if self.engine.is_none() {
             return;
@@ -1836,31 +1907,142 @@ impl App {
                     ..AddRequest::new(source)
                 });
                 self.engine().add_with(req);
-                self.notice(ui, "Added 1 torrent from the web interface.".into());
+                let from = if self.remote_kind.is_some_and(|k| k.0 == settings::RemoteMode::Linked) {
+                    "a linked Membrane"
+                } else {
+                    "the web interface"
+                };
+                self.notice(ui, format!("Added 1 torrent from {from}."));
                 after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+            }
+            remote::Command::Paired { name, fingerprint } => {
+                let fp = remote::link::hex(&fingerprint);
+                let list = &mut self.settings.settings.remote.controllers;
+                list.retain(|c| c.fingerprint != fp);
+                list.push(settings::Controller {
+                    name: if name.is_empty() { "Membrane".into() } else { name.clone() },
+                    fingerprint: fp,
+                    paired: chrono::Utc::now().timestamp(),
+                });
+                self.settings.save();
+                self.pairing = None;
+                self.sync_remote();
+                self.push_remote(ui);
+                self.notice(ui, format!("Paired with {name}. It can control this Membrane now."));
+            }
+            remote::Command::PairingFailed => {
+                self.pairing = None;
+                self.push_remote(ui);
+                self.notice(ui, "The pairing code was typed wrong too many times. Show a new one to try again.".into());
             }
         }
     }
 
-    /// The Remote page's live parts: the address and whether the page is served.
-    fn push_remote(&self, ui: &AppWindow) {
+    /// The Remote page's live parts: addresses, whether they are served, the pairing code.
+    fn push_remote(&mut self, ui: &AppWindow) {
         let r = &self.settings.settings.remote;
         let d = ui.global::<SettingsData>();
         let host = remote::local_address().map_or("localhost".to_owned(), |ip| ip.to_string());
-        d.set_web_address(format!("http://{host}:{}", r.web_port).into());
-        d.set_web_has_password(!r.web_password.is_empty());
-        let (state, label, note) = if self.web.is_some() {
-            (0, "On", "Open it in a browser on the same network".to_owned())
-        } else if r.web_password.is_empty() {
+        let running = self.remote.is_some();
+        let (state, label, note) = if running {
+            (0, "On", String::new())
+        } else if !self.remote_problem.is_empty() {
+            (2, "Problem", self.remote_problem.clone())
+        } else if r.mode == settings::RemoteMode::Web && r.web_password.is_empty() {
             (1, "Off", "Set a password to turn it on".to_owned())
-        } else if !self.web_problem.is_empty() {
-            (2, "Problem", self.web_problem.clone())
         } else {
             (1, "Off", String::new())
         };
-        d.set_web_state(state);
-        d.set_web_state_label(label.into());
-        d.set_web_note(note.into());
+        let web = r.mode == settings::RemoteMode::Web;
+        d.set_web_address(format!("http://{host}:{}", r.web_port).into());
+        d.set_web_has_password(!r.web_password.is_empty());
+        d.set_web_state(if web { state } else { 1 });
+        d.set_web_state_label(if web { label } else { "Off" }.into());
+        d.set_web_note(if web && running { "Open it in a browser on the same network".to_owned() } else if web { note.clone() } else { String::new() }.into());
+
+        d.set_system_name(remote::link::system_name().into());
+        d.set_link_address(format!("{host}:{}", r.link_port).into());
+        let linked = r.mode == settings::RemoteMode::Linked;
+        d.set_link_state(if linked { state } else { 1 });
+        d.set_link_state_label(if linked { label } else { "Off" }.into());
+        d.set_link_note(
+            if linked && running { "Type it on the other computer when pairing".to_owned() } else if linked { note } else { String::new() }.into(),
+        );
+        let today = chrono::Local::now().date_naive();
+        let rows: Vec<ControllerRow> = r
+            .controllers
+            .iter()
+            .map(|c| ControllerRow {
+                name: c.name.as_str().into(),
+                note: chrono::DateTime::from_timestamp(c.paired, 0)
+                    .map(|t| t.with_timezone(&chrono::Local).date_naive())
+                    .map(|day| {
+                        if day == today {
+                            "Paired today".to_owned()
+                        } else {
+                            format!("Paired {}", day.format("%-d %b %Y"))
+                        }
+                    })
+                    .unwrap_or_default()
+                    .into(),
+            })
+            .collect();
+        sync_model(&self.controllers_model, rows);
+        self.push_pairing(ui);
+    }
+
+    /// The pairing code and how long it lasts; it goes away when it runs out.
+    fn push_pairing(&mut self, ui: &AppWindow) {
+        let d = ui.global::<SettingsData>();
+        if let Some((_, until)) = &self.pairing
+            && Instant::now() >= *until
+        {
+            self.pairing = None;
+            if let Some(server) = &self.remote {
+                server.close_pairing();
+            }
+        }
+        match &self.pairing {
+            Some((code, until)) => {
+                let left = until.saturating_duration_since(Instant::now()).as_secs();
+                d.set_pairing_code(remote::link::show_code(code).into());
+                d.set_pairing_note(
+                    format!("Type it on the other computer, with this one's address · {}:{:02} left", left / 60, left % 60)
+                        .into(),
+                );
+            }
+            None => {
+                d.set_pairing_code(SharedString::new());
+                d.set_pairing_note(SharedString::new());
+            }
+        }
+    }
+
+    fn show_pairing_code(&mut self, ui: &AppWindow) {
+        let Some(server) = &self.remote else { return };
+        let code = server.open_pairing();
+        self.pairing = Some((code, Instant::now() + remote::link::PAIR_TIME));
+        self.push_pairing(ui);
+    }
+
+    fn cancel_pairing(&mut self, ui: &AppWindow) {
+        if let Some(server) = &self.remote {
+            server.close_pairing();
+        }
+        self.pairing = None;
+        self.push_pairing(ui);
+    }
+
+    fn forget_controller(&mut self, ui: &AppWindow, i: usize) {
+        let list = &mut self.settings.settings.remote.controllers;
+        if i >= list.len() {
+            return;
+        }
+        let gone = list.remove(i);
+        self.settings.save();
+        self.sync_remote();
+        self.push_remote(ui);
+        self.notice(ui, format!("{} can no longer control this Membrane.", gone.name));
     }
 
     /// A new password typed on the Remote page.
@@ -1890,7 +2072,7 @@ impl App {
 
     }
 
-    fn push_settings(&self, ui: &AppWindow) {
+    fn push_settings(&mut self, ui: &AppWindow) {
         let folder = self.base.folder(&self.settings.settings);
         self.settings_view.push(ui, &self.settings.settings, &folder);
         let d = ui.global::<SettingsData>();
@@ -2265,6 +2447,9 @@ fn wire_settings(ui: &AppWindow) {
     });
     d.on_change_folder(|| with_app(|app, ui| app.change_folder(ui)));
     d.on_set_web_password(|text| with_app(move |app, ui| app.set_web_password(ui, &text)));
+    d.on_show_pairing_code(|| with_app(|app, ui| app.show_pairing_code(ui)));
+    d.on_cancel_pairing(|| with_app(|app, ui| app.cancel_pairing(ui)));
+    d.on_forget_controller(|i| with_app(move |app, ui| app.forget_controller(ui, i.max(0) as usize)));
     d.on_use_membrane(|| with_app(|app, ui| app.use_membrane_for_links(ui)));
     d.on_open_settings_folder(|| {
         with_app(|app, _| {

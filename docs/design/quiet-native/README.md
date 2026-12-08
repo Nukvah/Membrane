@@ -376,11 +376,20 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
   sessions, wrong-password limit, local addresses, `web/` the page itself). It runs on its
   own thread with a one-thread tokio runtime; commands reach the app through
   `App::remote_command` on the UI thread, so the queue and the rules apply.
-- **Linked** still shows the preview group (`LinkedGroup`) with disabled controls and a
-  "Not working yet" note.
+- **Linked**, the side being controlled (`LinkedGroup`): the computer's name
+  (`computer_name`, empty: the system's), "Let other Membranes control this one"
+  (`allow_control`), then the address with its pill, the port (`link_port`, 8081),
+  "Show pairing code" (`CodeBox`, 8 characters shown as `K7QP-9XM2`, 5 minutes, 3 tries,
+  then Cancel) and the Membranes paired to control this one, each with Remove
+  (`[[remote.controllers]]`: name, certificate fingerprint, when). Controlling another
+  Membrane from this window is the next step; a note says so.
+- Linked runs over TLS 1.3 with a self-signed certificate per Membrane (`link-cert.der`,
+  `link-key.der` in the state folder) checked by fingerprint on both sides; pairing is
+  SPAKE2 over the code (`remote/link.rs` explains the steps).
 - Search: groups 9 (modes) and 10 (the mode's group) are on page 2, About moved to 11
   (`settings_view::page_of`, `TILE_WORDS`).
-- Screens: `docs/app/remote-settings/` (`web-on`, `web-problem`), the page itself in
+- Screens: `docs/app/remote-settings/` (`web-on`, `web-problem`, `linked-code`,
+  `linked-paired`), the web page itself in
   `docs/app/web-interface/`.
 
 ### Statistics page (code map)

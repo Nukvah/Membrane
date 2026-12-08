@@ -179,6 +179,9 @@ impl SettingsView {
         });
         d.set_web_port(s.remote.web_port.to_string().into());
         d.set_local_only(s.remote.local_only);
+        d.set_computer_name(s.remote.computer_name.as_str().into());
+        d.set_allow_control(s.remote.allow_control);
+        d.set_link_port(s.remote.link_port.to_string().into());
     }
 
     /// The settings as the pages show them now. Text that doesn't read as a valid value
@@ -283,6 +286,13 @@ impl SettingsView {
             s.remote.web_port = p;
         }
         s.remote.local_only = d.get_local_only();
+        s.remote.computer_name = d.get_computer_name().trim().chars().filter(|c| !c.is_control()).take(64).collect();
+        s.remote.allow_control = d.get_allow_control();
+        if let Ok(p) = d.get_link_port().trim().parse::<u16>()
+            && p >= 1024
+        {
+            s.remote.link_port = p;
+        }
         s
     }
 
