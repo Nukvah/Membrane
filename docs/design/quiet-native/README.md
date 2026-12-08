@@ -31,6 +31,7 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 | Files tab | `files`, `files-1280x720` |
 | Create torrent | `create-torrent`, `create-torrent-empty` (+ `dark-`) |
 | Settings | `settings-speed` (+`-full`, `-1280x720`), `settings-general` (+`-full`), `settings-about` |
+| Statistics (proposed, not approved yet) | `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720` (+ `dark-`) |
 
 Mockups are `.webp` at 1x in `mockups/`. `source/` has the Python generators (HTML)
 and `render.sh` (headless Chrome, 2x).
@@ -370,6 +371,19 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
 - Search: groups 9 (modes) and 10 (the preview) are on page 2, About moved to 11
   (`settings_view::page_of`, `TILE_WORDS`).
 - Screens: `docs/app/remote-settings/`.
+
+### Statistics page (proposed)
+- A page like Create torrent (view 3), under it in the sidebar. `source/gen5.py`.
+- **Month group**: month name with ‹ › to step back through months; four tiles (Downloaded,
+  Uploaded, Ratio, Busiest day); a bar per day, download blue beside upload green, with a
+  hover tooltip; a line with the data cap's use and a link to its settings.
+- **By month**: the last 12 months (or All), a dashed line at the cap; a month opens its days
+  in the group above. Before any month has ended it says so (`statistics-new`).
+- **All time**: downloaded, uploaded, ratio, torrents added, finished, counting since.
+- **Shared the most**: top 5 torrents in the list by uploaded bytes (or ratio).
+- Data: `usage.rs` throws the month away on the 1st today. It would keep each ended month's
+  days in `usage-history.toml` (a few hundred bytes a month), and all-time totals plus the
+  added and finished counts come from that and `torrents.toml`.
 
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
