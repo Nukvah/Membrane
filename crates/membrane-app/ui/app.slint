@@ -240,6 +240,14 @@ export component AppWindow inherits Window {
     // Add dialog
     in-out property <bool> add-open;
     in property <bool> add-paste;
+    // Handed over by the system, a browser or a drop: no link row.
+    in property <bool> add-handoff;
+    in property <string> add-summary;
+    in property <bool> add-source-ok;
+    in property <string> add-disk-size;
+    in property <float> add-disk-used;
+    in property <float> add-disk-selected;
+    in property <string> add-files-picked;
     in-out property <string> add-source;
     in-out property <string> add-save-dir;
     in-out property <bool> add-start-now: true;
@@ -255,7 +263,7 @@ export component AppWindow inherits Window {
     in property <bool> add-save-dir-starred;
     callback add-pick-favorite(int);
     callback add-star-save-dir();
-    in property <string> add-confirm-label: "Add";
+    in property <string> add-confirm-label: "Add torrent";
     in property <bool> add-can-confirm;
     callback open-add(bool /* paste clipboard */);
     callback add-source-edited(string);
@@ -487,6 +495,13 @@ export component AppWindow inherits Window {
         save-dir <=> root.add-save-dir;
         start-now <=> root.add-start-now;
         paste-on-open: root.add-paste;
+        handoff: root.add-handoff;
+        summary: root.add-summary;
+        source-ok: root.add-source-ok;
+        disk-size: root.add-disk-size;
+        disk-used: root.add-disk-used;
+        disk-selected: root.add-disk-selected;
+        files-picked: root.add-files-picked;
         hint: root.add-hint;
         hint-is-error: root.add-hint-is-error;
         selected-size: root.add-selected-size;

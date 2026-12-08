@@ -76,6 +76,9 @@ export struct TreeItem {
     // The name in parts while searching, matches marked; empty otherwise.
     segs: [NameSeg],
     selected: bool,
+    // The system's file-type icon (`has-icon`); else a drawn one.
+    icon: image,
+    has-icon: bool,
 }
 
 // Everything the inspector shows and the callbacks it fires; Rust fills it.
@@ -795,10 +798,11 @@ component FileLine inherits Rectangle {
             Check { state: f.checked; }
             TouchArea { mouse-cursor: pointer; clicked => { DetailData.file-toggle(root.line); } }
         }
-        // Drawn file-type icons; the system's come in wave 4.
+        // The system's file-type icon, else a drawn one.
         Rectangle {
             width: 16px;
-            Icon { d: f.folder ? Icons.folder : Icons.file; size: 16px; tint: f.folder ? Tokens.up : Tokens.ink-dim; }
+            if f.has-icon: Image { source: f.icon; width: 16px; height: 16px; image-rendering: smooth; opacity: f.checked == 0 ? 0.5 : 1; }
+            if !f.has-icon: Icon { d: f.folder ? Icons.folder : Icons.file; size: 16px; tint: f.folder ? Tokens.up : Tokens.ink-dim; }
         }
         VerticalLayout {
             alignment: center;

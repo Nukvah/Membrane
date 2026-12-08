@@ -20,6 +20,7 @@ use crate::{
     TrackerItem, TreeItem, format,
     geo::{self, Country},
     sync_model,
+    file_icons::SharedIcons,
     tree::{FileSort, FileTree, Line},
     tree_model::TreeModel,
 };
@@ -98,8 +99,8 @@ pub struct DetailView {
     models: Models,
 }
 
-impl Default for DetailView {
-    fn default() -> Self {
+impl DetailView {
+    pub fn new(icons: SharedIcons) -> Self {
         Self {
             tab: OVERVIEW,
             id: None,
@@ -116,7 +117,7 @@ impl Default for DetailView {
             tracker_sort: SortBy { key: 0, desc: true },
             peer_sort: SortBy { key: 0, desc: true },
             file_sort: (FileSort::Name, false),
-            models: Models::default(),
+            models: Models::new(icons),
         }
     }
 }
@@ -132,8 +133,8 @@ struct Models {
     files: Rc<TreeModel<TreeItem>>,
 }
 
-impl Default for Models {
-    fn default() -> Self {
+impl Models {
+    fn new(icons: SharedIcons) -> Self {
         Self {
             dots: Rc::default(),
             fastest: Rc::default(),
@@ -142,7 +143,7 @@ impl Default for Models {
             countries: Rc::default(),
             more_countries: Rc::default(),
             peers: Rc::default(),
-            files: Rc::new(TreeModel::new(tree_item)),
+            files: Rc::new(TreeModel::new(move |l| tree_item(l, &icons))),
         }
     }
 }
@@ -293,9 +294,12 @@ impl DetailView {
             .into(),
         );
         d.set_kv_ratio(format!("{:.2}", row.ratio()).into());
-        // The save folder, not the torrent's own folder inside it.
-        let save = match detail.save_path.file_name() {
-            Some(n) if n.to_string_lossy() == row.name => detail.save_path.parent().unwrap_or(&detail.save_path),
+        // The save folder, not the torrent's own folder inside it (multi-file torrents
+        // get one; the name can't tell, as the list name may have been renamed).
+        let own_folder = detail.file_count > 1
+            || detail.save_path.file_name().is_some_and(|n| n.to_string_lossy() == row.name);
+        let save = match detail.save_path.parent() {
+            Some(parent) if own_folder => parent,
             _ => &detail.save_path,
         };
         d.set_kv_save(short_path(save).into());
@@ -727,7 +731,8 @@ fn counts_line(t: &Tracker) -> String {
     if parts.is_empty() { "Working".to_owned() } else { parts.join(" · ") }
 }
 
-fn tree_item(l: &Line) -> TreeItem {
+fn tree_item(l: &Line, icons: &SharedIcons) -> TreeItem {
+    let icon = icons.try_borrow_mut().ok().and_then(|mut i| i.for_line(&l.name, l.folder));
     let progress = if l.len == 0 {
         1.0
     } else {
@@ -750,6 +755,8 @@ fn tree_item(l: &Line) -> TreeItem {
         complete: l.done >= l.len,
         segs: ModelRc::new(VecModel::from(segments(&l.name, &l.hits))),
         selected: l.selected,
+        has_icon: icon.is_some(),
+        icon: icon.unwrap_or_default(),
     }
 }
 
