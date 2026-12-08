@@ -89,8 +89,8 @@ On Windows a release build has no console window. Started from a terminal it sti
 log there (after the prompt returns); `2> log.txt` sends it to a file.
 
 On Linux the file pickers use the desktop portal (`xdg-desktop-portal`, installed with GNOME, KDE
-and most desktops). Dropping files on the window works on Windows and X11, not yet on Wayland
-(use the button or Ctrl+V there).
+and most desktops). Dropping `.torrent` files on the window works on Windows, X11 and
+Wayland; under Wayland a magnet link dragged from a browser can be dropped too.
 
 ## Development
 

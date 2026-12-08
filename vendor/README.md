@@ -67,3 +67,17 @@ from the folder's first commit.
 
 These librqbit changes are worth offering upstream (github.com/ikatson/rqbit). Once upstream has them, or
 an equivalent, drop the librqbit folders and their `[patch.crates-io]` entries.
+
+## smithay-clipboard 0.7.3
+
+`smithay-clipboard/` is the published crate (MIT, notice in its `LICENSE`), the clipboard Slint's
+winit backend uses under Wayland, also used through `[patch.crates-io]`; its first commit is
+unchanged. Change: drag and drop. winit takes no drops under Wayland, and a second `wl_data_device`
+for them is not an option: GNOME's compositor keeps only a client's newest data device per seat, so
+the clipboard would stop seeing what is copied (Ctrl+V would break). So the clipboard's own data
+device takes them: `dnd::set_drop_handler` (new `dnd.rs`) names the accepted types and gets the
+hover and the dropped data; `state.rs` calls it from the data device's enter, leave and drop. Without
+a handler, drops are refused as before. Also in `state.rs`: a seat with a pointer gets the data device
+even without a keyboard (it was made only with the keyboard), so drops work on a seat without one.
+Membrane uses it in `crates/membrane-app/src/wayland_drop.rs`. Worth offering upstream
+(github.com/smithay/smithay-clipboard), or dropping once winit takes drops under Wayland.
