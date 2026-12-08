@@ -2,6 +2,9 @@
 //!
 //! Saved in the state folder as `usage.toml`: the month and, for each day so far, the
 //! bytes received and sent. A new month starts from zero on the 1st (local time).
+//!
+//! Ended months are kept in `usage-history.toml` for the Statistics page, with the date
+//! counting started and how many torrents were added and finished since.
 
 use std::path::PathBuf;
 
@@ -51,12 +54,57 @@ impl Month {
     }
 }
 
+/// An ended month, kept for Statistics.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PastMonth {
+    /// "2026-11".
+    pub month: String,
+    /// Index 0 is the 1st. `[down, up]` bytes.
+    pub days: Vec<[u64; 2]>,
+}
+
+impl PastMonth {
+    pub fn down(&self) -> u64 {
+        self.days.iter().map(|d| d[0]).sum()
+    }
+
+    pub fn up(&self) -> u64 {
+        self.days.iter().map(|d| d[1]).sum()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct History {
+    /// The first day counted, "2026-12-01".
+    pub since: String,
+    /// Ended months, oldest first.
+    pub months: Vec<PastMonth>,
+    /// Torrents added and finished downloading since `since`.
+    pub added: u64,
+    pub finished: u64,
+}
+
+impl History {
+    pub fn since(&self) -> Option<NaiveDate> {
+        NaiveDate::parse_from_str(&self.since, "%Y-%m-%d").ok()
+    }
+
+    pub fn get(&self, month: &str) -> Option<&PastMonth> {
+        self.months.iter().find(|m| m.month == month)
+    }
+}
+
 pub struct Usage {
     file: Option<PathBuf>,
+    history_file: Option<PathBuf>,
     pub month: Month,
+    pub history: History,
     /// Engine counters at the last count, so only the difference is added.
     last: Option<(u64, u64)>,
     dirty: bool,
+    history_dirty: bool,
 }
 
 impl Usage {
@@ -67,12 +115,33 @@ impl Usage {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|t| toml::from_str::<Month>(&t).ok())
             .unwrap_or_else(|| Month::new(today));
+        let history_file = state_dir.map(|d| d.join("usage-history.toml"));
+        let history = history_file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| toml::from_str::<History>(&t).ok())
+            .unwrap_or_default();
         let mut u = Self {
             file,
+            history_file,
             month,
+            history,
             last: None,
             dirty: false,
+            history_dirty: false,
         };
+        if u.history.since().is_none() {
+            // Counting started with the oldest month still on disk: its first day with data.
+            let first = month_start(&u.month.month)
+                .and_then(|m| {
+                    let i = u.month.days.iter().position(|d| d[0] + d[1] > 0)?;
+                    m.with_day(i as u32 + 1)
+                })
+                .filter(|d| *d <= today)
+                .unwrap_or(today);
+            u.history.since = first.format("%Y-%m-%d").to_string();
+            u.history_dirty = true;
+        }
         u.roll(today);
         u
     }
@@ -83,7 +152,32 @@ impl Usage {
             return None;
         }
         self.dirty = true;
-        Some(std::mem::replace(&mut self.month, Month::new(today)))
+        let ended = std::mem::replace(&mut self.month, Month::new(today));
+        if !ended.month.is_empty() && self.history.get(&ended.month).is_none() {
+            self.history.months.push(PastMonth {
+                month: ended.month.clone(),
+                days: ended.days.clone(),
+            });
+            self.history.months.sort_by(|a, b| a.month.cmp(&b.month));
+            self.history_dirty = true;
+        }
+        Some(ended)
+    }
+
+    /// Torrents added and finished downloading since the last call.
+    pub fn note(&mut self, added: usize, finished: usize) {
+        if added + finished > 0 {
+            self.history.added += added as u64;
+            self.history.finished += finished as u64;
+            self.history_dirty = true;
+        }
+    }
+
+    /// All time (down, up): the months kept and this one.
+    pub fn all_time(&self) -> (u64, u64) {
+        let past = self.history.months.iter().filter(|m| m.month != self.month.month);
+        let (d, u) = past.fold((0, 0), |(d, u), m| (d + m.down(), u + m.up()));
+        (d + self.month.down(), u + self.month.up())
     }
 
     /// Add what the engine moved since the last call. `total` is the engine's running
@@ -117,22 +211,32 @@ impl Usage {
     }
 
     pub fn save(&mut self) {
-        if !self.dirty {
-            return;
+        if std::mem::take(&mut self.dirty) {
+            write_toml(self.file.as_ref(), &self.month);
         }
-        self.dirty = false;
-        let Some(file) = &self.file else { return };
-        let Ok(text) = toml::to_string(&self.month) else {
-            return;
-        };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = file.with_extension("toml.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)) {
-            tracing::warn!("saving {}: {e}", file.display());
+        if std::mem::take(&mut self.history_dirty) {
+            write_toml(self.history_file.as_ref(), &self.history);
         }
     }
+}
+
+fn write_toml(file: Option<&PathBuf>, value: &impl Serialize) {
+    let Some(file) = file else { return };
+    let Ok(text) = toml::to_string(value) else {
+        return;
+    };
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = file.with_extension("toml.tmp");
+    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)) {
+        tracing::warn!("saving {}: {e}", file.display());
+    }
+}
+
+/// The 1st of a month key ("2026-12").
+pub fn month_start(key: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(&format!("{key}-01"), "%Y-%m-%d").ok()
 }
 
 pub fn month_key(d: NaiveDate) -> String {
@@ -178,6 +282,25 @@ mod tests {
         assert_eq!(ended.down(), 10);
         assert_eq!(u.month.month, "2026-12");
         assert_eq!(u.month.used(true), 0);
+    }
+
+    #[test]
+    fn ended_months_are_kept() {
+        let mut u = Usage::load(None, day(11, 30));
+        assert_eq!(u.history.since, "2026-11-30");
+        u.count(day(11, 30), (0, 0));
+        u.count(day(11, 30), (10, 4));
+        u.roll(day(12, 1));
+        u.count(day(12, 1), (25, 4));
+        assert_eq!(u.history.months.len(), 1);
+        assert_eq!(u.history.months[0].month, "2026-11");
+        assert_eq!(u.history.months[0].days[29], [10, 4]);
+        assert_eq!(u.all_time(), (25, 4));
+        // Rolling again in the same month keeps one copy.
+        assert!(u.roll(day(12, 2)).is_none());
+        assert_eq!(u.history.months.len(), 1);
+        u.note(2, 1);
+        assert_eq!((u.history.added, u.history.finished), (2, 1));
     }
 
     #[test]

@@ -87,13 +87,15 @@ impl Meta {
 
     /// Track uploads and completion for the rows the engine reports. `first_seen_done`
     /// gives the completion time for torrents that were finished before Membrane saw them
-    /// finish (the time their files were last written).
+    /// finish (the time their files were last written). Returns how many torrents are new
+    /// and how many were seen finishing their download.
     pub fn observe(
         &mut self,
         rows: &[TorrentRow],
         now: i64,
         first_seen_done: impl Fn(&TorrentRow) -> Option<i64>,
-    ) {
+    ) -> (usize, usize) {
+        let (mut new, mut finished_now) = (0, 0);
         for r in rows
             .iter()
             .filter(|r| !r.pending && !r.info_hash.is_empty())
@@ -119,6 +121,7 @@ impl Meta {
             {
                 // Seen finishing now if it was being watched; else when its files were written.
                 let when = if has_meta && last.is_some() {
+                    finished_now += 1;
                     now
                 } else {
                     first_seen_done(r).unwrap_or(now)
@@ -141,8 +144,10 @@ impl Meta {
                 // Remember every torrent, so "seen before" above means something. Every
                 // torrent already had an entry when this was added, so one without is new.
                 self.entry(&r.info_hash).added = Some(now);
+                new += 1;
             }
         }
+        (new, finished_now)
     }
 
     /// The torrent left the list. (Not done in `observe`: a torrent being moved is

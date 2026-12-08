@@ -31,7 +31,7 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 | Files tab | `files`, `files-1280x720` |
 | Create torrent | `create-torrent`, `create-torrent-empty` (+ `dark-`) |
 | Settings | `settings-speed` (+`-full`, `-1280x720`), `settings-general` (+`-full`), `settings-about` |
-| Statistics (proposed, not approved yet) | `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720` (+ `dark-`) |
+| Statistics | `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720` (+ `dark-`) |
 
 Mockups are `.webp` at 1x in `mockups/`. `source/` has the Python generators (HTML)
 and `render.sh` (headless Chrome, 2x).
@@ -372,18 +372,25 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
   (`settings_view::page_of`, `TILE_WORDS`).
 - Screens: `docs/app/remote-settings/`.
 
-### Statistics page (proposed)
-- A page like Create torrent (view 3), under it in the sidebar. `source/gen5.py`.
-- **Month group**: month name with ‹ › to step back through months; four tiles (Downloaded,
-  Uploaded, Ratio, Busiest day); a bar per day, download blue beside upload green, with a
-  hover tooltip; a line with the data cap's use and a link to its settings.
-- **By month**: the last 12 months (or All), a dashed line at the cap; a month opens its days
-  in the group above. Before any month has ended it says so (`statistics-new`).
-- **All time**: downloaded, uploaded, ratio, torrents added, finished, counting since.
-- **Shared the most**: top 5 torrents in the list by uploaded bytes (or ratio).
-- Data: `usage.rs` throws the month away on the 1st today. It would keep each ended month's
-  days in `usage-history.toml` (a few hundred bytes a month), and all-time totals plus the
-  added and finished counts come from that and `torrents.toml`.
+### Statistics page (code map)
+- Approved mockups: `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720`
+  (+ `dark-`), from `source/gen5.py`.
+- `ui/stats.slint`: `StatsData`, `StatsPage` (view 3 in `app.slint`), "Statistics" under
+  Create torrent in the sidebar. Groups: the month (‹ › steps through the months counted;
+  tiles Downloaded, Uploaded, Ratio, Busiest day; a bar per day, download blue beside upload
+  green, tooltip on hover; the data cap line with a link to its settings), By month (last 12
+  months or All, a dashed cap line only when some month reaches half the cap; clicking a
+  month shows its days above; a note until the first month has ended), All time, Shared the
+  most (top 5 of the list by lifetime upload from `torrents.toml`, or by ratio).
+- `BarChart`: grid lines with round steps (`stats::scale`: 1, 2, 2.5 or 5 × 10ⁿ), dashes
+  for the cap (Slint has no dashed lines).
+- `src/stats.rs`: `StatsView` fills `StatsData` every second while the page shows; opening
+  the page goes back to the current month.
+- `usage.rs`: an ended month is kept in `usage-history.toml` (`History`: `since`, `months`,
+  `added`, `finished`). `since` is the first day with data when the file is first made.
+  `rules::Meta::observe` returns how many torrents were new and how many were seen
+  finishing, and `Usage::note` counts them.
+- Screens: `docs/app/statistics/`.
 
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
