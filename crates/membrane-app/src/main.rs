@@ -1734,6 +1734,9 @@ impl App {
                 .map_or("memory only (--no-state)".into(), |p| p.display().to_string())
                 .into(),
         );
+        d.set_state_folder(
+            self.state.as_ref().map_or(String::new(), |p| p.display().to_string()).into(),
+        );
     }
 
     /// The parts of the settings pages that change by themselves.
@@ -1742,8 +1745,8 @@ impl App {
         let s = &self.settings.settings;
         self.settings_view.push_usage(ui, s, &self.usage.month, now.date_naive());
         let d = ui.global::<SettingsData>();
-        d.set_down_now(format!("now {}", format::speed(down)).into());
-        d.set_up_now(format!("now {}", format::speed(up)).into());
+        d.set_down_now(format::speed(down).into());
+        d.set_up_now(format::speed(up).into());
         d.set_sched_active(rules::schedule_active(&s.schedule, now.naive_local()));
         let st = self.engine().port_status();
         let (state, label, note) = if st.port == 0 {
@@ -2072,6 +2075,20 @@ fn wire_settings(ui: &AppWindow) {
     });
     d.on_change_folder(|| with_app(|app, ui| app.change_folder(ui)));
     d.on_use_membrane(|| with_app(|app, ui| app.use_membrane_for_links(ui)));
+    d.on_open_settings_folder(|| {
+        with_app(|app, _| {
+            if let Some(dir) = app.settings.path.as_ref().and_then(|p| p.parent()) {
+                open::open(dir);
+            }
+        })
+    });
+    d.on_open_state_folder(|| {
+        with_app(|app, _| {
+            if let Some(dir) = &app.state {
+                open::open(dir);
+            }
+        })
+    });
     d.on_search_edited(|text| with_app(move |app, ui| app.settings_view.search(ui, &text)));
     ui.on_view_changed(|view| {
         with_app(move |app, ui| {
