@@ -1090,7 +1090,7 @@ component AboutPage inherits VerticalLayout {
             spacing: 6px;
             HorizontalLayout {
                 alignment: center;
-                Image { width: 64px; height: 64px; source: Tokens.mark-large; }
+                Image { width: 64px; height: 64px; source: Tokens.dark ? Tokens.mark-large-white : Tokens.mark-large; }
             }
             Rectangle { height: 6px; }
             Text { text: "Membrane"; color: Tokens.ink; font-size: 19px; font-weight: 600; horizontal-alignment: center; }

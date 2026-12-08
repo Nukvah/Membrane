@@ -10,7 +10,7 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 
 ## Goals
 
-1. Look like the mockups below. **Light theme only** until wave 5.
+1. Look like the mockups below, in light and dark.
 2. Our own window frame: no system title bar. Our own minimize, maximize and close.
 3. Sort the torrent list with **one sort button**: Size, Progress, Status, Down, Up,
    ETA · Done, Peers, Ratio (plus Added order and Name).
@@ -33,6 +33,32 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 
 Mockups are `.webp` at 1x in `mockups/`. `source/` has the Python generators (HTML)
 and `render.sh` (headless Chrome, 2x).
+
+### Dark (wave 5, approved)
+
+![Main window, dark](mockups/dark-main-overview.webp)
+
+`dark-main-overview`, `dark-main-1280x720`, `dark-add-torrent`, `dark-trackers`, `dark-peers`,
+`dark-files`, `dark-settings-speed`, `dark-settings-general`, `dark-settings-about`.
+
+The layout is the light one; only colours change. `source/gen_dark.py` recolours the light
+pages, and its `DARK` table is the light-to-dark colour list the theme will use:
+
+| Role | Light | Dark |
+|---|---|---|
+| Window / list | `#FFFFFF` | `#111113` |
+| Sidebar | `#F4F4F5` | `#0B0B0C` |
+| Inspector | `#FCFCFD` | `#141416` |
+| Cards, dialogs, menus, chosen tab | `#FFFFFF` | `#1A1A1D` |
+| Fields, search, segmented | `#F1F1F3` | `#1E1E21` |
+| Lines | `#E7E7EA` / `#F0F0F2` | `#232326` / `#1B1B1E` |
+| Text / dim / faint | `#18181B` / `#5F6168` / `#7C7E86` | `#ECECEF` / `#A3A3AC` / `#8C8C95` |
+| Accent (blue) | `#2459D6` | `#5B8CF0` |
+| Selected row / icon tile | `#EAF0FD` / `#DCE6FB` | `#16203A` / `#1E2C4C` |
+| Upload (orange) | `#C2570C` | `#F08A4B` |
+| Done (green) | `#15803D` | `#4CC27E` |
+| Queued (purple) | `#6D28D9` | `#A78BFA` |
+| Sidebar mark | `tray-black` | `tray-white` |
 
 ### Look
 - Palette (light): background #F4F4F5 (sidebar), surface #FFFFFF, line #E7E7EA,
@@ -101,7 +127,7 @@ and `render.sh` (headless Chrome, 2x).
 | 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | **Built** (PR 25) |
 | 4a | Add torrent and other dialogs, file-tree icons | **Built** |
 | 4b | Settings pages (Back / sections / About), Interface size | **Built** |
-| 5 | Dark theme, polish | To do |
+| 5 | Dark theme, polish | **Built** |
 
 ### What wave 1 and 2a changed (code map)
 - `ui/chrome.slint`, `src/chrome.rs`: `TitleBar` (36 px, drag after a 3 px move so
@@ -293,6 +319,16 @@ and `render.sh` (headless Chrome, 2x).
   vendored winit backend always reports a reduced motion preference, which Slint uses only
   for that (`vendor/README.md`). A GPU renderer switch (PR 30) was tried and taken out
   again: it didn't help.
+
+### What wave 5 changed (code map)
+- `ui/theme.slint`: every `dark ?` value now follows `source/gen_dark.py` (near-black
+  window `#111113`, sidebar `#0B0B0C`, inspector `#141416`, blue accent `#5B8CF0`).
+  The old bento stand-ins (green accent, grey tiles) are gone.
+- `Tokens.mark-white` and `mark-large-white` (from `tray-white`, now up to 192 px) are
+  shown in the sidebar and on About in dark; `main.rs` `sync_logo` sets them.
+- Peers tab: with no peers, a spacer takes the spare height, so the speed card above no
+  longer stretches (light had it too).
+- Screens: `docs/app/quiet-native-dark/` (main, Add torrent, Speed & data, About).
 
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run

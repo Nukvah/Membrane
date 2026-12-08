@@ -1,6 +1,6 @@
 // Colours and small building blocks shared by the window and its dialogs.
-// Light values follow the Quiet native mockups (docs/design/quiet-native/); dark ones are
-// still the earlier design until the dark-theme wave.
+// Both themes follow the Quiet native mockups (docs/design/quiet-native/): light the
+// approved v2 screens, dark the `dark-*` ones (palette in `source/gen_dark.py`).
 
 import { Palette } from "std-widgets.slint";
 
@@ -17,6 +17,9 @@ export global Tokens {
     in property <image> mark;
     // The same M at 64 px, for the About page; set from Rust like `logo`.
     in property <image> mark-large;
+    // The light M for the dark theme, at both sizes.
+    in property <image> mark-white;
+    in property <image> mark-large-white;
 
     // 0 light, 1 dark, 2 follow the system (Settings › App › Theme).
     in-out property <int> theme: 2;
@@ -24,97 +27,97 @@ export global Tokens {
     // widgets follow the system too; Fluent's background then tells which one it is.
     out property <bool> dark: theme == 1 || (theme == 2 && (Palette.color-scheme == ColorScheme.dark || Palette.background == #1C1C1C));
 
-    out property <color> bg: dark ? #0E0E0E : #F4F4F5;
-    out property <color> surface: dark ? #181818 : #FFFFFF;
-    out property <color> surface-soft: dark ? #242424 : #F4F4F5;
-    out property <color> field: dark ? #242424 : #F1F1F3;
-    out property <color> raised: dark ? #2E2E2E : #FFFFFF;
-    out property <color> ink: dark ? #EDEDED : #18181B;
-    out property <color> on-ink: dark ? #2E2E2E : #FFFFFF;
-    out property <color> ink-hover: dark ? #D2D2D2 : #27272A;
-    out property <color> ink-dim: dark ? #A3A3A3 : #5F6168;
-    out property <color> line: dark ? #2C2C2C : #E7E7EA;
-    out property <color> down: dark ? #6E9BF5 : #2459D6;
-    out property <color> up: dark ? #F0954F : #C2570C;
-    out property <color> accent: dark ? #5DBB8A : #2459D6;
-    out property <color> mint: dark ? #202020 : #F4F4F5;
-    out property <color> sky: dark ? #202020 : #F4F4F5;
-    out property <color> peach: dark ? #202020 : #F4F4F5;
-    out property <color> lilac: dark ? #202020 : #F4F4F5;
-    out property <color> danger: dark ? #F28B82 : #9A2B22;
-    out property <color> danger-fill: dark ? #3A2422 : #F4D6D3;
-    out property <color> box-line: dark ? #5A5A5A : #B4B6BC;
-    out property <color> scrim: dark ? #000000A6 : #18181B52;
-    out property <color> shadow: dark ? #00000080 : #14141E40;
+    out property <color> bg: dark ? #0B0B0C : #F4F4F5;
+    out property <color> surface: dark ? #111113 : #FFFFFF;
+    out property <color> surface-soft: dark ? #18181B : #F4F4F5;
+    out property <color> field: dark ? #1E1E21 : #F1F1F3;
+    out property <color> raised: dark ? #1A1A1D : #FFFFFF;
+    out property <color> ink: dark ? #ECECEF : #18181B;
+    out property <color> on-ink: dark ? #111113 : #FFFFFF;
+    out property <color> ink-hover: dark ? #D4D4D8 : #27272A;
+    out property <color> ink-dim: dark ? #A3A3AC : #5F6168;
+    out property <color> line: dark ? #232326 : #E7E7EA;
+    out property <color> down: dark ? #5B8CF0 : #2459D6;
+    out property <color> up: dark ? #F08A4B : #C2570C;
+    out property <color> accent: dark ? #5B8CF0 : #2459D6;
+    out property <color> mint: dark ? #18181B : #F4F4F5;
+    out property <color> sky: dark ? #18181B : #F4F4F5;
+    out property <color> peach: dark ? #18181B : #F4F4F5;
+    out property <color> lilac: dark ? #18181B : #F4F4F5;
+    out property <color> danger: dark ? #F59A8F : #9A2B22;
+    out property <color> danger-fill: dark ? #41201C : #F4D6D3;
+    out property <color> box-line: dark ? #505058 : #B4B6BC;
+    out property <color> scrim: dark ? #0000008C : #18181B52;
+    out property <color> shadow: dark ? #00000099 : #14141E40;
 
     // List rows and pills
-    out property <color> row-selected: dark ? #232323 : #EAF0FD;
-    out property <color> row-selected-line: dark ? #3A3A3A : #C7D6F6;
-    out property <color> paused-fill: dark ? #242424 : #F1F1F3;
-    out property <color> paused-bar: dark ? #6B6B6B : #8A8C93;
+    out property <color> row-selected: dark ? #16203A : #EAF0FD;
+    out property <color> row-selected-line: dark ? #34508A : #C7D6F6;
+    out property <color> paused-fill: dark ? #1E1E21 : #F1F1F3;
+    out property <color> paused-bar: dark ? #5E5E66 : #8A8C93;
     // Quiet native list rows (wave 2c). Dark values are stand-ins until wave 5.
-    out property <color> green: dark ? #5DBB8A : #15803D;
-    out property <color> purple: dark ? #B19CF5 : #6D28D9;
-    out property <color> row-paused: dark ? #8A8A8A : #6B6D74;
+    out property <color> green: dark ? #4CC27E : #15803D;
+    out property <color> purple: dark ? #A78BFA : #6D28D9;
+    out property <color> row-paused: dark ? #8C8C95 : #6B6D74;
     // Blue Add button (toolbar); dark values are stand-ins until wave 5.
-    out property <color> accent-hover: dark ? #4FA57A : #1F4FC2;
-    out property <color> accent-pressed: dark ? #46946D : #1B45AA;
+    out property <color> accent-hover: dark ? #6E9AF3 : #1F4FC2;
+    out property <color> accent-pressed: dark ? #4A7BE0 : #1B45AA;
     out property <color> on-accent: #FFFFFF;
-    out property <color> ink-faint: dark ? #8A8A8A : #7C7E86;
-    out property <color> track: dark ? #2C2C2C : #ECECEF;
-    out property <color> row-icon: dark ? #242424 : #F4F4F5;
-    out property <color> row-icon-selected: dark ? #2E2E2E : #DCE6FB;
-    out property <color> ink-downloading: dark ? #9DBDF7 : #1E4BB0;
-    out property <color> ink-seeding: dark ? #8FD6AE : #166534;
-    out property <color> ink-paused: dark ? #BDBDBD : #4B4D54;
-    out property <color> ink-queued: dark ? #C3BAF7 : #5B21B6;
-    out property <color> ink-stalled: dark ? #F2B48A : #8A4313;
-    out property <color> notice-ink: dark ? #F2B48A : #5C2E0E;
-    out property <color> mint-ink: dark ? #B5B5B5 : #3F3F46;
-    out property <color> sky-ink: dark ? #B5B5B5 : #1E4BB0;
+    out property <color> ink-faint: dark ? #8C8C95 : #7C7E86;
+    out property <color> track: dark ? #26262A : #ECECEF;
+    out property <color> row-icon: dark ? #1A1A1D : #F4F4F5;
+    out property <color> row-icon-selected: dark ? #1E2C4C : #DCE6FB;
+    out property <color> ink-downloading: dark ? #93B4FF : #1E4BB0;
+    out property <color> ink-seeding: dark ? #7FDCA6 : #166534;
+    out property <color> ink-paused: dark ? #BDBDC4 : #4B4D54;
+    out property <color> ink-queued: dark ? #C4B5FD : #5B21B6;
+    out property <color> ink-stalled: dark ? #F5B285 : #8A4313;
+    out property <color> notice-ink: dark ? #F5B285 : #5C2E0E;
+    out property <color> mint-ink: dark ? #B5B5BC : #3F3F46;
+    out property <color> sky-ink: dark ? #93B4FF : #1E4BB0;
     // Sidebar (wave 2b); dark values are stand-ins until wave 5.
-    out property <color> side: dark ? #141414 : #F4F4F5;
-    out property <color> side-hover: dark ? #202020 : #EBEBED;
-    out property <color> side-on: dark ? #2A2A2A : #E4E4E7;
-    out property <color> drop-fill: dark ? #181818D9 : #EAF0FDD9;
+    out property <color> side: dark ? #0B0B0C : #F4F4F5;
+    out property <color> side-hover: dark ? #141416 : #EBEBED;
+    out property <color> side-on: dark ? #1F1F23 : #E4E4E7;
+    out property <color> drop-fill: dark ? #16203AD9 : #EAF0FDD9;
 
     // Settings
-    out property <color> cap-tile: dark ? #202020 : #F4F4F5;
-    out property <color> limit-tile: dark ? #202020 : #F4F4F5;
-    out property <color> cap-dash: dark ? #3A3A3A : #D4D4D8;
-    out property <color> tile-title: dark ? #CFCFCF : #27272A;
-    out property <color> toggle-off: dark ? #3A3A3A : #D4D4D8;
-    out property <color> slider-track: dark ? #333333 : #E4E4E7;
-    out property <color> peach-strong: dark ? #3A2A1E : #FBE7D9;
-    out property <color> mint-strong: dark ? #1F3328 : #E3F2E8;
+    out property <color> cap-tile: dark ? #18181B : #F4F4F5;
+    out property <color> limit-tile: dark ? #18181B : #F4F4F5;
+    out property <color> cap-dash: dark ? #2E2E33 : #D4D4D8;
+    out property <color> tile-title: dark ? #D4D4D8 : #27272A;
+    out property <color> toggle-off: dark ? #2E2E33 : #D4D4D8;
+    out property <color> slider-track: dark ? #26262A : #E4E4E7;
+    out property <color> peach-strong: dark ? #3A2618 : #FBE7D9;
+    out property <color> mint-strong: dark ? #173A26 : #E3F2E8;
 
     // Detail bubble
-    out property <color> speed-tile: dark ? #202020 : #F4F4F5;
-    out property <color> pieces-tile: dark ? #202020 : #F4F4F5;
-    out property <color> tile-ink: dark ? #B5B5B5 : #3F3F46;
-    out property <color> tile-line: dark ? #3A3A3A : #D4D4D8;
-    out property <color> piece-have: dark ? #3E6B52 : #9DB9F0;
-    out property <color> piece-new: dark ? #7EE0A8 : #2459D6;
-    out property <color> piece-missing: dark ? #333333 : #FFFFFF;
-    out property <color> rarity-bar: dark ? #5E5E5E : #C9CBD1;
+    out property <color> speed-tile: dark ? #18181B : #F4F4F5;
+    out property <color> pieces-tile: dark ? #18181B : #F4F4F5;
+    out property <color> tile-ink: dark ? #B5B5BC : #3F3F46;
+    out property <color> tile-line: dark ? #2E2E33 : #D4D4D8;
+    out property <color> piece-have: dark ? #3F6CC4 : #9DB9F0;
+    out property <color> piece-new: dark ? #8FB3FF : #2459D6;
+    out property <color> piece-missing: dark ? #1E1E21 : #FFFFFF;
+    out property <color> rarity-bar: dark ? #3A3A40 : #C9CBD1;
     // Pieces tile ribbon
-    out property <color> ribbon-have: dark ? #5DBB8A : #2459D6;
-    out property <color> ribbon-partly: dark ? #3E6B52 : #9DB9F0;
+    out property <color> ribbon-have: dark ? #5B8CF0 : #2459D6;
+    out property <color> ribbon-partly: dark ? #34508A : #9DB9F0;
     // Inspector (wave 3); dark values are stand-ins until wave 5.
-    out property <color> insp: dark ? #161616 : #FCFCFD;
-    out property <color> line-soft: dark ? #262626 : #F0F0F2;
-    out property <color> piece-partly: dark ? #2F4A3B : #CBDAF7;
-    out property <color> peer-bar: dark ? #6E9BF5 : #7FA6EC;
-    out property <color> pill-ok: dark ? #1F3328 : #E3F2E8;
-    out property <color> pill-busy: dark ? #1E2A40 : #E8EEFB;
-    out property <color> pill-error: dark ? #3A2422 : #FBE7E4;
+    out property <color> insp: dark ? #141416 : #FCFCFD;
+    out property <color> line-soft: dark ? #1B1B1E : #F0F0F2;
+    out property <color> piece-partly: dark ? #2A3D66 : #CBDAF7;
+    out property <color> peer-bar: dark ? #3F6CC4 : #7FA6EC;
+    out property <color> pill-ok: dark ? #173A26 : #E3F2E8;
+    out property <color> pill-busy: dark ? #16203A : #E8EEFB;
+    out property <color> pill-error: dark ? #41201C : #FBE7E4;
     out property <color> flag-line: #00000026;
     // Dialogs (wave 4); dark values are stand-ins until wave 5.
-    out property <color> dialog-line: dark ? #3A3A3A : #D4D4DA;
-    out property <color> disk-used: dark ? #4A4A4A : #C9CBD1;
+    out property <color> dialog-line: dark ? #2E2E33 : #D4D4DA;
+    out property <color> disk-used: dark ? #3A3A40 : #C9CBD1;
     // Search matches in file names.
-    out property <color> hit: dark ? #5C4A1C : #F8E3A0;
-    out property <color> rare-ink: dark ? #F2B48A : #8A4313;
+    out property <color> hit: dark ? #4A3D16 : #F8E3A0;
+    out property <color> rare-ink: dark ? #F5B285 : #8A4313;
     // Colours of the peers sending pieces right now; the last one is "someone else".
 }
 
