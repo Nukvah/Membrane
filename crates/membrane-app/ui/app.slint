@@ -364,7 +364,7 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 Toolbar {
                     title: root.view == 1
-                        ? (SettingsData.page == 0 ? "Speed & data" : SettingsData.page == 1 ? "General" : "About")
+                        ? (SettingsData.page == 0 ? "Speed & data" : SettingsData.page == 1 ? "General" : SettingsData.page == 2 ? "Remote" : "About")
                         : root.view == 2 ? "Create torrent" : root.list-title;
                     list-tools: root.view == 0;
                     settings-search: root.view == 1;
