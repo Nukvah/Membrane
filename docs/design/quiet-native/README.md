@@ -34,6 +34,32 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 Mockups are `.webp` at 1x in `mockups/`. `source/` has the Python generators (HTML)
 and `render.sh` (headless Chrome, 2x).
 
+### Dark (wave 5, waiting for approval)
+
+![Main window, dark](mockups/dark-main-overview.webp)
+
+`dark-main-overview`, `dark-main-1280x720`, `dark-add-torrent`, `dark-trackers`, `dark-peers`,
+`dark-files`, `dark-settings-speed`, `dark-settings-general`, `dark-settings-about`.
+
+The layout is the light one; only colours change. `source/gen_dark.py` recolours the light
+pages, and its `DARK` table is the light-to-dark colour list the theme will use:
+
+| Role | Light | Dark |
+|---|---|---|
+| Window / list | `#FFFFFF` | `#1B1B1E` |
+| Sidebar | `#F4F4F5` | `#151517` |
+| Inspector | `#FCFCFD` | `#1F1F23` |
+| Cards, dialogs, menus, chosen tab | `#FFFFFF` | `#26262B` |
+| Fields, search, segmented | `#F1F1F3` | `#2A2A2F` |
+| Lines | `#E7E7EA` / `#F0F0F2` | `#2E2E33` / `#26262A` |
+| Text / dim / faint | `#18181B` / `#5F6168` / `#7C7E86` | `#ECECEF` / `#A3A3AC` / `#8C8C95` |
+| Accent (blue) | `#2459D6` | `#5B8CF0` |
+| Selected row / icon tile | `#EAF0FD` / `#DCE6FB` | `#1D2840` / `#263555` |
+| Upload (orange) | `#C2570C` | `#F08A4B` |
+| Done (green) | `#15803D` | `#4CC27E` |
+| Queued (purple) | `#6D28D9` | `#A78BFA` |
+| Sidebar mark | `tray-black` | `tray-white` |
+
 ### Look
 - Palette (light): background #F4F4F5 (sidebar), surface #FFFFFF, line #E7E7EA,
   ink #18181B, dim #5F6168, accent / download #2459D6, upload #C2570C, green #15803D,
@@ -101,7 +127,7 @@ and `render.sh` (headless Chrome, 2x).
 | 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | **Built** (PR 25) |
 | 4a | Add torrent and other dialogs, file-tree icons | **Built** |
 | 4b | Settings pages (Back / sections / About), Interface size | **Built** |
-| 5 | Dark theme, polish | To do |
+| 5 | Dark theme, polish | Mockups drawn, waiting for approval |
 
 ### What wave 1 and 2a changed (code map)
 - `ui/chrome.slint`, `src/chrome.rs`: `TitleBar` (36 px, drag after a 3 px move so
