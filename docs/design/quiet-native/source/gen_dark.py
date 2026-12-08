@@ -9,14 +9,14 @@ import os, re
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
 
 # Surfaces that are white in light: the window, then raised things (cards, dialogs, menus, the "on" tab).
-WINDOW = "#1B1B1E"
-RAISED = "#26262B"
+WINDOW = "#111113"
+RAISED = "#1A1A1D"
 
 # Ordered: context rules first, then plain colour swaps.
 RULES = [
     (r"(\.win\{position:relative;)background:#fff", r"\1background:" + WINDOW),
     (r"height:16px;border-radius:8px;background:#fff", "height:16px;border-radius:8px;background:#F2F2F4"),  # toggle and slider knobs
-    (r"background:#18181B;color:#fff", "background:#3A3A41;color:#F2F2F4"),  # tooltip
+    (r"background:#18181B;color:#fff", "background:#2E2E33;color:#F2F2F4"),  # tooltip
     (r"background:#fff\b", "background:" + RAISED),
     (r"rgba\(24,24,27,\.(28|32)\)", "rgba(0,0,0,.55)"),  # dialog scrim
     (r"rgba\(20,20,30,\.(\d+)\)", "rgba(0,0,0,.6)"),  # shadows, a lot deeper on dark
@@ -28,18 +28,18 @@ DARK = {
     "#5F6168": "#A3A3AC", "#76787F": "#8C8C95", "#7C7E86": "#8C8C95", "#8C8E96": "#7D7D86", "#9A9CA3": "#7D7D86",
     "#6B6D74": "#8C8C95", "#8A8C93": "#8C8C95",
     # surfaces and lines
-    "#DEDEE3": "#0C0C0E", "#E8E8EC": "#0C0C0E",
-    "#F4F4F5": "#151517", "#FCFCFD": "#1F1F23", "#F1F1F3": "#2A2A2F", "#EDEDF0": "#2A2A2F",
-    "#E7E7EA": "#2E2E33", "#EFEFF1": "#26262A", "#F0F0F2": "#26262A", "#ECECEF": "#323238", "#E9E9EC": "#323238",
-    "#E4E4E7": "#2C2C32", "#D4D4DA": "#3A3A41", "#D4D4D8": "#3A3A41", "#CFCFD5": "#3A3A41", "#DADADF": "#3A3A41",
-    "#DADBE0": "#3A3A41", "#B4B6BC": "#5C5C64", "#C9CBD1": "#4A4A52",
+    "#DEDEE3": "#050506", "#E8E8EC": "#050506",
+    "#F4F4F5": "#0B0B0C", "#FCFCFD": "#141416", "#F1F1F3": "#1E1E21", "#EDEDF0": "#1E1E21",
+    "#E7E7EA": "#232326", "#EFEFF1": "#1B1B1E", "#F0F0F2": "#1B1B1E", "#ECECEF": "#26262A", "#E9E9EC": "#26262A",
+    "#E4E4E7": "#1F1F23", "#D4D4DA": "#2E2E33", "#D4D4D8": "#2E2E33", "#CFCFD5": "#2E2E33", "#DADADF": "#2E2E33",
+    "#DADBE0": "#2E2E33", "#B4B6BC": "#505058", "#C9CBD1": "#3A3A40",
     # accent and states
-    "#2459D6": "#5B8CF0", "#2459D614": "#5B8CF024", "#EAF0FD": "#1D2840", "#DCE6FB": "#263555",
+    "#2459D6": "#5B8CF0", "#2459D614": "#5B8CF024", "#EAF0FD": "#16203A", "#DCE6FB": "#1E2C4C",
     "#B9C8F0": "#34508A", "#9DB9F0": "#34508A", "#7FA6EC": "#3F6CC4",
     "#C2570C": "#F08A4B", "#E59A63": "#C9733A", "#15803D": "#4CC27E", "#6D28D9": "#A78BFA", "#0E7490": "#38A9C9",
     "#C42B1C": "#C42B1C",
     # pills
-    "#E3F2E8": "#173A26", "#166534": "#7FDCA6", "#E8EEFB": "#1D2840", "#1E4BB0": "#93B4FF",
+    "#E3F2E8": "#173A26", "#166534": "#7FDCA6", "#E8EEFB": "#16203A", "#1E4BB0": "#93B4FF",
     "#FBE7E4": "#41201C", "#9A2B22": "#F59A8F",
     # sticky notes on the mockups
     "#FFF7D6": "#3A3216", "#EEDC94": "#5C4E1C",
