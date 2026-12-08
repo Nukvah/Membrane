@@ -15,6 +15,8 @@ export global Tokens {
     in property <image> logo;
     // The M alone (dark), for the sidebar's app name; set from Rust like `logo`.
     in property <image> mark;
+    // The same M at 64 px, for the About page; set from Rust like `logo`.
+    in property <image> mark-large;
 
     // 0 light, 1 dark, 2 follow the system (Settings › App › Theme).
     in-out property <int> theme: 2;
@@ -272,4 +274,30 @@ export component Field inherits Rectangle {
     height: 46px;
     border-radius: 14px;
     background: Tokens.field;
+}
+
+// A name that is cut off slides left on hover to show its end, and back on leave.
+export component SlideName inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: 13px;
+    in property <int> font-weight: 300;
+    in property <color> ink: Tokens.ink;
+    in property <bool> hovered;
+    property <length> full: label.preferred-width;
+    property <bool> cut: self.full > self.width;
+    clip: true;
+    height: label.preferred-height;
+    label := Text {
+        x: root.hovered && root.cut ? root.width - root.full : 0px;
+        // Elided at rest; whole while it slides (or slides back).
+        width: root.hovered || self.x < 0 ? root.full : root.width;
+        text: root.text;
+        color: root.ink;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        overflow: elide;
+        // At a steady reading pace (about 80 px a second), after a short pause, so a long
+        // name doesn't fly past; never shorter than 0.9 s.
+        animate x { duration: max(900ms, (root.full - root.width) / 80px * 1000ms); delay: 250ms; easing: ease-in-out; }
+    }
 }

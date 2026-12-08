@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / "crates/membrane-app/data/icon"
 # 40 to 96 also cover the in-app logo (38 and 44 px) at 100% to 200% scaling.
 APP_SIZES = [16, 20, 24, 32, 40, 48, 56, 64, 80, 96, 128, 256]
-TRAY_SIZES = [16, 20, 22, 24, 32, 40, 48, 64]
+TRAY_SIZES = [16, 20, 22, 24, 32, 40, 48, 64, 80, 96, 128, 192]
 ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 256]
 
 
