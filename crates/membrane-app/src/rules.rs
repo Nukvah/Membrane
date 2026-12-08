@@ -21,6 +21,8 @@ use crate::settings::{Rate, SLOW_CAP, Schedule, Seeding, Settings};
 pub struct TorrentMeta {
     /// When it finished downloading (Unix seconds).
     pub completed: Option<i64>,
+    /// When it was added (Unix seconds). Unknown for torrents added before Membrane kept it.
+    pub added: Option<i64>,
     /// Bytes uploaded over its whole life. librqbit only counts since the torrent last
     /// started, so the ratio went back to 0 after every pause or restart.
     pub uploaded: u64,
@@ -135,9 +137,10 @@ impl Meta {
                 // Files were added (or rechecked and found missing): not complete any more.
                 self.entry(&r.info_hash).completed = None;
             }
-            if !has_meta && !self.map.contains_key(&r.info_hash) {
-                // Remember every torrent, so "seen before" above means something.
-                self.entry(&r.info_hash);
+            if !has_meta {
+                // Remember every torrent, so "seen before" above means something. Every
+                // torrent already had an entry when this was added, so one without is new.
+                self.entry(&r.info_hash).added = Some(now);
             }
         }
     }
@@ -426,6 +429,7 @@ mod tests {
             error: None,
             pending: false,
             completed_at: None,
+            added_at: None,
             folder: Default::default(),
             shape: Default::default(),
         }

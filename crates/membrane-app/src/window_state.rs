@@ -36,7 +36,7 @@ impl WindowState {
     pub fn apply(&self, ui: &AppWindow) {
         let s = &self.saved;
         // Smaller than the minimum (or nothing saved): keep the default size.
-        if s.width >= 960.0 && s.height >= 640.0 && s.width <= 10000.0 && s.height <= 10000.0 {
+        if s.width >= 1180.0 && s.height >= 640.0 && s.width <= 10000.0 && s.height <= 10000.0 {
             ui.window().set_size(LogicalSize::new(s.width, s.height));
         }
         if s.maximized {

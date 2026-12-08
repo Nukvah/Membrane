@@ -54,6 +54,18 @@ pub fn finished_on(at: chrono::DateTime<chrono::Local>, now: chrono::DateTime<ch
     }
 }
 
+/// When a torrent was added: "today 18:02", "yesterday 09:14", "Dec 3", "Dec 3, 2025".
+pub fn added_on(at: chrono::DateTime<chrono::Local>, now: chrono::DateTime<chrono::Local>) -> String {
+    use chrono::Datelike;
+    let days = (now.date_naive() - at.date_naive()).num_days();
+    match days {
+        0 => format!("today {}", at.format("%H:%M")),
+        1 => format!("yesterday {}", at.format("%H:%M")),
+        _ if at.year() == now.year() => format!("{} {}", at.format("%b"), at.day()),
+        _ => format!("{} {}, {}", at.format("%b"), at.day(), at.year()),
+    }
+}
+
 /// "Dec 1".
 pub fn day(d: chrono::NaiveDate) -> String {
     use chrono::Datelike;
@@ -81,6 +93,10 @@ mod tests {
         assert_eq!(finished_on(Local.with_ymd_and_hms(2026, 12, 6, 9, 5, 0).unwrap(), now), "09:05");
         assert_eq!(finished_on(Local.with_ymd_and_hms(2026, 12, 3, 9, 5, 0).unwrap(), now), "Dec 3");
         assert_eq!(finished_on(Local.with_ymd_and_hms(2025, 7, 3, 9, 5, 0).unwrap(), now), "Jul 2025");
+        assert_eq!(added_on(Local.with_ymd_and_hms(2026, 12, 6, 9, 5, 0).unwrap(), now), "today 09:05");
+        assert_eq!(added_on(Local.with_ymd_and_hms(2026, 12, 5, 18, 2, 0).unwrap(), now), "yesterday 18:02");
+        assert_eq!(added_on(Local.with_ymd_and_hms(2026, 3, 9, 9, 5, 0).unwrap(), now), "Mar 9");
+        assert_eq!(added_on(Local.with_ymd_and_hms(2025, 7, 3, 9, 5, 0).unwrap(), now), "Jul 3, 2025");
     }
 
     #[test]

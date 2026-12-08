@@ -73,6 +73,9 @@ pub struct Peer {
     /// Bytes per second.
     pub down_speed: f64,
     pub up_speed: f64,
+    /// Bytes received from and sent to this peer since it connected.
+    pub fetched: u64,
+    pub uploaded: u64,
     pub source: Source,
 }
 
@@ -116,7 +119,10 @@ pub struct Tracker {
     pub status: TrackerStatus,
     /// Short reason when `status` is `Error` or `TimedOut`.
     pub message: Option<String>,
+    /// Seeders and leechers the tracker counts in the swarm, from its last answer.
     pub seeds: Option<u32>,
+    pub leeches: Option<u32>,
+    /// Peers it handed out in its last answer.
     pub peers: Option<u32>,
     pub next_announce: Option<Duration>,
 }
@@ -265,6 +271,8 @@ pub(crate) fn build(
                     progress: (p.have_pieces as f32 / total).min(1.0),
                     down_speed: down,
                     up_speed: up,
+                    fetched: p.fetched_bytes,
+                    uploaded: p.uploaded_bytes,
                     source: p.source.into(),
                 }
             })
@@ -400,7 +408,9 @@ fn trackers(t: &ManagedTorrent) -> Vec<Tracker> {
                 status,
                 message,
                 seeds: r.seeders,
-                peers: r.leechers,
+                leeches: r.leechers,
+                // Only meaningful once the tracker has answered.
+                peers: r.seeders.map(|_| r.peers),
                 next_announce: running
                     .then_some(r.next_announce)
                     .flatten()
@@ -423,6 +433,7 @@ fn trackers(t: &ManagedTorrent) -> Vec<Tracker> {
                 status: TrackerStatus::Stopped,
                 message: None,
                 seeds: None,
+                leeches: None,
                 peers: None,
                 next_announce: None,
             });

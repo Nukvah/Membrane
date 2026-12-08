@@ -145,6 +145,8 @@ pub struct TorrentRow {
     /// When it finished downloading (Unix seconds). The engine doesn't know; the app
     /// fills it in from what it remembers.
     pub completed_at: Option<i64>,
+    /// When it was added (Unix seconds); filled in by the app like `completed_at`.
+    pub added_at: Option<i64>,
     /// Where its files go: the save folder, or the torrent's own folder inside it.
     /// Empty while the file list is still being fetched.
     pub folder: PathBuf,
@@ -1007,6 +1009,7 @@ impl Engine {
                 error: None,
                 pending: true,
                 completed_at: None,
+                added_at: None,
                 folder: PathBuf::new(),
                 shape: Shape::Unknown,
             });
@@ -1255,6 +1258,7 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
         error: stats.error.as_deref().map(friendly_error),
         pending: false,
         completed_at: None,
+        added_at: None,
         folder: t.output_folder().to_owned(),
         shape: t
             .with_metadata(|m| match &m.info.info().files {

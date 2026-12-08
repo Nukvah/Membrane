@@ -1,11 +1,11 @@
-// Membrane main window: sidebar, toolbar, the torrent list and, until the inspector
-// (wave 3), the detail bubble under it.
+// Membrane main window: sidebar, toolbar over the torrent list, and the inspector on the
+// right (detail.slint).
 // Look: Quiet native (see docs/design/quiet-native/README.md).
 
 import { ListView, Palette } from "std-widgets.slint";
 import { Tokens, Icons, Icon } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
-import { DetailBubble, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
+import { Inspector, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
 import { Sidebar, SideItem } from "sidebar.slint";
@@ -165,7 +165,8 @@ export component AppWindow inherits Window {
     preferred-width: 1240px;
     preferred-height: 800px;
     // Fits a 1280 × 720 work area (a 4K TV at 300 %, 1080p at 150 %) with a taskbar.
-    min-width: 960px;
+    // Sidebar 208 + inspector 400 leave the list and its toolbar 572 px.
+    min-width: 1180px;
     min-height: 640px;
     background: Tokens.surface;
     default-font-family: "Funnel Sans";
@@ -360,6 +361,7 @@ export component AppWindow inherits Window {
                     sort-desc: root.sort-desc;
                     search <=> root.search;
                     maximized: root.window-maximized;
+                    captions: root.view != 0;
                     resume => { root.resume-selected(); }
                     pause => { root.pause-selected(); }
                     remove => { root.remove-selected(); }
@@ -452,16 +454,14 @@ export component AppWindow inherits Window {
                     Rectangle { y: 0; height: 1px; background: Tokens.line; }
                 }
 
-                // Detail bubble under the list until the wave 3 inspector replaces it.
-                if root.view == 0: Rectangle {
-                    height: 424px;
-                    background: Tokens.bg;
-                    VerticalLayout {
-                        padding: 12px;
-                        DetailBubble { height: 400px; }
-                    }
-                    Rectangle { y: 0; height: 1px; background: Tokens.line; }
-                }
+            }
+
+            if root.view == 0: Inspector {
+                maximized: root.window-maximized;
+                drag => { root.window-drag(); }
+                toggle-maximized => { root.window-toggle-maximized(); }
+                minimize => { root.window-minimize(); }
+                close => { root.window-close(); }
             }
         }
     }

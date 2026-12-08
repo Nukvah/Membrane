@@ -319,6 +319,7 @@ mod tests {
             id,
             info_hash: format!("h{id}"),
             completed_at: None,
+            added_at: None,
             name: name.into(),
             total_bytes: total,
             done_bytes: 0,
