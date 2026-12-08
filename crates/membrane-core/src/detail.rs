@@ -570,6 +570,42 @@ impl PriorityStore {
     }
 }
 
+/// Torrents that download their pieces in order: one info hash per line
+/// (`sequential.txt`). librqbit only keeps it in memory.
+pub(crate) struct SequentialStore {
+    path: Option<PathBuf>,
+    pub set: std::collections::BTreeSet<String>,
+}
+
+impl SequentialStore {
+    pub fn load(dir: Option<&Path>) -> Self {
+        let path = dir.map(|d| d.join("sequential.txt"));
+        let set = path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+            .unwrap_or_default();
+        Self { path, set }
+    }
+
+    /// Turn it on or off for a torrent; saved at once when it changes.
+    pub fn set(&mut self, hash: &str, on: bool) {
+        let changed = if on { self.set.insert(hash.to_owned()) } else { self.set.remove(hash) };
+        if changed {
+            self.save();
+        }
+    }
+
+    fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let tmp = path.with_extension("tmp");
+        let text: String = self.set.iter().map(|h| format!("{h}\n")).collect();
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
 /// Renamed files, one line per file: `<info hash>\t<index>\t<path inside the torrent>`
 /// with `/` between folders. librqbit only keeps renames in memory.
 pub(crate) struct RenameStore {
@@ -687,6 +723,19 @@ mod tests {
         s.save();
         let s = PriorityStore::load(Some(&dir));
         assert_eq!(s.map.get("ab12"), Some(&vec![3, 1]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sequential_store_round_trip() {
+        let dir = std::env::temp_dir().join(format!("membrane-seq-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = SequentialStore::load(Some(&dir));
+        s.set("ab12", true);
+        s.set("cd34", true);
+        s.set("ab12", false);
+        let s = SequentialStore::load(Some(&dir));
+        assert_eq!(s.set.iter().collect::<Vec<_>>(), vec!["cd34"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

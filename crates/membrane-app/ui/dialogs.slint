@@ -284,6 +284,8 @@ export component AddDialog inherits Rectangle {
     in-out property <string> source-text;
     in-out property <string> save-dir;
     in-out property <bool> start-now: true;
+    // Download pieces in order (to watch a video while it downloads).
+    in-out property <bool> in-order;
     // Handed over by the system or a browser (or dropped): the link row is hidden.
     in property <bool> handoff;
     // "Mirelle-Open-Dataset-v4 · 31.0 GB · 6 files" once the file list is known.
@@ -548,8 +550,7 @@ export component AddDialog inherits Rectangle {
                     VerticalLayout {
                         spacing: 6px;
                         CheckOption { text: "Start downloading right away"; checked <=> root.start-now; }
-                        // Placeholder: librqbit can't download in order yet.
-                        CheckOption { text: "Download pieces in order"; enabled: false; note: "coming later"; }
+                        CheckOption { text: "Download pieces in order"; note: "to watch while it downloads"; checked <=> root.in-order; }
                     }
                 }
 

@@ -242,12 +242,22 @@ impl ChunkTracker {
         &'a self,
         file_priorities: &'a FilePriorities,
         file_infos: &'a FileInfos,
+        sequential: bool,
     ) -> impl Iterator<Item = ValidPieceIndex> + 'a {
         file_priorities
             .iter()
             .filter_map(|p| Some((*p, file_infos.get(*p)?)))
             .filter(|(id, f)| self.per_file_bytes[*id] != f.len)
-            .flat_map(|(_id, f)| f.iter_piece_priorities())
+            // Membrane: in sequential mode each file from its start; otherwise its first
+            // and last pieces come first (librqbit's order).
+            .flat_map(move |(_id, f)| {
+                let (in_order, first_last) = if sequential {
+                    (Some(f.piece_range_usize()), None)
+                } else {
+                    (None, Some(f.iter_piece_priorities()))
+                };
+                in_order.into_iter().flatten().chain(first_last.into_iter().flatten())
+            })
             .filter(|id| self.queue_pieces[*id])
             .filter_map(|id| id.try_into().ok())
             .filter_map(|id| self.lengths.validate_piece_index(id))

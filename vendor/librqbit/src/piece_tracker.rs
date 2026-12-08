@@ -66,7 +66,13 @@ where
     pub peer_has_piece: P,
     /// Returns true if the piece can be stolen (e.g., not locked for writing).
     pub can_steal: S,
+    /// Membrane: download pieces in order (see `acquire_piece`).
+    pub sequential: bool,
 }
+
+/// Membrane: in sequential mode, the earliest piece being downloaded is taken over
+/// from a peer that has held it at least this long (and 3x the asking peer's time).
+const SEQUENTIAL_STEAL_MIN: Duration = Duration::from_secs(2);
 
 /// Coordinates piece download state.
 ///
@@ -119,6 +125,10 @@ impl PieceTracker {
     /// 2. Try to reserve a piece from the queue (priority pieces first)
     /// 3. Try to steal a piece from a peer that's 3x slower
     ///
+    /// Membrane: with `sequential`, each file's pieces are queued strictly in order, and
+    /// first of all the earliest piece in flight is taken over if its peer is 3x slower
+    /// (and has had it for 2 s): a video player waits on that piece.
+    ///
     /// If `Stolen` is returned, the caller MUST call `peers.on_steal()` to notify
     /// the old peer and update counters.
     pub fn acquire_piece<I, P, S>(&mut self, mut req: AcquireRequest<I, P, S>) -> AcquireResult
@@ -128,6 +138,12 @@ impl PieceTracker {
         S: Fn(ValidPieceIndex) -> bool,
     {
         // 1. Try steal with 10x threshold (very slow peer)
+        // Membrane: in sequential mode the earliest piece goes first.
+        if req.sequential
+            && let Some(result) = self.try_steal_earliest(&req)
+        {
+            return result;
+        }
         if let Some(result) = self.try_steal(&req, 10.0) {
             return result;
         }
@@ -147,7 +163,7 @@ impl PieceTracker {
         // Note: iter_queued_pieces only returns pieces in queue_pieces (not in-flight)
         let queued: Vec<_> = self
             .chunks
-            .iter_queued_pieces(req.file_priorities, req.file_infos)
+            .iter_queued_pieces(req.file_priorities, req.file_infos, req.sequential)
             .collect();
 
         for piece in queued {
@@ -216,6 +232,30 @@ impl PieceTracker {
             piece,
             from_peer: old_peer,
         })
+    }
+
+    /// Membrane: take over the earliest piece in flight from a slow peer (sequential mode).
+    fn try_steal_earliest<I, P, S>(&mut self, req: &AcquireRequest<I, P, S>) -> Option<AcquireResult>
+    where
+        I: Iterator<Item = ValidPieceIndex>,
+        P: Fn(ValidPieceIndex) -> bool,
+        S: Fn(ValidPieceIndex) -> bool,
+    {
+        let my_avg = req.peer_avg_time?;
+        let min_elapsed = Duration::from_secs_f64(my_avg.as_secs_f64() * 3.0).max(SEQUENTIAL_STEAL_MIN);
+        let (&piece, info) = self.inflight.iter().min_by_key(|(p, _)| p.get())?;
+        if info.peer == req.peer
+            || info.started.elapsed() < min_elapsed
+            || !(req.peer_has_piece)(piece)
+            || !(req.can_steal)(piece)
+        {
+            return None;
+        }
+        let from_peer = info.peer;
+        let info = self.inflight.get_mut(&piece)?;
+        info.peer = req.peer;
+        info.started = Instant::now();
+        Some(AcquireResult::Stolen { piece, from_peer })
     }
 
     // === PIECE COMPLETION ===
@@ -403,6 +443,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true, // Peer has all pieces
             can_steal: |_| true,
+            sequential: false,
         });
 
         // Should reserve piece 0 (first in queue)
@@ -436,6 +477,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |p| p.get() >= 2,
             can_steal: |_| true,
+            sequential: false,
         });
 
         match result {
@@ -464,6 +506,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         });
 
         let piece = match result {
@@ -497,6 +540,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         });
 
         let piece = match result {
@@ -525,6 +569,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |p| p == piece, // Only has the failed piece
             can_steal: |_| true,
+            sequential: false,
         });
 
         match result2 {
@@ -554,6 +599,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         }) {
             AcquireResult::Reserved(p) => p,
             _ => panic!("Expected Reserved"),
@@ -566,6 +612,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         }) {
             AcquireResult::Reserved(p) => p,
             _ => panic!("Expected Reserved"),
@@ -580,6 +627,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         }) {
             AcquireResult::Reserved(p) => p,
             _ => panic!("Expected Reserved"),
@@ -619,6 +667,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         });
         tracker.acquire_piece(AcquireRequest {
             peer: peer(1),
@@ -628,6 +677,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         });
 
         assert_eq!(tracker.inflight_count(), 2);
@@ -645,6 +695,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         });
 
         // Should get piece 0 again (was requeued)
@@ -683,6 +734,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         });
 
         // Should get piece 3 (first priority piece)
@@ -709,6 +761,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| false, // Peer has nothing
             can_steal: |_| true,
+            sequential: false,
         });
 
         match result {
@@ -757,6 +810,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         }) {
             AcquireResult::Reserved(p) => {
                 assert_eq!(p.get(), 0);
@@ -773,6 +827,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |_| true,
             can_steal: |_| true,
+            sequential: false,
         }) {
             AcquireResult::Reserved(p) => {
                 assert_eq!(p.get(), 4);
@@ -795,6 +850,7 @@ mod tests {
             file_infos: &file_infos,
             peer_has_piece: |p| p.get() == 4, // Peer B only has piece 4
             can_steal: |_| true,
+            sequential: false,
         });
 
         // Should steal piece 4 (which peer B has), NOT piece 0 (which peer B doesn't have)
@@ -808,4 +864,88 @@ mod tests {
             _ => panic!("Expected Stolen, got {:?}", result),
         }
     }
+
+    // Membrane: sequential mode.
+
+    fn acquire_seq(
+        tracker: &mut PieceTracker,
+        who: PeerHandle,
+        avg: Option<Duration>,
+        file_infos: &FileInfos,
+        file_priorities: &FilePriorities,
+    ) -> AcquireResult {
+        tracker.acquire_piece(AcquireRequest {
+            peer: who,
+            peer_avg_time: avg,
+            priority_pieces: std::iter::empty(),
+            file_priorities,
+            file_infos,
+            peer_has_piece: |_| true,
+            can_steal: |_| true,
+            sequential: true,
+        })
+    }
+
+    #[test]
+    fn test_sequential_reserves_in_order() {
+        let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
+        let file_infos = make_test_file_infos(5);
+        let file_priorities = make_default_file_priorities(&file_infos);
+        let got: Vec<u32> = (0..5)
+            .map(|_| match acquire_seq(&mut tracker, peer(1), None, &file_infos, &file_priorities) {
+                AcquireResult::Reserved(p) => p.get(),
+                r => panic!("Expected Reserved, got {r:?}"),
+            })
+            .collect();
+        // Not first, last, then the middle.
+        assert_eq!(got, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn test_sequential_takes_over_earliest_slow_piece() {
+        let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
+        let file_infos = make_test_file_infos(5);
+        let file_priorities = make_default_file_priorities(&file_infos);
+        for who in [peer(1), peer(2)] {
+            acquire_seq(&mut tracker, who, None, &file_infos, &file_priorities);
+        }
+        // Peer 1 has had piece 0 for 10 s, peer 2 piece 1 for 20 s.
+        let now = Instant::now();
+        let p0 = tracker.chunks.get_lengths().validate_piece_index(0).unwrap();
+        let p1 = tracker.chunks.get_lengths().validate_piece_index(1).unwrap();
+        tracker.inflight.get_mut(&p0).unwrap().started = now - Duration::from_secs(10);
+        tracker.inflight.get_mut(&p1).unwrap().started = now - Duration::from_secs(20);
+
+        // A fast peer (1 s a piece) takes over piece 0, the one a player waits on,
+        // although piece 1 has been waiting longer.
+        match acquire_seq(&mut tracker, peer(3), Some(Duration::from_secs(1)), &file_infos, &file_priorities) {
+            AcquireResult::Stolen { piece, from_peer } => {
+                assert_eq!(piece.get(), 0);
+                assert_eq!(from_peer, peer(1));
+            }
+            r => panic!("Expected Stolen, got {r:?}"),
+        }
+        // Peer 3 holds the earliest piece now, and piece 1 is not 10x late for a 3 s
+        // peer: the next peer gets a new piece.
+        match acquire_seq(&mut tracker, peer(4), Some(Duration::from_secs(3)), &file_infos, &file_priorities) {
+            AcquireResult::Reserved(p) => assert_eq!(p.get(), 2),
+            r => panic!("Expected Reserved, got {r:?}"),
+        }
+    }
+
+    #[test]
+    fn test_sequential_keeps_piece_of_peer_not_much_slower() {
+        let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
+        let file_infos = make_test_file_infos(5);
+        let file_priorities = make_default_file_priorities(&file_infos);
+        acquire_seq(&mut tracker, peer(1), None, &file_infos, &file_priorities);
+        let p0 = tracker.chunks.get_lengths().validate_piece_index(0).unwrap();
+        tracker.inflight.get_mut(&p0).unwrap().started = Instant::now() - Duration::from_secs(4);
+        // 4 s is less than 3x a 2 s peer: it gets the next piece instead.
+        match acquire_seq(&mut tracker, peer(2), Some(Duration::from_secs(2)), &file_infos, &file_priorities) {
+            AcquireResult::Reserved(p) => assert_eq!(p.get(), 1),
+            r => panic!("Expected Reserved, got {r:?}"),
+        }
+    }
+
 }

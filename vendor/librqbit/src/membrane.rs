@@ -6,7 +6,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
 };
 
@@ -55,6 +55,8 @@ pub struct MembraneTorrentInfo {
     /// This torrent's own speed caps, on top of the session's. Kept here so they
     /// survive pauses (a new live state is made on every resume).
     pub(crate) ratelimits: parking_lot::Mutex<crate::limits::LimitsConfig>,
+    /// Download pieces in order (for watching a video while it downloads).
+    pub(crate) sequential: AtomicBool,
 }
 
 impl MembraneTorrentInfo {
@@ -68,6 +70,10 @@ impl MembraneTorrentInfo {
 
     pub fn high_priority_files(&self) -> Vec<usize> {
         self.high_priority_files.lock().clone()
+    }
+
+    pub fn sequential(&self) -> bool {
+        self.sequential.load(Ordering::Relaxed)
     }
 }
 
