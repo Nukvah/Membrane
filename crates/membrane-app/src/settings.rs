@@ -330,6 +330,25 @@ pub struct Remote {
     pub web_password: String,
     /// Refuse browsers that aren't on this computer or the local network.
     pub local_only: bool,
+    /// Linked: this computer's name as other Membranes see it; empty: the system's name.
+    pub computer_name: String,
+    /// Linked: let paired Membranes control this one.
+    pub allow_control: bool,
+    /// Linked: the port other Membranes connect to.
+    pub link_port: u16,
+    /// Linked: the Membranes allowed to control this one.
+    pub controllers: Vec<Controller>,
+}
+
+/// A Membrane paired to control this one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Controller {
+    pub name: String,
+    /// SHA-256 of its certificate, hex.
+    pub fingerprint: String,
+    /// When it was paired (Unix seconds).
+    pub paired: i64,
 }
 
 impl Default for Remote {
@@ -339,6 +358,10 @@ impl Default for Remote {
             web_port: 8080,
             web_password: String::new(),
             local_only: true,
+            computer_name: String::new(),
+            allow_control: false,
+            link_port: 8081,
+            controllers: Vec::new(),
         }
     }
 }

@@ -9,7 +9,7 @@ import { Inspector, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, 
 import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
 import { Sidebar, SideItem } from "sidebar.slint";
-import { SettingsView, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
+import { SettingsView, SettingsData, DayBar, LicenseLine, ControllerRow, AboutOverlay } from "settings.slint";
 import { OptionsDialog, OptionsData, PromptDialog } from "torrent_dialogs.slint";
 import { CreatePage, CreateData } from "create.slint";
 import { StatsPage, StatsData, StatBar, TopRow } from "stats.slint";
@@ -21,7 +21,7 @@ import "fonts/FunnelSans-Bold.ttf";
 import "fonts/FunnelSans-ExtraBold.ttf";
 import "fonts/RobotoMono-Regular.ttf";
 
-export { SideItem, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
+export { SideItem, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list

@@ -27,7 +27,16 @@ png = "0.18"
 # The web interface. axum, tokio, serde_json and aws-lc-rs are already linked through librqbit
 # and rustls, so serving the page adds little to the program.
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json"] }
-tokio = { version = "1", features = ["rt", "net", "time", "sync"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+# Linked mode: TLS between two Membranes (rustls, hyper and hyper-util are already linked
+# through librqbit), a self-signed certificate per Membrane, and the pairing code (SPAKE2).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1", features = ["server", "client", "service", "tokio", "http1"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+spake2 = "0.4"
+http-body-util = "0.1"
 serde_json = "1"
 bytes = "1"
 aws-lc-rs = "1"
