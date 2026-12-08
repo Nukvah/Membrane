@@ -29,8 +29,8 @@ use crate::{
 const MAX_DOTS: usize = 4000;
 /// Seconds of speed history in the chart.
 const HISTORY: usize = 60;
-/// How long a cell stays "just finished".
-const NEW_TICKS: u8 = 3;
+/// How long a cell stays "just finished" (bright) before it fades to finished in the UI.
+const NEW_TICKS: u8 = 1;
 /// Country chips on the line above the peers; the rest go behind "+N more".
 const CHIPS: usize = 3;
 /// Peers listed under "Fastest peers".

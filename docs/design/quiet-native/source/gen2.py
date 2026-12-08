@@ -7,7 +7,7 @@ CSS = """
 @font-face{font-family:Funnel;src:url(FunnelSans-latin.woff2) format('woff2');font-weight:300 800}
 @font-face{font-family:Funnel;src:url(FunnelSans-ext.woff2) format('woff2');font-weight:300 800;unicode-range:U+0100-02BA,U+1E00-1EFF}
 :root{--ink:#18181B;--dim:#5F6168;--faint:#7C7E86;--line:#E7E7EA;--line2:#F0F0F2;--side:#F4F4F5;--insp:#FCFCFD;
---acc:#2459D6;--acc-soft:#EAF0FD;--acc-soft2:#DCE6FB;--up:#C2570C;--green:#15803D;--purple:#6D28D9;--field:#F1F1F3;--track:#ECECEF}
+--acc:#2459D6;--acc-soft:#EAF0FD;--acc-soft2:#DCE6FB;--up:#C2570C;--upl:#16A34A;--green:#16A34A;--purple:#6D28D9;--field:#F1F1F3;--track:#ECECEF}
 *{box-sizing:border-box}
 body{margin:0;background:#E8E8EC;font-family:Funnel,sans-serif;font-weight:300;color:var(--ink);font-feature-settings:'tnum';-webkit-font-smoothing:antialiased}
 b,strong{font-weight:600}
@@ -62,7 +62,7 @@ b,strong{font-weight:600}
 """
 
 COL = {"dl": "var(--acc)", "seed": "var(--green)", "paused": "#6B6D74", "queued": "var(--purple)", "stalled": "var(--up)", "done": "var(--green)"}
-ICONC = {"dl": "#2459D6", "seed": "#15803D", "paused": "#5F6168", "queued": "#6D28D9", "stalled": "#C2570C", "done": "#15803D"}
+ICONC = {"dl": "#2459D6", "seed": "#16A34A", "paused": "#5F6168", "queued": "#6D28D9", "stalled": "#C2570C", "done": "#16A34A"}
 
 def row(t, sel, sort='Progress'):
     name, size, pct, st, dn, up, eta, peers, ratio = t
@@ -83,7 +83,7 @@ def side():
     nav = "".join(f'<div class="ni{" on" if on else ""}">{ic(i,16)}<span>{t}</span><span class="c">{c}</span></div>' for i,t,c,on in items)
     fol = "".join(f'<div class="ni">{ic("folder",16)}<span>{t}</span><span class="c">{c}</span></div>' for t,c in [("Datasets",3),("OS images",2),("Audio",5),("Video",3)])
     return (f'<div class="side"><div class="brand"><img src="icon.png" alt="">Membrane</div>{nav}<div class="sec">Folders</div>{fol}<div style="flex:1"></div>'
-            f'<div class="tot"><div><span>Download</span><b style="color:var(--acc)">26.3 MB/s</b></div><div><span>Upload</span><b style="color:var(--up)">2.9 MB/s</b></div>'
+            f'<div class="tot"><div><span>Download</span><b style="color:var(--acc)">26.3 MB/s</b></div><div><span>Upload</span><b style="color:var(--upl)">2.9 MB/s</b></div>'
             f'<div><span>Free space</span><b>212 GB</b></div><div><span>This month</span><b>412 GB <span style="color:var(--faint);font-weight:300">of 2 TB</span></b></div></div>'
             f'<div class="ni" style="margin:6px 0 10px">{ic("gear",16)}<span>Settings</span></div></div>')
 
@@ -93,7 +93,7 @@ def chart(W=330, H=84):
         v = max(4, min(9.6, v + random.gauss(0, .5))); dn.append(v); up.append(.6 + random.gauss(0, .12))
     def pts(vals): return " L".join(f"{i*W/60:.1f},{H-vals[i]/10.5*H:.1f}" for i in range(61))
     return (f'<svg width="{W}" height="{H}" style="display:block"><path d="M{pts(dn)} L{W},{H} L0,{H}Z" fill="#2459D614"/>'
-            f'<path d="M{pts(dn)}" fill="none" stroke="#2459D6" stroke-width="1.6"/><path d="M{pts(up)}" fill="none" stroke="#C2570C" stroke-width="1.4"/></svg>')
+            f'<path d="M{pts(dn)}" fill="none" stroke="#2459D6" stroke-width="1.6"/><path d="M{pts(up)}" fill="none" stroke="#16A34A" stroke-width="1.4"/></svg>')
 
 def pieces():
     random.seed(7); cols, rows = 36, 5; out = []
@@ -117,7 +117,7 @@ def inspector(tab="Overview"):
 <div style="font-size:13px;color:var(--dim);margin-top:3px">4.2 GB · added today 18:02</div></div>
 <div class="card" style="padding:12px 14px 10px">
  <div style="display:flex;align-items:baseline;gap:10px"><span style="font-size:22px;font-weight:600;color:var(--acc)">8.4 MB/s</span>
- <span style="font-size:13px;color:var(--up);font-weight:500">↑ 320 KB/s</span><span style="margin-left:auto;font-size:12px;color:var(--faint)">last 60 s</span></div>
+ <span style="font-size:13px;color:var(--upl);font-weight:500">↑ 320 KB/s</span><span style="margin-left:auto;font-size:12px;color:var(--faint)">last 60 s</span></div>
  <div style="margin-top:8px">{chart()}</div></div>
 <div class="kv">
  <div><span>Progress</span><span>63% · 3 min left</span></div>
@@ -162,7 +162,7 @@ def peers_tab():
 <div style="width:62px"><div class="pb" style="height:3px"><i style="height:3px;width:{h}%;background:{"var(--green)" if h==100 else "#7FA6EC"}"></i></div><div style="font-size:11.5px;color:var(--dim);margin-top:2px">{"Seed" if h==100 else f"{h}%"}</div></div>
 <div style="width:66px;text-align:right"><div style="font-size:13px;color:var(--acc);font-weight:500;line-height:1.2">{d}</div><div style="font-size:11.5px;color:var(--faint)">{dt}</div></div><div style="width:60px;text-align:right"><div style="font-size:13px;line-height:1.2;color:{"var(--faint)" if u=="0" else "var(--up)"}">{"–" if u=="0" else u}</div><div style="font-size:11.5px;color:var(--faint)">{ut}</div></div></div>''' for (c,cl,ip,tp,h,d,u),(dt,ut) in zip(ps,TOT))
     return f'''<div style="display:flex;flex-direction:column;gap:8px"><div style="display:flex;align-items:center"><span class="cap">Peers · 42 of 118</span><span style="margin-left:8px;height:24px;display:inline-flex;align-items:center;gap:5px;padding:0 8px;border-radius:6px;font-size:12px;background:var(--field);color:var(--dim)">{ic("sort",13)}Down{ic("down",11,"#5F6168",2.2)}</span>
-<span style="margin-left:auto;font-size:12px;color:var(--faint)"><span style="color:var(--acc)">↓</span> down &nbsp;<span style="color:var(--up)">↑</span> up</span></div>
+<span style="margin-left:auto;font-size:12px;color:var(--faint)"><span style="color:var(--acc)">↓</span> down &nbsp;<span style="color:var(--upl)">↑</span> up</span></div>
 <div style="display:flex;flex-wrap:wrap;gap:5px">{chips}</div><div>{rows}</div></div>'''
 
 def ficon(kind):
@@ -216,7 +216,7 @@ with open(os.path.join(OUT, "v2-main-overview.html"), "w") as f: f.write(page(wi
 with open(os.path.join(OUT, "v2-main-1280x720.html"), "w") as f: f.write(page(window(1280, 720), 1328, 768))
 
 SRC = f''' <div><div class="lb">Magnet link or .torrent file</div>
-  <div style="display:flex;gap:8px"><div class="fld" style="flex:1">{ic("link",15,"#7C7E86")}<span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">magnet:?xt=urn:btih:7c41e09b5d2f8a63c1e0…&amp;dn=Mirelle-Open-Dataset-v4</span>{ic("check",15,"#15803D",2.2)}</div>
+  <div style="display:flex;gap:8px"><div class="fld" style="flex:1">{ic("link",15,"#7C7E86")}<span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">magnet:?xt=urn:btih:7c41e09b5d2f8a63c1e0…&amp;dn=Mirelle-Open-Dataset-v4</span>{ic("check",15,"#16A34A",2.2)}</div>
   <div class="btn">Browse…</div></div></div>
 '''
 

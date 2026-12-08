@@ -338,7 +338,9 @@ component PiecesGrid inherits Rectangle {
         width: root.cell;
         height: 8px;
         border-radius: 2px;
-        background: d.state == 3 || d.state == 2 ? Tokens.accent : d.state == 1 ? Tokens.piece-have : d.state == 4 ? Tokens.piece-partly : Tokens.track;
+        background: d.state == 2 ? Tokens.piece-new : d.state == 3 ? Tokens.accent : d.state == 1 ? Tokens.piece-have : d.state == 4 ? Tokens.piece-partly : Tokens.track;
+        // A just-finished piece fades from bright to the finished blue; other changes are instant.
+        animate background { duration: d.state == 1 ? 2200ms : 0ms; easing: ease-out; }
     }
 }
 
@@ -694,7 +696,7 @@ component PriorityPick inherits Rectangle {
         spacing: 2px;
         Text {
             text: root.labels[root.priority];
-            color: root.priority == 0 ? Tokens.up : root.priority == 2 ? Tokens.ink-faint : Tokens.ink-dim;
+            color: root.priority == 0 ? Tokens.warn : root.priority == 2 ? Tokens.ink-faint : Tokens.ink-dim;
             font-size: 12px;
             vertical-alignment: center;
         }
@@ -780,7 +782,7 @@ component FileLine inherits Rectangle {
         Rectangle {
             width: 16px;
             if f.has-icon: Image { source: f.icon; width: 16px; height: 16px; image-rendering: smooth; opacity: f.checked == 0 ? 0.5 : 1; }
-            if !f.has-icon: Icon { d: f.folder ? Icons.folder : Icons.file; size: 16px; tint: f.folder ? Tokens.up : Tokens.ink-dim; }
+            if !f.has-icon: Icon { d: f.folder ? Icons.folder : Icons.file; size: 16px; tint: f.folder ? Tokens.warn : Tokens.ink-dim; }
         }
         VerticalLayout {
             alignment: center;

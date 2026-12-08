@@ -56,8 +56,8 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
 | Text / dim / faint | `#18181B` / `#5F6168` / `#7C7E86` | `#ECECEF` / `#A3A3AC` / `#8C8C95` |
 | Accent (blue) | `#2459D6` | `#5B8CF0` |
 | Selected row / icon tile | `#EAF0FD` / `#DCE6FB` | `#16203A` / `#1E2C4C` |
-| Upload (orange) | `#C2570C` | `#F08A4B` |
-| Done (green) | `#15803D` | `#4CC27E` |
+| Upload, seeding, done (green) | `#16A34A` | `#4CC27E` |
+| Warn: stalled, high priority, stars (orange) | `#C2570C` | `#F08A4B` |
 | Queued (purple) | `#6D28D9` | `#A78BFA` |
 | Sidebar mark | `tray-black` | `tray-white` |
 
@@ -330,6 +330,17 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
 - Peers tab: with no peers, a spacer takes the spare height, so the speed card above no
   longer stretches (light had it too).
 - Screens: `docs/app/quiet-native-dark/` (main, Add torrent, Speed & data, About).
+
+### After wave 5 (feedback)
+- Uploads are green, the same green as seeding, done and the 100% bars (`Tokens.up` and
+  `Tokens.green`: `#16A34A` light, `#4CC27E` dark). Orange stays for what needs a look
+  (`Tokens.warn`: stalled, high priority, stars, the notice icon). `main-overview` and
+  `main-1280x720` (light and dark) are redrawn with it.
+- A just-finished piece shows bright for a second, then fades to the finished colour over
+  2.2 s (`detail.slint` `PiecesGrid`, `NEW_TICKS` in `detail_view.rs`).
+- Animations are back: the reduced motion preference that makes the mouse wheel jump also
+  turned off every `animate` in Slint 1.19. The vendored winit backend now reduces motion
+  only while a wheel event is handled (`vendor/README.md`).
 
 ### Create torrent page (code map)
 - `ui/create.slint`: `CreateData` (moved from `torrent_dialogs.slint`, the old dialog is

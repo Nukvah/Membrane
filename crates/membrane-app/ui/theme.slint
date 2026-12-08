@@ -38,7 +38,10 @@ export global Tokens {
     out property <color> ink-dim: dark ? #A3A3AC : #5F6168;
     out property <color> line: dark ? #232326 : #E7E7EA;
     out property <color> down: dark ? #5B8CF0 : #2459D6;
-    out property <color> up: dark ? #F08A4B : #C2570C;
+    // Uploads (speeds, charts, limits): the same green as seeding and done.
+    out property <color> up: dark ? #4CC27E : #16A34A;
+    // Orange for what needs a look: stalled, high priority, stars, the notice icon.
+    out property <color> warn: dark ? #F08A4B : #C2570C;
     out property <color> accent: dark ? #5B8CF0 : #2459D6;
     out property <color> mint: dark ? #18181B : #F4F4F5;
     out property <color> sky: dark ? #18181B : #F4F4F5;
@@ -56,7 +59,7 @@ export global Tokens {
     out property <color> paused-fill: dark ? #1E1E21 : #F1F1F3;
     out property <color> paused-bar: dark ? #5E5E66 : #8A8C93;
     // Quiet native list rows (wave 2c). Dark values are stand-ins until wave 5.
-    out property <color> green: dark ? #4CC27E : #15803D;
+    out property <color> green: dark ? #4CC27E : #16A34A;
     out property <color> purple: dark ? #A78BFA : #6D28D9;
     out property <color> row-paused: dark ? #8C8C95 : #6B6D74;
     // Blue Add button (toolbar); dark values are stand-ins until wave 5.

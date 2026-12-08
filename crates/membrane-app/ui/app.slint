@@ -51,7 +51,7 @@ export struct TorrentItem {
 
 // Row tones, shared with Rust `row_tone`: downloading, done, paused, queued, stalled, error.
 global Tone {
-    out property <[color]> colors: [Tokens.accent, Tokens.green, Tokens.row-paused, Tokens.purple, Tokens.up, Tokens.danger];
+    out property <[color]> colors: [Tokens.accent, Tokens.green, Tokens.row-paused, Tokens.purple, Tokens.warn, Tokens.danger];
 }
 
 component Bar inherits Rectangle {
@@ -450,7 +450,7 @@ export component AppWindow inherits Window {
                         padding-left: 16px;
                         padding-right: 8px;
                         spacing: 8px;
-                        Icon { d: Icons.alert; size: 15px; tint: Tokens.up; y: (parent.height - self.height) / 2; }
+                        Icon { d: Icons.alert; size: 15px; tint: Tokens.warn; y: (parent.height - self.height) / 2; }
                         Text { text: root.notice; color: Tokens.notice-ink; font-size: 13px; font-weight: 500; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                         Rectangle {
                             width: 28px;
