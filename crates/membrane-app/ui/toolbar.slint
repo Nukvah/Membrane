@@ -175,7 +175,7 @@ export component Toolbar inherits Rectangle {
                 padding-left: 11px;
                 padding-right: 13px;
                 spacing: 6px;
-                Icon { d: Icons.plus; size: 15px; tint: Tokens.on-accent; stroke-width: 2.2px; y: (parent.height - self.height) / 2; }
+                Icon { d: Icons.plus; size: 15px; tint: Tokens.on-accent; weight: 2.2; y: (parent.height - self.height) / 2; }
                 Text { text: "Add"; color: Tokens.on-accent; font-size: 13px; font-weight: 500; vertical-alignment: center; }
             }
             add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.add(); } }

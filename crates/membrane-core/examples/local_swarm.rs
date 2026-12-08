@@ -11,6 +11,7 @@
 //!
 //! `LOCAL_SWARM_FOLDER=1` makes the first torrent a folder of several files (for the
 //! Files tab); `LOCAL_SWARM_TRACKERS=url,url` puts those trackers in every torrent.
+//! `LOCAL_SWARM_NAMES=a.flac,b.mkv` replaces the names (to see the list's file-type icons).
 
 use std::{io::Write, path::PathBuf};
 
@@ -55,8 +56,12 @@ async fn main() -> anyhow::Result<()> {
     )
     .await?;
 
-    for (i, name) in NAMES.iter().cycle().take(count).enumerate() {
-        let name = if i < NAMES.len() {
+    let own: Vec<String> = std::env::var("LOCAL_SWARM_NAMES")
+        .map(|n| n.split(',').map(str::to_owned).collect())
+        .unwrap_or_default();
+    let names: Vec<&str> = if own.is_empty() { NAMES.to_vec() } else { own.iter().map(String::as_str).collect() };
+    for (i, name) in names.iter().cycle().take(count).enumerate() {
+        let name = if i < names.len() {
             name.to_string()
         } else {
             format!("{name} ({i})")

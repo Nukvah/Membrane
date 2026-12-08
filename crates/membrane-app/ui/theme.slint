@@ -13,6 +13,8 @@ export global Tokens {
     out property <string> mono-font: "Roboto Mono";
     // The app icon for the in-app logo (rail, About bar), set from Rust at the window's scale.
     in property <image> logo;
+    // The M alone (dark), for the sidebar's app name; set from Rust like `logo`.
+    in property <image> mark;
 
     // 0 light, 1 dark, 2 follow the system (Settings › App › Theme).
     in-out property <int> theme: 2;
@@ -68,6 +70,10 @@ export global Tokens {
     out property <color> notice-ink: dark ? #F2B48A : #5C2E0E;
     out property <color> mint-ink: dark ? #B5B5B5 : #3F3F46;
     out property <color> sky-ink: dark ? #B5B5B5 : #1E4BB0;
+    // Sidebar (wave 2b); dark values are stand-ins until wave 5.
+    out property <color> side: dark ? #141414 : #F4F4F5;
+    out property <color> side-hover: dark ? #202020 : #EBEBED;
+    out property <color> side-on: dark ? #2A2A2A : #E4E4E7;
     out property <color> drop-fill: dark ? #181818D9 : #EAF0FDD9;
 
     // Settings
@@ -128,6 +134,7 @@ export global Icons {
     out property <string> gear: "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6";
     out property <string> bolt: "M13 2.5L4.5 13.5H12l-1 8 8.5-11H12z";
     out property <string> list: "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01";
+    out property <string> alert: "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z";
     out property <string> copy: "M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9";
 }
 
@@ -136,13 +143,18 @@ export component Icon inherits Path {
     in property <color> tint: Tokens.ink;
     in property <bool> filled: false;
     in property <length> size: 17px;
+    // Stroke width in the 24-unit grid, like SVG's stroke-width on a 24×24 viewBox, so it
+    // scales with the icon's size (Slint's own stroke-width is in logical pixels).
+    in property <float> weight: 1.8;
     width: size;
     height: size;
     viewbox-width: 24;
     viewbox-height: 24;
     commands: d;
     stroke: tint;
-    stroke-width: 1.8px;
+    stroke-width: size * weight / 24;
+    stroke-line-cap: round;
+    stroke-line-join: round;
     fill: filled ? tint : transparent;
 }
 
@@ -159,7 +171,7 @@ export component Check inherits Rectangle {
         d: state == 2 ? Icons.check : Icons.dash;
         tint: Tokens.on-ink;
         size: 14px;
-        stroke-width: 2.6px;
+        weight: 2.6;
     }
 }
 

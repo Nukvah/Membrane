@@ -165,7 +165,7 @@ component TextButton inherits Rectangle {
     row := HorizontalLayout {
         alignment: center;
         spacing: 6px;
-        if root.icon != "": Icon { d: root.icon; size: 15px; stroke-width: 2.2px; tint: primary ? Tokens.on-ink : Tokens.ink; y: (parent.height - self.height) / 2; }
+        if root.icon != "": Icon { d: root.icon; size: 15px; weight: 2.2; tint: primary ? Tokens.on-ink : Tokens.ink; y: (parent.height - self.height) / 2; }
         Text { text: root.text; color: primary ? Tokens.on-ink : Tokens.ink; font-size: 13px; font-weight: 700; vertical-alignment: center; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
@@ -546,7 +546,7 @@ component PriorityPill inherits Rectangle {
         alignment: center;
         spacing: 4px;
         Text { text: labels[root.priority]; color: root.priority == 0 ? Tokens.ink-stalled : root.priority == 2 ? Tokens.ink-dim : Tokens.ink; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-        Icon { d: Icons.chevron-down; size: 12px; stroke-width: 2.2px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+        Icon { d: Icons.chevron-down; size: 12px; weight: 2.2; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
     menu := PopupWindow {

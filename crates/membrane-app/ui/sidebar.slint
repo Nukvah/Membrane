@@ -1,0 +1,146 @@
+// Quiet native sidebar (wave 2b), 208 px: app name, status filters with counts, starred
+// save folders as filters (hidden while none is starred), totals and Settings.
+// Its top strip is part of the title bar: it moves the window.
+
+import { Tokens, Icon, Icons } from "theme.slint";
+import { DragArea } from "chrome.slint";
+
+export struct SideItem {
+    label: string,
+    count: int,
+    // Filter key: status filters 0…5 (list.rs `FILTERS`), starred folders from 100.
+    key: int,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <int> count: -1;
+    in property <bool> on;
+    callback clicked;
+    height: 30px;
+    border-radius: 7px;
+    background: on ? Tokens.side-on : ta.has-hover ? Tokens.side-hover : transparent;
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-item-selected: on;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Icon { d: root.icon; size: 16px; tint: root.on ? Tokens.ink : Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+        Text {
+            text: root.label;
+            font-size: 13.5px;
+            font-weight: root.on ? 500 : 300;
+            color: Tokens.ink;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.count >= 0: Text {
+            text: root.count;
+            font-size: 12px;
+            color: Tokens.ink-faint;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Total inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> rest;
+    in property <color> tint: Tokens.ink;
+    spacing: 4px;
+    Text { text: root.label; font-size: 12.5px; color: Tokens.ink-dim; horizontal-stretch: 1; }
+    Text { text: root.value; font-size: 12.5px; font-weight: 500; color: root.tint; }
+    if root.rest != "": Text { text: root.rest; font-size: 12.5px; color: Tokens.ink-faint; }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <[SideItem]> statuses;
+    in property <[SideItem]> folders;
+    // Current filter key; -1 while Settings is open.
+    in property <int> current;
+    in property <bool> settings-open;
+    in property <string> total-down;
+    in property <string> total-up;
+    in property <string> free-space;
+    // "412 GB" and, with a data cap, " of 2 TB".
+    in property <string> month-used;
+    in property <string> month-cap;
+    callback pick(int);
+    callback settings();
+    callback drag();
+    callback toggle-maximized();
+    width: 208px;
+    background: Tokens.side;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        // Brand: 52 px like the toolbar next to it, and part of the title bar.
+        Rectangle {
+            height: 52px;
+            DragArea {
+                drag => { root.drag(); }
+                toggle-maximized => { root.toggle-maximized(); }
+            }
+            HorizontalLayout {
+                // The mark has less air around it than the mockup's 22 px icon: 18 px + 2 px.
+                padding-left: 10px;
+                spacing: 11px;
+                Image { source: Tokens.mark; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+                Text { text: "Membrane"; font-size: 14.5px; font-weight: 600; color: Tokens.ink; vertical-alignment: center; }
+            }
+        }
+        for s in root.statuses: NavItem {
+            icon: s.key == 1 ? Icons.arrow-down-long : s.key == 2 ? Icons.arrow-up-long : s.key == 3 ? Icons.pause
+                : s.key == 4 ? Icons.check : s.key == 5 ? Icons.alert : Icons.list;
+            label: s.label;
+            count: s.count;
+            on: !root.settings-open && s.key == root.current;
+            clicked => { root.pick(s.key); }
+        }
+        if root.folders.length > 0: HorizontalLayout {
+            padding-left: 10px;
+            padding-top: 16px;
+            padding-bottom: 5px;
+            Text { text: "Folders"; font-size: 12px; font-weight: 500; color: Tokens.ink-faint; }
+        }
+        for f in root.folders: NavItem {
+            icon: Icons.folder;
+            label: f.label;
+            count: f.count;
+            on: !root.settings-open && f.key == root.current;
+            clicked => { root.pick(f.key); }
+        }
+        Rectangle { vertical-stretch: 1; }
+        Rectangle { height: 1px; background: Tokens.line; }
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 12px;
+            padding-bottom: 4px;
+            spacing: 6px;
+            Total { label: "Download"; value: root.total-down; tint: Tokens.down; }
+            Total { label: "Upload"; value: root.total-up; tint: Tokens.up; }
+            if root.free-space != "": Total { label: "Free space"; value: root.free-space; }
+            Total { label: "This month"; value: root.month-used; rest: root.month-cap; }
+        }
+        VerticalLayout {
+            padding-top: 6px;
+            padding-bottom: 10px;
+            NavItem {
+                icon: Icons.gear;
+                label: "Settings";
+                on: root.settings-open;
+                clicked => { root.settings(); }
+            }
+        }
+    }
+    // Hairline on the right.
+    Rectangle { x: root.width - 1px; width: 1px; background: Tokens.line; }
+}

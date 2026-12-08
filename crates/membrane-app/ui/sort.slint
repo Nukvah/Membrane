@@ -16,7 +16,7 @@ component SortItem inherits Rectangle {
         spacing: 8px;
         Rectangle {
             width: 14px;
-            if root.current: Icon { d: Icons.check; size: 13px; stroke-width: 2.4px; tint: Tokens.accent; }
+            if root.current: Icon { d: Icons.check; size: 13px; weight: 2.4; tint: Tokens.accent; }
         }
         Text { text: root.label; color: Tokens.ink; font-size: 13px; vertical-alignment: center; }
     }
@@ -37,7 +37,7 @@ component OrderHalf inherits Rectangle {
     HorizontalLayout {
         alignment: center;
         spacing: 4px;
-        Icon { d: root.icon; size: 12px; stroke-width: 2.2px; tint: root.current ? Tokens.ink : Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+        Icon { d: root.icon; size: 12px; weight: 2.2; tint: root.current ? Tokens.ink : Tokens.ink-dim; y: (parent.height - self.height) / 2; }
         Text {
             text: root.label;
             font-size: 12px;
@@ -84,9 +84,9 @@ export component SortButton inherits Rectangle {
         Icon { d: Icons.sort; size: 15px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
         Text { text: root.current-label; color: Tokens.ink; font-size: 13px; vertical-alignment: center; }
         Icon {
-            d: root.column >= 0 && !root.desc ? Icons.arrow-up : Icons.arrow-down;
+            d: root.column >= 0 && !root.desc ? Icons.arrow-up-long : Icons.arrow-down-long;
             size: 12px;
-            stroke-width: 2.2px;
+            weight: 2.2;
             tint: Tokens.ink-dim;
             y: (parent.height - self.height) / 2;
         }
