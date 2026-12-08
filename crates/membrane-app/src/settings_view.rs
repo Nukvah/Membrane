@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::{
     AppWindow, DayBar, LicenseLine, SettingsData, format,
     settings::{
-        self, CapAction, CapUnit, Rate, RateUnit, SeedAction, Settings, Theme, number, parse_clock,
+        self, CapAction, CapUnit, Rate, RateUnit, RemoteMode, SeedAction, Settings, Theme, number, parse_clock,
         parse_number,
     },
     usage::{self, Month},
@@ -171,6 +171,14 @@ impl SettingsView {
         d.set_notify_finished(s.app.notify_finished);
         d.set_theme(theme_index(s.app.theme));
         d.set_interface_size(crate::scale::size_index(s.app.interface_size));
+
+        d.set_remote_mode(match s.remote.mode {
+            RemoteMode::Standalone => 0,
+            RemoteMode::Linked => 1,
+            RemoteMode::Web => 2,
+        });
+        d.set_web_port(s.remote.web_port.to_string().into());
+        d.set_local_only(s.remote.local_only);
     }
 
     /// The settings as the pages show them now. Text that doesn't read as a valid value
@@ -263,6 +271,18 @@ impl SettingsView {
             _ => Theme::System,
         };
         s.app.interface_size = crate::scale::size_value(d.get_interface_size());
+
+        s.remote.mode = match d.get_remote_mode() {
+            1 => RemoteMode::Linked,
+            2 => RemoteMode::Web,
+            _ => RemoteMode::Standalone,
+        };
+        if let Ok(p) = d.get_web_port().trim().parse::<u16>()
+            && p >= 1024
+        {
+            s.remote.web_port = p;
+        }
+        s.remote.local_only = d.get_local_only();
         s
     }
 

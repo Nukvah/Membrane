@@ -154,7 +154,8 @@ Exit criteria
 - Dark theme.
 - Encryption (MSE/PE), if librqbit gains it or it can be contributed upstream.
 - Android: a separate UI on the same `membrane-core`, with its own memory budget.
-- Web UI / remote control.
+- Remote control: the web interface is in (Settings › Remote); Linked mode, where one
+  Membrane controls another after pairing, is next.
 
 ## Open questions
 

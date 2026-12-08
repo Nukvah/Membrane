@@ -111,9 +111,20 @@ export global SettingsData {
     // 0 auto (the system's scale), then 100 %, 150 %, 200 %, 300 %. Read at start.
     in-out property <int> interface-size: 0;
 
-    // Remote (placeholder: nothing is networked yet, and the choice isn't saved).
-    // 0 standalone, 1 linked to another Membrane, 2 web interface.
+    // Remote. 0 standalone, 1 linked to another Membrane (not working yet), 2 web interface.
     in-out property <int> remote-mode: 0;
+    // Web interface: where to open it, its port, whether a password is set, and whether
+    // it is served (0 on, 1 off, 2 problem) with a word and a note on it.
+    in property <string> web-address: "http://localhost:8080";
+    in-out property <string> web-port: "8080";
+    in-out property <string> web-password;
+    in property <bool> web-has-password;
+    in-out property <bool> local-only: true;
+    in property <int> web-state: 1;
+    in property <string> web-state-label: "Off";
+    in property <string> web-note;
+    // A new password was typed (Enter or leaving the field); Rust hashes it and empties it.
+    callback set-web-password(string);
 
     // About
     in property <[LicenseLine]> licenses;
@@ -1063,7 +1074,7 @@ component AppGroup inherits Group {
     }
 }
 
-// ---- Remote (placeholder) ----
+// ---- Remote ----
 
 // One way to run Membrane: a radio, an icon, the name and what it does.
 component ModeRow inherits VerticalLayout {
@@ -1119,7 +1130,10 @@ component ModeRow inherits VerticalLayout {
         }
         ta := TouchArea {
             mouse-cursor: pointer;
-            clicked => { SettingsData.remote-mode = root.mode; }
+            clicked => {
+                SettingsData.remote-mode = root.mode;
+                SettingsData.changed();
+            }
         }
     }
     if !root.last: Rectangle { height: 1px; background: Tokens.line; }
@@ -1169,7 +1183,6 @@ component ModeGroup inherits Group {
         icon: Icons.globe;
         title: "Web interface";
         text: "Serve a page that any browser on your network can open, for a phone or a computer without Membrane";
-        badge: "Coming later";
         last: true;
     }
 }
@@ -1202,6 +1215,73 @@ component LinkedGroup inherits Group {
     GroupNote { text: "Not working yet: this is what the Linked mode will offer."; }
 }
 
+// The web page's address, selectable so it can be copied.
+component AddressBox inherits Rectangle {
+    in property <string> text;
+    in property <bool> live;
+    width: min(row.preferred-width, 300px);
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.surface-soft;
+    border-width: 1px;
+    border-color: Tokens.line;
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 8px;
+        Icon { d: Icons.globe; size: 15px; tint: root.live ? Tokens.accent : Tokens.ink-faint; y: (parent.height - self.height) / 2; }
+        TextInput {
+            text: root.text;
+            read-only: true;
+            single-line: true;
+            color: root.live ? Tokens.ink : Tokens.ink-faint;
+            font-size: 13px;
+            vertical-alignment: center;
+            accessible-label: "Web interface address";
+        }
+    }
+}
+
+// A password box: what is typed is hidden, and Enter or leaving the box sets it.
+component PasswordBox inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    callback done(string);
+    width: 180px;
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: input.has-focus ? Tokens.accent : Tokens.dialog-line;
+    Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        clip: true;
+        input := TextInput {
+            text <=> root.text;
+            input-type: password;
+            single-line: true;
+            font-size: 13.5px;
+            color: Tokens.ink;
+            vertical-alignment: center;
+            accessible-label: "Web interface password";
+            accepted => { root.done(self.text); }
+            changed has-focus => {
+                if !self.has-focus && self.text != "" {
+                    root.done(self.text);
+                }
+            }
+        }
+        if root.text == "": Text {
+            x: 0;
+            text: root.placeholder;
+            color: Tokens.ink-faint;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component WebGroup inherits Group {
     index: 10;
     GroupHead {
@@ -1211,28 +1291,43 @@ component WebGroup inherits Group {
     SettingRow {
         inset: 18px;
         label: "Address";
-        hint: "Open it in a browser on the same network";
-        Placeholder { text: "http://this-computer:8080"; icon: Icons.globe; }
+        hint: SettingsData.web-note;
+        HorizontalLayout {
+            spacing: 10px;
+            AddressBox { text: SettingsData.web-address; live: SettingsData.web-state == 0; }
+            Middle {
+                Pill {
+                    text: SettingsData.web-state-label;
+                    ink: SettingsData.web-state == 0 ? Tokens.ink-seeding : SettingsData.web-state == 2 ? Tokens.danger : Tokens.ink-dim;
+                    fill: SettingsData.web-state == 0 ? Tokens.pill-ok : SettingsData.web-state == 2 ? Tokens.pill-error : Tokens.field;
+                }
+            }
+        }
     }
     SettingRow {
         inset: 18px;
         label: "Port";
-        Placeholder { text: "8080"; }
+        hint: "1024 to 65535";
+        NumberBox { width: 72px; label: "Web interface port"; text <=> SettingsData.web-port; done => { SettingsData.commit(); } }
     }
     SettingRow {
         inset: 18px;
         label: "Password";
-        hint: "Asked when the page opens";
-        DialogButton { height: 32px; text: "Set password…"; enabled: false; }
+        hint: SettingsData.web-has-password ? "Asked when the page opens. Type a new one to change it." : "Asked when the page opens. Needed to turn the page on.";
+        PasswordBox {
+            text <=> SettingsData.web-password;
+            placeholder: SettingsData.web-has-password ? "••••••••  (set)" : "Set a password";
+            done(t) => { SettingsData.set-web-password(t); }
+        }
     }
     SettingRow {
         inset: 18px;
         label: "Only from this network";
         hint: "Refuse browsers from the internet";
         last: true;
-        Toggle { label: "Only from this network"; on: true; enabled: false; }
+        Toggle { label: "Only from this network"; on <=> SettingsData.local-only; toggled => { SettingsData.changed(); } }
     }
-    GroupNote { text: "Not working yet: this is what the Web interface mode will offer."; }
+    GroupNote { text: "The page travels unencrypted, like most home devices' pages: use it on a network you trust."; }
 }
 
 // "Made with Slint": black, with the bolt.

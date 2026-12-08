@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Membrane</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main id="login" class="login" hidden>
+  <form id="login-form" class="card">
+    <img src="icon.png" alt="" width="48" height="48">
+    <h1>Membrane</h1>
+    <p class="dim">Enter the password set in Membrane, under Settings › Remote.</p>
+    <input id="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" required>
+    <p id="login-error" class="error" role="alert"></p>
+    <button type="submit" class="primary">Sign in</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header class="bar">
+    <img src="icon.png" alt="" width="24" height="24">
+    <strong>Membrane</strong>
+    <span class="speeds"><span class="down" id="total-down">↓ 0 B/s</span><span class="up" id="total-up">↑ 0 B/s</span></span>
+    <span class="grow"></span>
+    <button id="add-open" class="primary">Add</button>
+    <button id="logout" class="ghost" title="Sign out">Sign out</button>
+  </header>
+
+  <nav class="tools">
+    <div class="filters" role="tablist">
+      <button data-filter="all" class="on">All</button>
+      <button data-filter="active">Active</button>
+      <button data-filter="done">Done</button>
+      <button data-filter="paused">Paused</button>
+    </div>
+    <span class="grow"></span>
+    <button id="resume" disabled>Resume</button>
+    <button id="pause" disabled>Pause</button>
+    <button id="remove" class="danger" disabled>Remove</button>
+  </nav>
+
+  <ul id="list" class="list"></ul>
+  <p id="empty" class="empty dim" hidden>No torrents yet. Add a magnet link or a .torrent file.</p>
+
+  <footer class="foot dim">
+    <span id="count"></span>
+    <span id="month"></span>
+    <span id="free"></span>
+    <span class="grow"></span>
+    <span id="offline" class="error" hidden>Can't reach Membrane</span>
+  </footer>
+</div>
+
+<dialog id="add-dialog">
+  <form id="add-form" method="dialog" class="card">
+    <h2>Add a torrent</h2>
+    <label for="link" class="dim">Magnet link, torrent link or info hash</label>
+    <input id="link" type="text" placeholder="magnet:?xt=urn:btih:…" autocomplete="off" spellcheck="false">
+    <label for="file" class="dim">or .torrent files</label>
+    <div class="file"><input id="file" type="file" accept=".torrent,application/x-bittorrent" multiple></div>
+    <p id="add-error" class="error" role="alert"></p>
+    <div class="buttons">
+      <button type="button" id="add-cancel">Cancel</button>
+      <button type="submit" class="primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="remove-dialog">
+  <form method="dialog" class="card">
+    <h2 id="remove-title">Remove?</h2>
+    <p class="dim">It leaves the list. Downloaded files stay on disk unless you tick the box below.</p>
+    <label class="check"><input id="remove-files" type="checkbox"> Also delete the downloaded files</label>
+    <div class="buttons">
+      <button value="cancel">Cancel</button>
+      <button value="remove" class="danger-fill">Remove</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

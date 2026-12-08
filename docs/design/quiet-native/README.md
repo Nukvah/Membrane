@@ -358,19 +358,30 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
 - The drop area's border is solid: Slint has no dashed borders.
 - Screens: `docs/app/create-torrent/`.
 
-### Remote page (placeholder, code map)
+### Remote page (code map)
 - Settings pages are now Speed & data, General, **Remote**, About (`SettingsData.page`
   0 / 1 / 2 / 3). About always stays the last page.
 - `ModeGroup` ("How Membrane runs"): three `ModeRow`s, a radio with an icon tile, name and
   hint; the chosen one gets `Tokens.row-selected`. **Standalone** (as now, the default),
   **Linked** (pair with Membrane on another computer: control it, or be controlled after it
-  signs in) and **Web interface** (a page any browser on the network can open).
-- Picking Linked or Web interface shows a preview group (`LinkedGroup`, `WebGroup`) of
-  their future settings with disabled controls and a "Not working yet" note. Nothing is
-  networked, and `SettingsData.remote-mode` is not saved: it is Standalone after a restart.
-- Search: groups 9 (modes) and 10 (the preview) are on page 2, About moved to 11
+  signs in) and **Web interface** (a page any browser on the network can open). The mode is
+  saved (`[remote] mode` in `settings.toml`).
+- **Web interface** (`WebGroup`): the address (`AddressBox`, a read-only text that can be
+  selected and copied) with an On / Off / Problem pill, the port (`web_port`, 8080), the
+  password (`PasswordBox`: Enter or leaving the box sets it, Rust keeps only a PBKDF2 hash in
+  `web_password` and signs every browser out) and "Only from this network" (`local_only`).
+  The page is served only once a password is set. A taken port shows the Problem pill and
+  is tried again every 10 seconds.
+- The server: `src/remote/` (`mod.rs` routes and the list as JSON, `auth.rs` password hash,
+  sessions, wrong-password limit, local addresses, `web/` the page itself). It runs on its
+  own thread with a one-thread tokio runtime; commands reach the app through
+  `App::remote_command` on the UI thread, so the queue and the rules apply.
+- **Linked** still shows the preview group (`LinkedGroup`) with disabled controls and a
+  "Not working yet" note.
+- Search: groups 9 (modes) and 10 (the mode's group) are on page 2, About moved to 11
   (`settings_view::page_of`, `TILE_WORDS`).
-- Screens: `docs/app/remote-settings/`.
+- Screens: `docs/app/remote-settings/` (`web-on`, `web-problem`), the page itself in
+  `docs/app/web-interface/`.
 
 ### Statistics page (code map)
 - Approved mockups: `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720`
