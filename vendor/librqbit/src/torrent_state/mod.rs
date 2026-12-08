@@ -309,6 +309,20 @@ impl ManagedTorrent {
         }
     }
 
+    /// Membrane: download pieces in order (each file from its start, files in the
+    /// same order as otherwise), so a video can be watched while it downloads. Not
+    /// saved by librqbit.
+    pub fn membrane_set_sequential(&self, on: bool) {
+        self.shared
+            .membrane
+            .sequential
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn membrane_sequential(&self) -> bool {
+        self.shared.membrane.sequential()
+    }
+
     /// Membrane: this torrent's own speed caps (bytes per second, `None` for none). The
     /// session's caps still apply on top. Not saved by librqbit.
     pub fn membrane_set_ratelimits(&self, config: LimitsConfig) {

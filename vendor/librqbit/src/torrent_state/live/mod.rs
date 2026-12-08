@@ -1607,6 +1607,7 @@ impl PeerHandler {
                             .try_write()
                             .is_some()
                     },
+                    sequential: self.state.shared.membrane.sequential(),
                 });
 
                 match result {

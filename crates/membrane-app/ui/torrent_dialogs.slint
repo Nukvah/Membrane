@@ -37,6 +37,8 @@ export global OptionsData {
     in-out property <string> seed-days;
     in-out property <int> seed-then;
     in property <bool> finished;
+    // Download pieces in order (to watch a video while it downloads).
+    in-out property <bool> in-order;
 
     callback browse-save-dir();
     callback slider-moved(int, float);
@@ -181,8 +183,7 @@ export component OptionsDialog inherits Rectangle {
                         }
                     }
 
-                    // Placeholder: librqbit can't download in order yet.
-                    CheckOption { text: "Download pieces in order"; enabled: false; note: "coming later"; }
+                    CheckOption { text: "Download pieces in order"; note: "to watch while it downloads"; checked <=> OptionsData.in-order; }
                 }
                 DialogFoot {
                     DialogButton { text: "Cancel"; clicked => { OptionsData.cancel(); } }

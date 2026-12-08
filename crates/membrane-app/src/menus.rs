@@ -383,6 +383,7 @@ impl App {
         o.set_seed_ratio(if s.ratio > 0.0 { number(s.ratio).into() } else { SharedString::new() });
         o.set_seed_days(if s.days > 0.0 { number(s.days).into() } else { SharedString::new() });
         o.set_seed_then(i32::from(s.then == SeedAction::Remove));
+        o.set_in_order(engine.sequential(r.id));
         self.options_for = Some(OptionsFor {
             id: r.id,
             hash: r.info_hash.clone(),
@@ -441,6 +442,10 @@ impl App {
         self.meta.save();
         let rows = self.list.all().to_vec();
         self.apply_torrent_limits(&rows);
+        let engine = self.engine().clone();
+        if engine.sequential(target.id) != o.get_in_order() {
+            engine.set_sequential(target.id, o.get_in_order());
+        }
 
         let dir_text = o.get_save_dir().trim().to_owned();
         let dir = PathBuf::from(&dir_text);

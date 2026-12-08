@@ -229,6 +229,8 @@ pub struct AddRequest {
     pub only_files: Option<Vec<usize>>,
     /// Add without starting.
     pub paused: bool,
+    /// Download pieces in order, to watch a video while it downloads.
+    pub sequential: bool,
 }
 
 impl AddRequest {
@@ -239,6 +241,7 @@ impl AddRequest {
             root_folder: None,
             only_files: None,
             paused: false,
+            sequential: false,
         }
     }
 }
@@ -273,6 +276,8 @@ pub struct Engine {
     peer_speeds: Mutex<detail::PeerSpeeds>,
     /// High-priority files per torrent (by info hash), saved in the state folder.
     priorities: Mutex<detail::PriorityStore>,
+    /// Torrents that download their pieces in order (by info hash), saved likewise.
+    sequential: Arc<Mutex<detail::SequentialStore>>,
     listen_port: u16,
     port_moved: bool,
     state_dir: Option<PathBuf>,
@@ -375,6 +380,16 @@ impl Engine {
             }
         });
 
+        // Nor whether a torrent downloads in order.
+        let sequential = detail::SequentialStore::load(opts.state_dir.as_deref());
+        session.with_torrents(|it| {
+            for (_, t) in it {
+                if sequential.set.contains(&t.info_hash().as_string()) {
+                    t.membrane_set_sequential(true);
+                }
+            }
+        });
+
         let announced = session.announce_port();
         Ok(Self {
             rt,
@@ -387,6 +402,7 @@ impl Engine {
             started: Mutex::default(),
             peer_speeds: Mutex::default(),
             priorities: Mutex::new(priorities),
+            sequential: Arc::new(Mutex::new(sequential)),
             listen_port: announced.unwrap_or(listen_port),
             port_moved,
             state_dir: opts.state_dir,
@@ -444,6 +460,7 @@ impl Engine {
         let label = req.source.label();
         let row_name = label.clone();
         let initial_peers = self.peers();
+        let sequential = self.sequential.clone();
 
         // Hold the lock while spawning so the task can't finish (and remove its
         // entry) before the entry exists.
@@ -468,6 +485,7 @@ impl Engine {
                         })
                         .transpose()?,
                     initial_peers,
+                    membrane_sequential: req.sequential,
                     ..Default::default()
                 };
                 session.add_torrent(add, Some(opts)).await
@@ -475,6 +493,9 @@ impl Engine {
             .await;
             pending.lock().unwrap().retain(|p| p.id != id);
             match result {
+                Ok(AddTorrentResponse::Added(_, t)) if req.sequential => {
+                    sequential.lock().unwrap().set(&t.info_hash().as_string(), true);
+                }
                 Ok(AddTorrentResponse::AlreadyManaged(_, t)) => {
                     let name = t.name().unwrap_or(label);
                     notices
@@ -634,6 +655,7 @@ impl Engine {
             for file in self.session.membrane_renamed_files(hash).into_keys() {
                 session_set_renamed(&h, hash, file, None);
             }
+            self.sequential.lock().unwrap().set(&hash.as_string(), false);
         }
         for &id in ids.iter().filter(|&&id| id < PENDING_ID_BASE) {
             let session = self.session.clone();
@@ -790,6 +812,19 @@ impl Engine {
         for t in self.torrents(ids) {
             t.membrane_reannounce();
         }
+    }
+
+    /// Download a torrent's pieces in order (or not). Saved in the state folder.
+    pub fn set_sequential(&self, id: usize, on: bool) {
+        if let Some(t) = self.torrents(&[id]).pop() {
+            t.membrane_set_sequential(on);
+            self.sequential.lock().unwrap().set(&t.info_hash().as_string(), on);
+        }
+    }
+
+    /// Whether a torrent downloads its pieces in order.
+    pub fn sequential(&self, id: usize) -> bool {
+        self.torrents(&[id]).pop().is_some_and(|t| t.membrane_sequential())
     }
 
     /// A torrent's own speed caps (bytes per second, `None` for none), on top of the
@@ -1075,6 +1110,8 @@ async fn cycle(
     let trackers: Vec<String> = t.shared().trackers.read().iter().map(|u| u.to_string()).collect();
     let hash = t.info_hash().as_string();
     let was_paused = t.is_paused();
+    let sequential = t.membrane_sequential();
+    let high = t.shared().membrane.high_priority_files();
 
     // Pausing writes the finished-pieces bitfield; keep a copy, since removing the
     // torrent deletes it.
@@ -1101,12 +1138,19 @@ async fn cycle(
         trackers: (!trackers.is_empty()).then_some(trackers),
         preferred_id: Some(id),
         initial_peers,
+        membrane_sequential: sequential,
         ..Default::default()
     };
-    session
+    let added = session
         .add_torrent(librqbit::AddTorrent::from_bytes(bytes), Some(opts))
         .await
         .with_context(|| format!("adding {} back", name.unwrap_or_default()))?;
+    // librqbit keeps file priorities with the torrent, not the session: set them again.
+    if !high.is_empty()
+        && let Some(t) = added.into_handle()
+    {
+        t.membrane_set_high_priority_files(high);
+    }
     result.map(|_| folder)
 }
 

@@ -308,6 +308,11 @@ pub struct AddTorrentOptions {
 
     // Custom trackers
     pub trackers: Option<Vec<String>>,
+
+    /// Membrane: download pieces in order from the start (see
+    /// `ManagedTorrent::membrane_set_sequential`).
+    #[serde(default)]
+    pub membrane_sequential: bool,
 }
 
 pub struct ListOnlyResponse {
@@ -1289,6 +1294,9 @@ impl Session {
         let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
         let membrane_info = Arc::new(crate::membrane::MembraneTorrentInfo::default());
         *membrane_info.ratelimits.lock() = opts.ratelimits;
+        membrane_info
+            .sequential
+            .store(opts.membrane_sequential, std::sync::atomic::Ordering::Relaxed);
 
         let make_peer_rx = || {
             self.make_peer_rx(

@@ -968,6 +968,7 @@ impl App {
         ui.set_add_handoff(false);
         ui.set_add_save_dir(self.default_save_dir().display().to_string().into());
         ui.set_add_start_now(self.settings.settings.downloads.start_now);
+        ui.set_add_in_order(false);
         self.push_add(ui);
         ui.set_add_open(true);
     }
@@ -1139,6 +1140,7 @@ impl App {
                 root_folder: p.has_root_folder.then(|| p.name.clone()),
                 only_files: self.files_model.tree.borrow().only_files(),
                 paused: false,
+                sequential: false,
             },
             None => AddRequest {
                 root_folder: source.magnet_name(),
@@ -1146,6 +1148,7 @@ impl App {
             },
         };
         req.paused = !ui.get_add_start_now();
+        req.sequential = ui.get_add_in_order();
         if let Some(dir) = save_dir {
             self.last_folder.save(&dir);
             // The engine's own folder needs no override, so it can name the torrent's

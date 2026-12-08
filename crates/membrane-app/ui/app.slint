@@ -253,6 +253,7 @@ export component AppWindow inherits Window {
     in-out property <string> add-source;
     in-out property <string> add-save-dir;
     in-out property <bool> add-start-now: true;
+    in-out property <bool> add-in-order;
     in property <string> add-hint;
     in property <bool> add-hint-is-error;
     in property <string> add-selected-size: "–";
@@ -493,6 +494,7 @@ export component AppWindow inherits Window {
         source-text <=> root.add-source;
         save-dir <=> root.add-save-dir;
         start-now <=> root.add-start-now;
+        in-order <=> root.add-in-order;
         paste-on-open: root.add-paste;
         handoff: root.add-handoff;
         summary: root.add-summary;
