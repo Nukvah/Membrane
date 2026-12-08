@@ -288,25 +288,13 @@ and `render.sh` (headless Chrome, 2x).
   a fixed 0.7 s, too fast for long names).
 - About shows the dark M alone (`Tokens.mark-large`, 64 px at the window's scale) like
   the mockup, not the app icon stretched from 44 px. `tray-black` now goes up to 192 px.
-- Wheel scrolling is already animated by Slint; choppy scrolling comes from the software
-  renderer redrawing the list on the CPU each frame.
-
-### Smoother scrolling (GPU renderer)
-- Settings › General › App › **Smoother scrolling** (`AppOptions.smooth_scrolling`, off by
-  default, read at start): draws with OpenGL (Slint's FemtoVG renderer, built in next to the
-  software one) instead of the CPU. `chrome::select_backend(gpu)` names the renderer, so the
-  software renderer stays the default; Slint falls back to software if it can't make the
-  FemtoVG one.
-- `gpu.rs`: a start with it leaves a `gpu-start` marker in the state folder until the window
-  has been up for a second. If the marker is still there at the next start, that start
-  draws with the CPU, turns the setting off and says so under the switch.
-- Memory: 34 MB PSS with the software renderer against 199 MB with FemtoVG on Mesa's
-  llvmpipe in a container (software OpenGL, the worst case); a real graphics driver costs
-  less, still well over the 40 MB budget, hence off by default.
+- The mouse wheel jumps instead of animating: Slint animated each notch over many frames
+  and the software renderer redraws the whole list each frame, which looked choppy. The
+  vendored winit backend always reports a reduced motion preference, which Slint uses only
+  for that (`vendor/README.md`). A GPU renderer switch (PR 30) was tried and taken out
+  again: it didn't help.
 
 ### Open items
-- Owner to try Smoother scrolling on Windows (built here only for Linux) and say how it
-  feels and how much memory Task Manager shows with it on and off.
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
   there yet) and on the Debian desktop's own icon theme.
 - Owner still to check wave 1 on Windows (drag, buttons, Snap with Win+arrows, shadow)

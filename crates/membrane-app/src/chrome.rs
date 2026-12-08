@@ -9,15 +9,10 @@ use crate::AppWindow;
 
 /// Chooses the winit backend before the first window, with the attributes a window without
 /// a system frame needs. Windows: keep the drop shadow (and the rounded corners on
-/// Windows 11), which a frameless window loses otherwise. `gpu` draws with OpenGL
-/// (FemtoVG) instead of the software renderer; Slint falls back to software when it can't
-/// make the renderer.
-pub fn select_backend(gpu: bool) {
-    let renderer = if gpu { "femtovg" } else { "software" };
-    tracing::info!("renderer: {renderer}");
+/// Windows 11), which a frameless window loses otherwise.
+pub fn select_backend() {
     let selector = slint::BackendSelector::new()
         .backend_name("winit".into())
-        .renderer_name(renderer.into())
         .with_winit_window_attributes_hook(|attrs| {
             #[cfg(windows)]
             let attrs = {

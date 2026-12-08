@@ -40,7 +40,7 @@ const TILE_WORDS: [&str; 10] = [
     "downloads save folder location unfinished incomplete separate start right away paused pre-allocate preallocate disk space",
     "network listening port upnp router dht peer exchange pex local discovery lsd encryption",
     "seeding ratio days stop seed pause remove goal",
-    "app open at login startup autostart close to tray notify notification finished theme dark light appearance interface size scale scaling zoom dpi magnet links torrent files default handler association smooth smoother scrolling scroll gpu graphics card renderer opengl memory fps",
+    "app open at login startup autostart close to tray notify notification finished theme dark light appearance interface size scale scaling zoom dpi magnet links torrent files default handler association",
     "about version licenses licence slint librqbit funnel sans roboto mono fonts credits files folder settings data usage",
 ];
 
@@ -168,7 +168,6 @@ impl SettingsView {
         d.set_notify_finished(s.app.notify_finished);
         d.set_theme(theme_index(s.app.theme));
         d.set_interface_size(crate::scale::size_index(s.app.interface_size));
-        d.set_smooth_scrolling(s.app.smooth_scrolling);
     }
 
     /// The settings as the pages show them now. Text that doesn't read as a valid value
@@ -261,7 +260,6 @@ impl SettingsView {
             _ => Theme::System,
         };
         s.app.interface_size = crate::scale::size_value(d.get_interface_size());
-        s.app.smooth_scrolling = d.get_smooth_scrolling();
         s
     }
 

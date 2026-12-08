@@ -28,7 +28,6 @@ mod detail_view;
 mod file_icons;
 mod format;
 mod geo;
-mod gpu;
 mod handlers;
 mod icon;
 mod instance;
@@ -132,15 +131,9 @@ fn main() -> anyhow::Result<()> {
         },
         None => instance::Guard::none(),
     };
-    let mut store = settings::Store::load(settings_path);
+    let store = settings::Store::load(settings_path);
     scale::apply(store.settings.app.interface_size);
-    let gpu_start = gpu::begin(state.as_deref(), store.settings.app.smooth_scrolling);
-    if gpu_start.failed_before {
-        tracing::warn!("the last start with the graphics card didn't get its window up: drawing with the CPU");
-        store.settings.app.smooth_scrolling = false;
-        store.save();
-    }
-    chrome::select_backend(gpu_start.gpu);
+    chrome::select_backend();
     let env_limit = |k: &str| {
         std::env::var(k)
             .ok()
@@ -251,22 +244,9 @@ fn main() -> anyhow::Result<()> {
         with_app(move |app, ui| app.open_sources(ui, sources, false));
     }
 
-    if gpu_start.failed_before {
-        ui.global::<SettingsData>().set_smooth_note(
-            "Turned off: the graphics card couldn't draw Membrane last time. Uses more memory. Applies after a restart.".into(),
-        );
-    }
-    let gpu_start = Rc::new(std::cell::RefCell::new(gpu_start));
     let timer = slint::Timer::default();
-    timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
-        let gpu_start = gpu_start.clone();
-        with_app(move |app, ui| {
-            // A second into the event loop with the window up: the renderer works.
-            if !app.hidden {
-                gpu_start.borrow_mut().confirm();
-            }
-            app.refresh(ui)
-        })
+    timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+        with_app(|app, ui| app.refresh(ui))
     });
 
     let _rss_timer = rss_logger(ui.as_weak());
