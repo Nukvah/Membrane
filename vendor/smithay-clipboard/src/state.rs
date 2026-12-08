@@ -314,6 +314,15 @@ impl SeatHandler for State {
             },
             Capability::Pointer => {
                 seat_state.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+
+                // Membrane: drops come with the pointer, so a seat without a keyboard gets
+                // the data device too.
+                if seat_state.data_device.is_none() && self.data_device_manager_state.is_some() {
+                    seat_state.data_device = self
+                        .data_device_manager_state
+                        .as_ref()
+                        .map(|mgr| mgr.get_data_device(qh, &seat));
+                }
             },
             _ => (),
         }
@@ -329,7 +338,10 @@ impl SeatHandler for State {
         let seat_state = self.seats.get_mut(&seat.id()).unwrap();
         match capability {
             Capability::Keyboard => {
-                seat_state.data_device = None;
+                // Membrane: kept while the pointer is there, for drops.
+                if seat_state.pointer.is_none() {
+                    seat_state.data_device = None;
+                }
                 seat_state.primary_device = None;
 
                 if let Some(keyboard) = seat_state.keyboard.take() {
@@ -343,6 +355,10 @@ impl SeatHandler for State {
                     if pointer.version() >= 3 {
                         pointer.release()
                     }
+                }
+                // Membrane: the data device also stays for the pointer, see above.
+                if seat_state.keyboard.is_none() {
+                    seat_state.data_device = None;
                 }
             },
             _ => (),
@@ -389,22 +405,33 @@ impl PointerHandler for State {
 }
 
 impl DataDeviceHandler for State {
+    // Membrane: drag and drop goes to the handler set with `dnd::set_drop_handler`, if any.
     fn enter(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlDataDevice,
+        data_device: &WlDataDevice,
         _: f64,
         _: f64,
         _: &WlSurface,
     ) {
+        crate::dnd::enter(data_device);
     }
 
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        crate::dnd::leave();
+    }
 
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, _: f64, _: f64) {}
 
-    fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+    fn drop_performed(
+        &mut self,
+        conn: &Connection,
+        _: &QueueHandle<Self>,
+        data_device: &WlDataDevice,
+    ) {
+        crate::dnd::drop_performed(conn, data_device);
+    }
 
     // The selection is finished and ready to be used.
     fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
