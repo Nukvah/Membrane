@@ -164,6 +164,7 @@ fn main() -> anyhow::Result<()> {
 
     let ui = AppWindow::new()?;
     ui.set_app_icon(app_icon());
+    let icons: file_icons::SharedIcons = Default::default();
     let mut app = App {
         engine: Some(engine.clone()),
         settings: store,
@@ -179,10 +180,13 @@ fn main() -> anyhow::Result<()> {
         port_note: String::new(),
         list: ListState::default(),
         rows_model: Rc::new(VecModel::default()),
-        file_icons: Default::default(),
+        file_icons: icons.clone(),
         statuses_model: Rc::new(VecModel::default()),
         folders_model: Rc::new(VecModel::default()),
-        files_model: Rc::new(TreeModel::new(file_row)),
+        files_model: Rc::new({
+            let icons = icons.clone();
+            TreeModel::new(move |l| file_row(l, &icons))
+        }),
         add: AddState::default(),
         last_folder: paths::LastFolder::new(state.as_deref()),
         favorites: paths::FavoriteFolders::new(state.as_deref()),
@@ -191,7 +195,7 @@ fn main() -> anyhow::Result<()> {
         native_dialog_open: false,
         drops: Vec::new(),
         remove_ids: Vec::new(),
-        detail: DetailView::default(),
+        detail: DetailView::new(icons),
         prompt: None,
         options_for: None,
         create: Default::default(),
@@ -677,7 +681,7 @@ struct App {
     port_note: String,
     list: ListState,
     rows_model: Rc<VecModel<TorrentItem>>,
-    file_icons: file_icons::FileIcons,
+    file_icons: file_icons::SharedIcons,
     statuses_model: Rc<VecModel<SideItem>>,
     folders_model: Rc<VecModel<SideItem>>,
     files_model: Rc<TreeModel<FileRow>>,
@@ -860,11 +864,14 @@ impl App {
         self.push_sidebar(ui);
         // List icons are 16 px; asked for at the window's scale so they stay sharp.
         let px = (16.0 * ui.window().scale_factor()).ceil() as u32;
+        let mut icons = self.file_icons.borrow_mut();
+        icons.px = px;
         let items: Vec<TorrentItem> = self
             .list
             .visible()
-            .map(|r| to_item(r, self.list.is_selected(r.id), self.file_icons.get(&r.shape, px)))
+            .map(|r| to_item(r, self.list.is_selected(r.id), icons.get(&r.shape, px)))
             .collect();
+        drop(icons);
         sync_model(&self.rows_model, items);
         ui.set_torrent_count(self.list.all().len() as i32);
         ui.set_can_resume(self.list.can_resume());
@@ -958,6 +965,7 @@ impl App {
         };
         ui.set_add_source(SharedString::new());
         ui.set_add_paste(paste);
+        ui.set_add_handoff(false);
         ui.set_add_save_dir(self.default_save_dir().display().to_string().into());
         ui.set_add_start_now(self.settings.settings.downloads.start_now);
         self.push_add(ui);
@@ -1063,10 +1071,24 @@ impl App {
             (true, n) => format!("{n} files").into(),
         });
         let (checked, total) = (tree.checked_count(), tree.file_count());
+        let selected = tree.checked_bytes();
         ui.set_add_selected_size(match a.preview {
-            Some(_) => format::size(tree.checked_bytes()).into(),
+            Some(_) => format::size(selected).into(),
             None => "–".into(),
         });
+        ui.set_add_files_picked(format!("{checked} of {total} selected").into());
+        ui.set_add_summary(
+            match &a.preview {
+                Some(p) => {
+                    let size: u64 = p.files.iter().map(|f| f.len).sum();
+                    let files = if p.files.len() == 1 { "1 file".to_owned() } else { format!("{} files", p.files.len()) };
+                    format!("{} · {} · {files}", p.name, format::size(size))
+                }
+                None => String::new(),
+            }
+            .into(),
+        );
+        ui.set_add_source_ok(a.preview.is_some() && a.error.is_none());
         let save_dir = PathBuf::from(ui.get_add_save_dir().trim());
         let labels = paths::favorite_labels(&self.favorites.list);
         let favorites: Vec<SaveFolder> = self
@@ -1082,18 +1104,19 @@ impl App {
             .collect();
         sync_model(&self.favorites_model, favorites);
         ui.set_add_save_dir_starred(self.favorites.contains(&save_dir));
-        ui.set_add_free_space(
-            paths::free_space(&save_dir)
-                .map(format::size)
-                .unwrap_or_else(|| "–".into())
-                .into(),
-        );
-        let label = match (&a.preview, total, checked) {
-            (Some(_), 1, _) | (None, _, _) => "Add".to_owned(),
-            (Some(_), _, 1) => "Add 1 file".to_owned(),
-            (Some(_), _, n) => format!("Add {n} files"),
+        let disk = paths::disk_space(&save_dir);
+        ui.set_add_free_space(disk.map(|d| format::size(d.0)).unwrap_or_else(|| "–".into()).into());
+        ui.set_add_disk_size(disk.map(|d| format::size(d.1)).unwrap_or_default().into());
+        let (used, picked) = match disk {
+            Some((free, all)) if all > 0 => (
+                (all.saturating_sub(free)) as f32 / all as f32,
+                if a.preview.is_some() { selected as f32 / all as f32 } else { 0.0 },
+            ),
+            _ => (0.0, 0.0),
         };
-        ui.set_add_confirm_label(label.into());
+        ui.set_add_disk_used(used);
+        ui.set_add_disk_selected(picked);
+        ui.set_add_confirm_label("Add torrent".into());
         let can = a.source.is_some()
             && a.error.is_none()
             && match &a.preview {
@@ -1217,6 +1240,8 @@ impl App {
                     self.source_edited(ui, text);
                 } else if !ui.get_remove_open() {
                     self.open_add(ui, false);
+                    // Handed over: the link is known, so its row is left out.
+                    ui.set_add_handoff(true);
                     ui.set_add_source(text.as_str().into());
                     self.source_edited(ui, text);
                 } else if !dropped {
@@ -2107,8 +2132,11 @@ fn next_month_name() -> String {
     format!("{} 1", first.format("%B"))
 }
 
-fn file_row(l: &Line) -> FileRow {
+fn file_row(l: &Line, icons: &file_icons::SharedIcons) -> FileRow {
+    let icon = icons.try_borrow_mut().ok().and_then(|mut i| i.for_line(&l.name, l.folder));
     FileRow {
+        has_icon: icon.is_some(),
+        icon: icon.unwrap_or_default(),
         depth: l.depth as i32,
         name: l.name.as_str().into(),
         size: format::size(l.len).into(),

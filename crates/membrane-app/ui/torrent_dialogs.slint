@@ -1,77 +1,18 @@
 // Dialogs opened from the torrent list's right-click menu: Torrent options, Create
 // torrent, and a one-line name prompt (Rename). Drawn as panels over the main window
-// like the add dialog, so no second window and no second pixel buffer.
+// in the Add torrent dialog's style (dialogs.slint), so no second window and no second
+// pixel buffer.
 
-import { Tokens, Icons, Icon, CheckLine, Button } from "theme.slint";
-import { Scrim, Panel, SmallButton, FieldLabel } from "dialogs.slint";
+import { Tokens, Icons, Icon } from "theme.slint";
+import { Scrim, Panel, DialogHead, DialogFoot, DialogButton, FieldLabel, FieldBox, FieldInput, CheckOption } from "dialogs.slint";
 import { Toggle, NumberBox, AmountBox, Segmented, LimitSlider, TileTitle, SettingRow } from "settings.slint";
 
-component CloseButton inherits Rectangle {
-    callback clicked;
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    background: ta.has-hover ? Tokens.line : Tokens.field;
-    accessible-role: button;
-    accessible-label: "Close";
-    Icon { d: Icons.close; size: 16px; }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
-component DialogHeader inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> subtitle;
-    callback close();
-    spacing: 12px;
-    VerticalLayout {
-        horizontal-stretch: 1;
-        spacing: 2px;
-        alignment: center;
-        Text { text: root.title; color: Tokens.ink; font-size: 20px; font-weight: 800; }
-        if root.subtitle != "": Text { text: root.subtitle; color: Tokens.ink-dim; font-size: 12.5px; overflow: elide; }
-    }
-    CloseButton { y: 0; clicked => { root.close(); } }
-}
-
-// A grey box with an icon and a one-line text field, plus a button on the right.
-component PathField inherits Rectangle {
-    in-out property <string> text;
-    in property <string> icon: Icons.folder;
-    in property <string> placeholder;
-    in property <string> button: "Change…";
-    in property <string> label;
-    callback edited(string);
-    callback browse();
-    height: 46px;
-    border-radius: 14px;
-    background: Tokens.field;
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 8px;
-        spacing: 8px;
-        if root.icon != "": Icon { d: root.icon; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
-        Rectangle {
-            horizontal-stretch: 1;
-            clip: true;
-            TextInput {
-                text <=> root.text;
-                single-line: true;
-                color: Tokens.ink;
-                font-size: 13px;
-                vertical-alignment: center;
-                accessible-label: root.label;
-                edited => { root.edited(self.text); }
-            }
-            if root.text == "" && root.placeholder != "": Text {
-                x: 0;
-                text: root.placeholder;
-                color: Tokens.ink-dim;
-                font-size: 13px;
-                vertical-alignment: center;
-            }
-        }
-        if root.button != "": SmallButton { text: root.button; y: (parent.height - self.height) / 2; clicked => { root.browse(); } }
-    }
+// A white group with a hairline border, like the Settings groups.
+component Group inherits Rectangle {
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Tokens.line;
+    background: Tokens.surface;
 }
 
 // ---- Torrent options ----
@@ -103,10 +44,8 @@ export global OptionsData {
     callback cancel();
 }
 
-component LimitBox inherits Rectangle {
+component LimitBox inherits Group {
     in property <bool> upload;
-    border-radius: 18px;
-    background: upload ? Tokens.peach : Tokens.limit-tile;
     VerticalLayout {
         padding: 14px;
         spacing: 10px;
@@ -157,87 +96,97 @@ export component OptionsDialog inherits Rectangle {
             reject
         }
         Panel {
-            width: 560px;
+            width: 600px;
             height: min(layout.preferred-height, root.height - 32px);
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             layout := VerticalLayout {
-                padding: 24px;
-                spacing: 14px;
-                DialogHeader { title: "Torrent options"; subtitle: OptionsData.name; close => { OptionsData.cancel(); } }
-
+                DialogHead { title: "Torrent options"; subtitle: OptionsData.name; close => { OptionsData.cancel(); } }
                 VerticalLayout {
-                    spacing: 6px;
-                    FieldLabel { text: "Save torrent to"; }
-                    PathField {
-                        label: "Save torrent to";
-                        text <=> OptionsData.save-dir;
-                        browse => { OptionsData.browse-save-dir(); }
-                    }
-                    Text { text: OptionsData.save-note; color: Tokens.ink-dim; font-size: 12px; wrap: word-wrap; }
-                }
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 16px;
+                    padding-bottom: 16px;
+                    spacing: 14px;
 
-                HorizontalLayout {
-                    spacing: 10px;
-                    LimitBox { upload: false; horizontal-stretch: 1; }
-                    LimitBox { upload: true; horizontal-stretch: 1; }
-                }
-                Text {
-                    text: "On top of the limits in Settings: the lower one wins.";
-                    color: Tokens.ink-dim;
-                    font-size: 12px;
-                }
-
-                Rectangle {
-                    border-radius: 18px;
-                    background: Tokens.surface-soft;
                     VerticalLayout {
-                        padding: 14px;
-                        padding-bottom: 6px;
+                        spacing: 6px;
+                        FieldLabel { text: "Save torrent to"; }
                         HorizontalLayout {
-                            TileTitle { text: "SEEDING"; icon: Icons.check; tint: Tokens.accent; }
-                            Segmented {
-                                options: ["Like Settings", "Own limits"];
-                                current <=> OptionsData.seed-mode;
-                                track: Tokens.field;
+                            spacing: 8px;
+                            FieldBox {
+                                icon: Icons.folder;
+                                focused: save.has-focus;
+                                horizontal-stretch: 1;
+                                save := FieldInput { label: "Save torrent to"; text <=> OptionsData.save-dir; escape => { OptionsData.cancel(); } }
                             }
+                            DialogButton { text: "Change…"; clicked => { OptionsData.browse-save-dir(); } }
                         }
-                        if OptionsData.seed-mode == 0: Text {
-                            height: 40px;
-                            text: "Settings: " + OptionsData.seed-global;
+                        if OptionsData.save-note != "": Text { text: OptionsData.save-note; color: Tokens.ink-dim; font-size: 12px; wrap: word-wrap; }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        FieldLabel { text: "Speed limits"; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            LimitBox { upload: false; horizontal-stretch: 1; }
+                            LimitBox { upload: true; horizontal-stretch: 1; }
+                        }
+                        Text {
+                            text: "On top of the limits in Settings: the lower one wins.";
                             color: Tokens.ink-dim;
-                            font-size: 12.5px;
-                            vertical-alignment: center;
+                            font-size: 12px;
                         }
-                        if OptionsData.seed-mode == 1: SettingRow {
-                            label: "Stop seeding at ratio";
-                            hint: "Empty: no limit";
-                            NumberBox { width: 130px; label: "Stop seeding at ratio"; suffix: "ratio"; placeholder: "–"; text <=> OptionsData.seed-ratio; }
-                        }
-                        if OptionsData.seed-mode == 1: SettingRow {
-                            label: "Or after";
-                            hint: "Counted from when it finished";
-                            NumberBox { width: 130px; label: "Seeding days"; suffix: "days"; placeholder: "–"; text <=> OptionsData.seed-days; }
-                        }
-                        if OptionsData.seed-mode == 1: SettingRow {
-                            label: "Then";
-                            last: true;
-                            Segmented {
-                                options: ["Pause", "Remove torrent"];
-                                current <=> OptionsData.seed-then;
-                                track: Tokens.field;
+                    }
+
+                    Group {
+                        VerticalLayout {
+                            padding: 14px;
+                            padding-bottom: 6px;
+                            HorizontalLayout {
+                                TileTitle { text: "SEEDING"; icon: Icons.check; tint: Tokens.accent; }
+                                Segmented {
+                                    options: ["Like Settings", "Own limits"];
+                                    current <=> OptionsData.seed-mode;
+                                    track: Tokens.field;
+                                }
+                            }
+                            if OptionsData.seed-mode == 0: Text {
+                                height: 40px;
+                                text: "Settings: " + OptionsData.seed-global;
+                                color: Tokens.ink-dim;
+                                font-size: 12.5px;
+                                vertical-alignment: center;
+                            }
+                            if OptionsData.seed-mode == 1: SettingRow {
+                                label: "Stop seeding at ratio";
+                                hint: "Empty: no limit";
+                                NumberBox { width: 130px; label: "Stop seeding at ratio"; suffix: "ratio"; placeholder: "–"; text <=> OptionsData.seed-ratio; }
+                            }
+                            if OptionsData.seed-mode == 1: SettingRow {
+                                label: "Or after";
+                                hint: "Counted from when it finished";
+                                NumberBox { width: 130px; label: "Seeding days"; suffix: "days"; placeholder: "–"; text <=> OptionsData.seed-days; }
+                            }
+                            if OptionsData.seed-mode == 1: SettingRow {
+                                label: "Then";
+                                last: true;
+                                Segmented {
+                                    options: ["Pause", "Remove torrent"];
+                                    current <=> OptionsData.seed-then;
+                                    track: Tokens.field;
+                                }
                             }
                         }
                     }
+
+                    // Placeholder: librqbit can't download in order yet.
+                    CheckOption { text: "Download pieces in order"; enabled: false; note: "coming later"; }
                 }
-
-                // Placeholder: librqbit can't download in order yet.
-                CheckLine { text: "Download in sequential order"; enabled: false; note: "coming later"; }
-
-                HorizontalLayout {
-                    spacing: 10px;
-                    Button { text: "Cancel"; horizontal-stretch: 1; clicked => { OptionsData.cancel(); } }
-                    Button { text: "Save"; primary: true; horizontal-stretch: 2; clicked => { OptionsData.save(); } }
+                DialogFoot {
+                    DialogButton { text: "Cancel"; clicked => { OptionsData.cancel(); } }
+                    DialogButton { text: "Save"; primary: true; clicked => { OptionsData.save(); } }
                 }
             }
         }
@@ -280,137 +229,126 @@ export component CreateDialog inherits Rectangle {
             reject
         }
         Panel {
-            width: 520px;
+            width: 600px;
             height: min(layout.preferred-height, root.height - 32px);
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             layout := VerticalLayout {
-                padding: 24px;
-                spacing: 14px;
-                DialogHeader { title: "Create torrent"; subtitle: "Share a file or folder from this computer"; close => { CreateData.cancel(); } }
-
+                DialogHead { title: "Create torrent"; subtitle: "Share a file or folder from this computer"; close => { CreateData.cancel(); } }
                 VerticalLayout {
-                    spacing: 6px;
-                    FieldLabel { text: "File or folder to share"; }
-                    Rectangle {
-                        height: 46px;
-                        border-radius: 14px;
-                        background: Tokens.field;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 16px;
+                    padding-bottom: 16px;
+                    spacing: 14px;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        FieldLabel { text: "File or folder to share"; }
                         HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 8px;
-                            spacing: 6px;
-                            Icon { d: Icons.folder; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
-                            Rectangle {
+                            spacing: 8px;
+                            FieldBox {
+                                icon: Icons.folder;
+                                focused: source.has-focus;
                                 horizontal-stretch: 1;
-                                clip: true;
-                                TextInput {
+                                source := FieldInput {
                                     text <=> CreateData.source;
-                                    single-line: true;
-                                    color: Tokens.ink;
-                                    font-size: 13px;
-                                    vertical-alignment: center;
-                                    accessible-label: "File or folder to share";
-                                    edited => { CreateData.source-edited(self.text); }
-                                }
-                                if CreateData.source == "": Text {
-                                    x: 0;
-                                    text: "Pick a file or a folder";
-                                    color: Tokens.ink-dim;
-                                    font-size: 13px;
-                                    vertical-alignment: center;
+                                    placeholder: "Pick a file or a folder";
+                                    label: "File or folder to share";
+                                    edited(t) => { CreateData.source-edited(t); }
+                                    escape => { CreateData.cancel(); }
                                 }
                             }
-                            SmallButton { text: "File…"; y: (parent.height - self.height) / 2; clicked => { CreateData.browse-file(); } }
-                            SmallButton { text: "Folder…"; y: (parent.height - self.height) / 2; clicked => { CreateData.browse-folder(); } }
+                            DialogButton { text: "File…"; clicked => { CreateData.browse-file(); } }
+                            DialogButton { text: "Folder…"; clicked => { CreateData.browse-folder(); } }
                         }
                     }
-                }
 
-                VerticalLayout {
-                    spacing: 6px;
-                    FieldLabel { text: "Trackers, one per line"; }
-                    Rectangle {
-                        height: 96px;
-                        border-radius: 14px;
-                        background: Tokens.field;
-                        clip: true;
-                        TextInput {
-                            x: 14px;
-                            y: 12px;
-                            width: parent.width - 28px;
-                            height: parent.height - 24px;
-                            text <=> CreateData.trackers;
-                            single-line: false;
-                            wrap: no-wrap;
-                            color: Tokens.ink;
-                            font-size: 13px;
-                            accessible-label: "Trackers, one per line";
-                        }
-                        if CreateData.trackers == "": Text {
-                            x: 14px;
-                            y: 12px;
-                            text: "udp://tracker.example:6969/announce";
-                            color: Tokens.ink-dim;
-                            font-size: 13px;
-                        }
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    FieldLabel { text: "Comment"; }
-                    PathField { label: "Comment"; icon: ""; button: ""; placeholder: "Optional"; text <=> CreateData.comment; }
-                }
-
-                HorizontalLayout {
-                    spacing: 12px;
-                    Text { text: "Piece size"; color: Tokens.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-                    Segmented {
-                        options: ["Auto", "256 KB", "1 MB", "4 MB", "16 MB"];
-                        current <=> CreateData.piece-size;
-                        track: Tokens.field;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-
-                HorizontalLayout {
-                    spacing: 28px;
-                    alignment: start;
-                    CheckLine { text: "Private (trackers only)"; checked <=> CreateData.private; }
-                    CheckLine { text: "Start seeding"; checked <=> CreateData.seed; }
-                }
-
-                if CreateData.busy: VerticalLayout {
-                    spacing: 6px;
-                    Rectangle {
-                        height: 6px;
-                        border-radius: 3px;
-                        background: Tokens.line;
+                    VerticalLayout {
+                        spacing: 6px;
+                        FieldLabel { text: "Trackers, one per line"; }
                         Rectangle {
-                            x: 0;
-                            width: parent.width * clamp(CreateData.progress, 0, 1);
-                            border-radius: 3px;
-                            background: Tokens.accent;
+                            height: 84px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: trackers.has-focus ? Tokens.accent : Tokens.dialog-line;
+                            clip: true;
+                            trackers := TextInput {
+                                x: 10px;
+                                y: 8px;
+                                width: parent.width - 20px;
+                                height: parent.height - 16px;
+                                text <=> CreateData.trackers;
+                                single-line: false;
+                                wrap: no-wrap;
+                                color: Tokens.ink;
+                                font-size: 13px;
+                                accessible-label: "Trackers, one per line";
+                            }
+                            if CreateData.trackers == "": Text {
+                                x: 10px;
+                                y: 8px;
+                                text: "udp://tracker.example:6969/announce";
+                                color: Tokens.ink-faint;
+                                font-size: 13px;
+                            }
                         }
                     }
-                    Text { text: CreateData.progress-label; color: Tokens.ink-dim; font-family: Tokens.num-font; font-size: 12px; }
-                }
-                if !CreateData.busy && CreateData.hint != "": Text {
-                    text: CreateData.hint;
-                    color: CreateData.hint-is-error ? Tokens.danger : Tokens.ink-dim;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
 
-                HorizontalLayout {
-                    spacing: 10px;
-                    Button { text: CreateData.busy ? "Stop" : "Cancel"; horizontal-stretch: 1; clicked => { CreateData.cancel(); } }
-                    Button {
+                    VerticalLayout {
+                        spacing: 6px;
+                        FieldLabel { text: "Comment"; }
+                        FieldBox {
+                            focused: comment.has-focus;
+                            comment := FieldInput { label: "Comment"; placeholder: "Optional"; text <=> CreateData.comment; escape => { CreateData.cancel(); } }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        FieldLabel { text: "Piece size"; vertical-alignment: center; }
+                        Segmented {
+                            options: ["Auto", "256 KB", "1 MB", "4 MB", "16 MB"];
+                            current <=> CreateData.piece-size;
+                            track: Tokens.field;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        CheckOption { text: "Private (trackers only)"; checked <=> CreateData.private; }
+                        CheckOption { text: "Start seeding"; checked <=> CreateData.seed; }
+                    }
+
+                    if CreateData.busy: VerticalLayout {
+                        spacing: 5px;
+                        Rectangle {
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Tokens.track;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * clamp(CreateData.progress, 0, 1);
+                                border-radius: 3px;
+                                background: Tokens.accent;
+                            }
+                        }
+                        Text { text: CreateData.progress-label; color: Tokens.ink-dim; font-size: 12px; }
+                    }
+                    if !CreateData.busy && CreateData.hint != "": Text {
+                        text: CreateData.hint;
+                        color: CreateData.hint-is-error ? Tokens.danger : Tokens.ink-dim;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+                DialogFoot {
+                    DialogButton { text: CreateData.busy ? "Stop" : "Cancel"; clicked => { CreateData.cancel(); } }
+                    DialogButton {
                         text: CreateData.busy ? "Creating…" : "Create…";
                         primary: true;
                         enabled: !CreateData.busy && CreateData.source != "";
-                        horizontal-stretch: 2;
                         clicked => { CreateData.create(); }
                     }
                 }
@@ -446,52 +384,34 @@ export component PromptDialog inherits Rectangle {
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             layout := VerticalLayout {
-                padding: 24px;
-                spacing: 14px;
-                Text { text: root.title; color: Tokens.ink; font-size: 20px; font-weight: 800; wrap: word-wrap; }
+                DialogHead { title: root.title; close => { root.cancel(); } }
                 VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 16px;
+                    padding-bottom: 18px;
                     spacing: 6px;
                     FieldLabel { text: root.label; }
-                    Rectangle {
-                        height: 46px;
-                        border-radius: 14px;
-                        background: Tokens.field;
-                        border-width: input.has-focus ? 1.5px : 0px;
-                        border-color: Tokens.accent;
-                        Rectangle {
-                            x: 14px;
-                            width: parent.width - 28px;
-                            clip: true;
-                            input := TextInput {
-                                text <=> root.text;
-                                single-line: true;
-                                color: Tokens.ink;
-                                font-size: 14px;
-                                vertical-alignment: center;
-                                accessible-label: root.label;
-                                accepted => { root.confirm(self.text); }
-                                key-pressed(e) => {
-                                    if e.text == Key.Escape {
-                                        root.cancel();
-                                        return accept;
-                                    }
-                                    reject
-                                }
-                            }
+                    FieldBox {
+                        focused: input.has-focus;
+                        input := FieldInput {
+                            text <=> root.text;
+                            label: root.label;
+                            accepted => { root.confirm(root.text); }
+                            escape => { root.cancel(); }
                         }
                     }
                     if root.hint != "": Text { text: root.hint; color: Tokens.danger; font-size: 12px; wrap: word-wrap; }
                 }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Button { text: "Cancel"; horizontal-stretch: 1; clicked => { root.cancel(); } }
-                    Button { text: root.confirm-label; primary: true; horizontal-stretch: 1; enabled: root.text != ""; clicked => { root.confirm(root.text); } }
+                DialogFoot {
+                    DialogButton { text: "Cancel"; clicked => { root.cancel(); } }
+                    DialogButton { text: root.confirm-label; primary: true; enabled: root.text != ""; clicked => { root.confirm(root.text); } }
                 }
             }
         }
     }
     init => {
-        input.focus();
-        input.select-all();
+        input.focus-input();
+        input.select-text();
     }
 }

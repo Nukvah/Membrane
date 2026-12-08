@@ -1,18 +1,23 @@
-//! File-type icons from the system for the list rows: the one file's icon for single-file
-//! torrents, a folder for the rest.
+//! File-type icons from the system for the list rows (the one file's icon for single-file
+//! torrents, a folder for the rest) and the file trees of the Files tab and the add dialog.
 //!
 //! Windows asks the shell by extension (`SHGetFileInfoW`, no file needed). Linux follows
 //! the freedesktop specs: the extension gives a MIME type (`mime/globs2`), the MIME type an
 //! icon name, and the icon theme a PNG or SVG of the nearest size. Lookups are cached per
 //! extension and pixel size, so each one runs once.
 
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use membrane_core::Shape;
 use slint::Image;
 
+/// One cache for the list and both file trees.
+pub type SharedIcons = Rc<RefCell<FileIcons>>;
+
 #[derive(Default)]
 pub struct FileIcons {
+    /// Physical pixels of a 16 px icon at the window's scale; set with every list refresh.
+    pub px: u32,
     cache: HashMap<(String, u32), Option<Image>>,
     #[cfg(unix)]
     xdg: Option<xdg::Lookup>,
@@ -33,6 +38,13 @@ impl FileIcons {
         let image = self.load(&key, px);
         self.cache.insert((key, px), image.clone());
         image
+    }
+
+    /// The icon for a line of a file tree, 16 px at the window's scale.
+    pub fn for_line(&mut self, name: &str, folder: bool) -> Option<Image> {
+        let shape = if folder { Shape::Folder } else { Shape::File(name.to_owned()) };
+        let px = self.px.max(16);
+        self.get(&shape, px)
     }
 
     #[cfg(windows)]

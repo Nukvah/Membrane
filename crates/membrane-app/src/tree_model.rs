@@ -9,15 +9,15 @@ use crate::tree::{FileTree, Line};
 
 pub struct TreeModel<T> {
     pub tree: Rc<RefCell<FileTree>>,
-    make: fn(&Line) -> T,
+    make: Box<dyn Fn(&Line) -> T>,
     notify: ModelNotify,
 }
 
 impl<T> TreeModel<T> {
-    pub fn new(make: fn(&Line) -> T) -> Self {
+    pub fn new(make: impl Fn(&Line) -> T + 'static) -> Self {
         Self {
             tree: Rc::default(),
-            make,
+            make: Box::new(make),
             notify: ModelNotify::default(),
         }
     }

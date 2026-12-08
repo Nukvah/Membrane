@@ -32,6 +32,17 @@ pub fn free_space(path: &Path) -> Option<u64> {
     }
 }
 
+/// Free and total space of the drive that holds `path`, even if `path` doesn't exist yet.
+pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    let mut p = path;
+    loop {
+        if p.exists() {
+            return Some((fs4::available_space(p).ok()?, fs4::total_space(p).ok()?));
+        }
+        p = p.parent()?;
+    }
+}
+
 /// The save folder picked last time, kept in a one-line text file.
 pub struct LastFolder(Option<PathBuf>);
 

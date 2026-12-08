@@ -99,7 +99,8 @@ and `render.sh` (headless Chrome, 2x).
 | 2d | New toolbar ("All torrents" title, resume / pause / remove, sort, search, blue Add), doubling as the title bar; Space starts / pauses the selection | **Built** (PR 23) |
 | 2e | List file-type icons from the system | **Built** (PR 24) |
 | 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | **Built** (PR 25) |
-| 4 | Add torrent and other dialogs, file-tree icons, Settings pages (Back / sections / About) | To do |
+| 4a | Add torrent and other dialogs, file-tree icons | **Built** |
+| 4b | Settings pages (Back / sections / About), Interface size | To do |
 | 5 | Dark theme, polish | To do |
 
 ### What wave 1 and 2a changed (code map)
@@ -228,6 +229,31 @@ and `render.sh` (headless Chrome, 2x).
 - New tokens: `insp`, `line-soft`, `piece-partly`, `peer-bar`, `pill-ok`, `pill-busy`,
   `pill-error`, `flag-line` (dark values are stand-ins until wave 5).
 - Screens: `docs/app/quiet-native-inspector/`.
+
+### What wave 4a changed (code map)
+- `ui/dialogs.slint` holds the shared dialog parts: `Scrim`, `Panel` (radius 12,
+  `Tokens.dialog-line` border), `DialogHead` (title, grey subtitle, close), `DialogFoot`
+  (`Tokens.insp` strip with a hairline, buttons on the right), `DialogButton` (34 px;
+  primary blue, danger red), `FieldLabel`, `FieldBox` (34 px bordered field with a leading
+  icon, blue ring on focus), `FieldInput` (`focus-input`, `select-text`, `paste-text`),
+  `CheckOption`, `FolderChip`, `SearchBox`.
+- Add torrent (600 px): subtitle "name · size · N files" once the metadata is in. The
+  "Magnet link or .torrent file" row shows only when opened from the Add button or Ctrl+O
+  (`add-handoff` is false); a torrent handed over by another start, the command line or a
+  drop hides it (`open_sources` sets it after `open_add`). Save to with a star and the
+  starred-folder chips; a disk bar with the used space grey (`Tokens.disk-used`) and the
+  selection blue, "N selected" and "free of total" under it (`paths::disk_space`, fs4).
+  Files: "N of M selected", search, a bordered tree of 32 px rows with system icons.
+- Remove: the Remove button turns red once "Also delete the downloaded files" is ticked.
+- Torrent options, Create torrent and Rename (`ui/torrent_dialogs.slint`) use the same
+  head, fields, buttons and foot; the limit and seeding boxes are white bordered groups.
+  Their toggles, number boxes and sliders are still the Settings widgets (restyled in 4b).
+- File-tree icons: `TreeModel` takes a closure, so the Add dialog's tree and the Files tab
+  get icons from one shared `FileIcons` (`file_icons::SharedIcons`, `for_line`); folders
+  get the folder icon, files the icon for their extension.
+- Inspector Save to: a multi-file torrent's own folder is left out even after the torrent
+  was renamed in the list.
+- Screens: `docs/app/quiet-native-dialogs/`.
 
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
