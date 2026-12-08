@@ -29,6 +29,7 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 | Trackers tab | `trackers`, `trackers-sort`, `trackers-1280x720` |
 | Peers tab | `peers`, `peers-1280x720` |
 | Files tab | `files`, `files-1280x720` |
+| Create torrent | `create-torrent`, `create-torrent-empty` (+ `dark-`) |
 | Settings | `settings-speed` (+`-full`, `-1280x720`), `settings-general` (+`-full`), `settings-about` |
 
 Mockups are `.webp` at 1x in `mockups/`. `source/` has the Python generators (HTML)
@@ -329,6 +330,21 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
 - Peers tab: with no peers, a spacer takes the spare height, so the speed card above no
   longer stretches (light had it too).
 - Screens: `docs/app/quiet-native-dark/` (main, Add torrent, Speed & data, About).
+
+### Create torrent page (code map)
+- `ui/create.slint`: `CreateData` (moved from `torrent_dialogs.slint`, the old dialog is
+  gone) and `CreatePage`: What to share (drop area, or the picked source with Change…,
+  Name for folders, Piece size), Trackers (+ Private), After creating (Comment, Start
+  seeding), and a footer with the progress, time left, Cancel and Create torrent….
+- The sidebar has "Create torrent" under a line after the status filters; it is view 2 in
+  `app.slint` (0 list, 1 Settings). Ctrl+N and the list's menu open it too.
+- `menus.rs`: `set_create_source` (picked or dropped; a drop on the page picks the source
+  instead of adding a torrent), `auto_piece_length` (about 1,500 pieces, 256 KiB to
+  16 MiB), `stop_create`, `finish_create` (back to the list after a torrent is made).
+- `CreateRequest.name` (core): a folder's torrent can be renamed; a single file keeps its
+  own name, because it is seeded from where it is under that name.
+- The drop area's border is solid: Slint has no dashed borders.
+- Screens: `docs/app/create-torrent/`.
 
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
