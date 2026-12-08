@@ -217,8 +217,7 @@ and `render.sh` (headless Chrome, 2x).
   - Peers: sort Down, Up, Progress, Client, Country. Three country chips, the rest behind
     "+N more" (a menu); a chosen country from the menu takes the third chip's place.
     36 px rows; totals under the speeds from core `Peer.fetched` / `uploaded`
-    (librqbit's per-peer counters). Addresses stay masked ("81.183.24.•••"), unlike the
-    mockup; say if they should show in full.
+    (librqbit's per-peer counters). Addresses in full, as in the mockup (owner's call).
   - Files: sort Name (folders first), Size, Progress, Priority (`tree::FileSort`,
     `FileTree::sort` reorders siblings and keeps subtrees, selection and anchor; Progress
     and Priority are kept up every second). Two-line rows, 44 px mini bar, priority menu
@@ -237,7 +236,6 @@ and `render.sh` (headless Chrome, 2x).
   and on the Debian TV. The TV showed the app far too small before; the cause is probably
   GNOME on X11 keeping its window scale out of `Xft.dpi` (not confirmed). Ask for
   `echo $XDG_SESSION_TYPE; xrdb -query | grep -i dpi; gsettings get org.gnome.desktop.interface scaling-factor`.
-- Owner to decide whether peer addresses show in full like the mockup (masked now).
 
 ## Testing in a Linux container
 - `Xvfb :9 -screen 0 1920x1080x24` plus `openbox`; drive with `xdotool`, screenshot with
