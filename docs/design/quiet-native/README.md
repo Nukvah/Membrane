@@ -31,6 +31,7 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 | Files tab | `files`, `files-1280x720` |
 | Create torrent | `create-torrent`, `create-torrent-empty` (+ `dark-`) |
 | Settings | `settings-speed` (+`-full`, `-1280x720`), `settings-general` (+`-full`), `settings-about` |
+| Statistics | `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720` (+ `dark-`) |
 
 Mockups are `.webp` at 1x in `mockups/`. `source/` has the Python generators (HTML)
 and `render.sh` (headless Chrome, 2x).
@@ -370,6 +371,26 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
 - Search: groups 9 (modes) and 10 (the preview) are on page 2, About moved to 11
   (`settings_view::page_of`, `TILE_WORDS`).
 - Screens: `docs/app/remote-settings/`.
+
+### Statistics page (code map)
+- Approved mockups: `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720`
+  (+ `dark-`), from `source/gen5.py`.
+- `ui/stats.slint`: `StatsData`, `StatsPage` (view 3 in `app.slint`), "Statistics" under
+  Create torrent in the sidebar. Groups: the month (‹ › steps through the months counted;
+  tiles Downloaded, Uploaded, Ratio, Busiest day; a bar per day, download blue beside upload
+  green, tooltip on hover; the data cap line with a link to its settings), By month (last 12
+  months or All, a dashed cap line only when some month reaches half the cap; clicking a
+  month shows its days above; a note until the first month has ended), All time, Shared the
+  most (top 5 of the list by lifetime upload from `torrents.toml`, or by ratio).
+- `BarChart`: grid lines with round steps (`stats::scale`: 1, 2, 2.5 or 5 × 10ⁿ), dashes
+  for the cap (Slint has no dashed lines).
+- `src/stats.rs`: `StatsView` fills `StatsData` every second while the page shows; opening
+  the page goes back to the current month.
+- `usage.rs`: an ended month is kept in `usage-history.toml` (`History`: `since`, `months`,
+  `added`, `finished`). `since` is the first day with data when the file is first made.
+  `rules::Meta::observe` returns how many torrents were new and how many were seen
+  finishing, and `Usage::note` counts them.
+- Screens: `docs/app/statistics/`.
 
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run

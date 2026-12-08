@@ -40,6 +40,7 @@ mod rules;
 mod scale;
 mod settings;
 mod settings_view;
+mod stats;
 mod tray;
 mod tree;
 mod tree_model;
@@ -170,6 +171,7 @@ fn main() -> anyhow::Result<()> {
         settings: store,
         base,
         settings_view: SettingsView::new(&ui),
+        stats: stats::StatsView::new(&ui),
         usage: usage::Usage::load(state.as_deref(), today),
         meta: rules::Meta::load(state.as_deref()),
         queue: rules::Queue::default(),
@@ -669,6 +671,7 @@ struct App {
     settings: settings::Store,
     base: EngineBase,
     settings_view: SettingsView,
+    stats: stats::StatsView,
     usage: usage::Usage,
     meta: rules::Meta,
     queue: rules::Queue,
@@ -769,6 +772,14 @@ impl App {
         if ui.get_view() == 1 {
             self.push_live(ui, down, up);
         }
+        if ui.get_view() == 3 {
+            self.push_stats(ui);
+        }
+    }
+
+    fn push_stats(&mut self, ui: &AppWindow) {
+        let today = chrono::Local::now().date_naive();
+        self.stats.push(ui, &self.usage, &self.settings.settings, self.list.all(), &self.meta, today);
     }
 
     fn set_priority(&mut self, ui: &AppWindow, line: usize, p: Priority) {
@@ -1492,7 +1503,8 @@ impl App {
         }
         self.usage.count(today, engine.transferred());
 
-        self.meta.observe(&rows, unix, |r| finished_time(&engine, r));
+        let (added, finished) = self.meta.observe(&rows, unix, |r| finished_time(&engine, r));
+        self.usage.note(added, finished);
 
         // Finished downloads: notify, and move out of the unfinished folder.
         let done: HashSet<usize> = rows
@@ -2109,12 +2121,38 @@ fn wire_settings(ui: &AppWindow) {
         })
     });
     d.on_search_edited(|text| with_app(move |app, ui| app.settings_view.search(ui, &text)));
+    let st = ui.global::<StatsData>();
+    st.on_step(|by| {
+        with_app(move |app, ui| {
+            app.stats.step(&app.usage, by);
+            app.push_stats(ui);
+        })
+    });
+    st.on_pick_month(|i| {
+        with_app(move |app, ui| {
+            app.stats.pick_bar(&app.usage, i as usize);
+            app.push_stats(ui);
+        })
+    });
+    st.on_changed(|| with_app(|app, ui| app.push_stats(ui)));
+    st.on_cap_settings(|| {
+        with_app(|app, ui| {
+            ui.global::<SettingsData>().set_page(0);
+            ui.set_view(1);
+            let down: f64 = app.list.all().iter().map(|r| r.down_speed).sum();
+            let up: f64 = app.list.all().iter().map(|r| r.up_speed).sum();
+            app.push_live(ui, down, up);
+        })
+    });
     ui.on_view_changed(|view| {
         with_app(move |app, ui| {
             if view == 1 {
                 let down: f64 = app.list.all().iter().map(|r| r.down_speed).sum();
                 let up: f64 = app.list.all().iter().map(|r| r.up_speed).sum();
                 app.push_live(ui, down, up);
+            } else if view == 3 {
+                app.stats.reset();
+                app.push_stats(ui);
             } else {
                 ui.invoke_focus_list();
             }

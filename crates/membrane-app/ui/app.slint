@@ -12,6 +12,7 @@ import { Sidebar, SideItem } from "sidebar.slint";
 import { SettingsView, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
 import { OptionsDialog, OptionsData, PromptDialog } from "torrent_dialogs.slint";
 import { CreatePage, CreateData } from "create.slint";
+import { StatsPage, StatsData, StatBar, TopRow } from "stats.slint";
 import "fonts/FunnelSans-Light.ttf";
 import "fonts/FunnelSans-Regular.ttf";
 import "fonts/FunnelSans-Medium.ttf";
@@ -20,7 +21,7 @@ import "fonts/FunnelSans-Bold.ttf";
 import "fonts/FunnelSans-ExtraBold.ttf";
 import "fonts/RobotoMono-Regular.ttf";
 
-export { SideItem, OptionsData, CreateData, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
+export { SideItem, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -196,7 +197,7 @@ export component AppWindow inherits Window {
     in property <string> month-cap;
     in property <string> notice;
     in property <bool> drop-hover;
-    // 0 library, 1 settings
+    // 0 library, 1 settings, 2 create torrent, 3 statistics
     in-out property <int> view: 0;
     callback view-changed(int);
 
@@ -340,6 +341,7 @@ export component AppWindow inherits Window {
                 current: root.filter;
                 settings-open: root.view == 1;
                 create-open: root.view == 2;
+                stats-open: root.view == 3;
                 total-down: root.total-down;
                 total-up: root.total-up;
                 free-space: root.free-space;
@@ -358,6 +360,12 @@ export component AppWindow inherits Window {
                     root.view-changed(root.view);
                 }
                 create => { root.create-torrent(); }
+                statistics => {
+                    if root.view != 3 {
+                        root.view = 3;
+                        root.view-changed(3);
+                    }
+                }
                 drag => { root.window-drag(); }
                 toggle-maximized => { root.window-toggle-maximized(); }
             }
@@ -366,7 +374,7 @@ export component AppWindow inherits Window {
                 Toolbar {
                     title: root.view == 1
                         ? (SettingsData.page == 0 ? "Speed & data" : SettingsData.page == 1 ? "General" : SettingsData.page == 2 ? "Remote" : "About")
-                        : root.view == 2 ? "Create torrent" : root.list-title;
+                        : root.view == 2 ? "Create torrent" : root.view == 3 ? "Statistics" : root.list-title;
                     list-tools: root.view == 0;
                     settings-search: root.view == 1;
                     can-resume: root.can-resume;
@@ -392,6 +400,8 @@ export component AppWindow inherits Window {
                 }
 
                 if root.view == 2: CreatePage { vertical-stretch: 1; }
+
+                if root.view == 3: StatsPage { vertical-stretch: 1; }
 
                 if root.view == 1: SettingsView {
                     vertical-stretch: 1;

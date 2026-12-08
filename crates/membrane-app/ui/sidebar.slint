@@ -69,6 +69,8 @@ export component Sidebar inherits Rectangle {
     in property <bool> settings-open;
     // The Create torrent page is showing.
     in property <bool> create-open;
+    // The Statistics page is showing.
+    in property <bool> stats-open;
     in property <string> total-down;
     in property <string> total-up;
     in property <string> free-space;
@@ -78,6 +80,7 @@ export component Sidebar inherits Rectangle {
     callback pick(int);
     callback settings();
     callback create();
+    callback statistics();
     callback drag();
     callback toggle-maximized();
     width: 208px;
@@ -128,7 +131,7 @@ export component Sidebar inherits Rectangle {
                     : s.key == 4 ? Icons.check : s.key == 5 ? Icons.alert : Icons.list;
                 label: s.label;
                 count: s.count;
-                on: !root.settings-open && !root.create-open && s.key == root.current;
+                on: !root.settings-open && !root.create-open && !root.stats-open && s.key == root.current;
                 clicked => { root.pick(s.key); }
             }
             Rectangle {
@@ -141,6 +144,12 @@ export component Sidebar inherits Rectangle {
                 on: root.create-open;
                 clicked => { root.create(); }
             }
+            NavItem {
+                icon: Icons.chart;
+                label: "Statistics";
+                on: root.stats-open;
+                clicked => { root.statistics(); }
+            }
             if root.folders.length > 0: HorizontalLayout {
                 padding-left: 10px;
                 padding-top: 16px;
@@ -151,7 +160,7 @@ export component Sidebar inherits Rectangle {
                 icon: Icons.folder;
                 label: f.label;
                 count: f.count;
-                on: !root.settings-open && !root.create-open && f.key == root.current;
+                on: !root.settings-open && !root.create-open && !root.stats-open && f.key == root.current;
                 clicked => { root.pick(f.key); }
             }
         }
