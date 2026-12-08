@@ -1719,12 +1719,21 @@ impl WinitWindowAdapter {
                     }
                 };
                 let phase = winit_touch_phase(*phase);
+                // Membrane: a mouse-wheel notch jumps in one frame instead of animating over
+                // many (with the software renderer each animation frame redraws the whole list,
+                // which looked choppy). A Flickable takes the jump when the motion preference is
+                // reduced, so it is reduced only while the wheel event is handled: elsewhere the
+                // preference also turns off every `animate` in the UI.
+                let ctx = WindowInner::from_pub(self.window()).context().clone();
+                let before = ctx.motion_preference();
+                ctx.set_motion_preference(i_slint_core::MotionPreference::Reduced);
                 self.dispatch_internal_event(BackendMouseEvent::Wheel {
                     position: self.cursor_pos.get(),
                     delta_x,
                     delta_y,
                     phase,
                 });
+                ctx.set_motion_preference(before);
             }
             WinitWindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {

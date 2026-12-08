@@ -230,7 +230,7 @@ component FolderChip inherits Rectangle {
     row := HorizontalLayout {
         alignment: center;
         spacing: 5px;
-        Icon { d: Icons.star; size: 12px; weight: 2; tint: Tokens.up; y: (parent.height - self.height) / 2; }
+        Icon { d: Icons.star; size: 12px; weight: 2; tint: Tokens.warn; y: (parent.height - self.height) / 2; }
         Text {
             text: folder.label;
             color: folder.current ? Tokens.accent : Tokens.ink-dim;
@@ -416,7 +416,7 @@ export component AddDialog inherits Rectangle {
                                     background: star-ta.has-hover ? Tokens.field : transparent;
                                     accessible-role: button;
                                     accessible-label: root.save-dir-starred ? "Remove from favourite folders" : "Add to favourite folders";
-                                    Icon { d: Icons.star; size: 14px; weight: 2; filled: root.save-dir-starred; tint: root.save-dir-starred ? Tokens.up : Tokens.ink-faint; }
+                                    Icon { d: Icons.star; size: 14px; weight: 2; filled: root.save-dir-starred; tint: root.save-dir-starred ? Tokens.warn : Tokens.ink-faint; }
                                     star-ta := TouchArea { mouse-cursor: pointer; clicked => { root.star-save-dir(); } }
                                 }
                             }
