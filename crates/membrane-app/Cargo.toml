@@ -21,7 +21,7 @@ notify-rust = { version = "4", default-features = false, features = ["z"] }
 fs4 = "0.13"
 membrane-core = { path = "../membrane-core" }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
-slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "renderer-femtovg", "compat-1-2", "unstable-winit-030"] }
+slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030"] }
 tracing = "0.1"
 png = "0.18"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }

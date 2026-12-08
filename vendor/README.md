@@ -57,6 +57,11 @@ and makes a new one at the next frame after it is restored. Hiding a window (clo
 tray) already gave everything back through `SLINT_DESTROY_WINDOW_ON_HIDE`, which Membrane sets.
 Worth offering upstream (github.com/slint-ui/slint); once Slint frees it by itself, drop the folder
 and its `[patch.crates-io]` entry.
+Second change, in `lib.rs` (`bind_context`) and `windows_settings.rs`: the motion preference is
+always "reduced", so ListView and ScrollView jump by each mouse-wheel notch in one frame instead
+of animating it (each animation frame redraws the whole list with the software renderer, which
+looked choppy). Slint uses the motion preference only for that. Membrane-only; to undo, restore
+the two files from the folder's first commit.
 
 These librqbit changes are worth offering upstream (github.com/ikatson/rqbit). Once upstream has them, or
 an equivalent, drop the librqbit folders and their `[patch.crates-io]` entries.

@@ -294,9 +294,6 @@ pub struct AppOptions {
     pub theme: Theme,
     /// Interface size in percent; 0 follows the system's scale. Read at start.
     pub interface_size: u32,
-    /// Draw with the graphics card (OpenGL) instead of the CPU: smoother scrolling, more
-    /// memory. Read at start.
-    pub smooth_scrolling: bool,
 }
 
 impl Default for AppOptions {
@@ -307,7 +304,6 @@ impl Default for AppOptions {
             notify_finished: true,
             theme: Theme::System,
             interface_size: 0,
-            smooth_scrolling: false,
         }
     }
 }
