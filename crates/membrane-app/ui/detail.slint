@@ -696,7 +696,7 @@ component PriorityPick inherits Rectangle {
         spacing: 2px;
         Text {
             text: root.labels[root.priority];
-            color: root.priority == 0 ? Tokens.up : root.priority == 2 ? Tokens.ink-faint : Tokens.ink-dim;
+            color: root.priority == 0 ? Tokens.warn : root.priority == 2 ? Tokens.ink-faint : Tokens.ink-dim;
             font-size: 12px;
             vertical-alignment: center;
         }
@@ -782,7 +782,7 @@ component FileLine inherits Rectangle {
         Rectangle {
             width: 16px;
             if f.has-icon: Image { source: f.icon; width: 16px; height: 16px; image-rendering: smooth; opacity: f.checked == 0 ? 0.5 : 1; }
-            if !f.has-icon: Icon { d: f.folder ? Icons.folder : Icons.file; size: 16px; tint: f.folder ? Tokens.up : Tokens.ink-dim; }
+            if !f.has-icon: Icon { d: f.folder ? Icons.folder : Icons.file; size: 16px; tint: f.folder ? Tokens.warn : Tokens.ink-dim; }
         }
         VerticalLayout {
             alignment: center;
