@@ -1210,6 +1210,13 @@ impl App {
 
     fn take_drops(&mut self, ui: &AppWindow) {
         ui.set_drop_hover(false);
+        // On the Create torrent page a drop is the file or folder to share.
+        if ui.get_view() == 2 {
+            if let Some(path) = std::mem::take(&mut self.drops).into_iter().next() {
+                self.set_create_source(ui, path);
+            }
+            return;
+        }
         let drops: Vec<String> = std::mem::take(&mut self.drops)
             .iter()
             .map(|p| p.display().to_string())

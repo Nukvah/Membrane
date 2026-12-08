@@ -10,7 +10,8 @@ import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
 import { Sidebar, SideItem } from "sidebar.slint";
 import { SettingsView, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
-import { OptionsDialog, OptionsData, CreateDialog, CreateData, PromptDialog } from "torrent_dialogs.slint";
+import { OptionsDialog, OptionsData, PromptDialog } from "torrent_dialogs.slint";
+import { CreatePage, CreateData } from "create.slint";
 import "fonts/FunnelSans-Light.ttf";
 import "fonts/FunnelSans-Regular.ttf";
 import "fonts/FunnelSans-Medium.ttf";
@@ -228,7 +229,6 @@ export component AppWindow inherits Window {
     // Save the selected torrent's .torrent file.
     callback export-selected();
     in-out property <bool> options-open;
-    in-out property <bool> create-open;
 
     // One-line prompt (rename)
     in-out property <bool> prompt-open;
@@ -290,7 +290,7 @@ export component AppWindow inherits Window {
     }
 
     // A dialog or overlay is open over the window.
-    property <bool> modal-open: root.add-open || root.remove-open || root.options-open || root.create-open
+    property <bool> modal-open: root.add-open || root.remove-open || root.options-open
         || root.prompt-open || root.about-slint-open || root.licenses-open;
 
     keys := FocusScope {
@@ -338,6 +338,7 @@ export component AppWindow inherits Window {
                 folders: root.side-folders;
                 current: root.filter;
                 settings-open: root.view == 1;
+                create-open: root.view == 2;
                 total-down: root.total-down;
                 total-up: root.total-up;
                 free-space: root.free-space;
@@ -355,6 +356,7 @@ export component AppWindow inherits Window {
                     root.view = root.view == 1 ? 0 : 1;
                     root.view-changed(root.view);
                 }
+                create => { root.create-torrent(); }
                 drag => { root.window-drag(); }
                 toggle-maximized => { root.window-toggle-maximized(); }
             }
@@ -363,7 +365,7 @@ export component AppWindow inherits Window {
                 Toolbar {
                     title: root.view == 1
                         ? (SettingsData.page == 0 ? "Speed & data" : SettingsData.page == 1 ? "General" : "About")
-                        : root.list-title;
+                        : root.view == 2 ? "Create torrent" : root.list-title;
                     list-tools: root.view == 0;
                     settings-search: root.view == 1;
                     can-resume: root.can-resume;
@@ -387,6 +389,8 @@ export component AppWindow inherits Window {
                     minimize => { root.window-minimize(); }
                     close => { root.window-close(); }
                 }
+
+                if root.view == 2: CreatePage { vertical-stretch: 1; }
 
                 if root.view == 1: SettingsView {
                     vertical-stretch: 1;
@@ -536,13 +540,6 @@ export component AppWindow inherits Window {
     }
 
     if root.options-open: OptionsDialog {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-    }
-
-    if root.create-open: CreateDialog {
         x: 0;
         y: 0;
         width: root.width;

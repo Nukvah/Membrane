@@ -889,7 +889,7 @@ impl Engine {
             let result = async {
                 let spawner = librqbit::spawn_utils::BlockingSpawner::new(1);
                 let opts = librqbit::CreateTorrentOptions {
-                    name: None,
+                    name: req.name.as_deref(),
                     trackers: req.trackers.clone(),
                     piece_length: req.piece_length,
                     private: req.private,
@@ -1164,6 +1164,9 @@ pub struct CreateRequest {
     pub comment: Option<String>,
     /// Bytes per piece; `None` picks one from the size.
     pub piece_length: Option<u32>,
+    /// The torrent's name; `None` uses the file or folder name. Only for a folder: a
+    /// single file is seeded under its own name.
+    pub name: Option<String>,
     /// Where the .torrent file goes.
     pub save_to: PathBuf,
     /// Add it to the list and seed it.
