@@ -338,7 +338,9 @@ component PiecesGrid inherits Rectangle {
         width: root.cell;
         height: 8px;
         border-radius: 2px;
-        background: d.state == 3 || d.state == 2 ? Tokens.accent : d.state == 1 ? Tokens.piece-have : d.state == 4 ? Tokens.piece-partly : Tokens.track;
+        background: d.state == 2 ? Tokens.piece-new : d.state == 3 ? Tokens.accent : d.state == 1 ? Tokens.piece-have : d.state == 4 ? Tokens.piece-partly : Tokens.track;
+        // A just-finished piece fades from bright to the finished blue; other changes are instant.
+        animate background { duration: d.state == 1 ? 2200ms : 0ms; easing: ease-out; }
     }
 }
 

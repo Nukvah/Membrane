@@ -883,10 +883,6 @@ impl Drop for Backend {
 impl i_slint_core::platform::Platform for Backend {
     fn bind_context(&self, _ctx: i_slint_core::SlintContextWeak, _: i_slint_core::InternalToken) {
         let _ = self.shared_data.context.set(_ctx.clone());
-        // Membrane: the mouse wheel jumps instead of animating (see windows_settings.rs).
-        if let Some(ctx) = _ctx.upgrade() {
-            ctx.set_motion_preference(i_slint_core::MotionPreference::Reduced);
-        }
         #[cfg(xdg_desktop_settings)]
         {
             *self.xdg_watcher.borrow_mut() =
