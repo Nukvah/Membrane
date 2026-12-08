@@ -94,7 +94,7 @@ export component Sidebar inherits Rectangle {
                 // The mark has less air around it than the mockup's 22 px icon: 18 px + 2 px.
                 padding-left: 10px;
                 spacing: 11px;
-                Image { source: Tokens.mark; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+                Image { source: Tokens.dark ? Tokens.mark-white : Tokens.mark; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
                 Text { text: "Membrane"; font-size: 14.5px; font-weight: 600; color: Tokens.ink; vertical-alignment: center; }
             }
         }

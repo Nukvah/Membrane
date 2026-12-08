@@ -1864,6 +1864,12 @@ impl App {
         let (size, px) = icon::rgba(icon::Kind::TrayBlack, (64.0 * scale).ceil() as u32);
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
         ui.global::<Tokens>().set_mark_large(slint::Image::from_rgba8(buf));
+        let (size, px) = icon::rgba(icon::Kind::TrayWhite, (18.0 * scale).ceil() as u32);
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        ui.global::<Tokens>().set_mark_white(slint::Image::from_rgba8(buf));
+        let (size, px) = icon::rgba(icon::Kind::TrayWhite, (64.0 * scale).ceil() as u32);
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        ui.global::<Tokens>().set_mark_large_white(slint::Image::from_rgba8(buf));
     }
 
     /// Tray icon on while "Close to tray" is on, if the desktop has a tray.

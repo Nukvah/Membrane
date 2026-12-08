@@ -20,7 +20,7 @@ macro_rules! sizes {
 
 const APP: &[(u32, &[u8])] = sizes!("app": 16, 20, 24, 32, 40, 48, 56, 64, 80, 96, 128, 256);
 const TRAY_BLACK: &[(u32, &[u8])] = sizes!("tray-black": 16, 20, 22, 24, 32, 40, 48, 64, 80, 96, 128, 192);
-const TRAY_WHITE: &[(u32, &[u8])] = sizes!("tray-white": 16, 20, 22, 24, 32, 40, 48, 64);
+const TRAY_WHITE: &[(u32, &[u8])] = sizes!("tray-white": 16, 20, 22, 24, 32, 40, 48, 64, 80, 96, 128, 192);
 
 /// PNG file bytes of the smallest stored size that is at least `size` (else the largest),
 /// with that size.
