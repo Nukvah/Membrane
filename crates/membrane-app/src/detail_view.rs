@@ -398,7 +398,7 @@ impl DetailView {
         PeerItem {
             flag: c.map(|c| self.flag(c)).unwrap_or_default(),
             country: c.map(geo::code_str).unwrap_or_default().into(),
-            address: format!("{} · {}", masked(p.addr.ip()), if p.utp { "uTP" } else { "TCP" }).into(),
+            address: format!("{} · {}", address(p.addr.ip()), if p.utp { "uTP" } else { "TCP" }).into(),
             client: client_name(&p.client).into(),
             progress: p.progress,
             has: if seed { "Seed".to_owned() } else { format!("{:.0}%", (p.progress * 100.0).floor()) }.into(),
@@ -882,22 +882,14 @@ fn short_duration(d: Duration) -> String {
     }
 }
 
-/// The last part of an address is hidden, as in the design: enough to tell peers apart.
-fn masked(ip: IpAddr) -> String {
-    let ip = match ip {
+/// The peer's address in full, as in the mockups. IPv4 peers reached over IPv6 show as
+/// plain IPv4.
+fn address(ip: IpAddr) -> String {
+    match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
         v4 => v4,
-    };
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            format!("{}.{}.{}.•••", o[0], o[1], o[2])
-        }
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            format!("{:x}:{:x}:•••", s[0], s[1])
-        }
     }
+    .to_string()
 }
 
 /// Peer id client strings come as "rqbit 9.1.0" or "-TR4000-": keep them short.
@@ -969,10 +961,10 @@ mod tests {
     }
 
     #[test]
-    fn addresses_are_masked() {
-        assert_eq!(masked("81.2.69.160".parse().unwrap()), "81.2.69.•••");
-        assert_eq!(masked("2a01:4f8::1".parse().unwrap()), "2a01:4f8:•••");
-        assert_eq!(masked("::ffff:10.0.0.7".parse().unwrap()), "10.0.0.•••");
+    fn addresses_in_full() {
+        assert_eq!(address("81.2.69.160".parse().unwrap()), "81.2.69.160");
+        assert_eq!(address("2a01:4f8::1".parse().unwrap()), "2a01:4f8::1");
+        assert_eq!(address("::ffff:10.0.0.7".parse().unwrap()), "10.0.0.7");
     }
 
     #[test]
