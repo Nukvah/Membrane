@@ -31,6 +31,11 @@ libc = "0.2"
 # Tray icon over D-Bus; async-io matches the zbus that Slint already uses, so no second D-Bus stack.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 
+# Drag and drop under Wayland: taken on the data device of the clipboard Slint already uses
+# (vendored, see vendor/README.md), so this is the same crate, not a second copy.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+smithay-clipboard = "0.7"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 tray-icon = { version = "0.28", default-features = false }

@@ -44,6 +44,8 @@ mod tray;
 mod tree;
 mod tree_model;
 mod usage;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod wayland_drop;
 mod window_state;
 
 use std::{
@@ -573,7 +575,8 @@ fn wire_detail(ui: &AppWindow) {
 }
 
 /// Files dragged onto the window. winit reports one event per file and nothing for
-/// dragged text, so magnet links come in through Ctrl+V or the add dialog.
+/// dragged text, so magnet links come in through Ctrl+V or the add dialog. Under Wayland
+/// winit reports nothing; `wayland_drop` takes drops there (dragged links too).
 fn wire_drops(ui: &AppWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     ui.window().on_winit_window_event(|_, event| {
@@ -594,6 +597,13 @@ fn wire_drops(ui: &AppWindow) {
             _ => {}
         }
         EventResult::Propagate
+    });
+    #[cfg(all(unix, not(target_os = "macos")))]
+    wayland_drop::listen(|event| {
+        with_app_later(move |app, ui| match event {
+            wayland_drop::Event::Hover(on) => ui.set_drop_hover(on),
+            wayland_drop::Event::Dropped { files, links } => app.dropped(ui, files, links),
+        })
     });
 }
 
@@ -1209,17 +1219,24 @@ impl App {
     }
 
     fn take_drops(&mut self, ui: &AppWindow) {
+        let files = std::mem::take(&mut self.drops);
+        self.dropped(ui, files, Vec::new());
+    }
+
+    /// Files (and, under Wayland, links) dropped on the window.
+    fn dropped(&mut self, ui: &AppWindow, files: Vec<PathBuf>, links: Vec<String>) {
         ui.set_drop_hover(false);
         // On the Create torrent page a drop is the file or folder to share.
         if ui.get_view() == 2 {
-            if let Some(path) = std::mem::take(&mut self.drops).into_iter().next() {
+            if let Some(path) = files.into_iter().next() {
                 self.set_create_source(ui, path);
             }
             return;
         }
-        let drops: Vec<String> = std::mem::take(&mut self.drops)
+        let drops: Vec<String> = files
             .iter()
             .map(|p| p.display().to_string())
+            .chain(links)
             .collect();
         self.open_sources(ui, drops, true);
     }
