@@ -291,7 +291,22 @@ and `render.sh` (headless Chrome, 2x).
 - Wheel scrolling is already animated by Slint; choppy scrolling comes from the software
   renderer redrawing the list on the CPU each frame.
 
+### Smoother scrolling (GPU renderer)
+- Settings › General › App › **Smoother scrolling** (`AppOptions.smooth_scrolling`, off by
+  default, read at start): draws with OpenGL (Slint's FemtoVG renderer, built in next to the
+  software one) instead of the CPU. `chrome::select_backend(gpu)` names the renderer, so the
+  software renderer stays the default; Slint falls back to software if it can't make the
+  FemtoVG one.
+- `gpu.rs`: a start with it leaves a `gpu-start` marker in the state folder until the window
+  has been up for a second. If the marker is still there at the next start, that start
+  draws with the CPU, turns the setting off and says so under the switch.
+- Memory: 34 MB PSS with the software renderer against 199 MB with FemtoVG on Mesa's
+  llvmpipe in a container (software OpenGL, the worst case); a real graphics driver costs
+  less, still well over the 40 MB budget, hence off by default.
+
 ### Open items
+- Owner to try Smoother scrolling on Windows (built here only for Linux) and say how it
+  feels and how much memory Task Manager shows with it on and off.
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
   there yet) and on the Debian desktop's own icon theme.
 - Owner still to check wave 1 on Windows (drag, buttons, Snap with Win+arrows, shadow)

@@ -110,6 +110,9 @@ export global SettingsData {
     in-out property <int> theme: 2; // 0 light, 1 dark, 2 follow system
     // 0 auto (the system's scale), then 100 %, 150 %, 200 %, 300 %. Read at start.
     in-out property <int> interface-size: 0;
+    // Draw with the graphics card; read at start. The note says when it didn't start.
+    in-out property <bool> smooth-scrolling;
+    in property <string> smooth-note: "Draws with the graphics card. Uses more memory. Applies after a restart.";
 
     // About
     in property <[LicenseLine]> licenses;
@@ -1050,12 +1053,18 @@ component AppGroup inherits Group {
         inset: 18px;
         label: "Interface size";
         hint: "Auto follows the system scale. Applies after a restart.";
-        last: true;
         Segmented {
             options: ["Auto", "100%", "150%", "200%", "300%"];
             current <=> SettingsData.interface-size;
             picked => { SettingsData.changed(); }
         }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Smoother scrolling";
+        hint: SettingsData.smooth-note;
+        last: true;
+        Toggle { label: "Smoother scrolling"; on <=> SettingsData.smooth-scrolling; toggled => { SettingsData.changed(); } }
     }
 }
 
