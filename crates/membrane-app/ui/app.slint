@@ -3,7 +3,7 @@
 // Look: Quiet native (see docs/design/quiet-native/README.md).
 
 import { ListView, Palette } from "std-widgets.slint";
-import { Tokens, Icons, Icon } from "theme.slint";
+import { Tokens, Icons, Icon, SlideName } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
 import { Inspector, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
@@ -119,14 +119,16 @@ component Row inherits Rectangle {
             spacing: 5px;
             HorizontalLayout {
                 spacing: 10px;
-                Text {
-                    text: item.name;
-                    font-size: 13.5px;
-                    font-weight: 500;
-                    color: Tokens.ink;
-                    overflow: elide;
+                VerticalLayout {
+                    alignment: end;
                     horizontal-stretch: 1;
                     min-width: 60px;
+                    SlideName {
+                        text: item.name;
+                        hovered: ta.has-hover;
+                        font-size: 13.5px;
+                        font-weight: 500;
+                    }
                 }
                 Text { text: item.size; font-size: 12.5px; color: Tokens.ink-dim; vertical-alignment: bottom; }
             }

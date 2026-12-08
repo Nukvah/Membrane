@@ -4,7 +4,7 @@
 // Rust (detail_view.rs) fills only the tab on screen. See docs/design/quiet-native/.
 
 import { ListView } from "std-widgets.slint";
-import { Tokens, Icons, Icon, Check } from "theme.slint";
+import { Tokens, Icons, Icon, Check, SlideName } from "theme.slint";
 import { Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { SmallSortButton } from "sort.slint";
 
@@ -238,30 +238,6 @@ component Tab inherits Rectangle {
         font-weight: root.active ? 500 : 300;
     }
     TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
-// A name that is cut off slides left on hover to show its end, and back on leave.
-component SlideName inherits Rectangle {
-    in property <string> text;
-    in property <length> font-size: 13px;
-    in property <int> font-weight: 300;
-    in property <color> ink: Tokens.ink;
-    in property <bool> hovered;
-    property <length> full: label.preferred-width;
-    property <bool> cut: self.full > self.width;
-    clip: true;
-    height: label.preferred-height;
-    label := Text {
-        x: root.hovered && root.cut ? root.width - root.full : 0px;
-        // Elided at rest; whole while it slides (or slides back).
-        width: root.hovered || self.x < 0 ? root.full : root.width;
-        text: root.text;
-        color: root.ink;
-        font-size: root.font-size;
-        font-weight: root.font-weight;
-        overflow: elide;
-        animate x { duration: 700ms; easing: ease-in-out; }
-    }
 }
 
 // ---- Speed card ----

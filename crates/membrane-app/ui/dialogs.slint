@@ -4,7 +4,7 @@
 // docs/design/quiet-native/mockups/add-torrent*; the others share its parts.
 
 import { ListView } from "std-widgets.slint";
-import { Tokens, Icons, Icon, Check } from "theme.slint";
+import { Tokens, Icons, Icon, Check, SlideName } from "theme.slint";
 
 // One line of the file tree in the add dialog.
 export struct FileRow {
@@ -526,14 +526,16 @@ export component AddDialog inherits Rectangle {
                                             if f.has-icon: Image { source: f.icon; width: 16px; height: 16px; image-rendering: smooth; opacity: f.checked == 0 ? 0.5 : 1; }
                                             if !f.has-icon: Icon { d: f.folder ? Icons.folder : Icons.file; size: 15px; tint: Tokens.ink-faint; }
                                         }
-                                        Text {
-                                            text: f.name + (f.folder ? "/" : "");
-                                            color: f.checked == 0 ? Tokens.ink-faint : Tokens.ink;
-                                            font-size: 13px;
-                                            font-weight: f.folder && f.depth == 0 ? 500 : 300;
-                                            overflow: elide;
-                                            vertical-alignment: center;
+                                        VerticalLayout {
+                                            alignment: center;
                                             horizontal-stretch: 1;
+                                            min-width: 60px;
+                                            SlideName {
+                                                text: f.name + (f.folder ? "/" : "");
+                                                hovered: row-ta.has-hover;
+                                                ink: f.checked == 0 ? Tokens.ink-faint : Tokens.ink;
+                                                font-weight: f.folder && f.depth == 0 ? 500 : 300;
+                                            }
                                         }
                                         Text { text: f.size; color: Tokens.ink-dim; font-size: 13px; vertical-alignment: center; }
                                     }

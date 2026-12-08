@@ -282,6 +282,15 @@ and `render.sh` (headless Chrome, 2x).
 - The licences and the Slint about box are dialogs (`Panel`, `DialogHead`, `DialogFoot`).
 - Screens: `docs/app/quiet-native-settings/`.
 
+### After wave 4 (feedback)
+- `SlideName` lives in `theme.slint` and is used in the list rows, the Add torrent file
+  tree and the Files tab. It slides at about 80 px a second after a 250 ms pause (it was
+  a fixed 0.7 s, too fast for long names).
+- About shows the dark M alone (`Tokens.mark-large`, 64 px at the window's scale) like
+  the mockup, not the app icon stretched from 44 px. `tray-black` now goes up to 192 px.
+- Wheel scrolling is already animated by Slint; choppy scrolling comes from the software
+  renderer redrawing the list on the CPU each frame.
+
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
   there yet) and on the Debian desktop's own icon theme.
