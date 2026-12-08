@@ -67,6 +67,8 @@ export component Sidebar inherits Rectangle {
     // Current filter key; -1 while Settings is open.
     in property <int> current;
     in property <bool> settings-open;
+    // The Create torrent page is showing.
+    in property <bool> create-open;
     in property <string> total-down;
     in property <string> total-up;
     in property <string> free-space;
@@ -75,6 +77,7 @@ export component Sidebar inherits Rectangle {
     in property <string> month-cap;
     callback pick(int);
     callback settings();
+    callback create();
     callback drag();
     callback toggle-maximized();
     width: 208px;
@@ -116,13 +119,25 @@ export component Sidebar inherits Rectangle {
             NavItem { icon: Icons.list; label: "About"; on: SettingsData.page == 2; clicked => { SettingsData.page = 2; } }
         }
         if !root.settings-open: VerticalLayout {
+            vertical-stretch: 0;
+            alignment: start;
             for s in root.statuses: NavItem {
                 icon: s.key == 1 ? Icons.arrow-down-long : s.key == 2 ? Icons.arrow-up-long : s.key == 3 ? Icons.pause
                     : s.key == 4 ? Icons.check : s.key == 5 ? Icons.alert : Icons.list;
                 label: s.label;
                 count: s.count;
-                on: !root.settings-open && s.key == root.current;
+                on: !root.settings-open && !root.create-open && s.key == root.current;
                 clicked => { root.pick(s.key); }
+            }
+            Rectangle {
+                height: 17px;
+                Rectangle { x: 10px; width: parent.width - 20px; height: 1px; background: Tokens.line; }
+            }
+            NavItem {
+                icon: Icons.file-plus;
+                label: "Create torrent";
+                on: root.create-open;
+                clicked => { root.create(); }
             }
             if root.folders.length > 0: HorizontalLayout {
                 padding-left: 10px;
@@ -134,7 +149,7 @@ export component Sidebar inherits Rectangle {
                 icon: Icons.folder;
                 label: f.label;
                 count: f.count;
-                on: !root.settings-open && f.key == root.current;
+                on: !root.settings-open && !root.create-open && f.key == root.current;
                 clicked => { root.pick(f.key); }
             }
         }

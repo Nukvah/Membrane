@@ -476,7 +476,7 @@ component Group inherits Rectangle {
 }
 
 // A group's title and hint; a switch or anything else goes in as children, on the right.
-component GroupHead inherits VerticalLayout {
+export component GroupHead inherits VerticalLayout {
     in property <string> title;
     in property <string> hint;
     in property <color> hint-ink: Tokens.ink-dim;

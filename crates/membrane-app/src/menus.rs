@@ -43,6 +43,8 @@ pub struct CreateState {
     progress: Arc<AtomicU64>,
     total: u64,
     generation: u64,
+    /// When reading the files started, for "about 20 s left".
+    started: Option<std::time::Instant>,
 }
 
 /// Speed caps set on the engine per torrent, so they're only set again when they change.
@@ -112,15 +114,8 @@ pub fn wire(ui: &AppWindow) {
     let c = ui.global::<CreateData>();
     c.on_browse_file(|| with_app(|app, ui| app.browse_create(ui, false)));
     c.on_browse_folder(|| with_app(|app, ui| app.browse_create(ui, true)));
-    c.on_source_edited(|_| {
-        with_app(|_, ui| {
-            let c = ui.global::<CreateData>();
-            c.set_hint(SharedString::new());
-            c.set_hint_is_error(false);
-        })
-    });
     c.on_create(|| with_app(|app, ui| app.pick_torrent_file(ui)));
-    c.on_cancel(|| with_app(|app, ui| app.close_create(ui)));
+    c.on_stop(|| with_app(|app, ui| app.stop_create(ui)));
 
     let d = ui.global::<DetailData>();
     d.on_file_pressed(|line, ctrl, shift| {
@@ -500,26 +495,54 @@ impl App {
 
     // ---- Create torrent ----
 
+    /// The Create torrent page; what was filled in stays until a torrent is made.
     fn open_create(&mut self, ui: &AppWindow) {
-        let c = ui.global::<CreateData>();
-        if !ui.get_create_open() {
-            c.set_source(SharedString::new());
-            c.set_comment(SharedString::new());
-            c.set_private(false);
-            c.set_piece_size(0);
-            c.set_seed(true);
+        if ui.get_view() != 2 {
+            ui.set_view(2);
         }
-        c.set_hint(SharedString::new());
-        c.set_busy(false);
-        ui.set_create_open(true);
     }
 
-    fn close_create(&mut self, ui: &AppWindow) {
+    /// Back to the list after a torrent was made, ready for the next one.
+    fn finish_create(&mut self, ui: &AppWindow) {
+        let c = ui.global::<CreateData>();
+        for set in [CreateData::set_source, CreateData::set_source_title, CreateData::set_source_info, CreateData::set_name, CreateData::set_comment, CreateData::set_hint] {
+            set(&c, SharedString::new());
+        }
+        c.set_private(false);
+        c.set_piece_size(0);
+        c.set_seed(true);
+        c.set_piece_auto("Auto".into());
+        if ui.get_view() == 2 {
+            ui.set_view(0);
+            ui.invoke_focus_list();
+        }
+    }
+
+    /// Stop reading the files; the page keeps what was filled in.
+    fn stop_create(&mut self, ui: &AppWindow) {
         self.create.task = None;
         self.create.generation += 1;
         ui.global::<CreateData>().set_busy(false);
-        ui.set_create_open(false);
-        ui.invoke_focus_list();
+    }
+
+    /// A file or folder picked or dropped on the page.
+    pub fn set_create_source(&mut self, ui: &AppWindow, path: PathBuf) {
+        let c = ui.global::<CreateData>();
+        if c.get_busy() {
+            return;
+        }
+        let is_folder = path.is_dir();
+        let (files, bytes) = count_files(&path);
+        let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+        let count = if is_folder { format!("{} {} · ", files, if files == 1 { "file" } else { "files" }) } else { String::new() };
+        c.set_source(path.display().to_string().into());
+        c.set_is_folder(is_folder);
+        c.set_source_title(title.clone().into());
+        c.set_source_info(format!("{count}{} · {}", format::size(bytes), path.display()).into());
+        c.set_name(title.into());
+        c.set_piece_auto(format!("Auto · {}", piece_label(auto_piece_length(bytes))).into());
+        c.set_hint(SharedString::new());
+        c.set_hint_is_error(false);
     }
 
     fn browse_create(&mut self, ui: &AppWindow, folder: bool) {
@@ -533,12 +556,8 @@ impl App {
             let picked = if folder { d.pick_folder() } else { d.pick_file() };
             with_app_later(move |app, ui| {
                 app.native_dialog_open = false;
-                if let Some(p) = picked
-                    && ui.get_create_open()
-                {
-                    let c = ui.global::<CreateData>();
-                    c.set_source(p.display().to_string().into());
-                    c.set_hint(SharedString::new());
+                if let Some(p) = picked {
+                    app.set_create_source(ui, p);
                 }
             });
         });
@@ -568,9 +587,7 @@ impl App {
                 .save_file();
             with_app_later(move |app, ui| {
                 app.native_dialog_open = false;
-                if let Some(to) = picked
-                    && ui.get_create_open()
-                {
+                if let Some(to) = picked {
                     app.start_create(ui, source, to);
                 }
             });
@@ -597,18 +614,21 @@ impl App {
             return;
         }
         let comment = c.get_comment().trim().to_owned();
+        let name = c.get_name().trim().to_owned();
         let req = CreateRequest {
             path: source.clone(),
             trackers,
             private: c.get_private(),
             comment: (!comment.is_empty()).then_some(comment),
-            piece_length: match c.get_piece_size() {
-                1 => Some(256 << 10),
-                2 => Some(1 << 20),
-                3 => Some(4 << 20),
-                4 => Some(16 << 20),
-                _ => None,
-            },
+            // A single file is seeded under its own name, so only a folder's can change.
+            name: (c.get_is_folder() && !name.is_empty()).then_some(name),
+            piece_length: Some(match c.get_piece_size() {
+                1 => 256 << 10,
+                2 => 1 << 20,
+                3 => 4 << 20,
+                4 => 16 << 20,
+                _ => auto_piece_length(folder_size(&source)),
+            }),
             save_to,
             seed: c.get_seed(),
         };
@@ -617,9 +637,11 @@ impl App {
         let generation = self.create.generation;
         self.create.progress = Arc::new(AtomicU64::new(0));
         self.create.total = folder_size(&source);
+        self.create.started = Some(std::time::Instant::now());
         c.set_busy(true);
         c.set_progress(0.0);
-        c.set_progress_label("Reading the files…".into());
+        c.set_progress_label(format!("0 B of {}", format::size(self.create.total)).into());
+        c.set_eta(SharedString::new());
         self.create.task = Some(self.engine().create_torrent(req, self.create.progress.clone(), move |result| {
             with_app_later(move |app, ui| {
                 if generation != app.create.generation {
@@ -631,7 +653,7 @@ impl App {
                 match result {
                     Ok(path) => {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        app.close_create(ui);
+                        app.finish_create(ui);
                         app.notice(
                             ui,
                             if seed { format!("Saved {file} and started seeding it.") } else { format!("Saved {file}.") },
@@ -657,8 +679,52 @@ impl App {
         let c = ui.global::<CreateData>();
         c.set_progress((done as f64 / total as f64) as f32);
         c.set_progress_label(format!("{} of {}", format::size(done), format::size(self.create.total)).into());
+        let elapsed = self.create.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        c.set_eta(if done > 0 && elapsed > 1.0 {
+            let left = (total.saturating_sub(done)) as f64 * elapsed / done as f64;
+            format!("about {} left", format::eta(Duration::from_secs(left as u64))).into()
+        } else {
+            SharedString::new()
+        });
         after(Duration::from_millis(200), move |app, ui| app.tick_create(ui, generation));
     }
+}
+
+/// The piece size "Auto" picks: about 1,500 pieces, from 256 KiB to 16 MiB.
+fn auto_piece_length(bytes: u64) -> u32 {
+    let mut piece: u32 = 256 << 10;
+    while piece < (16 << 20) && bytes / piece as u64 > 1500 {
+        piece *= 2;
+    }
+    piece
+}
+
+/// A piece size in the units the size picker shows: "256 KB", "2 MB".
+fn piece_label(bytes: u32) -> String {
+    if bytes >= 1 << 20 { format!("{} MB", bytes >> 20) } else { format!("{} KB", bytes >> 10) }
+}
+
+/// Files and bytes in a file, or in all files under a folder.
+fn count_files(path: &Path) -> (u64, u64) {
+    if path.is_file() {
+        return (1, path.metadata().map(|m| m.len()).unwrap_or(0));
+    }
+    let (mut files, mut total) = (0, 0);
+    let mut stack = vec![path.to_owned()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => stack.push(e.path()),
+                Ok(t) if t.is_file() => {
+                    files += 1;
+                    total += e.metadata().map(|m| m.len()).unwrap_or(0);
+                }
+                _ => {}
+            }
+        }
+    }
+    (files, total)
 }
 
 /// Bytes in a file, or in all files under a folder.

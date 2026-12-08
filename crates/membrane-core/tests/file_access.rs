@@ -79,6 +79,7 @@ fn files_stay_free_for_other_programs() {
             private: false,
             comment: None,
             piece_length: Some(64 * 1024),
+            name: None,
             save_to: base.join("Starfall.torrent"),
             seed: true,
         },
