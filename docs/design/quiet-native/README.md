@@ -357,6 +357,20 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
 - The drop area's border is solid: Slint has no dashed borders.
 - Screens: `docs/app/create-torrent/`.
 
+### Remote page (placeholder, code map)
+- Settings pages are now Speed & data, General, **Remote**, About (`SettingsData.page`
+  0 / 1 / 2 / 3). About always stays the last page.
+- `ModeGroup` ("How Membrane runs"): three `ModeRow`s, a radio with an icon tile, name and
+  hint; the chosen one gets `Tokens.row-selected`. **Standalone** (as now, the default),
+  **Linked** (pair with Membrane on another computer: control it, or be controlled after it
+  signs in) and **Web interface** (a page any browser on the network can open).
+- Picking Linked or Web interface shows a preview group (`LinkedGroup`, `WebGroup`) of
+  their future settings with disabled controls and a "Not working yet" note. Nothing is
+  networked, and `SettingsData.remote-mode` is not saved: it is Standalone after a restart.
+- Search: groups 9 (modes) and 10 (the preview) are on page 2, About moved to 11
+  (`settings_view::page_of`, `TILE_WORDS`).
+- Screens: `docs/app/remote-settings/`.
+
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
   there yet) and on the Debian desktop's own icon theme.

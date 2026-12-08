@@ -1,4 +1,4 @@
-// Settings (Quiet native wave 4b): Speed & data, General and About, each a centred 720 px
+// Settings (Quiet native wave 4b): Speed & data, General, Remote and About, each a centred 720 px
 // column of white groups. Rust keeps the settings; this file shows them and reports edits
 // through SettingsData. The sidebar (sidebar.slint) holds the page list while Settings is open.
 
@@ -21,7 +21,7 @@ export struct LicenseLine {
 }
 
 export global SettingsData {
-    // 0 Speed & data, 1 General, 2 About.
+    // 0 Speed & data, 1 General, 2 Remote, 3 About (always last).
     in-out property <int> page: 0;
     in-out property <string> search;
     // Tiles that match the search (by tile number, see Tile.index); empty search: all.
@@ -110,6 +110,10 @@ export global SettingsData {
     in-out property <int> theme: 2; // 0 light, 1 dark, 2 follow system
     // 0 auto (the system's scale), then 100 %, 150 %, 200 %, 300 %. Read at start.
     in-out property <int> interface-size: 0;
+
+    // Remote (placeholder: nothing is networked yet, and the choice isn't saved).
+    // 0 standalone, 1 linked to another Membrane, 2 web interface.
+    in-out property <int> remote-mode: 0;
 
     // About
     in property <[LicenseLine]> licenses;
@@ -1059,6 +1063,178 @@ component AppGroup inherits Group {
     }
 }
 
+// ---- Remote (placeholder) ----
+
+// One way to run Membrane: a radio, an icon, the name and what it does.
+component ModeRow inherits VerticalLayout {
+    in property <int> mode;
+    in property <string> icon;
+    in property <string> title;
+    in property <string> text;
+    in property <string> badge;
+    in property <bool> last;
+    property <bool> on: SettingsData.remote-mode == root.mode;
+    Rectangle {
+        background: root.on ? Tokens.row-selected : ta.has-hover ? Tokens.surface-soft : transparent;
+        // The group's rounded corners, for the last row's fill.
+        border-bottom-left-radius: root.last ? 11px : 0px;
+        border-bottom-right-radius: root.last ? 11px : 0px;
+        accessible-role: radio-button;
+        accessible-label: root.title;
+        accessible-checked: root.on;
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 14px;
+            padding-bottom: 14px;
+            spacing: 14px;
+            // Radio
+            Middle {
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    border-width: root.on ? 5px : 1.5px;
+                    border-color: root.on ? Tokens.accent : Tokens.box-line;
+                    background: Tokens.surface;
+                }
+            }
+            Middle {
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 9px;
+                    background: root.on ? Tokens.row-icon-selected : Tokens.row-icon;
+                    Icon { d: root.icon; size: 18px; tint: root.on ? Tokens.accent : Tokens.ink-dim; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text { text: root.title; color: Tokens.ink; font-size: 13.5px; font-weight: 500; }
+                Text { text: root.text; color: Tokens.ink-dim; font-size: 12.5px; wrap: word-wrap; }
+            }
+            if root.badge != "": Middle { Pill { text: root.badge; } }
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { SettingsData.remote-mode = root.mode; }
+        }
+    }
+    if !root.last: Rectangle { height: 1px; background: Tokens.line; }
+}
+
+// A grey box standing in for a value that isn't there yet ("http://this-computer:8080").
+component Placeholder inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    width: min(chip.preferred-width, 260px);
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.surface-soft;
+    border-width: 1px;
+    border-color: Tokens.line;
+    chip := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 8px;
+        if root.icon != "": Icon { d: root.icon; size: 15px; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
+        Text { text: root.text; color: Tokens.ink-faint; font-size: 13px; vertical-alignment: center; overflow: elide; }
+    }
+}
+
+component ModeGroup inherits Group {
+    index: 9;
+    GroupHead {
+        title: "How Membrane runs";
+        hint: "Use Membrane on another computer from here, or from a browser";
+    }
+    ModeRow {
+        mode: 0;
+        icon: Icons.monitor;
+        title: "Standalone";
+        text: "Membrane runs only on this computer, as it does now";
+        badge: "Default";
+    }
+    ModeRow {
+        mode: 1;
+        icon: Icons.link;
+        title: "Linked";
+        text: "Pair with Membrane on another computer. Control it from here, or let it control this one after signing in.";
+        badge: "Coming later";
+    }
+    ModeRow {
+        mode: 2;
+        icon: Icons.globe;
+        title: "Web interface";
+        text: "Serve a page that any browser on your network can open, for a phone or a computer without Membrane";
+        badge: "Coming later";
+        last: true;
+    }
+}
+
+component LinkedGroup inherits Group {
+    index: 10;
+    GroupHead {
+        title: "Linked";
+        hint: "Both computers run Membrane. Each pairing is approved once, on the computer being controlled.";
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Name of this computer";
+        hint: "How other Membranes see it";
+        Placeholder { text: "this-computer"; icon: Icons.monitor; }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Let other Membranes control this one";
+        hint: "They sign in with a pairing code shown here";
+        Toggle { label: "Let other Membranes control this one"; enabled: false; }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Membranes you control";
+        hint: "None paired yet";
+        last: true;
+        DialogButton { height: 32px; text: "Pair…"; enabled: false; }
+    }
+    GroupNote { text: "Not working yet: this is what the Linked mode will offer."; }
+}
+
+component WebGroup inherits Group {
+    index: 10;
+    GroupHead {
+        title: "Web interface";
+        hint: "Membrane keeps running here; the page shows the torrent list and controls it.";
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Address";
+        hint: "Open it in a browser on the same network";
+        Placeholder { text: "http://this-computer:8080"; icon: Icons.globe; }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Port";
+        Placeholder { text: "8080"; }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Password";
+        hint: "Asked when the page opens";
+        DialogButton { height: 32px; text: "Set password…"; enabled: false; }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Only from this network";
+        hint: "Refuse browsers from the internet";
+        last: true;
+        Toggle { label: "Only from this network"; on: true; enabled: false; }
+    }
+    GroupNote { text: "Not working yet: this is what the Web interface mode will offer."; }
+}
+
 // "Made with Slint": black, with the bolt.
 component SlintBadge inherits Rectangle {
     callback clicked;
@@ -1083,7 +1259,7 @@ component AboutPage inherits VerticalLayout {
     callback show-licenses();
     spacing: 22px;
     Group {
-        index: 9;
+        index: 11;
         VerticalLayout {
             padding-top: 30px;
             padding-bottom: 24px;
@@ -1099,7 +1275,7 @@ component AboutPage inherits VerticalLayout {
         }
     }
     Group {
-        index: 9;
+        index: 11;
         GroupHead { title: "Built with"; }
         SettingRow {
             inset: 18px;
@@ -1130,7 +1306,7 @@ component AboutPage inherits VerticalLayout {
         }
     }
     Group {
-        index: 9;
+        index: 11;
         GroupHead { title: "Your files"; }
         SettingRow {
             inset: 18px;
@@ -1183,7 +1359,10 @@ export component SettingsView inherits Rectangle {
                 if SettingsData.page == 1: NetworkGroup { }
                 if SettingsData.page == 1: SeedingGroup { }
                 if SettingsData.page == 1: AppGroup { }
-                if SettingsData.page == 2: AboutPage {
+                if SettingsData.page == 2: ModeGroup { }
+                if SettingsData.page == 2 && SettingsData.remote-mode == 1: LinkedGroup { }
+                if SettingsData.page == 2 && SettingsData.remote-mode == 2: WebGroup { }
+                if SettingsData.page == 3: AboutPage {
                     show-slint => { root.about-slint-open = true; }
                     show-licenses => { root.licenses-open = true; }
                 }
