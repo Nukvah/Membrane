@@ -1,8 +1,10 @@
-// Settings: Speed & data and General pages (docs/design mockups 9 and 10).
-// Rust keeps the settings; this file shows them and reports edits through SettingsData.
+// Settings (Quiet native wave 4b): Speed & data, General and About, each a centred 720 px
+// column of white groups. Rust keeps the settings; this file shows them and reports edits
+// through SettingsData. The sidebar (sidebar.slint) holds the page list while Settings is open.
 
-import { AboutSlint } from "std-widgets.slint";
-import { Tokens, Icons, Icon, Check } from "theme.slint";
+import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { Tokens, Icons, Icon } from "theme.slint";
+import { Scrim, Panel, DialogHead, DialogFoot, DialogButton } from "dialogs.slint";
 
 export struct DayBar {
     down: float, // share of the busiest day, 0..1
@@ -19,6 +21,7 @@ export struct LicenseLine {
 }
 
 export global SettingsData {
+    // 0 Speed & data, 1 General, 2 About.
     in-out property <int> page: 0;
     in-out property <string> search;
     // Tiles that match the search (by tile number, see Tile.index); empty search: all.
@@ -32,7 +35,10 @@ export global SettingsData {
     in-out property <int> cap-action: 0; // 0 pause, 1 slow, 2 notify
     in-out property <bool> cap-count-up: true;
     in property <string> cap-used: "0 B";
-    in property <string> cap-of: "of 2 TB";
+    in property <string> cap-of: "of 2 TB used";
+    // First and last day of the month, under the day bars.
+    in property <string> cap-first;
+    in property <string> cap-last;
     in property <string> cap-line;
     in property <float> cap-down-share; // of the cap, 0..1
     in property <float> cap-up-share;
@@ -46,12 +52,12 @@ export global SettingsData {
     in-out property <string> down-value: "25";
     in-out property <int> down-unit: 1; // 0 KB/s, 1 MB/s
     in-out property <float> down-pos;
-    in property <string> down-now: "now 0 B/s";
+    in property <string> down-now: "0 B/s";
     in-out property <bool> up-on;
     in-out property <string> up-value: "5";
     in-out property <int> up-unit: 1;
     in-out property <float> up-pos;
-    in property <string> up-now: "now 0 B/s";
+    in property <string> up-now: "0 B/s";
     in property <string> limits-note; // e.g. scheduled limits or the data cap are in charge
 
     // Scheduled limits
@@ -106,10 +112,13 @@ export global SettingsData {
     in-out property <int> interface-size: 0;
 
     // About
-    in property <string> version: "Membrane";
-    in property <string> engine-line;
     in property <[LicenseLine]> licenses;
+    in property <string> version: "0.1.0";
     in property <string> settings-file: "settings.toml";
+    // Where the torrent list and the data usage are kept.
+    in property <string> state-folder;
+    callback open-settings-folder();
+    callback open-state-folder();
 
     // Something was switched or typed: read everything and apply it.
     callback changed();
@@ -119,26 +128,30 @@ export global SettingsData {
     callback slider-moved(int, float);
 }
 
+// Blue switch, 36 × 20.
 export component Toggle inherits Rectangle {
     in-out property <bool> on;
     in property <string> label;
     in property <bool> enabled: true;
     callback toggled(bool);
-    width: 40px;
-    height: 24px;
-    border-radius: 12px;
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
     background: on ? Tokens.accent : Tokens.toggle-off;
     opacity: enabled ? 1 : 0.45;
     accessible-role: switch;
     accessible-label: label;
     accessible-checked: on;
+    animate background { duration: 120ms; }
     Rectangle {
-        x: on ? parent.width - self.width - 3px : 3px;
-        y: 3px;
-        width: 18px;
-        height: 18px;
-        border-radius: 9px;
+        x: root.on ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
         background: #FFFFFF;
+        drop-shadow-blur: 2px;
+        drop-shadow-color: #00000030;
         animate x { duration: 120ms; }
     }
     TouchArea {
@@ -151,24 +164,23 @@ export component Toggle inherits Rectangle {
     }
 }
 
-// Text box with a grey suffix ("max", "at once", "ratio").
+// A bordered 32 px text box; a grey suffix ("ratio", "days") after a hairline.
 export component NumberBox inherits Rectangle {
     in-out property <string> text;
     in property <string> suffix;
     in property <string> placeholder;
     in property <string> label;
-    in property <length> font-size: 15px;
+    in property <length> font-size: 13.5px;
     callback edited();
     callback done();
-    height: 40px;
-    border-radius: 12px;
-    background: Tokens.raised;
-    border-width: input.has-focus ? 1.5px : 0px;
-    border-color: Tokens.accent;
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: input.has-focus ? Tokens.accent : Tokens.dialog-line;
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 12px;
-        spacing: 6px;
+        padding-left: 10px;
+        spacing: 0px;
         Rectangle {
             horizontal-stretch: 1;
             clip: true;
@@ -176,7 +188,7 @@ export component NumberBox inherits Rectangle {
                 text <=> root.text;
                 single-line: true;
                 font-size: root.font-size;
-                font-weight: 700;
+                font-weight: 500;
                 color: Tokens.ink;
                 vertical-alignment: center;
                 accessible-label: root.label;
@@ -191,40 +203,40 @@ export component NumberBox inherits Rectangle {
             if root.text == "" && root.placeholder != "": Text {
                 x: 0;
                 text: root.placeholder;
-                color: Tokens.ink-dim;
+                color: Tokens.ink-faint;
                 font-size: root.font-size;
-                font-weight: 600;
                 vertical-alignment: center;
             }
         }
+        if root.suffix != "": Rectangle { width: 1px; background: Tokens.line; }
         if root.suffix != "": Text {
+            width: self.preferred-width + 20px;
             text: root.suffix;
             color: Tokens.ink-dim;
-            font-size: 12px;
-            font-weight: 600;
+            font-size: 12.5px;
+            horizontal-alignment: center;
             vertical-alignment: center;
         }
+        if root.suffix == "": Rectangle { width: 8px; }
     }
 }
 
-// A unit with a small menu ("MB/s ▾").
+// A unit with a small menu ("MB/s ⌄").
 component UnitPicker inherits Rectangle {
     in property <[string]> units;
     in-out property <int> current;
     callback picked(int);
-    width: label.preferred-width + 32px;
-    height: 30px;
-    border-radius: 9px;
-    background: ta.has-hover ? Tokens.surface-soft : transparent;
+    width: label.preferred-width + 30px;
+    background: ta.has-hover ? Tokens.field : transparent;
     accessible-role: combobox;
     accessible-value: units[current];
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 6px;
+        padding-left: 9px;
+        padding-right: 7px;
         spacing: 3px;
         alignment: center;
-        label := Text { text: root.units[root.current]; color: Tokens.ink-dim; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-        Icon { d: Icons.chevron-down; size: 13px; weight: 2; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+        label := Text { text: root.units[root.current]; color: Tokens.ink-dim; font-size: 12.5px; vertical-alignment: center; }
+        Icon { d: Icons.chevron-down; size: 12px; weight: 2; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
     menu := PopupWindow {
@@ -232,17 +244,19 @@ component UnitPicker inherits Rectangle {
         y: root.height + 4px;
         width: 96px;
         Rectangle {
-            border-radius: 10px;
-            background: Tokens.raised;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Tokens.dialog-line;
+            background: Tokens.surface;
             drop-shadow-blur: 14px;
             drop-shadow-color: Tokens.shadow;
             VerticalLayout {
                 padding: 4px;
                 for u[i] in root.units: Rectangle {
-                    height: 30px;
-                    border-radius: 7px;
-                    background: ita.has-hover ? Tokens.surface-soft : transparent;
-                    Text { x: 10px; text: u; color: Tokens.ink; font-size: 13px; font-weight: i == root.current ? 800 : 600; vertical-alignment: center; }
+                    height: 28px;
+                    border-radius: 6px;
+                    background: ita.has-hover ? Tokens.field : transparent;
+                    Text { x: 10px; text: u; color: Tokens.ink; font-size: 13px; font-weight: i == root.current ? 500 : 300; vertical-alignment: center; }
                     ita := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -256,7 +270,7 @@ component UnitPicker inherits Rectangle {
     }
 }
 
-// Number and unit in one white box ("25  MB/s ▾").
+// Number and unit in one bordered box ("25 | MB/s ⌄").
 export component AmountBox inherits Rectangle {
     in-out property <string> text;
     in-out property <int> unit;
@@ -264,24 +278,24 @@ export component AmountBox inherits Rectangle {
     in property <string> label;
     callback edited();
     callback done();
-    width: 160px;
-    height: 40px;
-    border-radius: 12px;
-    background: Tokens.raised;
-    border-width: input.has-focus ? 1.5px : 0px;
-    border-color: Tokens.accent;
+    width: 104px;
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: input.has-focus ? Tokens.accent : Tokens.dialog-line;
+    clip: true;
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 5px;
-        spacing: 4px;
+        padding-left: 10px;
+        spacing: 0px;
         Rectangle {
             horizontal-stretch: 1;
             clip: true;
             input := TextInput {
                 text <=> root.text;
                 single-line: true;
-                font-size: 15px;
-                font-weight: 700;
+                font-size: 13.5px;
+                font-weight: 500;
                 color: Tokens.ink;
                 vertical-alignment: center;
                 accessible-label: root.label;
@@ -294,36 +308,40 @@ export component AmountBox inherits Rectangle {
                 }
             }
         }
+        Rectangle { width: 1px; background: Tokens.line; }
         UnitPicker {
             units: root.units;
             current <=> root.unit;
-            y: (parent.height - self.height) / 2;
             picked => { root.done(); }
         }
     }
 }
 
+// Grey track, the chosen option white.
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current;
-    in property <color> track: Tokens.surface-soft;
+    in property <color> track: Tokens.field;
     callback picked(int);
-    height: 34px;
-    width: row.preferred-width + 6px;
-    border-radius: 11px;
+    height: 32px;
+    width: row.preferred-width;
+    border-radius: 8px;
     background: track;
     row := HorizontalLayout {
-        padding: 3px;
-        spacing: 2px;
+        padding: 2px;
+        spacing: 0px;
         for o[i] in root.options: Rectangle {
-            width: t.preferred-width + 26px;
-            border-radius: 9px;
-            background: i == root.current ? Tokens.raised : transparent;
-            drop-shadow-blur: i == root.current ? 3px : 0px;
-            drop-shadow-color: Tokens.shadow.with-alpha(0.25);
+            width: t.preferred-width + 24px;
+            border-radius: 6px;
+            background: i == root.current ? Tokens.surface : transparent;
+            border-width: i == root.current ? 1px : 0px;
+            border-color: Tokens.line;
+            drop-shadow-blur: i == root.current ? 2px : 0px;
+            drop-shadow-color: Tokens.shadow.with-alpha(0.2);
             accessible-role: button;
             accessible-label: o;
-            t := Text { text: o; color: i == root.current ? Tokens.ink : Tokens.ink-dim; font-size: 12.5px; font-weight: i == root.current ? 700 : 600; }
+            accessible-item-selected: i == root.current;
+            t := Text { text: o; color: i == root.current ? Tokens.ink : Tokens.ink-dim; font-size: 12.5px; font-weight: i == root.current ? 500 : 300; }
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
@@ -335,62 +353,58 @@ export component Segmented inherits Rectangle {
     }
 }
 
+// Thin track in the limit's colour, a white knob.
 export component LimitSlider inherits Rectangle {
     in property <float> pos;
     in property <color> tint;
     in property <bool> enabled: true;
     callback moved(float);
-    height: 22px;
+    height: 20px;
     opacity: enabled ? 1 : 0.45;
     Rectangle {
         y: (parent.height - self.height) / 2;
-        height: 4px;
-        border-radius: 2px;
+        height: 3px;
+        border-radius: 1.5px;
         background: Tokens.slider-track;
     }
     Rectangle {
         x: 0;
         y: (parent.height - self.height) / 2;
-        width: (parent.width - 20px) * pos.clamp(0, 1) + 10px;
-        height: 4px;
-        border-radius: 2px;
+        width: (parent.width - 18px) * pos.clamp(0, 1) + 9px;
+        height: 3px;
+        border-radius: 1.5px;
         background: tint;
     }
     Rectangle {
-        x: (parent.width - 20px) * pos.clamp(0, 1);
-        width: 20px;
-        height: 20px;
+        x: (parent.width - 18px) * pos.clamp(0, 1);
+        width: 18px;
+        height: 18px;
         y: 1px;
-        border-radius: 10px;
-        background: Tokens.raised;
-        border-width: 2px;
-        border-color: tint;
+        border-radius: 9px;
+        background: Tokens.surface;
+        border-width: 1px;
+        border-color: Tokens.dialog-line;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #0000001F;
     }
     TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                root.moved(((self.mouse-x - 10px) / (self.width - 20px)).clamp(0, 1));
+                root.moved(((self.mouse-x - 9px) / (self.width - 18px)).clamp(0, 1));
             }
         }
         moved => {
             if self.pressed {
-                root.moved(((self.mouse-x - 10px) / (self.width - 20px)).clamp(0, 1));
+                root.moved(((self.mouse-x - 9px) / (self.width - 18px)).clamp(0, 1));
             }
         }
     }
 }
 
-component Tile inherits Rectangle {
-    in property <string> title;
-    in property <string> icon;
-    in property <color> icon-tint: Tokens.ink-dim;
-    in property <int> index;
-    border-radius: 22px;
-    opacity: SettingsData.search == "" || (SettingsData.hits[index]) ? 1 : 0.35;
-}
-
+// Small capitals with an icon (the limit boxes in Torrent options).
 export component TileTitle inherits HorizontalLayout {
     in property <string> text;
     in property <string> icon;
@@ -398,171 +412,226 @@ export component TileTitle inherits HorizontalLayout {
     in property <color> ink: Tokens.tile-title;
     height: 24px;
     spacing: 9px;
-    if root.icon != "": Icon { d: root.icon; size: 16px; tint: root.tint; y: (parent.height - self.height) / 2; }
-    Text { text: root.text; color: root.ink; font-size: 11px; font-weight: 700; letter-spacing: 0.9px; vertical-alignment: center; horizontal-stretch: 1; }
+    if root.icon != "": Icon { d: root.icon; size: 15px; tint: root.tint; y: (parent.height - self.height) / 2; }
+    Text { text: root.text; color: root.ink; font-size: 11px; font-weight: 600; letter-spacing: 0.9px; vertical-alignment: center; horizontal-stretch: 1; }
 }
 
-// "Label / grey hint" on the left, a control on the right, a line below unless last.
+// "Label / grey hint" on the left, a control on the right, a hairline below unless last.
+// `inset` pads the row inside a group whose hairlines run edge to edge.
 export component SettingRow inherits VerticalLayout {
     in property <string> label;
     in property <string> hint;
     in property <bool> last;
+    in property <length> inset;
     spacing: 0px;
     HorizontalLayout {
-        padding-top: 13px;
-        padding-bottom: 13px;
-        spacing: 12px;
+        padding-left: root.inset;
+        padding-right: root.inset;
+        padding-top: 11px;
+        padding-bottom: 11px;
+        spacing: 16px;
+        min-height: 56px;
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             spacing: 2px;
-            Text { text: root.label; color: Tokens.ink; font-size: 13.5px; font-weight: 700; wrap: word-wrap; }
-            if root.hint != "": Text { text: root.hint; color: Tokens.ink-dim; font-size: 12px; wrap: word-wrap; }
+            Text { text: root.label; color: Tokens.ink; font-size: 13.5px; font-weight: 500; wrap: word-wrap; }
+            if root.hint != "": Text { text: root.hint; color: Tokens.ink-dim; font-size: 12.5px; wrap: word-wrap; }
         }
-        HorizontalLayout {
-            alignment: end;
-            @children
+        // Layouts put smaller items at the top: the row of controls is centred as a whole;
+        // put an item that is lower than its neighbours in a `Middle`.
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                @children
+            }
         }
     }
     if !root.last: Rectangle { height: 1px; background: Tokens.line; }
 }
 
-component NavItem inherits Rectangle {
-    in property <string> text;
-    in property <string> icon;
-    in property <bool> active;
-    callback clicked;
-    height: 40px;
+// Centres a lower item (an icon beside 32 px boxes) in a row.
+component Middle inherits VerticalLayout {
+    alignment: center;
+    @children
+}
+
+// ---- Settings pages ----
+
+// A white group with a hairline border. `index` / `index2` are its numbers in the search
+// (settings_view.rs `TILE_WORDS`); it dims while a search matches neither.
+component Group inherits Rectangle {
+    in property <int> index;
+    in property <int> index2: -1;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: Tokens.line;
     border-radius: 12px;
-    background: active ? Tokens.ink : ta.has-hover ? Tokens.surface-soft : transparent;
-    accessible-role: tab;
-    accessible-label: text;
-    HorizontalLayout {
-        padding-left: 13px;
-        spacing: 10px;
-        Icon { d: root.icon; size: 16px; tint: root.active ? Tokens.on-ink : Tokens.ink-dim; y: (parent.height - self.height) / 2; }
-        Text { text: root.text; color: root.active ? Tokens.on-ink : Tokens.ink; font-size: 13.5px; font-weight: root.active ? 700 : 600; vertical-alignment: center; }
+    opacity: SettingsData.search == "" || SettingsData.hits[index] || (index2 >= 0 && SettingsData.hits[index2]) ? 1 : 0.35;
+    VerticalLayout {
+        @children
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A group's title and hint; a switch or anything else goes in as children, on the right.
+component GroupHead inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    in property <color> hint-ink: Tokens.ink-dim;
+    in property <bool> line: true;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: Tokens.ink; font-size: 14px; font-weight: 600; }
+            if root.hint != "": Text { text: root.hint; color: root.hint-ink; font-size: 12.5px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                @children
+            }
+        }
+    }
+    if root.line: Rectangle { height: 1px; background: Tokens.line; }
+}
+
+// A grey note at a group's foot.
+component GroupNote inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: 18px;
+    padding-right: 18px;
+    padding-top: 10px;
+    padding-bottom: 12px;
+    Text { text: root.text; color: Tokens.ink-dim; font-size: 12px; wrap: word-wrap; }
+}
+
+// Small rounded label ("Open", "Default", "Not available").
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Tokens.ink-dim;
+    in property <color> fill: Tokens.field;
+    width: t.preferred-width + 18px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.fill;
+    t := Text { text: root.text; color: root.ink; font-size: 12px; font-weight: 500; }
 }
 
 component DayDot inherits Rectangle {
     in property <string> letter;
     in property <bool> on;
     callback clicked;
-    width: 30px;
-    height: 30px;
-    border-radius: 9px;
-    background: on ? Tokens.ink : Tokens.raised;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: on ? (ta.has-hover ? Tokens.accent-hover : Tokens.accent) : (ta.has-hover ? Tokens.side-hover : Tokens.field);
     accessible-role: checkbox;
     accessible-checked: on;
     accessible-label: letter;
-    Text { text: root.letter; color: root.on ? Tokens.on-ink : Tokens.ink-dim; font-size: 12px; font-weight: 800; }
-    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Text { text: root.letter; color: root.on ? Tokens.on-accent : Tokens.ink-dim; font-size: 12px; font-weight: 500; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-component CapTile inherits Tile {
+component Swatch inherits HorizontalLayout {
+    in property <color> tint;
+    in property <string> text;
+    horizontal-stretch: 0;
+    spacing: 6px;
+    Rectangle { width: 8px; height: 8px; border-radius: 2px; background: root.tint; y: (parent.height - self.height) / 2; }
+    Text { text: root.text; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: center; }
+}
+
+component CapGroup inherits Group {
     index: 0;
-    background: Tokens.cap-tile;
+    GroupHead {
+        title: "Monthly data cap";
+        hint: "Pauses or slows Membrane before your internet plan runs out";
+        line: false;
+        Toggle {
+            label: "Monthly data cap";
+            on <=> SettingsData.cap-on;
+            toggled => { SettingsData.changed(); }
+        }
+    }
     VerticalLayout {
-        padding: 18px;
-        padding-bottom: 16px;
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-bottom: 14px;
         spacing: 10px;
         HorizontalLayout {
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 6px;
-                TileTitle { text: "MONTHLY DATA CAP"; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    Text { text: SettingsData.cap-used; color: Tokens.ink; font-size: 34px; font-weight: 800; vertical-alignment: bottom; }
-                    Text { text: SettingsData.cap-of; color: Tokens.ink-dim; font-size: 15px; font-weight: 700; vertical-alignment: bottom; }
-                    if SettingsData.cap-state > 0 && SettingsData.cap-on: Rectangle {
-                        width: warn.preferred-width + 18px;
-                        height: 22px;
-                        y: parent.height - self.height - 6px;
-                        border-radius: 11px;
-                        background: SettingsData.cap-state == 2 ? Tokens.danger-fill : Tokens.peach-strong;
-                        warn := Text {
-                            text: SettingsData.cap-state == 2 ? "Cap reached" : "Past 80 %";
-                            color: SettingsData.cap-state == 2 ? Tokens.danger : Tokens.ink-stalled;
-                            font-size: 11.5px;
-                            font-weight: 800;
-                        }
-                    }
+            spacing: 8px;
+            Text { text: SettingsData.cap-used; color: Tokens.ink; font-size: 28px; font-weight: 600; vertical-alignment: bottom; }
+            Text { text: SettingsData.cap-of; color: Tokens.ink-dim; font-size: 13.5px; vertical-alignment: bottom; }
+            if SettingsData.cap-state > 0 && SettingsData.cap-on: VerticalLayout {
+                alignment: end;
+                padding-bottom: 1px;
+                Pill {
+                    text: SettingsData.cap-state == 2 ? "Cap reached" : "Past 80 %";
+                    ink: SettingsData.cap-state == 2 ? Tokens.danger : Tokens.ink-stalled;
+                    fill: SettingsData.cap-state == 2 ? Tokens.pill-error : Tokens.peach-strong;
                 }
-                Text { text: SettingsData.cap-line; color: Tokens.ink-dim; font-size: 12.5px; }
             }
-            VerticalLayout {
-                alignment: start;
-                spacing: 8px;
-                HorizontalLayout {
-                    alignment: end;
-                    Toggle {
-                        label: "Monthly data cap";
-                        on <=> SettingsData.cap-on;
-                        toggled => { SettingsData.changed(); }
-                    }
-                }
-                Text { text: "Cap"; color: Tokens.ink; font-size: 12px; font-weight: 700; horizontal-alignment: right; }
-                AmountBox {
-                    width: 120px;
-                    label: "Monthly cap";
-                    text <=> SettingsData.cap-value;
-                    unit <=> SettingsData.cap-unit;
-                    units: ["GB", "TB"];
-                    edited => { SettingsData.changed(); }
-                    done => { SettingsData.commit(); }
-                }
+            Text {
+                horizontal-stretch: 1;
+                text: SettingsData.cap-line;
+                color: Tokens.ink-dim;
+                font-size: 12.5px;
+                horizontal-alignment: right;
+                vertical-alignment: bottom;
+                overflow: elide;
             }
         }
         // Usage bar with the 80 % mark
         Rectangle {
-            height: 10px;
-            border-radius: 5px;
-            background: Tokens.raised;
+            height: 8px;
             Rectangle {
-                x: 0;
-                width: parent.width * SettingsData.cap-down-share.clamp(0, 1);
-                border-radius: 5px;
-                background: Tokens.down;
-            }
-            Rectangle {
-                x: parent.width * SettingsData.cap-down-share.clamp(0, 1);
-                width: parent.width * SettingsData.cap-up-share.clamp(0, 1 - SettingsData.cap-down-share.clamp(0, 1));
-                background: Tokens.up;
+                border-radius: 4px;
+                background: Tokens.slider-track;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * SettingsData.cap-down-share.clamp(0, 1);
+                    background: Tokens.down;
+                }
+                Rectangle {
+                    x: parent.width * SettingsData.cap-down-share.clamp(0, 1);
+                    width: parent.width * SettingsData.cap-up-share.clamp(0, 1 - SettingsData.cap-down-share.clamp(0, 1));
+                    background: Tokens.up.with-alpha(0.65);
+                }
             }
             Rectangle {
                 x: parent.width * 0.8 - 1px;
-                y: -2px;
+                y: -3px;
                 width: 2px;
-                height: parent.height + 4px;
+                height: parent.height + 6px;
                 background: Tokens.ink;
             }
         }
         HorizontalLayout {
             spacing: 16px;
-            alignment: start;
+            Swatch { tint: Tokens.down; text: SettingsData.cap-down-label; }
+            Swatch { tint: Tokens.up.with-alpha(0.65); text: SettingsData.cap-up-label; }
+            Rectangle { horizontal-stretch: 1; }
             HorizontalLayout {
-                spacing: 6px;
-                Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Tokens.down; y: (parent.height - self.height) / 2; }
-                Text { text: SettingsData.cap-down-label; color: Tokens.ink-dim; font-size: 12px; font-weight: 500; }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Tokens.up; y: (parent.height - self.height) / 2; }
-                Text { text: SettingsData.cap-up-label; color: Tokens.ink-dim; font-size: 12px; font-weight: 500; }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                Rectangle { width: 2px; height: 11px; background: Tokens.ink; y: (parent.height - self.height) / 2; }
-                Text { text: "Warn at 80 %"; color: Tokens.ink-dim; font-size: 12px; font-weight: 500; }
+                horizontal-stretch: 0;
+                spacing: 8px;
+                Rectangle { width: 1px; height: 12px; background: Tokens.ink; y: (parent.height - self.height) / 2; }
+                Text { text: "Warn at 80 %"; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: center; }
             }
         }
         // One bar a day, stacked down + up; days still to come are dashes.
         Rectangle {
-            height: 58px;
+            height: 52px;
             HorizontalLayout {
                 spacing: 4px;
                 for d in SettingsData.days: Rectangle {
@@ -570,29 +639,25 @@ component CapTile inherits Tile {
                     tip-ta := TouchArea { }
                     if d.future: Rectangle {
                         y: parent.height - self.height;
-                        height: 4px;
-                        border-radius: 2px;
+                        height: 2px;
                         background: Tokens.cap-dash;
                     }
                     if !d.future: Rectangle {
-                        property <length> h-up: max(d.up > 0 ? 3px : 0px, (parent.height - 4px) * d.up.clamp(0, 1));
-                        property <length> h-down: max(d.down > 0 ? 3px : 0px, (parent.height - 4px) * d.down.clamp(0, 1));
+                        property <length> h-up: max(d.up > 0 ? 3px : 0px, (parent.height - 2px) * d.up.clamp(0, 1));
+                        property <length> h-down: max(d.down > 0 ? 3px : 0px, (parent.height - 2px) * d.down.clamp(0, 1));
                         Rectangle {
                             y: parent.height - self.height;
                             height: h-down;
-                            border-radius: 3px;
                             background: Tokens.down;
                         }
                         Rectangle {
-                            y: parent.height - h-down - self.height - (h-down > 0 && h-up > 0 ? 2px : 0px);
+                            y: parent.height - h-down - self.height;
                             height: h-up;
-                            border-radius: 3px;
-                            background: Tokens.up;
+                            background: Tokens.up.with-alpha(0.65);
                         }
                         if h-up == 0 && h-down == 0: Rectangle {
                             y: parent.height - self.height;
-                            height: 4px;
-                            border-radius: 2px;
+                            height: 2px;
                             background: d.today ? Tokens.ink-dim : Tokens.cap-dash;
                         }
                     }
@@ -601,594 +666,576 @@ component CapTile inherits Tile {
                         y: -26px;
                         width: tip.preferred-width + 14px;
                         height: 22px;
-                        border-radius: 7px;
+                        border-radius: 6px;
                         background: Tokens.ink;
-                        tip := Text { text: d.tip; color: Tokens.on-ink; font-size: 11px; font-weight: 600; }
+                        tip := Text { text: d.tip; color: Tokens.on-ink; font-size: 11px; }
                     }
                 }
             }
         }
         HorizontalLayout {
-            spacing: 12px;
-            Text { text: "When the cap is reached"; color: Tokens.ink; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-            Segmented {
-                options: ["Pause all", "Slow to 1 MB/s", "Only notify"];
-                current <=> SettingsData.cap-action;
-                track: Tokens.raised.with-alpha(0.55);
-                picked => { SettingsData.changed(); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            HorizontalLayout {
-                // Kept to its own width, so the spacer pushes it to the tile's right edge.
-                horizontal-stretch: 0;
-                spacing: 8px;
-                accessible-role: checkbox;
-                accessible-label: "Count uploads";
-                accessible-checked: SettingsData.cap-count-up;
-                Check { state: SettingsData.cap-count-up ? 2 : 0; y: (parent.height - self.height) / 2; }
-                Text { text: "Count uploads"; color: Tokens.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        SettingsData.cap-count-up = !SettingsData.cap-count-up;
-                        SettingsData.changed();
-                    }
-                }
-            }
+            Text { text: SettingsData.cap-first; color: Tokens.ink-faint; font-size: 11px; horizontal-stretch: 1; }
+            Text { text: SettingsData.cap-last; color: Tokens.ink-faint; font-size: 11px; }
+        }
+    }
+    Rectangle { height: 1px; background: Tokens.line; }
+    SettingRow {
+        inset: 18px;
+        label: "Cap";
+        hint: "Counted from the 1st of each month";
+        AmountBox {
+            width: 88px;
+            label: "Monthly cap";
+            text <=> SettingsData.cap-value;
+            unit <=> SettingsData.cap-unit;
+            units: ["GB", "TB"];
+            edited => { SettingsData.changed(); }
+            done => { SettingsData.commit(); }
+        }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "When the cap is reached";
+        Segmented {
+            options: ["Pause all", "Slow to 1 MB/s", "Only notify"];
+            current <=> SettingsData.cap-action;
+            picked => { SettingsData.changed(); }
+        }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Count uploads";
+        hint: "Most plans count both directions";
+        last: true;
+        Toggle {
+            label: "Count uploads";
+            on <=> SettingsData.cap-count-up;
+            toggled => { SettingsData.changed(); }
         }
     }
 }
 
-component LimitTile inherits Tile {
+// Label, "now 8.4 MB/s", slider, amount and switch.
+component LimitRow inherits VerticalLayout {
     in property <bool> upload;
-    background: upload ? Tokens.peach : Tokens.limit-tile;
-    VerticalLayout {
-        padding: 18px;
+    in property <bool> last;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 11px;
+        padding-bottom: 11px;
         spacing: 14px;
-        HorizontalLayout {
-            TileTitle {
-                text: root.upload ? "UPLOAD LIMIT" : "DOWNLOAD LIMIT";
-                icon: root.upload ? Icons.arrow-up-long : Icons.arrow-down-long;
-                tint: root.upload ? Tokens.up : Tokens.down;
-            }
-            if !root.upload: Toggle {
-                label: "Download limit";
-                on <=> SettingsData.down-on;
-                toggled => { SettingsData.changed(); }
-            }
-            if root.upload: Toggle {
-                label: "Upload limit";
-                on <=> SettingsData.up-on;
-                toggled => { SettingsData.changed(); }
-            }
-        }
-        HorizontalLayout {
-            spacing: 12px;
-            if !root.upload: AmountBox {
-                label: "Download limit";
-                text <=> SettingsData.down-value;
-                unit <=> SettingsData.down-unit;
-                units: ["KB/s", "MB/s"];
-                edited => { SettingsData.changed(); }
-                done => { SettingsData.commit(); }
-            }
-            if root.upload: AmountBox {
-                label: "Upload limit";
-                text <=> SettingsData.up-value;
-                unit <=> SettingsData.up-unit;
-                units: ["KB/s", "MB/s"];
-                edited => { SettingsData.changed(); }
-                done => { SettingsData.commit(); }
-            }
-            Text {
-                text: root.upload ? SettingsData.up-now : SettingsData.down-now;
-                color: Tokens.ink-dim;
-                font-family: Tokens.num-font;
-                font-size: 12.5px;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
+        min-height: 62px;
+        VerticalLayout {
+            width: 186px;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.upload ? "Upload limit" : "Download limit"; color: Tokens.ink; font-size: 13.5px; font-weight: 500; }
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                Text { text: "now"; color: Tokens.ink-dim; font-size: 12.5px; }
+                Text {
+                    text: root.upload ? SettingsData.up-now : SettingsData.down-now;
+                    color: root.upload ? Tokens.up : Tokens.down;
+                    font-size: 12.5px;
+                    font-weight: 500;
+                }
             }
         }
         LimitSlider {
+            horizontal-stretch: 1;
+            y: (parent.height - self.height) / 2;
             pos: root.upload ? SettingsData.up-pos : SettingsData.down-pos;
             tint: root.upload ? Tokens.up : Tokens.down;
             moved(p) => { SettingsData.slider-moved(root.upload ? 1 : 0, p); }
         }
+        Rectangle { width: 2px; }
+        if !root.upload: AmountBox {
+            y: (parent.height - self.height) / 2;
+            label: "Download limit";
+            text <=> SettingsData.down-value;
+            unit <=> SettingsData.down-unit;
+            units: ["KB/s", "MB/s"];
+            edited => { SettingsData.changed(); }
+            done => { SettingsData.commit(); }
+        }
+        if root.upload: AmountBox {
+            y: (parent.height - self.height) / 2;
+            label: "Upload limit";
+            text <=> SettingsData.up-value;
+            unit <=> SettingsData.up-unit;
+            units: ["KB/s", "MB/s"];
+            edited => { SettingsData.changed(); }
+            done => { SettingsData.commit(); }
+        }
+        if !root.upload: Toggle {
+            y: (parent.height - self.height) / 2;
+            label: "Download limit";
+            on <=> SettingsData.down-on;
+            toggled => { SettingsData.changed(); }
+        }
+        if root.upload: Toggle {
+            y: (parent.height - self.height) / 2;
+            label: "Upload limit";
+            on <=> SettingsData.up-on;
+            toggled => { SettingsData.changed(); }
+        }
     }
+    if !root.last: Rectangle { height: 1px; background: Tokens.line; }
 }
 
-component ScheduleTile inherits Tile {
+component LimitsGroup inherits Group {
+    index: 1;
+    index2: 2;
+    GroupHead {
+        title: "Speed limits";
+        hint: "For all torrents together. A torrent can have its own limit in Torrent options.";
+    }
+    LimitRow { upload: false; }
+    LimitRow { upload: true; last: SettingsData.limits-note == ""; }
+    if SettingsData.limits-note != "": GroupNote { text: SettingsData.limits-note; }
+}
+
+component ScheduleGroup inherits Group {
     index: 3;
-    background: Tokens.lilac;
-    VerticalLayout {
-        padding: 18px;
-        spacing: 12px;
-        alignment: start;
-        HorizontalLayout {
-            TileTitle { text: "SCHEDULED LIMITS"; icon: Icons.moon; tint: Tokens.ink-queued; }
-            Toggle {
-                label: "Scheduled limits";
-                on <=> SettingsData.sched-on;
-                toggled => { SettingsData.changed(); }
-            }
+    GroupHead {
+        title: "Scheduled limits";
+        hint: SettingsData.sched-active && SettingsData.sched-on ? "In use right now" : "Use other limits during these hours, for example while you work";
+        hint-ink: SettingsData.sched-active && SettingsData.sched-on ? Tokens.accent : Tokens.ink-dim;
+        Toggle {
+            label: "Scheduled limits";
+            on <=> SettingsData.sched-on;
+            toggled => { SettingsData.changed(); }
         }
-        Text {
-            text: SettingsData.sched-active && SettingsData.sched-on ? "In use right now" : "Use different limits during these hours";
-            color: SettingsData.sched-active && SettingsData.sched-on ? Tokens.ink-queued : Tokens.ink-dim;
-            font-size: 13px;
-            font-weight: SettingsData.sched-active && SettingsData.sched-on ? 700 : 400;
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Hours";
+        NumberBox {
+            width: 56px;
+            label: "From";
+            text <=> SettingsData.sched-from;
+            done => { SettingsData.commit(); }
         }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            NumberBox {
-                width: 76px;
-                label: "From";
-                text <=> SettingsData.sched-from;
-                done => { SettingsData.commit(); }
-            }
-            Text { text: "to"; color: Tokens.ink-queued; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-            NumberBox {
-                width: 76px;
-                label: "To";
-                text <=> SettingsData.sched-to;
-                done => { SettingsData.commit(); }
-            }
+        Text { text: "to"; color: Tokens.ink-dim; font-size: 13px; vertical-alignment: center; }
+        NumberBox {
+            width: 56px;
+            label: "To";
+            text <=> SettingsData.sched-to;
+            done => { SettingsData.commit(); }
         }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Days";
         HorizontalLayout {
-            spacing: 5px;
-            alignment: start;
+            spacing: 6px;
             for l[i] in ["M", "T", "W", "T", "F", "S", "S"]: DayDot {
                 letter: l;
                 on: SettingsData.sched-days[i];
                 clicked => { SettingsData.toggle-day(i); }
             }
         }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            Icon { d: Icons.arrow-down-long; size: 15px; tint: Tokens.down; y: (parent.height - self.height) / 2; }
-            AmountBox {
-                width: 128px;
-                label: "Scheduled download limit";
-                text <=> SettingsData.sched-down;
-                unit <=> SettingsData.sched-down-unit;
-                units: ["KB/s", "MB/s"];
-                edited => { SettingsData.changed(); }
-                done => { SettingsData.commit(); }
-            }
-            Rectangle { width: 4px; }
-            Icon { d: Icons.arrow-up-long; size: 15px; tint: Tokens.up; y: (parent.height - self.height) / 2; }
-            AmountBox {
-                width: 128px;
-                label: "Scheduled upload limit";
-                text <=> SettingsData.sched-up;
-                unit <=> SettingsData.sched-up-unit;
-                units: ["KB/s", "MB/s"];
-                edited => { SettingsData.changed(); }
-                done => { SettingsData.commit(); }
-            }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Limits during these hours";
+        last: true;
+        Middle { Icon { d: Icons.arrow-down-long; size: 14px; tint: Tokens.down; } }
+        AmountBox {
+            label: "Scheduled download limit";
+            text <=> SettingsData.sched-down;
+            unit <=> SettingsData.sched-down-unit;
+            units: ["KB/s", "MB/s"];
+            edited => { SettingsData.changed(); }
+            done => { SettingsData.commit(); }
+        }
+        Rectangle { width: 4px; }
+        Middle { Icon { d: Icons.arrow-up-long; size: 14px; tint: Tokens.up; } }
+        AmountBox {
+            label: "Scheduled upload limit";
+            text <=> SettingsData.sched-up;
+            unit <=> SettingsData.sched-up-unit;
+            units: ["KB/s", "MB/s"];
+            edited => { SettingsData.changed(); }
+            done => { SettingsData.commit(); }
         }
     }
 }
 
-component ConnectionsTile inherits Tile {
+component ConnectionsGroup inherits Group {
     index: 4;
-    background: Tokens.surface;
-    VerticalLayout {
-        padding: 18px;
-        padding-top: 16px;
-        alignment: start;
-        TileTitle { text: "CONNECTIONS"; icon: Icons.people; tint: Tokens.accent; }
-        SettingRow {
-            label: "Peers per torrent";
-            hint: "Default 100";
-            NumberBox { width: 130px; label: "Peers per torrent"; suffix: "max"; text <=> SettingsData.per-torrent; done => { SettingsData.commit(); } }
-        }
-        SettingRow {
-            label: "Total connections";
-            hint: "Shared by all torrents";
-            NumberBox { width: 130px; label: "Total connections"; suffix: "max"; text <=> SettingsData.total; done => { SettingsData.commit(); } }
-        }
-        SettingRow {
-            label: "Active downloads";
-            hint: "Others wait in the queue. 0 runs all";
-            last: true;
-            NumberBox { width: 130px; label: "Active downloads"; suffix: "at once"; text <=> SettingsData.active; edited => { SettingsData.changed(); } done => { SettingsData.commit(); } }
-        }
-        if SettingsData.network-note != "": Text {
-            text: SettingsData.network-note;
-            color: Tokens.ink-dim;
-            font-size: 11.5px;
-            wrap: word-wrap;
-        }
+    GroupHead { title: "Connections"; }
+    SettingRow {
+        inset: 18px;
+        label: "Peers per torrent";
+        hint: "Default 100";
+        NumberBox { width: 56px; label: "Peers per torrent"; text <=> SettingsData.per-torrent; done => { SettingsData.commit(); } }
     }
+    SettingRow {
+        inset: 18px;
+        label: "Total connections";
+        hint: "Shared by all torrents · default 500";
+        NumberBox { width: 56px; label: "Total connections"; text <=> SettingsData.total; done => { SettingsData.commit(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Active downloads";
+        hint: "Others wait in the queue · 0 runs all";
+        last: SettingsData.network-note == "";
+        NumberBox { width: 56px; label: "Active downloads"; text <=> SettingsData.active; edited => { SettingsData.changed(); } done => { SettingsData.commit(); } }
+    }
+    if SettingsData.network-note != "": GroupNote { text: SettingsData.network-note; }
 }
 
-// Tiles keep their own height; only the last row takes spare room, and only up to a point,
-// so a fullscreen window doesn't stretch them into empty boxes.
-component SpeedPage inherits VerticalLayout {
-    spacing: 14px;
-    alignment: start;
-    CapTile { vertical-stretch: 0; }
-    HorizontalLayout {
-        spacing: 14px;
-        vertical-stretch: 0;
-        LimitTile { index: 1; upload: false; horizontal-stretch: 1; }
-        LimitTile { index: 2; upload: true; horizontal-stretch: 1; }
-    }
-    HorizontalLayout {
-        spacing: 14px;
-        vertical-stretch: 1;
-        max-height: 360px;
-        ScheduleTile { horizontal-stretch: 1; }
-        ConnectionsTile { horizontal-stretch: 1; }
-    }
-}
-
-component DownloadsTile inherits Tile {
+component DownloadsGroup inherits Group {
     index: 5;
-    background: Tokens.surface;
-    VerticalLayout {
-        padding: 18px;
-        padding-top: 16px;
-        alignment: start;
-        TileTitle { text: "DOWNLOADS"; icon: Icons.folder; tint: Tokens.accent; }
-        Rectangle { height: 8px; }
-        Text { text: "Save new torrents to"; color: Tokens.ink; font-size: 13.5px; font-weight: 700; }
-        Rectangle { height: 8px; }
+    GroupHead { title: "Downloads"; }
+    SettingRow {
+        inset: 18px;
+        label: "Save new torrents to";
+        hint: "Starred folders show in the left menu and in Add torrent";
         Rectangle {
-            height: 42px;
-            border-radius: 12px;
-            background: Tokens.field;
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                spacing: 10px;
-                Icon { d: Icons.folder; size: 16px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
-                Text { text: SettingsData.folder; color: Tokens.ink; font-size: 13px; font-weight: 500; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                Text { text: "Change"; color: change-ta.has-hover ? Tokens.ink : Tokens.ink-dim; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
-            }
-            change-ta := TouchArea { mouse-cursor: pointer; clicked => { SettingsData.change-folder(); } }
-        }
-        SettingRow {
-            label: "Keep unfinished files in a separate folder";
-            hint: SettingsData.separate-note;
-            Toggle { label: "Keep unfinished files in a separate folder"; on <=> SettingsData.separate; toggled => { SettingsData.changed(); } }
-        }
-        SettingRow {
-            label: "Start torrents right away";
-            hint: "Otherwise they are added paused";
-            Toggle { label: "Start torrents right away"; on <=> SettingsData.start-now; toggled => { SettingsData.changed(); } }
-        }
-        SettingRow {
-            label: "Pre-allocate disk space";
-            hint: "Reserves the full size up front, for torrents added from now on";
-            last: true;
-            Toggle { label: "Pre-allocate disk space"; on <=> SettingsData.preallocate; toggled => { SettingsData.changed(); } }
-        }
-    }
-}
-
-component NetworkTile inherits Tile {
-    index: 6;
-    background: Tokens.surface;
-    VerticalLayout {
-        padding: 18px;
-        padding-top: 16px;
-        alignment: start;
-        TileTitle { text: "NETWORK"; icon: Icons.globe; tint: Tokens.down; }
-        SettingRow {
-            label: "Listening port";
-            hint: SettingsData.port-note;
-            HorizontalLayout {
+            width: min(chip.preferred-width, 260px);
+            height: 32px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Tokens.dialog-line;
+            chip := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 12px;
                 spacing: 8px;
-                NumberBox { width: 96px; label: "Listening port"; text <=> SettingsData.port; placeholder: "auto"; done => { SettingsData.commit(); } }
-                Rectangle {
-                    width: state.preferred-width + 18px;
-                    height: 24px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 12px;
-                    background: SettingsData.port-state == 0 ? Tokens.mint-strong : SettingsData.port-state == 2 ? Tokens.danger-fill : Tokens.surface-soft;
-                    state := Text {
-                        text: SettingsData.port-label;
-                        color: SettingsData.port-state == 0 ? Tokens.ink-seeding : SettingsData.port-state == 2 ? Tokens.danger : Tokens.ink-dim;
-                        font-size: 11.5px;
-                        font-weight: 800;
-                    }
-                }
+                Icon { d: Icons.folder; size: 15px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+                Text { text: SettingsData.folder; color: Tokens.ink; font-size: 13px; vertical-alignment: center; overflow: elide; }
             }
         }
-        SettingRow {
-            label: "Map port with UPnP";
-            hint: "Lets other peers reach you behind a router";
-            Toggle { label: "Map port with UPnP"; on <=> SettingsData.upnp; toggled => { SettingsData.changed(); } }
+        DialogButton {
+            height: 32px;
+            text: "Change…";
+            clicked => { SettingsData.change-folder(); }
         }
-        SettingRow {
-            label: "DHT, peer exchange, local discovery";
-            hint: "Find peers without trackers";
-            Toggle { label: "DHT, peer exchange, local discovery"; on <=> SettingsData.discovery; toggled => { SettingsData.changed(); } }
-        }
-        SettingRow {
-            label: "Encryption";
-            hint: "Not supported by librqbit yet";
-            last: true;
-            Rectangle {
-                width: na.preferred-width + 18px;
-                height: 24px;
-                border-radius: 12px;
-                background: Tokens.surface-soft;
-                na := Text { text: "Not available"; color: Tokens.ink-dim; font-size: 11.5px; font-weight: 800; }
-            }
-        }
-        if SettingsData.network-note != "": Text {
-            text: SettingsData.network-note;
-            color: Tokens.ink-dim;
-            font-size: 11.5px;
-            wrap: word-wrap;
-        }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Keep unfinished files in a separate folder";
+        hint: SettingsData.separate-note;
+        Toggle { label: "Keep unfinished files in a separate folder"; on <=> SettingsData.separate; toggled => { SettingsData.changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Start torrents right away";
+        hint: "Otherwise they are added paused";
+        Toggle { label: "Start torrents right away"; on <=> SettingsData.start-now; toggled => { SettingsData.changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Pre-allocate disk space";
+        hint: "Reserves the full size up front, for torrents added from now on";
+        last: true;
+        Toggle { label: "Pre-allocate disk space"; on <=> SettingsData.preallocate; toggled => { SettingsData.changed(); } }
     }
 }
 
-component SeedingTile inherits Tile {
+component NetworkGroup inherits Group {
+    index: 6;
+    GroupHead { title: "Network"; }
+    SettingRow {
+        inset: 18px;
+        label: "Listening port";
+        hint: SettingsData.port-note;
+        NumberBox { width: 64px; label: "Listening port"; text <=> SettingsData.port; placeholder: "auto"; done => { SettingsData.commit(); } }
+Middle {
+        Pill {
+            text: SettingsData.port-label;
+            ink: SettingsData.port-state == 0 ? Tokens.ink-seeding : SettingsData.port-state == 2 ? Tokens.danger : Tokens.ink-dim;
+            fill: SettingsData.port-state == 0 ? Tokens.pill-ok : SettingsData.port-state == 2 ? Tokens.pill-error : Tokens.field;
+        }
+        }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Map port with UPnP";
+        hint: "Lets other peers reach you behind a router";
+        Toggle { label: "Map port with UPnP"; on <=> SettingsData.upnp; toggled => { SettingsData.changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "DHT, peer exchange, local discovery";
+        hint: "Find peers without trackers";
+        Toggle { label: "DHT, peer exchange, local discovery"; on <=> SettingsData.discovery; toggled => { SettingsData.changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Encryption";
+        hint: "Not supported by the torrent engine yet";
+        last: SettingsData.network-note == "";
+        Pill { text: "Not available"; }
+    }
+    if SettingsData.network-note != "": GroupNote { text: SettingsData.network-note; }
+}
+
+component SeedingGroup inherits Group {
     index: 7;
-    background: Tokens.surface;
-    VerticalLayout {
-        padding: 18px;
-        padding-top: 16px;
-        alignment: start;
-        TileTitle { text: "SEEDING"; icon: Icons.check; tint: Tokens.accent; }
-        SettingRow {
-            label: "Stop seeding at ratio";
-            hint: "Empty: no limit";
-            NumberBox { width: 130px; label: "Stop seeding at ratio"; suffix: "ratio"; placeholder: "–"; text <=> SettingsData.seed-ratio; done => { SettingsData.commit(); } }
-        }
-        SettingRow {
-            label: "Or after";
-            hint: "Counted from when it finished";
-            NumberBox { width: 130px; label: "Seeding days"; suffix: "days"; placeholder: "–"; text <=> SettingsData.seed-days; done => { SettingsData.commit(); } }
-        }
-        SettingRow {
-            label: "Then";
-            last: true;
-            Segmented {
-                options: ["Pause", "Remove torrent"];
-                current <=> SettingsData.seed-then;
-                picked => { SettingsData.changed(); }
-            }
-        }
-        Text {
-            text: "Removing keeps the downloaded files.";
-            color: Tokens.ink-dim;
-            font-size: 11.5px;
+    GroupHead { title: "Seeding"; }
+    SettingRow {
+        inset: 18px;
+        label: "Stop seeding at ratio";
+        hint: "Empty: no limit";
+        NumberBox { width: 98px; label: "Stop seeding at ratio"; suffix: "ratio"; placeholder: "–"; text <=> SettingsData.seed-ratio; done => { SettingsData.commit(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Or after";
+        hint: "Counted from when it finished";
+        NumberBox { width: 98px; label: "Seeding days"; suffix: "days"; placeholder: "–"; text <=> SettingsData.seed-days; done => { SettingsData.commit(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Then";
+        hint: "Removing keeps the downloaded files";
+        last: true;
+        Segmented {
+            options: ["Pause", "Remove torrent"];
+            current <=> SettingsData.seed-then;
+            picked => { SettingsData.changed(); }
         }
     }
 }
 
-component AppTile inherits Tile {
+component AppGroup inherits Group {
     index: 8;
-    background: Tokens.lilac;
-    VerticalLayout {
-        padding: 18px;
-        padding-top: 16px;
-        alignment: start;
-        TileTitle { text: "APP"; icon: Icons.gear; tint: Tokens.ink-queued; ink: Tokens.ink-queued; }
-        SettingRow {
-            label: "Open at login";
-            Toggle { label: "Open at login"; on <=> SettingsData.open-at-login; toggled => { SettingsData.changed(); } }
+    GroupHead { title: "App"; }
+    SettingRow {
+        inset: 18px;
+        label: "Open at login";
+        Toggle { label: "Open at login"; on <=> SettingsData.open-at-login; toggled => { SettingsData.changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Close to tray";
+        hint: SettingsData.tray-note;
+        Toggle { label: "Close to tray"; on <=> SettingsData.close-to-tray; toggled => { SettingsData.changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Open magnet links and .torrent files";
+        hint: SettingsData.handler-note;
+        if !SettingsData.handler-is-membrane: DialogButton {
+            height: 32px;
+            text: "Use Membrane";
+            clicked => { SettingsData.use-membrane(); }
         }
-        SettingRow {
-            label: "Close to tray";
-            hint: SettingsData.tray-note;
-            Toggle { label: "Close to tray"; on <=> SettingsData.close-to-tray; toggled => { SettingsData.changed(); } }
+        if SettingsData.handler-is-membrane: Pill {
+            text: "Default";
+            ink: Tokens.ink-seeding;
+            fill: Tokens.pill-ok;
         }
-        SettingRow {
-            label: "Open magnet links and .torrent files";
-            hint: SettingsData.handler-note;
-            VerticalLayout {
-                alignment: center;
-                if !SettingsData.handler-is-membrane: Rectangle {
-                    height: 30px;
-                    width: ut.preferred-width + 22px;
-                    border-radius: 10px;
-                    background: ua.has-hover ? Tokens.ink-hover : Tokens.ink;
-                    accessible-role: button;
-                    accessible-label: "Use Membrane";
-                    ut := Text { text: "Use Membrane"; color: Tokens.on-ink; font-size: 12.5px; font-weight: 700; }
-                    ua := TouchArea { mouse-cursor: pointer; clicked => { SettingsData.use-membrane(); } }
-                }
-                if SettingsData.handler-is-membrane: Rectangle {
-                    width: dt.preferred-width + 18px;
-                    height: 24px;
-                    border-radius: 12px;
-                    background: Tokens.mint-strong;
-                    dt := Text { text: "Default"; color: Tokens.ink-seeding; font-size: 11.5px; font-weight: 800; }
-                }
-            }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Notify when a download finishes";
+        Toggle { label: "Notify when a download finishes"; on <=> SettingsData.notify-finished; toggled => { SettingsData.changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Theme";
+        Segmented {
+            options: ["Light", "Dark", "Follow system"];
+            current <=> SettingsData.theme;
+            picked => { SettingsData.changed(); }
         }
-        SettingRow {
-            label: "Notify when a download finishes";
-            Toggle { label: "Notify when a download finishes"; on <=> SettingsData.notify-finished; toggled => { SettingsData.changed(); } }
-        }
-        SettingRow {
-            label: "Theme";
-            Segmented {
-                options: ["Light", "Dark", "Follow system"];
-                current <=> SettingsData.theme;
-                track: Tokens.raised.with-alpha(0.55);
-                picked => { SettingsData.changed(); }
-            }
-        }
-        SettingRow {
-            label: "Interface size";
-            hint: "Auto follows the system's scale. Applies after a restart.";
-            last: true;
-            Segmented {
-                options: ["Auto", "100%", "150%", "200%", "300%"];
-                current <=> SettingsData.interface-size;
-                track: Tokens.raised.with-alpha(0.55);
-                picked => { SettingsData.changed(); }
-            }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Interface size";
+        hint: "Auto follows the system scale. Applies after a restart.";
+        last: true;
+        Segmented {
+            options: ["Auto", "100%", "150%", "200%", "300%"];
+            current <=> SettingsData.interface-size;
+            picked => { SettingsData.changed(); }
         }
     }
 }
 
-component AboutBar inherits Tile {
-    index: 9;
+// "Made with Slint": black, with the bolt.
+component SlintBadge inherits Rectangle {
+    callback clicked;
+    width: row.preferred-width;
+    height: 30px;
+    border-radius: 7px;
+    background: ta.has-hover ? #333338 : #18181B;
+    accessible-role: button;
+    accessible-label: "Made with Slint";
+    row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 7px;
+        Icon { d: Icons.bolt; size: 14px; tint: #FFFFFF; y: (parent.height - self.height) / 2; }
+        Text { text: "Made with Slint"; color: #FFFFFF; font-size: 12.5px; font-weight: 500; vertical-alignment: center; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component AboutPage inherits VerticalLayout {
     callback show-slint();
     callback show-licenses();
-    height: 64px;
-    background: Tokens.surface;
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 12px;
-        Image {
-            width: 38px;
-            height: 38px;
-            y: (parent.height - self.height) / 2;
-            source: Tokens.logo;
-        }
+    spacing: 22px;
+    Group {
+        index: 9;
         VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            Text { text: SettingsData.version; color: Tokens.ink; font-size: 14.5px; font-weight: 800; }
-            Text { text: SettingsData.engine-line; color: Tokens.ink-dim; font-size: 12px; overflow: elide; }
+            padding-top: 30px;
+            padding-bottom: 24px;
+            spacing: 6px;
+            HorizontalLayout {
+                alignment: center;
+                Image { width: 60px; height: 60px; source: Tokens.logo; }
+            }
+            Rectangle { height: 6px; }
+            Text { text: "Membrane"; color: Tokens.ink; font-size: 19px; font-weight: 600; horizontal-alignment: center; }
+            Text { text: "Version " + SettingsData.version + " · a light BitTorrent client for Windows and Debian"; color: Tokens.ink-dim; font-size: 13px; horizontal-alignment: center; }
+            Text { text: "MIT or Apache-2.0"; color: Tokens.ink-faint; font-size: 12px; horizontal-alignment: center; }
         }
-        for b[i] in ["Made with Slint", "Licenses"]: Rectangle {
-            width: bt.preferred-width + 26px;
-            height: 36px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 11px;
-            background: bta.has-hover ? Tokens.line : Tokens.surface-soft;
-            accessible-role: button;
-            accessible-label: b;
-            bt := Text { text: b; color: Tokens.ink; font-size: 12.5px; font-weight: 700; }
-            bta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    if i == 0 {
-                        root.show-slint();
-                    } else {
-                        root.show-licenses();
-                    }
-                }
+    }
+    Group {
+        index: 9;
+        GroupHead { title: "Built with"; }
+        SettingRow {
+            inset: 18px;
+            label: "librqbit 9.1";
+            hint: "Torrent engine · Apache-2.0";
+        }
+        SettingRow {
+            inset: 18px;
+            label: "Slint 1.19";
+            hint: "User interface · Royalty-free licence";
+            SlintBadge { clicked => { root.show-slint(); } }
+        }
+        SettingRow {
+            inset: 18px;
+            label: "Funnel Sans";
+            hint: "Font · SIL Open Font License";
+        }
+        SettingRow {
+            inset: 18px;
+            label: "All third-party licences";
+            hint: "Every library and font that ships with Membrane";
+            last: true;
+            DialogButton {
+                height: 32px;
+                text: "View licences";
+                clicked => { root.show-licenses(); }
+            }
+        }
+    }
+    Group {
+        index: 9;
+        GroupHead { title: "Your files"; }
+        SettingRow {
+            inset: 18px;
+            label: "Settings";
+            hint: SettingsData.settings-file;
+            DialogButton {
+                height: 32px;
+                text: "Open folder";
+                clicked => { SettingsData.open-settings-folder(); }
+            }
+        }
+        SettingRow {
+            inset: 18px;
+            label: "Torrent list and data usage";
+            hint: SettingsData.state-folder;
+            last: true;
+            if SettingsData.state-folder != "": DialogButton {
+                height: 32px;
+                text: "Open folder";
+                clicked => { SettingsData.open-state-folder(); }
             }
         }
     }
 }
 
-component GeneralPage inherits VerticalLayout {
-    callback show-slint();
-    callback show-licenses();
-    spacing: 14px;
-    alignment: start;
-    // Two equal columns, like the mockup.
-    HorizontalLayout {
-        spacing: 14px;
-        vertical-stretch: 0;
-        DownloadsTile { horizontal-stretch: 1; preferred-width: 300px; }
-        NetworkTile { horizontal-stretch: 1; preferred-width: 300px; }
-    }
-    HorizontalLayout {
-        spacing: 14px;
-        vertical-stretch: 1;
-        max-height: 420px;
-        SeedingTile { horizontal-stretch: 1; preferred-width: 300px; }
-        AppTile { horizontal-stretch: 1; preferred-width: 300px; }
-    }
-    AboutBar {
-        show-slint => { root.show-slint(); }
-        show-licenses => { root.show-licenses(); }
-    }
-}
-
-// Header row of the settings view: title, what the page holds, search.
-export component SettingsHeader inherits HorizontalLayout {
-    height: 44px;
-    spacing: 14px;
-    Text { text: "Settings"; color: Tokens.ink; font-size: 24px; font-weight: 800; vertical-alignment: center; }
-    Text {
-        text: SettingsData.page == 0 ? "Speed limits, data cap, connections" : "Downloads, network, seeding, app";
-        color: Tokens.ink-dim;
-        font-size: 13.5px;
-        vertical-alignment: center;
-        horizontal-stretch: 1;
-    }
-    Rectangle {
-        width: 268px;
-        height: 42px;
-        y: 1px;
-        border-radius: 14px;
-        background: Tokens.surface;
-        HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 10px;
-            spacing: 8px;
-            Icon { d: Icons.search; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
-            Rectangle {
-                horizontal-stretch: 1;
-                clip: true;
-                TextInput {
-                    text <=> SettingsData.search;
-                    single-line: true;
-                    color: Tokens.ink;
-                    font-size: 14px;
-                    vertical-alignment: center;
-                    accessible-label: "Search settings";
-                    edited => { SettingsData.search-edited(self.text); }
-                    key-pressed(e) => {
-                        if e.text == Key.Escape {
-                            self.text = "";
-                            SettingsData.search-edited("");
-                            return accept;
-                        }
-                        reject
-                    }
-                }
-                if SettingsData.search == "": Text {
-                    x: 0;
-                    text: "Search settings";
-                    color: Tokens.ink-dim;
-                    font-size: 14px;
-                    vertical-alignment: center;
-                }
-            }
-        }
-    }
-}
-
-export component SettingsView inherits HorizontalLayout {
-    spacing: 14px;
+// The page on screen, as a centred 720 px column that scrolls.
+export component SettingsView inherits Rectangle {
     in-out property <bool> about-slint-open;
     in-out property <bool> licenses-open;
-
-    // Pages
-    Rectangle {
-        width: 208px;
-        border-radius: 24px;
-        background: Tokens.surface;
-        VerticalLayout {
-            padding: 10px;
-            spacing: 4px;
-            NavItem { text: "Speed & data"; icon: Icons.bolt; active: SettingsData.page == 0; clicked => { SettingsData.page = 0; } }
-            NavItem { text: "General"; icon: Icons.gear; active: SettingsData.page == 1; clicked => { SettingsData.page = 1; } }
-            Rectangle { vertical-stretch: 1; }
+    background: Tokens.surface;
+    // Each page starts at its top.
+    property <int> page: SettingsData.page;
+    changed page => { sv.content-y = 0; }
+    sv := ScrollView {
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 22px;
+            padding-bottom: 28px;
+            padding-left: 24px;
+            padding-right: 24px;
             VerticalLayout {
-                padding: 6px;
-                spacing: 2px;
-                Text { text: "Changes apply right away."; color: Tokens.ink-dim; font-size: 11.5px; }
-                Text { text: "Stored in " + SettingsData.settings-file; color: Tokens.ink-dim; font-size: 11.5px; wrap: word-wrap; }
+                width: 720px;
+                alignment: start;
+                spacing: 22px;
+                if SettingsData.page == 0: CapGroup { }
+                if SettingsData.page == 0: LimitsGroup { }
+                if SettingsData.page == 0: ScheduleGroup { }
+                if SettingsData.page == 0: ConnectionsGroup { }
+                if SettingsData.page == 1: DownloadsGroup { }
+                if SettingsData.page == 1: NetworkGroup { }
+                if SettingsData.page == 1: SeedingGroup { }
+                if SettingsData.page == 1: AppGroup { }
+                if SettingsData.page == 2: AboutPage {
+                    show-slint => { root.about-slint-open = true; }
+                    show-licenses => { root.licenses-open = true; }
+                }
             }
         }
     }
+}
 
-    if SettingsData.page == 0: SpeedPage { horizontal-stretch: 1; }
-    if SettingsData.page == 1: GeneralPage {
-        horizontal-stretch: 1;
-        show-slint => { root.about-slint-open = true; }
-        show-licenses => { root.licenses-open = true; }
+// The settings search, for the toolbar.
+export component SettingsSearch inherits Rectangle {
+    min-width: 120px;
+    preferred-width: 210px;
+    max-width: 210px;
+    horizontal-stretch: 1;
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.field;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 8px;
+        Icon { d: Icons.search; size: 15px; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            if SettingsData.search == "": Text {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                text: "Search settings";
+                color: Tokens.ink-faint;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            TextInput {
+                text <=> SettingsData.search;
+                single-line: true;
+                color: Tokens.ink;
+                font-size: 13px;
+                vertical-alignment: center;
+                accessible-label: "Search settings";
+                edited => { SettingsData.search-edited(self.text); }
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        self.text = "";
+                        SettingsData.search-edited("");
+                        return accept;
+                    }
+                    reject
+                }
+            }
+        }
     }
 }
 
@@ -1196,58 +1243,48 @@ export component SettingsView inherits HorizontalLayout {
 export component AboutOverlay inherits Rectangle {
     in property <bool> slint;
     callback close();
-    background: Tokens.scrim;
+    Scrim { }
     TouchArea { clicked => { root.close(); } }
-    Rectangle {
-        width: root.slint ? 420px : 600px;
-        height: root.slint ? 330px : 400px;
-        border-radius: 24px;
-        background: Tokens.surface;
-        drop-shadow-blur: 30px;
-        drop-shadow-color: Tokens.shadow;
+    Panel {
+        width: root.slint ? 420px : 620px;
+        height: lay.preferred-height;
         TouchArea { }
-        if root.slint: VerticalLayout {
-            padding: 20px;
-            spacing: 10px;
-            // AboutSlint draws in the toolkit's own light style, so it sits on a light card.
-            Rectangle {
-                border-radius: 16px;
-                background: #F4F5F2;
-                vertical-stretch: 1;
-                AboutSlint { }
+        lay := VerticalLayout {
+            DialogHead {
+                title: root.slint ? "Made with Slint" : "Licences";
+                subtitle: root.slint ? "" : "Every library and font that ships with Membrane";
+                close => { root.close(); }
             }
-            HorizontalLayout {
-                alignment: end;
+            if root.slint: VerticalLayout {
+                padding: 20px;
+                // AboutSlint draws in the toolkit's own light style, so it sits on a light card.
                 Rectangle {
-                    width: 80px;
-                    height: 36px;
-                    border-radius: 11px;
-                    background: c1.has-hover ? Tokens.line : Tokens.surface-soft;
-                    Text { text: "Close"; color: Tokens.ink; font-size: 13px; font-weight: 700; }
-                    c1 := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
+                    height: 230px;
+                    border-radius: 8px;
+                    background: #F4F5F2;
+                    AboutSlint { }
                 }
             }
-        }
-        if !root.slint: VerticalLayout {
-            padding: 20px;
-            spacing: 8px;
-            Text { text: "Licenses"; color: Tokens.ink; font-size: 18px; font-weight: 800; }
-            for l in SettingsData.licenses: HorizontalLayout {
-                spacing: 10px;
-                Text { text: l.name; color: Tokens.ink; font-size: 13px; font-weight: 700; width: 150px; }
-                Text { text: l.license; color: Tokens.ink; font-size: 13px; width: 130px; }
-                Text { text: l.note; color: Tokens.ink-dim; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
-            }
-            HorizontalLayout {
-                alignment: end;
-                Rectangle {
-                    width: 80px;
-                    height: 36px;
-                    border-radius: 11px;
-                    background: c2.has-hover ? Tokens.line : Tokens.surface-soft;
-                    Text { text: "Close"; color: Tokens.ink; font-size: 13px; font-weight: 700; }
-                    c2 := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
+            if !root.slint: VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 14px;
+                padding-bottom: 16px;
+                spacing: 0px;
+                for l[i] in SettingsData.licenses: VerticalLayout {
+                    if i > 0: Rectangle { height: 1px; background: Tokens.line; }
+                    HorizontalLayout {
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 12px;
+                        Text { text: l.name; color: Tokens.ink; font-size: 13px; font-weight: 500; width: 140px; }
+                        Text { text: l.license; color: Tokens.ink; font-size: 13px; width: 130px; }
+                        Text { text: l.note; color: Tokens.ink-dim; font-size: 12.5px; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
                 }
+            }
+            DialogFoot {
+                DialogButton { text: "Close"; clicked => { root.close(); } }
             }
         }
     }

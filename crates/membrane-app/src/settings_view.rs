@@ -20,7 +20,17 @@ pub struct SettingsView {
     hits: Rc<VecModel<bool>>,
 }
 
-/// Words each tile answers to in the settings search, by tile number (see settings.slint).
+/// The settings page a search group is on: 0 Speed & data, 1 General, 2 About.
+fn page_of(group: usize) -> usize {
+    match group {
+        0..=4 => 0,
+        5..=8 => 1,
+        _ => 2,
+    }
+}
+
+/// Words each group answers to in the settings search, by number (`Group.index` in
+/// settings.slint; the speed limits group answers to both 1 and 2).
 const TILE_WORDS: [&str; 10] = [
     "monthly data cap usage month limit pause slow notify count uploads warn",
     "download limit speed cap rate",
@@ -31,7 +41,7 @@ const TILE_WORDS: [&str; 10] = [
     "network listening port upnp router dht peer exchange pex local discovery lsd encryption",
     "seeding ratio days stop seed pause remove goal",
     "app open at login startup autostart close to tray notify notification finished theme dark light appearance interface size scale scaling zoom dpi magnet links torrent files default handler association",
-    "about version licenses licence slint librqbit funnel sans roboto mono fonts credits",
+    "about version licenses licence slint librqbit funnel sans roboto mono fonts credits files folder settings data usage",
 ];
 
 impl SettingsView {
@@ -45,10 +55,7 @@ impl SettingsView {
         d.set_days(ModelRc::from(v.days.clone()));
         d.set_sched_days(ModelRc::from(v.sched_days.clone()));
         d.set_hits(ModelRc::from(v.hits.clone()));
-        d.set_version(format!("Membrane {}", env!("CARGO_PKG_VERSION")).into());
-        d.set_engine_line(
-            "Engine: librqbit 9.1 (Apache-2.0) · Fonts: Funnel Sans, Roboto Mono (OFL)".into(),
-        );
+        d.set_version(env!("CARGO_PKG_VERSION").into());
         let lines = [
             (
                 "librqbit 9.1",
@@ -296,13 +303,12 @@ impl SettingsView {
             .collect();
         let d = ui.global::<SettingsData>();
         let page = d.get_page() as usize;
-        let on_page = |p: usize| {
-            hits.iter()
-                .enumerate()
-                .any(|(i, h)| *h && (i >= 5) == (p == 1))
-        };
-        if !words.is_empty() && !on_page(page) && on_page(1 - page.min(1)) {
-            d.set_page(1 - page.min(1) as i32);
+        let on_page = |p: usize| hits.iter().enumerate().any(|(i, h)| *h && page_of(i) == p);
+        if !words.is_empty()
+            && !on_page(page)
+            && let Some(p) = (0..3).find(|&p| on_page(p))
+        {
+            d.set_page(p as i32);
         }
         crate::sync_model(&self.hits, hits);
     }
@@ -316,7 +322,7 @@ impl SettingsView {
         d.set_cap_used(format::size(used).into());
         d.set_cap_of(
             format!(
-                "of {} {}",
+                "of {} {} used",
                 number(s.cap.value),
                 match s.cap.unit {
                     CapUnit::Gb => "GB",
@@ -329,6 +335,8 @@ impl SettingsView {
         let first = today.with_day(1).unwrap();
         let last = today.with_day(days_total).unwrap();
         let left = days_total - today.day() + 1;
+        d.set_cap_first(format::day(first).into());
+        d.set_cap_last(format::day(last).into());
         d.set_cap_line(
             format!(
                 "{} – {} · resets in {left} {} · on pace for {}",

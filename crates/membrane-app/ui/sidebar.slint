@@ -1,9 +1,11 @@
 // Quiet native sidebar (wave 2b), 208 px: app name, status filters with counts, starred
-// save folders as filters (hidden while none is starred), totals and Settings.
+// save folders as filters (hidden while none is starred), totals and Settings. While
+// Settings is open (wave 4b) it holds "Back to torrents" and the settings pages instead.
 // Its top strip is part of the title bar: it moves the window.
 
 import { Tokens, Icon, Icons } from "theme.slint";
 import { DragArea } from "chrome.slint";
+import { SettingsData } from "settings.slint";
 
 export struct SideItem {
     label: string,
@@ -96,30 +98,55 @@ export component Sidebar inherits Rectangle {
                 Text { text: "Membrane"; font-size: 14.5px; font-weight: 600; color: Tokens.ink; vertical-alignment: center; }
             }
         }
-        for s in root.statuses: NavItem {
-            icon: s.key == 1 ? Icons.arrow-down-long : s.key == 2 ? Icons.arrow-up-long : s.key == 3 ? Icons.pause
-                : s.key == 4 ? Icons.check : s.key == 5 ? Icons.alert : Icons.list;
-            label: s.label;
-            count: s.count;
-            on: !root.settings-open && s.key == root.current;
-            clicked => { root.pick(s.key); }
+        if root.settings-open: NavItem {
+            icon: Icons.chevron-left;
+            label: "Back to torrents";
+            clicked => { root.settings(); }
         }
-        if root.folders.length > 0: HorizontalLayout {
+        if root.settings-open: HorizontalLayout {
             padding-left: 10px;
-            padding-top: 16px;
+            padding-top: 14px;
             padding-bottom: 5px;
-            Text { text: "Folders"; font-size: 12px; font-weight: 500; color: Tokens.ink-faint; }
+            Text { text: "Settings"; font-size: 12px; font-weight: 500; color: Tokens.ink-faint; }
         }
-        for f in root.folders: NavItem {
-            icon: Icons.folder;
-            label: f.label;
-            count: f.count;
-            on: !root.settings-open && f.key == root.current;
-            clicked => { root.pick(f.key); }
+        if root.settings-open: VerticalLayout {
+            spacing: 0px;
+            NavItem { icon: Icons.bolt; label: "Speed & data"; on: SettingsData.page == 0; clicked => { SettingsData.page = 0; } }
+            NavItem { icon: Icons.gear; label: "General"; on: SettingsData.page == 1; clicked => { SettingsData.page = 1; } }
+            NavItem { icon: Icons.list; label: "About"; on: SettingsData.page == 2; clicked => { SettingsData.page = 2; } }
+        }
+        if !root.settings-open: VerticalLayout {
+            for s in root.statuses: NavItem {
+                icon: s.key == 1 ? Icons.arrow-down-long : s.key == 2 ? Icons.arrow-up-long : s.key == 3 ? Icons.pause
+                    : s.key == 4 ? Icons.check : s.key == 5 ? Icons.alert : Icons.list;
+                label: s.label;
+                count: s.count;
+                on: !root.settings-open && s.key == root.current;
+                clicked => { root.pick(s.key); }
+            }
+            if root.folders.length > 0: HorizontalLayout {
+                padding-left: 10px;
+                padding-top: 16px;
+                padding-bottom: 5px;
+                Text { text: "Folders"; font-size: 12px; font-weight: 500; color: Tokens.ink-faint; }
+            }
+            for f in root.folders: NavItem {
+                icon: Icons.folder;
+                label: f.label;
+                count: f.count;
+                on: !root.settings-open && f.key == root.current;
+                clicked => { root.pick(f.key); }
+            }
         }
         Rectangle { vertical-stretch: 1; }
         Rectangle { height: 1px; background: Tokens.line; }
-        VerticalLayout {
+        if root.settings-open: HorizontalLayout {
+            padding-left: 10px;
+            padding-top: 14px;
+            padding-bottom: 16px;
+            Text { text: "Changes apply right away."; font-size: 12px; color: Tokens.ink-faint; }
+        }
+        if !root.settings-open: VerticalLayout {
             padding-left: 10px;
             padding-right: 10px;
             padding-top: 12px;
@@ -130,7 +157,7 @@ export component Sidebar inherits Rectangle {
             if root.free-space != "": Total { label: "Free space"; value: root.free-space; }
             Total { label: "This month"; value: root.month-used; rest: root.month-cap; }
         }
-        VerticalLayout {
+        if !root.settings-open: VerticalLayout {
             padding-top: 6px;
             padding-bottom: 10px;
             NavItem {

@@ -100,7 +100,7 @@ and `render.sh` (headless Chrome, 2x).
 | 2e | List file-type icons from the system | **Built** (PR 24) |
 | 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | **Built** (PR 25) |
 | 4a | Add torrent and other dialogs, file-tree icons | **Built** |
-| 4b | Settings pages (Back / sections / About), Interface size | To do |
+| 4b | Settings pages (Back / sections / About), Interface size | **Built** |
 | 5 | Dark theme, polish | To do |
 
 ### What wave 1 and 2a changed (code map)
@@ -255,6 +255,33 @@ and `render.sh` (headless Chrome, 2x).
 - Inspector Save to: a multi-file torrent's own folder is left out even after the torrent
   was renamed in the list.
 - Screens: `docs/app/quiet-native-dialogs/`.
+
+### What wave 4b changed (code map)
+- Sidebar (`sidebar.slint`): while Settings is open it shows "‹ Back to torrents", a
+  "Settings" label and Speed & data, General, About (`SettingsData.page` 0 / 1 / 2), with
+  "Changes apply right away." at the foot in place of the totals.
+- Toolbar: the page's name as the title and "Search settings" (`SettingsSearch`) on the
+  right; the old big "Settings" header is gone. A search dims the groups that don't match
+  and jumps to the first page that has a match (`settings_view::page_of`).
+- `SettingsView`: one `ScrollView` (white) holding a centred 720 px column of `Group`s
+  (white, hairline border, radius 12) with a `GroupHead` (title, hint, optional switch on
+  the right) and `SettingRow`s (label + hint left, controls right, hairlines edge to edge
+  via `inset`). Each page starts at its top.
+  - Speed & data: Monthly data cap (usage, bar with the 80 % mark, day bars with the
+    month's first and last day, Cap, When the cap is reached, Count uploads), Speed limits
+    (one row each: "now" speed, slider, amount, switch), Scheduled limits (Hours, Days,
+    Limits during these hours), Connections.
+  - General: Downloads, Network, Seeding, App (with Interface size: Auto, 100–300 %).
+  - About: logo, version, licence; Built with (librqbit, Slint with the "Made with Slint"
+    badge, Funnel Sans, View licences); Your files (settings file and the state folder,
+    each with Open folder: `SettingsData.open-settings-folder` / `open-state-folder`).
+- Widgets restyled for the light, bordered look (also used in Torrent options): `Toggle`
+  36 × 20, `NumberBox` and `AmountBox` 32 px bordered with a hairline before the suffix /
+  unit, `Segmented` grey track with a white chosen option, `LimitSlider` 3 px track and a
+  white knob, blue `DayDot`s. Layouts put smaller items at the top of a row: a `Middle`
+  centres one.
+- The licences and the Slint about box are dialogs (`Panel`, `DialogHead`, `DialogFoot`).
+- Screens: `docs/app/quiet-native-settings/`.
 
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run

@@ -5,6 +5,7 @@
 import { Tokens, Icon, Icons } from "theme.slint";
 import { Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { SortButton } from "sort.slint";
+import { SettingsSearch } from "settings.slint";
 
 // Plain 32 px icon button; grey only on hover.
 component ToolButton inherits Rectangle {
@@ -32,6 +33,8 @@ export component Toolbar inherits Rectangle {
     in property <string> title;
     // false shows only the title (Settings).
     in property <bool> list-tools: true;
+    // The settings search in place of the list's (Settings).
+    in property <bool> settings-search;
     in property <bool> can-resume;
     in property <bool> can-pause;
     in property <bool> can-remove;
@@ -109,6 +112,7 @@ export component Toolbar inherits Rectangle {
         }
         // Empty: part of the drag area.
         Rectangle { horizontal-stretch: 1; min-width: 12px; }
+        if root.settings-search: SettingsSearch { y: (parent.height - self.height) / 2; }
         // Search; gives up width first when the window is narrow.
         if root.list-tools: Rectangle {
             min-width: 120px;

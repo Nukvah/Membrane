@@ -9,7 +9,7 @@ import { Inspector, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, 
 import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
 import { Sidebar, SideItem } from "sidebar.slint";
-import { SettingsView, SettingsHeader, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
+import { SettingsView, SettingsData, DayBar, LicenseLine, AboutOverlay } from "settings.slint";
 import { OptionsDialog, OptionsData, CreateDialog, CreateData, PromptDialog } from "torrent_dialogs.slint";
 import "fonts/FunnelSans-Light.ttf";
 import "fonts/FunnelSans-Regular.ttf";
@@ -359,9 +359,11 @@ export component AppWindow inherits Window {
 
             VerticalLayout {
                 Toolbar {
-                    // Settings has its own big header (until wave 4).
-                    title: root.view == 1 ? "" : root.list-title;
+                    title: root.view == 1
+                        ? (SettingsData.page == 0 ? "Speed & data" : SettingsData.page == 1 ? "General" : "About")
+                        : root.list-title;
                     list-tools: root.view == 0;
+                    settings-search: root.view == 1;
                     can-resume: root.can-resume;
                     can-pause: root.can-pause;
                     can-remove: root.can-remove;
@@ -384,19 +386,10 @@ export component AppWindow inherits Window {
                     close => { root.window-close(); }
                 }
 
-                if root.view == 1: Rectangle {
+                if root.view == 1: SettingsView {
                     vertical-stretch: 1;
-                    background: Tokens.bg;
-                    VerticalLayout {
-                        padding: 18px;
-                        spacing: 14px;
-                        SettingsHeader { }
-                        SettingsView {
-                            vertical-stretch: 1;
-                            about-slint-open <=> root.about-slint-open;
-                            licenses-open <=> root.licenses-open;
-                        }
-                    }
+                    about-slint-open <=> root.about-slint-open;
+                    licenses-open <=> root.licenses-open;
                 }
 
                 if root.view == 0 && root.torrents.length == 0: Text {
