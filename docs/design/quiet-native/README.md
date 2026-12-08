@@ -96,7 +96,7 @@ and `render.sh` (headless Chrome, 2x).
 | 2a | Sort button on the current list (menu with keys + Ascending / Descending) | **Built** (PR 21) |
 | 2b | Sidebar (status filters, starred folders, totals, Settings) | To do |
 | 2c | Two-line 58 px list rows, no column headers, Peers / Ratio slot while sorting by them; placeholder icon slot | **Built** (PR 22) |
-| 2d | New toolbar ("All torrents" title, resume / pause / remove, sort, search, blue Add) | To do |
+| 2d | New toolbar ("All torrents" title, resume / pause / remove, sort, search, blue Add), doubling as the title bar; Space starts / pauses the selection | **Built** (PR 23) |
 | 2e | List file-type icons from the system | To do |
 | 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | To do |
 | 4 | Add torrent and other dialogs, file-tree icons, Settings pages (Back / sections / About) | To do |
@@ -132,6 +132,25 @@ and `render.sh` (headless Chrome, 2x).
 - Search field in the old toolbar now shrinks (120 to 230 px) so the toolbar fits at
   1240 px since 2a's sort button; 2d replaces that toolbar.
 - Screens: `docs/app/quiet-native-rows/`.
+
+### What wave 2d changed (code map)
+- `ui/toolbar.slint`: `Toolbar`, 52 px like the mockup (`.bar` in `source/gen2.py`), white
+  with a hairline under it. Title (the current filter's name until the 2b sidebar; empty
+  in Settings, which keeps its own header until wave 4), plain 32 px icon buttons
+  (`ToolButton`), the sort button (now 32 px, radius 8, `field` grey), search (210 px,
+  shrinks to 120), blue Add. It is the window's title bar: empty parts move the window,
+  double-click maximizes, caption buttons (46 × 36) at its top right. When the inspector
+  arrives in wave 3 the caption buttons move to the inspector's top right.
+- `ui/chrome.slint`: `TitleBar` is gone; `DragArea` and `CaptionButtons` are exported
+  for the toolbar. While a dialog is open, `app.slint` draws a `DragArea` and the
+  caption buttons over the bar's strip again, so the window still moves and closes.
+- The old toolbar row in the list bubble now only holds the filter chips; 2b moves them
+  to the sidebar.
+- Space (no modifiers, list view) pauses the selection if any of it runs, else resumes it.
+  It goes through the list's `FocusScope`, so a focused text field (search) keeps its
+  spaces.
+- New tokens: `accent-hover`, `accent-pressed`, `on-accent`.
+- Screens: `docs/app/quiet-native-toolbar/`.
 
 ### Open items
 - Owner still to check wave 1 on Windows (drag, buttons, Snap with Win+arrows, shadow)

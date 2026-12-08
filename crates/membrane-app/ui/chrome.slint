@@ -1,5 +1,6 @@
-// The window's own frame: title bar with drag area and caption buttons, and the resize
-// edges. The system frame is off (no-frame), so Membrane draws these itself.
+// The window's own frame: drag area and caption buttons for the title bar (the toolbar
+// in toolbar.slint), and the resize edges. The system frame is off (no-frame), so
+// Membrane draws these itself.
 
 import { Tokens, Icon, Icons } from "theme.slint";
 
@@ -22,72 +23,58 @@ component CaptionButton inherits Rectangle {
     }
 }
 
-// Height of the title bar; the window's content starts below it.
+// Height of the toolbar, which doubles as the title bar (Quiet native wave 2d).
 export global Chrome {
-    out property <length> bar-height: 36px;
+    out property <length> bar-height: 52px;
+    // Caption buttons: 46 × 36, at the window's top right.
+    out property <length> caption-height: 36px;
+    out property <length> caption-width: 3 * 46px;
 }
 
-export component TitleBar inherits Rectangle {
-    in property <bool> maximized;
-    in property <string> title: "Membrane";
+// Empty parts of the title bar: moves the window, double-click maximizes or restores.
+// The move starts once the pointer has travelled a little, so a double-click still
+// reaches us.
+export component DragArea inherits TouchArea {
     callback drag();
+    callback toggle-maximized();
+    property <bool> dragging;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+            self.dragging = false;
+        }
+    }
+    moved => {
+        if self.pressed && !self.dragging && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+            self.dragging = true;
+            root.drag();
+        }
+    }
+    double-clicked => { root.toggle-maximized(); }
+}
+
+// Minimize, maximize / restore and close.
+export component CaptionButtons inherits HorizontalLayout {
+    in property <bool> maximized;
     callback toggle-maximized();
     callback minimize();
     callback close();
-    height: Chrome.bar-height;
-    background: Tokens.bg;
-
-    // Empty parts of the bar move the window. The move starts once the pointer has
-    // travelled a little, so a double-click still reaches us (maximize / restore).
-    drag-area := TouchArea {
-        property <bool> dragging;
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                self.dragging = false;
-            }
-        }
-        moved => {
-            if self.pressed && !self.dragging && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
-                self.dragging = true;
-                root.drag();
-            }
-        }
-        double-clicked => { root.toggle-maximized(); }
+    width: Chrome.caption-width;
+    height: Chrome.caption-height;
+    CaptionButton {
+        d: Icons.window-min;
+        label: "Minimize";
+        clicked => { root.minimize(); }
     }
-
-    HorizontalLayout {
-        padding-left: 12px;
-        spacing: 8px;
-        Image {
-            source: Tokens.logo;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - self.height) / 2;
-        }
-        Text {
-            text: root.title;
-            color: Tokens.ink;
-            font-size: 13px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-        Rectangle { horizontal-stretch: 1; }
-        CaptionButton {
-            d: Icons.window-min;
-            label: "Minimize";
-            clicked => { root.minimize(); }
-        }
-        CaptionButton {
-            d: root.maximized ? Icons.window-restore : Icons.window-max;
-            label: root.maximized ? "Restore" : "Maximize";
-            clicked => { root.toggle-maximized(); }
-        }
-        CaptionButton {
-            d: Icons.close;
-            label: "Close";
-            close: true;
-            clicked => { root.close(); }
-        }
+    CaptionButton {
+        d: root.maximized ? Icons.window-restore : Icons.window-max;
+        label: root.maximized ? "Restore" : "Maximize";
+        clicked => { root.toggle-maximized(); }
+    }
+    CaptionButton {
+        d: Icons.close;
+        label: "Close";
+        close: true;
+        clicked => { root.close(); }
     }
 }
 

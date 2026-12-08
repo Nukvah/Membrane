@@ -72,9 +72,9 @@ export component SortButton inherits Rectangle {
             : column == 4 ? "Down" : column == 5 ? "Up" : column == 6 ? "ETA · Done" : column == 7 ? "Peers"
             : column == 8 ? "Ratio" : "Added";
     width: row.preferred-width;
-    height: 34px;
-    border-radius: 11px;
-    background: ta.has-hover ? Tokens.field : Tokens.surface-soft;
+    height: 32px;
+    border-radius: 8px;
+    background: ta.has-hover ? Tokens.line : Tokens.field;
     accessible-role: button;
     accessible-label: "Sort by " + current-label;
     row := HorizontalLayout {
