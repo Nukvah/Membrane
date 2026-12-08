@@ -36,6 +36,7 @@ mod menus;
 mod notify;
 mod open;
 mod paths;
+mod remote;
 mod rules;
 mod scale;
 mod settings;
@@ -213,9 +214,13 @@ fn main() -> anyhow::Result<()> {
         state: state.clone(),
         handler: handlers::Handler::Nobody,
         logo_scale: 0.0,
+        web: None,
+        web_problem: String::new(),
+        web_retry: None,
     };
     drop(engine);
     app.after_engine_start();
+    app.sync_remote();
     app.apply_theme(&ui);
     app.push_settings(&ui);
     app.detail.attach(&ui);
@@ -394,40 +399,23 @@ fn wire(ui: &AppWindow) {
     });
     ui.on_resume_selected(|| {
         with_app(|app, _| {
-            app.user_resumed();
-            app.engine().resume(&app.list.selected_ids());
-            after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+            let ids = app.list.selected_ids();
+            app.resume_ids(&ids);
         })
     });
     ui.on_pause_selected(|| {
         with_app(|app, _| {
-            let hashes: Vec<String> = app.list.selected_rows().map(|r| r.info_hash.clone()).collect();
-            for h in &hashes {
-                app.meta.set_queued(h, false);
-                app.meta.set_forced(h, false);
-            }
-            app.engine().pause(&app.list.selected_ids());
-            after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+            let ids = app.list.selected_ids();
+            app.pause_ids(&ids);
         })
     });
     ui.on_remove_selected(|| with_app(|app, ui| app.ask_remove(ui)));
     ui.on_remove_confirm(|delete| {
         with_app(move |app, ui| {
             let ids = std::mem::take(&mut app.remove_ids);
-            let hashes: Vec<String> = app
-                .list
-                .all()
-                .iter()
-                .filter(|r| ids.contains(&r.id))
-                .map(|r| r.info_hash.clone())
-                .collect();
-            for h in &hashes {
-                app.meta.forget(h);
-            }
-            app.engine().remove(&ids, delete);
+            app.remove_torrents(&ids, delete);
             ui.set_remove_open(false);
             ui.invoke_focus_list();
-            after(Duration::from_millis(250), |app, ui| app.refresh(ui));
         })
     });
     ui.on_remove_cancel(|| {
@@ -727,6 +715,12 @@ struct App {
     handler: handlers::Handler,
     /// The scale the in-app logo was last made for (0 before the first time).
     logo_scale: f32,
+    /// The web interface, while Settings › Remote has it on.
+    web: Option<remote::WebServer>,
+    /// Why the web interface isn't running although it is on (port taken…).
+    web_problem: String,
+    /// When to try the web interface's port again after it was taken.
+    web_retry: Option<Instant>,
 }
 
 impl App {
@@ -741,6 +735,11 @@ impl App {
         self.list.set_rows(rows);
         self.detail.record_speeds(self.list.all());
         self.push_tray();
+        if self.web_retry.is_some_and(|t| Instant::now() >= t) {
+            self.sync_remote();
+            self.push_remote(ui);
+        }
+        self.publish_remote();
         if self.hidden {
             // Nothing to draw into; everything is pushed again when the window comes back.
             for n in self.engine().take_notices() {
@@ -932,7 +931,7 @@ impl App {
 
     /// Resume pressed: waiting torrents leave the queue, and if the queue is full they
     /// run anyway (like qBittorrent's force start).
-    fn user_resumed(&mut self) {
+    fn resume_ids(&mut self, ids: &[usize]) {
         let max = self.settings.settings.connections.active_downloads as usize;
         let running = self
             .list
@@ -942,7 +941,9 @@ impl App {
             .count();
         let picked: Vec<(String, bool)> = self
             .list
-            .selected_rows()
+            .all()
+            .iter()
+            .filter(|r| ids.contains(&r.id))
             .map(|r| (r.info_hash.clone(), r.done_bytes < r.total_bytes))
             .collect();
         for (h, unfinished) in picked {
@@ -951,6 +952,30 @@ impl App {
                 self.meta.set_forced(&h, true);
             }
         }
+        self.engine().resume(ids);
+        after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+    }
+
+    /// Pause pressed: they leave the queue too, and stay paused.
+    fn pause_ids(&mut self, ids: &[usize]) {
+        let hashes: Vec<String> =
+            self.list.all().iter().filter(|r| ids.contains(&r.id)).map(|r| r.info_hash.clone()).collect();
+        for h in &hashes {
+            self.meta.set_queued(h, false);
+            self.meta.set_forced(h, false);
+        }
+        self.engine().pause(ids);
+        after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+    }
+
+    fn remove_torrents(&mut self, ids: &[usize], delete_files: bool) {
+        let hashes: Vec<String> =
+            self.list.all().iter().filter(|r| ids.contains(&r.id)).map(|r| r.info_hash.clone()).collect();
+        for h in &hashes {
+            self.meta.forget(h);
+        }
+        self.engine().remove(ids, delete_files);
+        after(Duration::from_millis(250), |app, ui| app.refresh(ui));
     }
 
     /// Settings that apply to every add: the folder for unfinished files.
@@ -1744,6 +1769,117 @@ impl App {
         self.refresh(ui);
     }
 
+    // ---- Remote ----
+
+    /// Start, stop or update the web interface to match the settings.
+    fn sync_remote(&mut self) {
+        let r = &self.settings.settings.remote;
+        let wanted = r.mode == settings::RemoteMode::Web && !r.web_password.is_empty();
+        self.web_retry = None;
+        if !wanted {
+            self.web = None;
+            self.web_problem.clear();
+            return;
+        }
+        if let Some(w) = &self.web
+            && w.port == r.web_port
+        {
+            w.set_password(&r.web_password);
+            w.set_local_only(r.local_only);
+            return;
+        }
+        // Let go of the old port first, in case the new one is the same after an error.
+        self.web = None;
+        let send = |cmd| with_app_later(move |app, ui| app.remote_command(ui, cmd));
+        match remote::WebServer::start(r.web_port, r.web_password.clone(), r.local_only, send) {
+            Ok(w) => {
+                self.web = Some(w);
+                self.web_problem.clear();
+                self.publish_remote();
+            }
+            Err(e) => {
+                tracing::warn!("web interface on port {}: {e}", r.web_port);
+                self.web_problem = if e.kind() == std::io::ErrorKind::AddrInUse {
+                    format!("Port {} is used by another program: pick another one", r.web_port)
+                } else {
+                    format!("Could not open port {}: {e}", r.web_port)
+                };
+                self.web_retry = Some(Instant::now() + Duration::from_secs(10));
+            }
+        }
+    }
+
+    /// Hand the list to the web interface (every second, while it runs).
+    fn publish_remote(&self) {
+        let Some(w) = &self.web else { return };
+        let cap = &self.settings.settings.cap;
+        let totals = remote::Totals {
+            month_used: self.usage.month.used(cap.count_uploads),
+            month_cap: if cap.on { cap.bytes() } else { 0 },
+            free_space: self.engine.as_ref().and_then(|e| paths::free_space(e.download_dir())),
+        };
+        w.set_state(remote::state_json(self.list.all(), totals));
+    }
+
+    /// Something pressed on the web page.
+    fn remote_command(&mut self, ui: &AppWindow, cmd: remote::Command) {
+        if self.engine.is_none() {
+            return;
+        }
+        match cmd {
+            remote::Command::Pause(ids) => self.pause_ids(&ids),
+            remote::Command::Resume(ids) => self.resume_ids(&ids),
+            remote::Command::Remove { ids, delete_files } => self.remove_torrents(&ids, delete_files),
+            remote::Command::Add(source) => {
+                let req = self.prepare(AddRequest {
+                    paused: !self.settings.settings.downloads.start_now,
+                    ..AddRequest::new(source)
+                });
+                self.engine().add_with(req);
+                self.notice(ui, "Added 1 torrent from the web interface.".into());
+                after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+            }
+        }
+    }
+
+    /// The Remote page's live parts: the address and whether the page is served.
+    fn push_remote(&self, ui: &AppWindow) {
+        let r = &self.settings.settings.remote;
+        let d = ui.global::<SettingsData>();
+        let host = remote::local_address().map_or("localhost".to_owned(), |ip| ip.to_string());
+        d.set_web_address(format!("http://{host}:{}", r.web_port).into());
+        d.set_web_has_password(!r.web_password.is_empty());
+        let (state, label, note) = if self.web.is_some() {
+            (0, "On", "Open it in a browser on the same network".to_owned())
+        } else if r.web_password.is_empty() {
+            (1, "Off", "Set a password to turn it on".to_owned())
+        } else if !self.web_problem.is_empty() {
+            (2, "Problem", self.web_problem.clone())
+        } else {
+            (1, "Off", String::new())
+        };
+        d.set_web_state(state);
+        d.set_web_state_label(label.into());
+        d.set_web_note(note.into());
+    }
+
+    /// A new password typed on the Remote page.
+    fn set_web_password(&mut self, ui: &AppWindow, password: &str) {
+        let d = ui.global::<SettingsData>();
+        d.set_web_password(SharedString::new());
+        if password.is_empty() {
+            return;
+        }
+        self.settings.settings.remote.web_password = remote::auth::hash_password(password);
+        self.settings.save();
+        self.sync_remote();
+        self.push_remote(ui);
+        self.notice(
+            ui,
+            "Password set. Browsers signed in before have to sign in again.".into(),
+        );
+    }
+
     fn apply_theme(&self, ui: &AppWindow) {
         let theme = match std::env::var("MEMBRANE_THEME").as_deref() {
             Ok("dark") => 1,
@@ -1776,6 +1912,7 @@ impl App {
         d.set_state_folder(
             self.state.as_ref().map_or(String::new(), |p| p.display().to_string()).into(),
         );
+        self.push_remote(ui);
     }
 
     /// The parts of the settings pages that change by themselves.
@@ -1834,8 +1971,13 @@ impl App {
         }
         let restart = engine_key(&self.base, &new) != engine_key(&self.base, &old);
         let tray_changed = new.app.close_to_tray != old.app.close_to_tray;
+        let remote_changed = new.remote != old.remote;
         self.settings.settings = new;
         self.settings.save();
+        if remote_changed {
+            self.sync_remote();
+            self.push_remote(ui);
+        }
         if tray_changed {
             self.sync_tray();
             self.push_settings(ui);
@@ -2122,6 +2264,7 @@ fn wire_settings(ui: &AppWindow) {
         })
     });
     d.on_change_folder(|| with_app(|app, ui| app.change_folder(ui)));
+    d.on_set_web_password(|text| with_app(move |app, ui| app.set_web_password(ui, &text)));
     d.on_use_membrane(|| with_app(|app, ui| app.use_membrane_for_links(ui)));
     d.on_open_settings_folder(|| {
         with_app(|app, _| {

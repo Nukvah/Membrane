@@ -35,6 +35,8 @@
     speed limits, scheduled limits, connection limits and a download queue.
   - **General:** save folders, listening port, UPnP, DHT / peer exchange / local discovery,
     seeding goals, open at login, notifications, theme (light, dark, follow the system).
+  - **Remote:** a web interface: a page any browser on your network (a phone, another
+    computer) can open with a password, to see the list, add, pause, resume and remove.
 - **Desktop:** tray icon with speeds and Pause all, close to tray, one window that takes over
   magnet links and `.torrent` files opened from elsewhere, and a handler for both.
 

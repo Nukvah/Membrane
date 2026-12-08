@@ -24,6 +24,13 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030"] }
 tracing = "0.1"
 png = "0.18"
+# The web interface. axum, tokio, serde_json and aws-lc-rs are already linked through librqbit
+# and rustls, so serving the page adds little to the program.
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync"] }
+serde_json = "1"
+bytes = "1"
+aws-lc-rs = "1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }
 
 [target.'cfg(unix)'.dependencies]

@@ -22,6 +22,7 @@ pub struct Settings {
     pub network: Network,
     pub seeding: Seeding,
     pub app: AppOptions,
+    pub remote: Remote,
 }
 
 /// KB/s or MB/s, decimal like the rest of the app.
@@ -304,6 +305,40 @@ impl Default for AppOptions {
             notify_finished: true,
             theme: Theme::System,
             interface_size: 0,
+        }
+    }
+}
+
+/// How Membrane runs: on its own, linked to another Membrane, or serving a web page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteMode {
+    #[default]
+    Standalone,
+    Linked,
+    Web,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Remote {
+    pub mode: RemoteMode,
+    /// Port of the web interface.
+    pub web_port: u16,
+    /// The web interface's password as a salted hash (`remote::password`); empty: none set,
+    /// and the page isn't served.
+    pub web_password: String,
+    /// Refuse browsers that aren't on this computer or the local network.
+    pub local_only: bool,
+}
+
+impl Default for Remote {
+    fn default() -> Self {
+        Self {
+            mode: RemoteMode::Standalone,
+            web_port: 8080,
+            web_password: String::new(),
+            local_only: true,
         }
     }
 }
