@@ -10,7 +10,7 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 
 ## Goals
 
-1. Look like the mockups below. **Light theme only** until wave 5.
+1. Look like the mockups below, in light and dark.
 2. Our own window frame: no system title bar. Our own minimize, maximize and close.
 3. Sort the torrent list with **one sort button**: Size, Progress, Status, Down, Up,
    ETA · Done, Peers, Ratio (plus Added order and Name).
@@ -34,7 +34,7 @@ drawn in `mockups/`, draw it first (see `source/`) and get it approved.
 Mockups are `.webp` at 1x in `mockups/`. `source/` has the Python generators (HTML)
 and `render.sh` (headless Chrome, 2x).
 
-### Dark (wave 5, waiting for approval)
+### Dark (wave 5, approved)
 
 ![Main window, dark](mockups/dark-main-overview.webp)
 
@@ -127,7 +127,7 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
 | 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | **Built** (PR 25) |
 | 4a | Add torrent and other dialogs, file-tree icons | **Built** |
 | 4b | Settings pages (Back / sections / About), Interface size | **Built** |
-| 5 | Dark theme, polish | Mockups drawn, waiting for approval |
+| 5 | Dark theme, polish | **Built** |
 
 ### What wave 1 and 2a changed (code map)
 - `ui/chrome.slint`, `src/chrome.rs`: `TitleBar` (36 px, drag after a 3 px move so
@@ -319,6 +319,16 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
   vendored winit backend always reports a reduced motion preference, which Slint uses only
   for that (`vendor/README.md`). A GPU renderer switch (PR 30) was tried and taken out
   again: it didn't help.
+
+### What wave 5 changed (code map)
+- `ui/theme.slint`: every `dark ?` value now follows `source/gen_dark.py` (near-black
+  window `#111113`, sidebar `#0B0B0C`, inspector `#141416`, blue accent `#5B8CF0`).
+  The old bento stand-ins (green accent, grey tiles) are gone.
+- `Tokens.mark-white` and `mark-large-white` (from `tray-white`, now up to 192 px) are
+  shown in the sidebar and on About in dark; `main.rs` `sync_logo` sets them.
+- Peers tab: with no peers, a spacer takes the spare height, so the speed card above no
+  longer stretches (light had it too).
+- Screens: `docs/app/quiet-native-dark/` (main, Add torrent, Speed & data, About).
 
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run

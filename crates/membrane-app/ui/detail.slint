@@ -637,6 +637,8 @@ component Peers inherits VerticalLayout {
         font-size: 13px;
         vertical-alignment: center;
     }
+    // Takes the spare height, so an empty tab doesn't stretch the speed card above.
+    if DetailData.peers.length == 0: Rectangle { vertical-stretch: 1; }
     if DetailData.peers.length > 0: ListView {
         vertical-stretch: 1;
         for p in DetailData.peers: Rectangle {
