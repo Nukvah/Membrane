@@ -46,6 +46,37 @@ pub struct Line {
     pub selected: bool,
 }
 
+/// Order of the Files tab (its sort button).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FileSort {
+    /// Folders first, then A to Z.
+    #[default]
+    Name,
+    Size,
+    Progress,
+    Priority,
+}
+
+impl FileSort {
+    pub fn from_index(i: i32) -> Self {
+        match i {
+            1 => Self::Size,
+            2 => Self::Progress,
+            3 => Self::Priority,
+            _ => Self::Name,
+        }
+    }
+
+    pub fn starts_descending(self) -> bool {
+        self != Self::Name
+    }
+
+    /// Changes as files download or priorities are set, so the order is kept up.
+    pub fn is_live(self) -> bool {
+        matches!(self, Self::Progress | Self::Priority)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct FileTree {
     nodes: Vec<Node>,
@@ -556,6 +587,86 @@ impl FileTree {
         out
     }
 
+    // ---- Order (Files tab sort button) ----
+
+    /// Sorts the siblings under every folder; the tree's shape stays the same. Returns
+    /// whether any line moved.
+    pub fn sort(&mut self, by: FileSort, desc: bool) -> bool {
+        let mut order = Vec::with_capacity(self.nodes.len());
+        self.sorted(0, self.nodes.len(), by, desc, &mut order);
+        if order.iter().enumerate().all(|(k, &i)| k == i) {
+            return false;
+        }
+        let mut new_of = vec![0; self.nodes.len()];
+        for (k, &i) in order.iter().enumerate() {
+            new_of[i] = k;
+        }
+        let mut nodes: Vec<Node> = order.iter().map(|&i| self.nodes[i].clone()).collect();
+        for (k, &i) in order.iter().enumerate() {
+            // A subtree stays in one piece, so it ends where its last node now sits.
+            let n = &self.nodes[i];
+            nodes[k].end = if n.end > i + 1 { new_of[i] + (n.end - i) } else { k + 1 };
+        }
+        self.nodes = nodes;
+        self.anchor = self.anchor.map(|a| new_of[a]);
+        self.relayout();
+        true
+    }
+
+    /// Node indexes of `from..to` (one folder's contents) in sorted order, depth first.
+    fn sorted(&self, from: usize, to: usize, by: FileSort, desc: bool, out: &mut Vec<usize>) {
+        let mut kids = Vec::new();
+        let mut i = from;
+        while i < to {
+            kids.push(i);
+            i = self.nodes[i].end.max(i + 1);
+        }
+        kids.sort_by(|&a, &b| {
+            let (x, y) = (&self.nodes[a], &self.nodes[b]);
+            // Any case, without building lower-case copies (this runs every second).
+            let by_name = || {
+                x.name
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .cmp(y.name.chars().flat_map(char::to_lowercase))
+            };
+            let o = match by {
+                FileSort::Name => {
+                    // Folders before files either way.
+                    let folders = y.file.is_none().cmp(&x.file.is_none());
+                    let o = by_name();
+                    return folders.then(if desc { o.reverse() } else { o });
+                }
+                FileSort::Size => x.len.cmp(&y.len),
+                FileSort::Progress => self.progress(a).total_cmp(&self.progress(b)),
+                FileSort::Priority => self.rank(a).cmp(&self.rank(b)),
+            };
+            (if desc { o.reverse() } else { o }).then_with(by_name)
+        });
+        for k in kids {
+            out.push(k);
+            let end = self.nodes[k].end;
+            if end > k + 1 {
+                self.sorted(k + 1, end, by, desc, out);
+            }
+        }
+    }
+
+    fn progress(&self, i: usize) -> f64 {
+        let n = &self.nodes[i];
+        if n.len == 0 { 1.0 } else { n.done as f64 / n.len as f64 }
+    }
+
+    /// Skip, mixed, Normal, High.
+    fn rank(&self, i: usize) -> u8 {
+        match self.priority(i) {
+            Some(Priority::Skip) => 0,
+            None => 1,
+            Some(Priority::Normal) => 2,
+            Some(Priority::High) => 3,
+        }
+    }
+
     fn files(&self) -> impl Iterator<Item = &Node> {
         self.nodes.iter().filter(|n| n.file.is_some())
     }
@@ -782,5 +893,25 @@ mod tests {
         // Was minutes (quadratic); now well under a second even in a debug build.
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
         assert_eq!(t.match_count(), 1);
+    }
+
+    #[test]
+    fn sort_keeps_subtrees_together() {
+        let mut t = tree();
+        let names = |t: &FileTree| t.lines().map(|l| l.name).collect::<Vec<_>>();
+        // Lines: root, previews, a.png, b.png, images-train.tar, LICENSE.txt
+        t.select(4, false, false);
+        assert!(t.sort(FileSort::Size, true));
+        assert_eq!(names(&t), ["Mirelle Dataset", "images-train.tar", "previews", "b.png", "a.png", "LICENSE.txt"]);
+        // The selection and the folders' extents move with their nodes.
+        assert_eq!(t.single_selected_file(), Some(0));
+        assert_eq!(t.files_under(2), vec![2, 1]);
+        t.expand(2);
+        assert_eq!(names(&t), ["Mirelle Dataset", "images-train.tar", "previews", "LICENSE.txt"]);
+        t.expand(2);
+        // Name: folders first, A to Z; nothing moves the second time.
+        assert!(t.sort(FileSort::Name, false));
+        assert_eq!(names(&t), ["Mirelle Dataset", "previews", "a.png", "b.png", "images-train.tar", "LICENSE.txt"]);
+        assert!(!t.sort(FileSort::Name, false));
     }
 }

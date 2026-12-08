@@ -1,6 +1,6 @@
 // Quiet native toolbar (wave 2d): the list's title, resume / pause / remove, the sort
 // button, search and the blue Add. It is also the window's title bar: its empty parts
-// move the window and the caption buttons sit at its top right.
+// move the window. Without the inspector (Settings) the caption buttons sit at its top right.
 
 import { Tokens, Icon, Icons } from "theme.slint";
 import { Chrome, DragArea, CaptionButtons } from "chrome.slint";
@@ -39,6 +39,9 @@ export component Toolbar inherits Rectangle {
     in property <bool> sort-desc;
     in-out property <string> search;
     in property <bool> maximized;
+    // The caption buttons sit here only without the inspector (Settings); with it, at the
+    // inspector's top right.
+    in property <bool> captions: true;
     callback resume();
     callback pause();
     callback remove();
@@ -63,7 +66,7 @@ export component Toolbar inherits Rectangle {
     HorizontalLayout {
         padding-left: 18px;
         // Room for the caption buttons.
-        padding-right: Chrome.caption-width + 8px;
+        padding-right: root.captions ? Chrome.caption-width + 8px : 12px;
         spacing: 4px;
         Text {
             text: root.title;
@@ -71,6 +74,8 @@ export component Toolbar inherits Rectangle {
             font-size: 15px;
             font-weight: 600;
             vertical-alignment: center;
+            overflow: elide;
+            min-width: min(self.preferred-width, 60px);
         }
         if root.list-tools: Rectangle { width: 4px; }
         if root.list-tools: ToolButton {
@@ -182,7 +187,7 @@ export component Toolbar inherits Rectangle {
         }
     }
 
-    CaptionButtons {
+    if root.captions: CaptionButtons {
         x: root.width - self.width;
         y: 0;
         maximized: root.maximized;

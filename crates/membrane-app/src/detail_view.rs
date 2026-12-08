@@ -1,7 +1,8 @@
-//! Fills the detail bubble (the `DetailData` global) for the focused torrent.
-//! Only the tab on screen is built, at most once a second.
+//! Fills the inspector (the `DetailData` global) for the focused torrent: the speed card
+//! and key/values always, and only the tab on screen, at most once a second.
 
 use std::{
+    cmp::Ordering,
     collections::{HashMap, VecDeque},
     net::IpAddr,
     path::Path,
@@ -10,7 +11,7 @@ use std::{
 };
 
 use membrane_core::{
-    Detail, Engine, Priority, Status, TorrentRow, TrackerStatus, Want,
+    Detail, Engine, Priority, Status, TorrentRow, Tracker, TrackerStatus, Want,
 };
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
@@ -19,27 +20,56 @@ use crate::{
     TrackerItem, TreeItem, format,
     geo::{self, Country},
     sync_model,
-    tree::{FileTree, Line},
+    tree::{FileSort, FileTree, Line},
     tree_model::TreeModel,
 };
 
-/// The pieces grid: 7 dots high, as many columns as fit the tile (42 at the default size).
-/// Most dots the pieces grid shows, however big the window.
+/// Most cells the pieces grid shows, however big the window.
 const MAX_DOTS: usize = 4000;
 /// Seconds of speed history in the chart.
 const HISTORY: usize = 60;
-/// How long a dot stays "just finished".
+/// How long a cell stays "just finished".
 const NEW_TICKS: u8 = 3;
-/// Country chips shown above the peers table.
-const MAX_CHIPS: usize = 9;
+/// Country chips on the line above the peers; the rest go behind "+N more".
+const CHIPS: usize = 3;
+/// Peers listed under "Fastest peers".
+const FASTEST: usize = 5;
 
 pub const OVERVIEW: usize = 0;
 pub const TRACKERS: usize = 1;
 pub const PEERS: usize = 2;
 pub const FILES: usize = 3;
-pub const SPEED: usize = 4;
 
-#[derive(Default)]
+/// A tab's sort button: which key and which way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SortBy {
+    pub key: usize,
+    pub desc: bool,
+}
+
+impl SortBy {
+    /// A new key starts in its natural order; picking the current one keeps the order.
+    fn pick(&mut self, key: usize, starts_desc: impl Fn(usize) -> bool) {
+        if key != self.key {
+            *self = SortBy { key, desc: starts_desc(key) };
+        }
+    }
+
+    fn apply(self, o: Ordering) -> Ordering {
+        if self.desc { o.reverse() } else { o }
+    }
+}
+
+/// Trackers: Status, Peers, Seeds, Leeches, Next announce. All but the last start high.
+fn tracker_starts_desc(key: usize) -> bool {
+    key != 4
+}
+
+/// Peers: Down, Up, Progress, Client, Country. Numbers start high, names at A.
+fn peer_starts_desc(key: usize) -> bool {
+    key <= 2
+}
+
 pub struct DetailView {
     pub tab: usize,
     id: Option<usize>,
@@ -51,7 +81,7 @@ pub struct DetailView {
     /// Down and up limits of the shown torrent in bytes per second (its own or the
     /// global one, whichever is lower), drawn on the speed chart.
     pub limits: (Option<f64>, Option<f64>),
-    /// Pieces of the shown torrent, as last seen: no more dots than pieces.
+    /// Pieces of the shown torrent, as last seen: no more cells than pieces.
     total_pieces: Option<usize>,
     new_ticks: Vec<u8>,
     /// The torrent whose files `models.files` shows.
@@ -60,16 +90,44 @@ pub struct DetailView {
     file_query: String,
     flags: HashMap<Country, Option<Image>>,
     country_filter: Option<Country>,
-    /// Chip order, so a click maps back to a country.
+    /// Chips in order, those on the line first, so a click maps back to a country.
     chips: Vec<Country>,
+    pub tracker_sort: SortBy,
+    pub peer_sort: SortBy,
+    pub file_sort: (FileSort, bool),
     models: Models,
+}
+
+impl Default for DetailView {
+    fn default() -> Self {
+        Self {
+            tab: OVERVIEW,
+            id: None,
+            history: HashMap::new(),
+            prev_have: Vec::new(),
+            limits: (None, None),
+            total_pieces: None,
+            new_ticks: Vec::new(),
+            tree_id: None,
+            file_query: String::new(),
+            flags: HashMap::new(),
+            country_filter: None,
+            chips: Vec::new(),
+            tracker_sort: SortBy { key: 0, desc: true },
+            peer_sort: SortBy { key: 0, desc: true },
+            file_sort: (FileSort::Name, false),
+            models: Models::default(),
+        }
+    }
 }
 
 struct Models {
     dots: Rc<VecModel<PieceDot>>,
+    fastest: Rc<VecModel<PeerItem>>,
     trackers: Rc<VecModel<TrackerItem>>,
     sources: Rc<VecModel<SourceCard>>,
     countries: Rc<VecModel<CountryChip>>,
+    more_countries: Rc<VecModel<CountryChip>>,
     peers: Rc<VecModel<PeerItem>>,
     files: Rc<TreeModel<TreeItem>>,
 }
@@ -78,9 +136,11 @@ impl Default for Models {
     fn default() -> Self {
         Self {
             dots: Rc::default(),
+            fastest: Rc::default(),
             trackers: Rc::default(),
             sources: Rc::default(),
             countries: Rc::default(),
+            more_countries: Rc::default(),
             peers: Rc::default(),
             files: Rc::new(TreeModel::new(tree_item)),
         }
@@ -92,11 +152,23 @@ impl DetailView {
         let d = ui.global::<DetailData>();
         let m = &self.models;
         d.set_dots(ModelRc::from(m.dots.clone()));
+        d.set_fastest(ModelRc::from(m.fastest.clone()));
         d.set_trackers(ModelRc::from(m.trackers.clone()));
         d.set_sources(ModelRc::from(m.sources.clone()));
         d.set_countries(ModelRc::from(m.countries.clone()));
+        d.set_more_countries(ModelRc::from(m.more_countries.clone()));
         d.set_peers(ModelRc::from(m.peers.clone()));
         d.set_files(ModelRc::from(m.files.clone()));
+        self.push_sorts(&d);
+    }
+
+    pub fn push_sorts(&self, d: &DetailData) {
+        d.set_tracker_sort(self.tracker_sort.key as i32);
+        d.set_tracker_desc(self.tracker_sort.desc);
+        d.set_peer_sort(self.peer_sort.key as i32);
+        d.set_peer_desc(self.peer_sort.desc);
+        d.set_file_sort(self.file_sort.0 as i32);
+        d.set_file_desc(self.file_sort.1);
     }
 
     /// Call once a second with every row, before [`DetailView::refresh`].
@@ -133,14 +205,15 @@ impl DetailView {
         }
         let want = Want {
             cells: if self.tab == OVERVIEW {
-                // One dot per piece while they fit at the smallest size, else as many as fit.
+                // One cell per piece while they fit, else as many as fit.
                 (d.get_pieces_capacity().max(1) as usize)
                     .min(self.total_pieces.unwrap_or(usize::MAX))
                     .min(MAX_DOTS)
             } else {
                 0
             },
-            peers: self.tab == PEERS,
+            // The Overview lists the fastest peers.
+            peers: self.tab == PEERS || self.tab == OVERVIEW,
             trackers: self.tab == TRACKERS,
             files: self.tab == FILES,
             // Paths only to build the tree; after that progress and priorities are enough.
@@ -153,18 +226,16 @@ impl DetailView {
         d.set_has_selection(true);
         d.set_tab(self.tab as i32);
         d.set_title(row.name.as_str().into());
-        d.set_subtitle(subtitle(row).into());
+        d.set_subtitle(subtitle(row, chrono::Local::now()).into());
         d.set_live(detail.live);
-        d.set_tracker_count(count(detail.tracker_count));
-        d.set_peer_count(count(if detail.live { row.peers_live as usize } else { 0 }));
-        d.set_file_count(count(detail.file_count));
+        self.speed(row, &d);
+        self.key_values(row, &detail, &d);
 
         match self.tab {
-            OVERVIEW => self.overview(row, &detail, &d),
+            OVERVIEW => self.overview(&detail, &d),
             TRACKERS => self.trackers(&detail, &d),
-            PEERS => self.peers(&detail, &d),
+            PEERS => self.peers(row, &detail, &d),
             FILES => self.files(row, &detail, &d),
-            SPEED => self.speed(row, &d),
             _ => {}
         }
     }
@@ -173,14 +244,13 @@ impl DetailView {
         self.prev_have.clear();
         self.new_ticks.clear();
         self.total_pieces = None;
-        self.tree_id = None;
-        *self.models.files.tree.borrow_mut() = FileTree::default();
-        self.models.files.reset();
         let m = &self.models;
         m.dots.clear();
+        m.fastest.clear();
         m.trackers.clear();
         m.sources.clear();
         m.countries.clear();
+        m.more_countries.clear();
         m.peers.clear();
         self.tree_id = None;
         *m.files.tree.borrow_mut() = FileTree::default();
@@ -195,92 +265,58 @@ impl DetailView {
             .unwrap_or_default()
     }
 
-    // ---- Overview ----
-
-    fn overview(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
-        self.pieces(detail, d);
-
-        // The rail: percent floored, so 100 only shows once it's really done.
-        let progress = row.progress();
-        d.set_stat_percent(format!("{:.0}", (progress * 100.0).floor()).into());
-        d.set_stat_progress(progress);
-        let running = matches!(row.status, Status::Downloading | Status::Seeding | Status::Stalled);
-        let speed = |v: f64| if running { format::speed(v) } else { "–".to_owned() };
-        d.set_stat_down(speed(row.down_speed).into());
-        d.set_stat_up(speed(row.up_speed).into());
-        d.set_stat_peers(
-            if detail.live {
-                format!("{} / {}", row.peers_live, row.peers_seen)
-            } else {
-                "–".to_owned()
-            }
-            .into(),
-        );
-
-        d.set_stat_downloaded(
-            format!(
-                "{} of {}",
-                format::size(row.done_bytes),
-                format::size(row.total_bytes)
-            )
-            .into(),
-        );
-        d.set_stat_uploaded(
-            format!("{} · {:.2}", format::size(row.uploaded_bytes), row.ratio()).into(),
-        );
-        d.set_stat_left(
-            match (row.status, row.eta) {
-                (Status::Seeding, _) => "Done".to_owned(),
-                (_, Some(eta)) => format::eta(eta),
-                (Status::Stalled, _) => "∞".to_owned(),
-                _ => "–".to_owned(),
-            }
-            .into(),
-        );
-        d.set_stat_availability(
-            detail
-                .availability
-                .map_or_else(|| "–".to_owned(), |a| format!("{a:.2}"))
-                .into(),
-        );
-        d.set_stat_save(short_path(&detail.save_path).into());
-        let hash = &detail.info_hash;
-        d.set_stat_hash(
-            if hash.len() > 8 {
-                format!("{}…{}", &hash[..4], &hash[hash.len() - 4..])
-            } else {
-                hash.clone()
-            }
-            .into(),
-        );
-        d.set_info_hash(hash.as_str().into());
-    }
-
-    // ---- Speed ----
+    // ---- Speed card and key/values ----
 
     fn speed(&mut self, row: &TorrentRow, d: &DetailData) {
         let empty = VecDeque::new();
         let h = self.history.get(&row.id).unwrap_or(&empty);
         let (down, up) = h.back().copied().unwrap_or_default();
-        let down_text = format::speed(down);
-        let (value, unit) = down_text.split_once(' ').unwrap_or((&down_text, ""));
-        d.set_down_value(value.into());
-        d.set_down_unit(unit.into());
-        d.set_up_value(format::speed(up).into());
+        d.set_down_now(format::speed(down).into());
+        d.set_up_now(format!("↑ {}", format::speed(up)).into());
         let size = (d.get_chart_width() as f64, d.get_chart_height() as f64);
         let c = chart(h, self.limits, size);
         d.set_down_line(c.down.into());
         d.set_down_area(c.down_area.into());
         d.set_up_line(c.up.into());
-        let labels: Vec<SharedString> = c.labels.into_iter().map(Into::into).collect();
-        d.set_speed_labels(ModelRc::from(labels.as_slice()));
         d.set_down_limit_line(c.down_limit.into());
         d.set_up_limit_line(c.up_limit.into());
-        d.set_down_limit_y(c.down_limit_y.unwrap_or(-1.0));
-        d.set_up_limit_y(c.up_limit_y.unwrap_or(-1.0));
-        let limit = |v: Option<f64>| v.map(|v| format!("limit {}", format::speed(v))).unwrap_or_default();
-        d.set_down_limit_text(limit(self.limits.0).into());
-        d.set_up_limit_text(limit(self.limits.1).into());
+    }
+
+    fn key_values(&self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
+        d.set_kv_progress(progress_text(row).into());
+        d.set_kv_peers(
+            if detail.live {
+                format!("{} connected of {}", row.peers_live, row.peers_seen)
+            } else {
+                "–".to_owned()
+            }
+            .into(),
+        );
+        d.set_kv_ratio(format!("{:.2}", row.ratio()).into());
+        // The save folder, not the torrent's own folder inside it.
+        let save = match detail.save_path.file_name() {
+            Some(n) if n.to_string_lossy() == row.name => detail.save_path.parent().unwrap_or(&detail.save_path),
+            _ => &detail.save_path,
+        };
+        d.set_kv_save(short_path(save).into());
+    }
+
+    // ---- Overview ----
+
+    fn overview(&mut self, detail: &Detail, d: &DetailData) {
+        self.pieces(detail, d);
+        let mut fast: Vec<&membrane_core::Peer> =
+            detail.peers.iter().filter(|p| p.down_speed >= 1.0).collect();
+        fast.sort_by(|a, b| b.down_speed.total_cmp(&a.down_speed).then(a.addr.cmp(&b.addr)));
+        fast.truncate(FASTEST);
+        let items: Vec<PeerItem> = fast
+            .into_iter()
+            .map(|p| {
+                let c = geo::country(p.addr.ip());
+                self.peer_item(p, c)
+            })
+            .collect();
+        sync_model(&self.models.fastest, items);
     }
 
     fn pieces(&mut self, detail: &Detail, d: &DetailData) {
@@ -303,175 +339,143 @@ impl DetailView {
                 self.prev_have[i] = c.have;
                 let new = self.new_ticks[i] > 0;
                 self.new_ticks[i] = self.new_ticks[i].saturating_sub(1);
-                // The ribbon tells partly done apart from have and missing.
-                let ribbon = match (complete, c.inflight_from) {
-                    (true, _) => 1,
-                    (false, Some(_)) => 3,
-                    _ if c.have > 0 => 2,
-                    _ => 0,
-                };
                 let state = match (complete, new, c.inflight_from) {
                     (true, true, _) => 2,
                     (true, false, _) => 1,
                     (false, _, Some(_)) => 3,
-                    // Mostly there counts as have; the dot is a summary of its pieces.
-                    (false, _, None) if c.have * 2 >= c.pieces && c.pieces > 0 => 1,
+                    _ if c.have > 0 => 4,
                     _ => 0,
                 };
-                PieceDot { state, ribbon }
+                PieceDot { state }
             })
             .collect();
         sync_model(&self.models.dots, dots);
-
         d.set_pieces_summary(
-            if detail.live {
-                format!(
-                    "{} of {} · {} in flight",
-                    thousands(detail.have_pieces),
-                    thousands(detail.total_pieces),
-                    detail.inflight_pieces
-                )
-            } else {
-                format!(
-                    "{} of {}",
-                    thousands(detail.have_pieces),
-                    thousands(detail.total_pieces)
-                )
-            }
+            format!(
+                "{} of {}",
+                thousands(detail.have_pieces),
+                thousands(detail.total_pieces)
+            )
             .into(),
         );
-
     }
 
     // ---- Trackers ----
 
     fn trackers(&mut self, detail: &Detail, d: &DetailData) {
-        let items: Vec<TrackerItem> = detail
-            .trackers
-            .iter()
-            .map(|t| {
-                let (status, label) = match t.status {
-                    TrackerStatus::Updating => (0, "Updating".to_owned()),
-                    TrackerStatus::Working => (1, "Working".to_owned()),
-                    TrackerStatus::TimedOut => (2, "Timed out".to_owned()),
-                    TrackerStatus::Error => (3, t.message.clone().unwrap_or_else(|| "Error".into())),
-                    TrackerStatus::Stopped => (4, "Stopped".to_owned()),
-                };
-                let next = match (t.status, t.next_announce) {
-                    (TrackerStatus::Stopped, _) => "–".to_owned(),
-                    (TrackerStatus::Updating, _) => "now".to_owned(),
-                    (TrackerStatus::Working, Some(n)) => format!("in {}", short_duration(n)),
-                    (_, Some(n)) => format!("retry in {}", short_duration(n)),
-                    (_, None) => "–".to_owned(),
-                };
-                let num = |v: Option<u32>| match (t.status, v) {
-                    (TrackerStatus::Working, Some(n)) => n.to_string(),
-                    _ => "–".to_owned(),
-                };
-                TrackerItem {
-                    url: t.url.as_str().into(),
-                    status,
-                    label: label.into(),
-                    seeds: num(t.seeds).into(),
-                    peers: num(t.peers).into(),
-                    next: next.into(),
-                }
-            })
-            .collect();
+        d.set_tracker_head(format!("Trackers · {}", detail.trackers.len()).into());
+        let mut list: Vec<&Tracker> = detail.trackers.iter().collect();
+        let by = self.tracker_sort;
+        list.sort_by(|a, b| by.apply(tracker_cmp(a, b, by.key)).then_with(|| a.url.cmp(&b.url)));
+        let items: Vec<TrackerItem> = list.into_iter().map(tracker_item).collect();
         sync_model(&self.models.trackers, items);
 
         let s = &detail.sources;
-        let peers = |n: u32| if n == 1 { "1 peer".to_owned() } else { format!("{n} peers") };
-        let off = if detail.private { "Private torrent" } else { "Turned off" };
-        let card = |title: &str, src: Option<membrane_core::SourceCount>, detail_text: String| {
-            match src {
-                Some(c) if !detail.live => SourceCard {
-                    title: title.into(),
-                    value: peers(c.known).into(),
-                    detail: "Not running".into(),
-                    on: false,
-                },
-                Some(c) => SourceCard {
-                    title: title.into(),
-                    value: peers(c.known).into(),
-                    detail: detail_text.into(),
-                    on: true,
-                },
-                None => SourceCard {
-                    title: title.into(),
-                    value: "Off".into(),
-                    detail: off.into(),
-                    on: false,
-                },
-            }
-        };
-        let connected = |c: Option<membrane_core::SourceCount>| {
-            let n = c.map_or(0, |c| c.connected);
-            format!("{n} connected now")
+        let card = |title: &str, src: Option<membrane_core::SourceCount>| match src {
+            Some(c) => SourceCard { title: title.into(), value: c.known.to_string().into(), on: true },
+            None => SourceCard {
+                title: title.into(),
+                value: if detail.private { "Private" } else { "Off" }.into(),
+                on: false,
+            },
         };
         let cards = vec![
-            card(
-                "DHT",
-                s.dht,
-                match s.dht_nodes {
-                    Some(n) => format!("{n} nodes in routing table"),
-                    None => connected(s.dht),
-                },
-            ),
-            card("PEER EXCHANGE", s.pex, format!("from connected peers · {}", connected(s.pex))),
-            card("LOCAL DISCOVERY", s.lsd, "on this network".into()),
+            card("DHT", s.dht),
+            card("Peer exchange", s.pex),
+            card("Local network", s.lsd),
         ];
         sync_model(&self.models.sources, cards);
-        let _ = d;
+    }
+
+    pub fn sort_trackers(&mut self, key: usize) {
+        self.tracker_sort.pick(key.min(4), tracker_starts_desc);
     }
 
     // ---- Peers ----
 
-    fn peers(&mut self, detail: &Detail, d: &DetailData) {
+    fn peer_item(&mut self, p: &membrane_core::Peer, c: Option<Country>) -> PeerItem {
+        let seed = p.progress >= 1.0;
+        PeerItem {
+            flag: c.map(|c| self.flag(c)).unwrap_or_default(),
+            country: c.map(geo::code_str).unwrap_or_default().into(),
+            address: format!("{} · {}", masked(p.addr.ip()), if p.utp { "uTP" } else { "TCP" }).into(),
+            client: client_name(&p.client).into(),
+            progress: p.progress,
+            has: if seed { "Seed".to_owned() } else { format!("{:.0}%", (p.progress * 100.0).floor()) }.into(),
+            seed,
+            down: format::speed(p.down_speed).into(),
+            up: format::speed(p.up_speed).into(),
+            down_total: format::size(p.fetched).into(),
+            up_total: format::size(p.uploaded).into(),
+            // Under 1 B/s reads as nothing.
+            down_idle: p.down_speed < 1.0,
+            up_idle: p.up_speed < 1.0,
+        }
+    }
+
+    fn peers(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
         let mut peers: Vec<(&membrane_core::Peer, Option<Country>)> = detail
             .peers
             .iter()
             .map(|p| (p, geo::country(p.addr.ip())))
             .collect();
+        let by = self.peer_sort;
         peers.sort_by(|a, b| {
-            b.0.down_speed
-                .total_cmp(&a.0.down_speed)
-                .then(b.0.up_speed.total_cmp(&a.0.up_speed))
+            let o = match by.key {
+                1 => a.0.up_speed.total_cmp(&b.0.up_speed),
+                2 => a.0.progress.total_cmp(&b.0.progress),
+                3 => client_name(&a.0.client).to_lowercase().cmp(&client_name(&b.0.client).to_lowercase()),
+                4 => a.1.map(geo::code_str).cmp(&b.1.map(geo::code_str)),
+                _ => a.0.down_speed.total_cmp(&b.0.down_speed),
+            };
+            // Ties: fastest first, then by address, so rows don't swap every second.
+            by.apply(o)
+                .then(b.0.down_speed.total_cmp(&a.0.down_speed))
                 .then(a.0.addr.cmp(&b.0.addr))
         });
+        d.set_peer_head(
+            if detail.live {
+                format!("Peers · {} of {}", peers.len(), row.peers_seen.max(peers.len() as u32))
+            } else {
+                "Peers".to_owned()
+            }
+            .into(),
+        );
 
         let mut by_country: Vec<(Country, usize)> = Vec::new();
-        for (_, c) in &peers {
-            if let Some(c) = c {
-                match by_country.iter_mut().find(|(x, _)| x == c) {
-                    Some(e) => e.1 += 1,
-                    None => by_country.push((*c, 1)),
-                }
+        for c in peers.iter().filter_map(|(_, c)| *c) {
+            match by_country.iter_mut().find(|(x, _)| *x == c) {
+                Some(e) => e.1 += 1,
+                None => by_country.push((c, 1)),
             }
         }
-        by_country.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        by_country.truncate(MAX_CHIPS);
-        // Keep the chosen country as a chip even when it falls out of the top ones.
         if let Some(f) = self.country_filter
             && !by_country.iter().any(|(c, _)| *c == f)
         {
-            let n = peers.iter().filter(|(_, c)| *c == Some(f)).count();
-            if n == 0 {
-                self.country_filter = None;
-            } else {
-                by_country.push((f, n));
-            }
+            // Its peers left.
+            self.country_filter = None;
+        }
+        by_country.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        // The chosen country stays on the line even when it isn't among the biggest.
+        if let Some(f) = self.country_filter
+            && let Some(at) = by_country.iter().position(|(c, _)| *c == f)
+            && at >= CHIPS
+        {
+            let e = by_country.remove(at);
+            by_country.insert(CHIPS - 1, e);
         }
         self.chips = by_country.iter().map(|(c, _)| *c).collect();
-        let chips: Vec<CountryChip> = by_country
-            .iter()
-            .map(|&(c, n)| CountryChip {
-                code: geo::code_str(c).into(),
-                flag: self.flag(c),
-                count: n as i32,
-            })
-            .collect();
-        sync_model(&self.models.countries, chips);
+        let chip = |s: &mut Self, &(c, n): &(Country, usize)| CountryChip {
+            code: geo::code_str(c).into(),
+            flag: s.flag(c),
+            count: n as i32,
+        };
+        let split = by_country.len().min(CHIPS);
+        let line: Vec<CountryChip> = by_country[..split].iter().map(|e| chip(self, e)).collect();
+        let more: Vec<CountryChip> = by_country[split..].iter().map(|e| chip(self, e)).collect();
+        d.set_more_count(by_country[split..].iter().map(|(_, n)| *n as i32).sum());
+        sync_model(&self.models.countries, line);
+        sync_model(&self.models.more_countries, more);
         d.set_all_peers(peers.len() as i32);
         d.set_country_filter(
             self.country_filter
@@ -483,17 +487,7 @@ impl DetailView {
         let items: Vec<PeerItem> = peers
             .iter()
             .filter(|(_, c)| filter.is_none() || *c == filter)
-            .map(|(p, c)| PeerItem {
-                flag: c.map(|c| self.flag(c)).unwrap_or_default(),
-                country: c.map(geo::code_str).unwrap_or_default().into(),
-                address: masked(p.addr.ip()).into(),
-                client: client_name(&p.client).into(),
-                progress: p.progress,
-                percent: format!("{:.0}%", (p.progress * 100.0).floor()).into(),
-                down: format::speed(p.down_speed).into(),
-                up: format::speed(p.up_speed).into(),
-                utp: p.utp,
-            })
+            .map(|(p, c)| self.peer_item(p, *c))
             .collect();
         sync_model(&self.models.peers, items);
     }
@@ -505,11 +499,16 @@ impl DetailView {
             .filter(|c| Some(*c) != self.country_filter);
     }
 
+    pub fn sort_peers(&mut self, key: usize) {
+        self.peer_sort.pick(key.min(4), peer_starts_desc);
+    }
+
     // ---- Files ----
 
     fn files(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
         let model = &self.models.files;
         let rebuild = self.tree_id != Some(row.id) || !model.tree.borrow().same_files(&detail.files);
+        let (by, desc) = self.file_sort;
         if rebuild {
             if detail.files.first().is_some_and(|f| f.path.is_empty()) {
                 // A different file list arrived without paths: fetch them next time.
@@ -518,16 +517,51 @@ impl DetailView {
             }
             let root = (detail.files.len() > 1).then_some(row.name.as_str());
             let mut t = FileTree::from_files(&detail.files, root);
+            t.sort(by, desc);
             t.search(&self.file_query);
             *model.tree.borrow_mut() = t;
             self.tree_id = Some(row.id);
             model.reset();
         } else {
-            model.tree.borrow_mut().update(&detail.files);
-            model.changed();
+            let moved = {
+                let mut t = model.tree.borrow_mut();
+                t.update(&detail.files);
+                by.is_live() && t.sort(by, desc)
+            };
+            if moved {
+                model.reset();
+            } else {
+                model.changed();
+            }
+        }
+        {
+            let t = model.tree.borrow();
+            d.set_file_head(
+                format!(
+                    "Files · {} of {} · {}",
+                    thousands(t.checked_count() as u32),
+                    thousands(t.file_count() as u32),
+                    format::size(t.checked_bytes())
+                )
+                .into(),
+            );
         }
         self.push_matches(d);
         self.push_selection(d);
+    }
+
+    /// Sort button of the Files tab: a key (`None` keeps it) and an order.
+    pub fn sort_files(&mut self, key: Option<usize>, desc: Option<bool>) {
+        let (by, cur) = self.file_sort;
+        self.file_sort = match (key.map(|k| FileSort::from_index(k as i32)), desc) {
+            (Some(k), _) if k != by => (k, k.starts_descending()),
+            (_, Some(d)) => (by, d),
+            _ => (by, cur),
+        };
+        let (by, desc) = self.file_sort;
+        if self.models.files.tree.borrow_mut().sort(by, desc) {
+            self.models.files.reset();
+        }
     }
 
     /// The file list changed on disk (a file was renamed): build the tree again.
@@ -596,7 +630,7 @@ impl DetailView {
             SharedString::new()
         } else {
             match tree.match_count() {
-                0 => "No files match".into(),
+                0 => "none".into(),
                 1 => "1 file".into(),
                 n => format!("{} files", thousands(n as u32)).into(),
             }
@@ -624,6 +658,75 @@ impl DetailView {
     }
 }
 
+/// Working first, then still asking, timed out, failing, not running.
+fn tracker_rank(s: TrackerStatus) -> u8 {
+    match s {
+        TrackerStatus::Working => 4,
+        TrackerStatus::Updating => 3,
+        TrackerStatus::TimedOut => 2,
+        TrackerStatus::Error => 1,
+        TrackerStatus::Stopped => 0,
+    }
+}
+
+fn tracker_cmp(a: &Tracker, b: &Tracker, key: usize) -> Ordering {
+    match key {
+        1 => a.peers.cmp(&b.peers),
+        2 => a.seeds.cmp(&b.seeds),
+        3 => a.leeches.cmp(&b.leeches),
+        // Soonest first; trackers that won't be asked go last.
+        4 => match (a.next_announce, b.next_announce) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        },
+        _ => tracker_rank(a.status).cmp(&tracker_rank(b.status)),
+    }
+}
+
+fn tracker_item(t: &Tracker) -> TrackerItem {
+    let (status, label) = match t.status {
+        TrackerStatus::Updating => (0, "Updating"),
+        TrackerStatus::Working => (1, "Working"),
+        TrackerStatus::TimedOut => (2, "Timed out"),
+        TrackerStatus::Error => (3, "Error"),
+        TrackerStatus::Stopped => (4, "Stopped"),
+    };
+    let line = match t.status {
+        TrackerStatus::Working => counts_line(t),
+        TrackerStatus::Updating => "asking now…".to_owned(),
+        TrackerStatus::TimedOut | TrackerStatus::Error => {
+            t.message.clone().unwrap_or_else(|| label.to_owned())
+        }
+        TrackerStatus::Stopped => "Not asked while paused".to_owned(),
+    };
+    let next = match (t.status, t.next_announce) {
+        (TrackerStatus::Working, Some(n)) => format!("next in {}", short_duration(n)),
+        (TrackerStatus::TimedOut | TrackerStatus::Error, Some(n)) if n.as_secs() == 0 => "retrying".to_owned(),
+        (TrackerStatus::TimedOut | TrackerStatus::Error, Some(n)) => {
+            format!("retry in {}", short_duration(n))
+        }
+        _ => String::new(),
+    };
+    TrackerItem {
+        url: t.url.as_str().into(),
+        status,
+        label: label.into(),
+        line: line.into(),
+        next: next.into(),
+    }
+}
+
+/// "31 seeds · 56 leeches · 87 peers", leaving out what the tracker didn't say.
+fn counts_line(t: &Tracker) -> String {
+    let parts: Vec<String> = [(t.seeds, "seeds"), (t.leeches, "leeches"), (t.peers, "peers")]
+        .into_iter()
+        .filter_map(|(n, what)| n.map(|n| format!("{n} {what}")))
+        .collect();
+    if parts.is_empty() { "Working".to_owned() } else { parts.join(" · ") }
+}
+
 fn tree_item(l: &Line) -> TreeItem {
     let progress = if l.len == 0 {
         1.0
@@ -636,9 +739,8 @@ fn tree_item(l: &Line) -> TreeItem {
         folder: l.folder,
         expanded: l.expanded,
         checked: l.checked as i32,
-        size: format::size(l.len).into(),
+        line: format!("{} · {:.0}%", format::size(l.len), (progress * 100.0).floor()).into(),
         progress,
-        percent: format!("{:.0}%", (progress * 100.0).floor()).into(),
         priority: match l.priority {
             Some(Priority::High) => 0,
             Some(Priority::Normal) => 1,
@@ -651,8 +753,6 @@ fn tree_item(l: &Line) -> TreeItem {
     }
 }
 
-/// The name cut into plain and matching parts, for the search highlight. Empty when
-/// nothing matches, so the row shows the plain name.
 fn segments(name: &str, hits: &[(usize, usize)]) -> Vec<NameSeg> {
     if hits.is_empty() {
         return Vec::new();
@@ -672,75 +772,57 @@ fn segments(name: &str, hits: &[(usize, usize)]) -> Vec<NameSeg> {
     v
 }
 
-fn count(n: usize) -> SharedString {
-    n.to_string().into()
-}
 
-fn subtitle(r: &TorrentRow) -> String {
-    let status = match r.status {
-        Status::Queued => "Queued",
-        Status::Checking => "Checking",
-        Status::Fetching => "Fetching file list",
-        Status::Downloading => "Downloading",
-        Status::Seeding => "Seeding",
-        Status::Paused => "Paused",
-        Status::Stalled => "Stalled",
-        Status::Error => "Error",
-    };
+/// "63% · 3 min left", "100% · seeding", "41% · paused".
+fn progress_text(r: &TorrentRow) -> String {
     let pct = (r.progress() * 100.0).floor();
-    match r.status {
-        Status::Paused | Status::Error | Status::Queued => format!("{status} · {pct:.0}%"),
-        _ => format!(
-            "{status} · {pct:.0}% · {} {}",
-            r.peers_live,
-            if r.peers_live == 1 { "peer" } else { "peers" }
-        ),
-    }
+    let what = match (r.status, r.eta) {
+        (Status::Downloading, Some(eta)) => format!("{} left", format::eta(eta)),
+        (Status::Downloading, None) => "downloading".to_owned(),
+        (Status::Seeding, _) => "seeding".to_owned(),
+        (Status::Paused, _) if r.total_bytes > 0 && r.done_bytes >= r.total_bytes => "completed".to_owned(),
+        (Status::Paused, _) => "paused".to_owned(),
+        (Status::Stalled, _) => "no peers".to_owned(),
+        (Status::Queued, _) => "queued".to_owned(),
+        (Status::Checking, _) => "checking".to_owned(),
+        (Status::Fetching, _) => "fetching file list".to_owned(),
+        (Status::Error, _) => "error".to_owned(),
+    };
+    format!("{pct:.0}% · {what}")
 }
 
-/// SVG path commands for the chart, on a 600×100 box: down line, down area, up line.
-/// The speed chart: paths in a box of the chart's size in px, the scale's labels (top
-/// to bottom) and the limits as dashed lines.
+/// "4.2 GB · added today 18:02". Torrents added before Membrane kept the time show the
+/// size alone.
+fn subtitle(r: &TorrentRow, now: chrono::DateTime<chrono::Local>) -> String {
+    let size = format::size(r.total_bytes);
+    let Some(at) = r
+        .added_at
+        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+        .map(|t| t.with_timezone(&chrono::Local))
+    else {
+        return size;
+    };
+    format!("{size} · added {}", format::added_on(at, now))
+}
+
+/// The speed chart's paths, in a box of the chart's size in px.
 #[derive(Debug, Default, PartialEq)]
 struct Chart {
     down: String,
     down_area: String,
     up: String,
-    /// Label of each grid line, from the top line down to 0.
-    labels: Vec<String>,
+    /// Limits in force, as dashed lines; empty for none.
     down_limit: String,
     up_limit: String,
-    /// Where the limit lines are, 0 at the top to 1 at the bottom; none for no limit.
-    down_limit_y: Option<f32>,
-    up_limit_y: Option<f32>,
 }
-
-/// Grid lines of the chart, 0 included.
-const GRID: usize = 5;
 
 fn chart(h: &VecDeque<(f64, f64)>, limits: (Option<f64>, Option<f64>), size: (f64, f64)) -> Chart {
     let (w, ht) = (size.0.max(1.0), size.1.max(1.0));
-    let peak = h
-        .iter()
-        .map(|&(d, u)| d.max(u))
-        .fold(0.0f64, f64::max)
-        .max(limits.0.unwrap_or(0.0))
-        .max(limits.1.unwrap_or(0.0))
-        .max(20_000.0)
-        * 1.1;
-    // A round step so the labels read well, and the chart isn't mostly empty.
-    let rough = peak / (GRID - 1) as f64;
-    let pow = 10f64.powf(rough.log10().floor());
-    let step = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
-        .into_iter()
-        .map(|m| m * pow)
-        .find(|&s| s >= rough)
-        .unwrap_or(10.0 * pow);
-    let max = step * (GRID - 1) as f64;
-    let labels = (0..GRID)
-        .rev()
-        .map(|k| axis_speed(step * k as f64))
-        .collect();
+    // The top is the peak (a limit counts once something gets near it) plus a little room,
+    // and never under 20 KB/s, so a trickle doesn't fill the card.
+    let peak = h.iter().map(|&(d, u)| d.max(u)).fold(0.0f64, f64::max);
+    let near = |l: Option<f64>| l.filter(|&l| peak >= l * 0.5).unwrap_or(0.0);
+    let max = peak.max(near(limits.0)).max(near(limits.1)).max(20_000.0) * 1.15;
 
     // Pad on the left so the newest sample is always at the right edge.
     let pad = HISTORY - h.len().min(HISTORY);
@@ -763,30 +845,20 @@ fn chart(h: &VecDeque<(f64, f64)>, limits: (Option<f64>, Option<f64>), size: (f6
         format!("{down}L{w:.1},{ht:.1} L{x0:.1},{ht:.1} Z")
     };
     let dashed = |v: Option<f64>| match v {
-        Some(v) => {
+        // Only a limit inside the chart is drawn.
+        Some(v) if v < max => {
             let y = y_of(v);
-            // Dashes of 6 px, 5 px apart.
-            let s = (0..(w / 11.0).ceil() as usize)
+            // Dashes of 4 px, 4 px apart.
+            (0..(w / 8.0).ceil() as usize)
                 .map(|i| {
-                    let x = i as f64 * 11.0;
-                    format!("M{x:.0},{y:.1} L{:.0},{y:.1} ", (x + 6.0).min(w))
+                    let x = i as f64 * 8.0;
+                    format!("M{x:.0},{y:.1} L{:.0},{y:.1} ", (x + 4.0).min(w))
                 })
-                .collect();
-            (s, Some((y / ht) as f32))
+                .collect()
         }
-        None => (String::new(), None),
+        _ => String::new(),
     };
-    let (down_limit, down_limit_y) = dashed(limits.0);
-    let (up_limit, up_limit_y) = dashed(limits.1);
-    Chart { down, down_area, up, labels, down_limit, up_limit, down_limit_y, up_limit_y }
-}
-
-/// A speed on the chart's scale: "0", "250 KB/s", "1 MB/s", "2.5 MB/s".
-fn axis_speed(v: f64) -> String {
-    if v <= 0.0 {
-        return "0".into();
-    }
-    format::speed(v).replace(".0 ", " ")
+    Chart { down, down_area, up, down_limit: dashed(limits.0), up_limit: dashed(limits.1) }
 }
 
 fn thousands(n: u32) -> String {
@@ -857,6 +929,7 @@ fn short_path(p: &Path) -> String {
     p.display().to_string()
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -864,17 +937,26 @@ mod tests {
     #[test]
     fn speed_chart_scale_and_limits() {
         let h: VecDeque<(f64, f64)> = [(400_000.0, 50_000.0), (900_000.0, 80_000.0)].into();
-        let c = chart(&h, (Some(1_000_000.0), None), (600.0, 120.0));
-        // Peak 1 MB/s (the limit) plus room: steps of 300 KB/s up to 1.2 MB/s.
-        assert_eq!(c.labels, ["1.2 MB/s", "900 KB/s", "600 KB/s", "300 KB/s", "0"]);
-        assert!(c.down_limit.starts_with("M0,20.0 L6,20.0 M11,20.0"));
-        assert!((c.down_limit_y.unwrap() - 1.0 / 6.0).abs() < 1e-6);
-        assert_eq!(c.up_limit_y, None);
+        // A limit the speed comes near is drawn inside the chart.
+        let c = chart(&h, (Some(1_000_000.0), None), (330.0, 84.0));
+        assert!(c.down_limit.starts_with("M0,"));
         assert!(c.up_limit.is_empty());
-        // Nothing yet: a small default scale.
-        let c = chart(&VecDeque::new(), (None, None), (600.0, 120.0));
-        assert_eq!(c.labels.last().map(String::as_str), Some("0"));
+        // One far above it is left out, so the line keeps the card's height.
+        let c = chart(&h, (Some(50_000_000.0), None), (330.0, 84.0));
+        assert!(c.down_limit.is_empty());
+        // Nothing yet: no lines.
+        let c = chart(&VecDeque::new(), (None, None), (330.0, 84.0));
         assert!(c.down.is_empty() && c.down_area.is_empty());
+    }
+
+    #[test]
+    fn chart_has_newest_sample_on_the_right() {
+        let h: VecDeque<(f64, f64)> = [(100_000.0, 0.0), (200_000.0, 50_000.0)].into();
+        let c = chart(&h, (None, None), (590.0, 115.0));
+        // Top at 230 KB/s, so 200 KB/s sits 15 px under it.
+        assert!(c.down.trim_end().ends_with("590.0,15.0"), "{}", c.down);
+        assert!(c.down_area.ends_with("Z"));
+        assert!(c.up.starts_with("M580.0,"));
     }
 
     #[test]
@@ -900,13 +982,49 @@ mod tests {
         assert_eq!(client_name(""), "Unknown");
     }
 
+    fn tracker(url: &str, status: TrackerStatus, seeds: Option<u32>, next: Option<u64>) -> Tracker {
+        Tracker {
+            url: url.into(),
+            status,
+            message: None,
+            seeds,
+            leeches: seeds.map(|s| s + 1),
+            peers: seeds.map(|s| s * 2),
+            next_announce: next.map(Duration::from_secs),
+        }
+    }
+
     #[test]
-    fn chart_has_newest_sample_on_the_right() {
-        let h: VecDeque<(f64, f64)> = [(100_000.0, 0.0), (200_000.0, 50_000.0)].into();
-        let c = chart(&h, (None, None), (600.0, 120.0));
-        // Scale up to 240 KB/s, so 200 KB/s is a sixth from the top.
-        assert!(c.down.trim_end().ends_with("600.0,20.0"));
-        assert!(c.down_area.ends_with("Z"));
-        assert!(c.up.starts_with("M589.8,"));
+    fn tracker_lines_and_order() {
+        let a = tracker("udp://a.example:1", TrackerStatus::Working, Some(31), Some(720));
+        let b = tracker("udp://b.example:1", TrackerStatus::Error, None, Some(240));
+        let c = tracker("udp://c.example:1", TrackerStatus::Updating, None, None);
+        let i = tracker_item(&a);
+        assert_eq!(i.line.as_str(), "31 seeds · 32 leeches · 62 peers");
+        assert_eq!(i.next.as_str(), "next in 12 min");
+        let i = tracker_item(&b);
+        assert_eq!((i.line.as_str(), i.next.as_str()), ("Error", "retry in 4 min"));
+        assert_eq!(tracker_item(&c).line.as_str(), "asking now…");
+        // Status, high first: working, updating, error.
+        let mut v = [&b, &c, &a];
+        let by = SortBy { key: 0, desc: true };
+        v.sort_by(|x, y| by.apply(tracker_cmp(x, y, by.key)));
+        assert_eq!(v.map(|t| t.url.as_str()), ["udp://a.example:1", "udp://c.example:1", "udp://b.example:1"]);
+        // Next announce, soonest first; none last.
+        let by = SortBy { key: 4, desc: false };
+        v.sort_by(|x, y| by.apply(tracker_cmp(x, y, by.key)));
+        assert_eq!(v.map(|t| t.url.as_str()), ["udp://b.example:1", "udp://a.example:1", "udp://c.example:1"]);
+    }
+
+    #[test]
+    fn sort_picks_keep_or_start_their_order() {
+        let mut s = SortBy { key: 0, desc: true };
+        s.pick(3, peer_starts_desc);
+        assert_eq!(s, SortBy { key: 3, desc: false });
+        s.desc = true;
+        s.pick(3, peer_starts_desc);
+        assert_eq!(s, SortBy { key: 3, desc: true });
+        s.pick(4, tracker_starts_desc);
+        assert_eq!(s, SortBy { key: 4, desc: false });
     }
 }

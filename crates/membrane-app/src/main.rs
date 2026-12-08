@@ -498,10 +498,22 @@ fn wire_detail(ui: &AppWindow) {
     let d = ui.global::<DetailData>();
     d.on_tab_changed(|tab| {
         with_app(move |app, ui| {
-            app.detail.tab = tab.clamp(0, 4) as usize;
+            app.detail.tab = tab.clamp(0, 3) as usize;
             app.push_detail(ui);
         })
     });
+    // Sort buttons of the Trackers, Peers and Files tabs.
+    fn resort(ui: &AppWindow, app: &mut App, f: impl FnOnce(&mut DetailView)) {
+        f(&mut app.detail);
+        app.detail.push_sorts(&ui.global::<DetailData>());
+        app.push_detail(ui);
+    }
+    d.on_tracker_sort_pick(|k| with_app(move |app, ui| resort(ui, app, |v| v.sort_trackers(k.max(0) as usize))));
+    d.on_tracker_sort_order(|desc| with_app(move |app, ui| resort(ui, app, |v| v.tracker_sort.desc = desc)));
+    d.on_peer_sort_pick(|k| with_app(move |app, ui| resort(ui, app, |v| v.sort_peers(k.max(0) as usize))));
+    d.on_peer_sort_order(|desc| with_app(move |app, ui| resort(ui, app, |v| v.peer_sort.desc = desc)));
+    d.on_file_sort_pick(|k| with_app(move |app, ui| resort(ui, app, |v| v.sort_files(Some(k.max(0) as usize), None))));
+    d.on_file_sort_order(|desc| with_app(move |app, ui| resort(ui, app, |v| v.sort_files(None, Some(desc)))));
     d.on_country_picked(|i| {
         with_app(move |app, ui| {
             app.detail.pick_country(i);
@@ -1550,6 +1562,7 @@ impl App {
             }
             r.uploaded_bytes = self.meta.uploaded(r);
             r.completed_at = self.meta.get(&r.info_hash).and_then(|m| m.completed);
+            r.added_at = self.meta.get(&r.info_hash).and_then(|m| m.added);
             if let Some(name) = self.meta.get(&r.info_hash).and_then(|m| m.name.clone()) {
                 r.name = name;
             }

@@ -98,7 +98,7 @@ and `render.sh` (headless Chrome, 2x).
 | 2c | Two-line 58 px list rows, no column headers, Peers / Ratio slot while sorting by them; placeholder icon slot | **Built** (PR 22) |
 | 2d | New toolbar ("All torrents" title, resume / pause / remove, sort, search, blue Add), doubling as the title bar; Space starts / pauses the selection | **Built** (PR 23) |
 | 2e | List file-type icons from the system | **Built** (PR 24) |
-| 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | To do |
+| 3 | Inspector: speed card, key/values, 4 tabs with their sort buttons, leeches/peers split, per-peer totals, hover-slide names; drop the Speed tab | **Built** (PR 25) |
 | 4 | Add torrent and other dialogs, file-tree icons, Settings pages (Back / sections / About) | To do |
 | 5 | Dark theme, polish | To do |
 
@@ -116,7 +116,7 @@ and `render.sh` (headless Chrome, 2x).
 - `ui/sort.slint`: `SortButton`. `ListState::pick_sort` / `set_sort_desc` in `src/list.rs`.
 - `ui/theme.slint`: light palette replaced, dark untouched. Fonts in `ui/fonts/`
   (Funnel Sans static TTFs, Roboto Mono subset, OFL texts).
-- Minimum window 960×640; default 1240×800.
+- Minimum window 960×640 (1180×640 since wave 3); default 1240×800.
 
 ### What wave 2c changed (code map)
 - `ui/app.slint` `Row`: 58 px, icon slot (32 px, `Icons.file` tinted; real icons in 2e),
@@ -190,6 +190,46 @@ and `render.sh` (headless Chrome, 2x).
 - `local_swarm` takes `LOCAL_SWARM_NAMES=a.flac,b.mkv` to try the icons.
 - Screens and side-by-side comparisons with the mockups: `docs/app/quiet-native-sidebar/`.
 
+### What wave 3 changed (code map)
+- `ui/detail.slint` is now the `Inspector` (400 px, `Tokens.insp`, hairline on the left),
+  beside the list in `app.slint`; the detail bubble under the list is gone. Its top 36 px is
+  a `DragArea` with the `CaptionButtons`; the toolbar only draws them while there is no
+  inspector (`Toolbar.captions`, Settings). Minimum window 1180 × 640 (208 + 572 + 400), so
+  the toolbar never cuts in; `window_state.rs` ignores smaller saved sizes.
+- Header: name, then size and "added today 18:02". `TorrentMeta.added` (`torrents.toml`) is
+  set when a torrent is first seen; torrents from before wave 3 have none and show the size
+  only. `TorrentRow.added_at` carries it like `completed_at`. `format::added_on`.
+- Speed card: last 60 s, no axes; the top is the peak + 15 % (at least 20 KB/s). A speed
+  limit shows as a faint dashed line only once the speed reaches half of it.
+- Key/values: Progress ("63% · 3 min left"), Peers ("42 connected of 118"), Ratio, Save to
+  (the save folder, not the torrent's own folder inside it).
+- Tabs Overview, Trackers, Peers, Files; Speed is gone. `detail_view.rs` fills the card and
+  key/values every second and only the tab on screen.
+  - Overview: pieces grid of 8 px cells, 2 px gaps, 5 rows of as many columns as fit (36);
+    one cell per piece below that. Have `piece-have`, partly `piece-partly`, arriving or
+    just finished accent. Fastest peers: top 5 by download speed (peers are now fetched on
+    the Overview too).
+  - Trackers: "seeds · leeches · peers". Core `Tracker` has `seeds`, `leeches` and `peers`
+    (peers handed out in the last answer); the old `peers = leechers` mapping is gone.
+    Sort: Status (working, updating, timed out, error, stopped), Peers, Seeds, Leeches, Next
+    announce. Add tracker opens a field under the heading (Enter adds, Esc cancels).
+    Other sources: DHT, Peer exchange, Local network with known peers.
+  - Peers: sort Down, Up, Progress, Client, Country. Three country chips, the rest behind
+    "+N more" (a menu); a chosen country from the menu takes the third chip's place.
+    36 px rows; totals under the speeds from core `Peer.fetched` / `uploaded`
+    (librqbit's per-peer counters). Addresses stay masked ("81.183.24.•••"), unlike the
+    mockup; say if they should show in full.
+  - Files: sort Name (folders first), Size, Progress, Priority (`tree::FileSort`,
+    `FileTree::sort` reorders siblings and keeps subtrees, selection and anchor; Progress
+    and Priority are kept up every second). Two-line rows, 44 px mini bar, priority menu
+    on files. File icons are still drawn (system icons in wave 4).
+- `SlideName` (detail.slint): a cut-off name slides left on hover (700 ms) to show its end;
+  it is drawn whole while sliding and elided at rest.
+- `sort.slint`: `SmallSortButton` (24 px) for the three tabs, same menu as the list's.
+- New tokens: `insp`, `line-soft`, `piece-partly`, `peer-bar`, `pill-ok`, `pill-busy`,
+  `pill-error`, `flag-line` (dark values are stand-ins until wave 5).
+- Screens: `docs/app/quiet-native-inspector/`.
+
 ### Open items
 - Owner to check the list's file icons on Windows (built and cross-compiled, not run
   there yet) and on the Debian desktop's own icon theme.
@@ -197,8 +237,7 @@ and `render.sh` (headless Chrome, 2x).
   and on the Debian TV. The TV showed the app far too small before; the cause is probably
   GNOME on X11 keeping its window scale out of `Xft.dpi` (not confirmed). Ask for
   `echo $XDG_SESSION_TYPE; xrdb -query | grep -i dpi; gsettings get org.gnome.desktop.interface scaling-factor`.
-- The speed row in `ui/detail.slint` lifts small texts for the old mono font's baseline;
-  it goes away with the wave 3 speed card.
+- Owner to decide whether peer addresses show in full like the mockup (masked now).
 
 ## Testing in a Linux container
 - `Xvfb :9 -screen 0 1920x1080x24` plus `openbox`; drive with `xdotool`, screenshot with
