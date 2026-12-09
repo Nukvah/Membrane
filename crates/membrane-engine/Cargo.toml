@@ -13,8 +13,10 @@ fs4 = { version = "0.13", features = ["sync"] }
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
 # The same SHA-1 librqbit uses with rust-tls.
 librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-ring"] }
+num-bigint = "0.4"
 parking_lot = "0.12"
-tokio = { version = "1", features = ["time"] }
+rand = "0.10"
+tokio = { version = "1", features = ["time", "io-util"] }
 tracing = "0.1"
 
 [target.'cfg(windows)'.dependencies]

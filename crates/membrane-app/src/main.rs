@@ -683,6 +683,11 @@ impl EngineBase {
         o.enable_dht = s.network.discovery;
         o.enable_pex = s.network.discovery;
         o.enable_lsd = s.network.discovery;
+        o.encryption = match s.network.encryption {
+            settings::Encryption::Off => membrane_core::Encryption::Off,
+            settings::Encryption::Allowed => membrane_core::Encryption::Allowed,
+            settings::Encryption::Required => membrane_core::Encryption::Required,
+        };
         o.preallocate = s.downloads.preallocate;
         // The real limits are set every second from Settings; start with them already.
         let (d, u) = rules::limits(s, false, false);
@@ -693,12 +698,16 @@ impl EngineBase {
 }
 
 /// What a change in Settings needs a fresh engine for: these are fixed when it starts.
-fn engine_key(base: &EngineBase, s: &Settings) -> (PathBuf, u16, bool, bool, bool, u32, u32) {
+fn engine_key(
+    base: &EngineBase,
+    s: &Settings,
+) -> (PathBuf, u16, bool, bool, settings::Encryption, bool, u32, u32) {
     (
         base.folder(s),
         s.network.port,
         s.network.upnp,
         s.network.discovery,
+        s.network.encryption,
         s.downloads.preallocate,
         s.connections.per_torrent,
         s.connections.total,

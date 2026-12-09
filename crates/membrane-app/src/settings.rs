@@ -237,6 +237,20 @@ pub struct Network {
     pub upnp: bool,
     /// DHT, peer exchange and local discovery together.
     pub discovery: bool,
+    /// Encrypted peer connections.
+    pub encryption: Encryption,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Encryption {
+    /// Never encrypt; encrypted peers are turned away.
+    Off,
+    /// Encrypt whenever the peer can, plaintext otherwise.
+    #[default]
+    Allowed,
+    /// Only peers that encrypt.
+    Required,
 }
 
 impl Default for Network {
@@ -245,6 +259,7 @@ impl Default for Network {
             port: 0,
             upnp: true,
             discovery: true,
+            encryption: Encryption::Allowed,
         }
     }
 }

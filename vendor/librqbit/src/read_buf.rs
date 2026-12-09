@@ -63,16 +63,34 @@ impl ReadBuf {
     // The 68-byte handshake may arrive split across several reads (e.g. when the
     // peer, or a proxy in between, writes it in more than one chunk), so keep
     // reading until it is complete. The timeout covers the whole handshake.
+    //
+    // Membrane: `first` are bytes of it already read (to tell a plain handshake from an
+    // encrypted one).
     pub async fn read_handshake(
         &mut self,
         conn: &mut BoxAsyncReadVectored,
+        first: &[u8],
         timeout: Duration,
     ) -> Result<Handshake> {
         self.start = 0;
-        self.len = 0;
+        self.len = first.len();
+        if first.len() > BUFLEN {
+            return Err(Error::Anyhow(anyhow::anyhow!("too much data before the handshake")));
+        }
         let buf = self.buf.get_or_insert_with(PooledBuf::take);
+        buf[..first.len()].copy_from_slice(first);
         with_timeout("reading", timeout, async {
             loop {
+                if self.len > 0 {
+                    match Handshake::deserialize(&buf[..self.len]) {
+                        Ok((h, size)) => {
+                            advance!(self, size);
+                            return Ok(h);
+                        }
+                        Err(MessageDeserializeError::NotEnoughData(..)) => {}
+                        Err(e) => return Err(Error::DeserializeHandshake(e)),
+                    }
+                }
                 let n = conn
                     .read(&mut buf[self.len..])
                     .await
@@ -81,14 +99,6 @@ impl ReadBuf {
                     return Err(Error::PeerDisconnectedReadingHandshake);
                 }
                 self.len += n;
-                match Handshake::deserialize(&buf[..self.len]) {
-                    Ok((h, size)) => {
-                        advance!(self, size);
-                        return Ok(h);
-                    }
-                    Err(MessageDeserializeError::NotEnoughData(..)) => continue,
-                    Err(e) => return Err(Error::DeserializeHandshake(e)),
-                }
             }
         })
         .await
@@ -436,7 +446,7 @@ mod tests {
             let reader = listener.accept().await.unwrap().0.into_split().0;
             let mut reader: BoxAsyncReadVectored = Box::new(reader);
             let mut rb = ReadBuf::new();
-            rb.read_handshake(&mut reader, Duration::from_secs(5)).await
+            rb.read_handshake(&mut reader, &[], Duration::from_secs(5)).await
         };
         let (h, ()) = tokio::join!(reader, writer);
         h

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Interop swarm: Membrane against other torrent clients, without any internet traffic.
 
-    python3 tools/interop/interop.py [--keep] [--work DIR] [--size-mb N]
+    python3 tools/interop/interop.py [--keep] [--work DIR] [--size-mb N] [--encryption off|allowed|required]
 
 Starts qBittorrent and Transmission in Docker containers (host network, so everything is on
 127.0.0.1), a tiny HTTP tracker in this script, and Membrane's engine through the
@@ -378,6 +378,8 @@ def main():
     ap.add_argument("--tcp-only", action="store_true", help="qBittorrent and Transmission without uTP")
     ap.add_argument("--json", type=Path, help="also write the result here")
     ap.add_argument("--keep", action="store_true", help="leave the containers and files afterwards")
+    ap.add_argument("--encryption", choices=["off", "allowed", "required"], default="allowed",
+                    help="Membrane's Encryption setting (qBittorrent and Transmission keep theirs: allow, prefer)")
     a = ap.parse_args()
 
     print("building interop_peer…", flush=True)
@@ -444,7 +446,8 @@ def main():
         if key == "from-qbit":
             continue
         tr("torrent-add", metainfo=base64.b64encode(t["raw"]).decode(), **{"download-dir": "/downloads"})
-    mem = Membrane(exe, homes["membrane"], [tdir / f"{k}.torrent" for k in torrents], {})
+    mem = Membrane(exe, homes["membrane"], [tdir / f"{k}.torrent" for k in torrents],
+                   {"MEMBRANE_ENCRYPTION": a.encryption})
 
     # Who must end up with what.
     want = {
