@@ -16,7 +16,10 @@ fn wait_for(engine: &Engine, what: &str, secs: u64, f: impl Fn(&TorrentRow) -> b
         if let Some(r) = rows.iter().find(|r| f(r)) {
             return r.clone();
         }
-        assert!(Instant::now() < end, "timed out waiting for {what}: {rows:?}");
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for {what}: {rows:?}"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -32,14 +35,17 @@ fn start(base: &std::path::Path) -> Engine {
 }
 
 fn noise(len: u32, seed: u32) -> Vec<u8> {
-    (0..len).map(|i| (i.wrapping_add(seed).wrapping_mul(2654435761) >> 13) as u8).collect()
+    (0..len)
+        .map(|i| (i.wrapping_add(seed).wrapping_mul(2654435761) >> 13) as u8)
+        .collect()
 }
 
 const PIECE: u32 = 64 * 1024;
 
 #[test]
 fn saved_progress_changed_files_and_missing_files() {
-    let base: PathBuf = std::env::temp_dir().join(format!("membrane-start-check-{}", std::process::id()));
+    let base: PathBuf =
+        std::env::temp_dir().join(format!("membrane-start-check-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let folder = base.join("Mirelle sample set");
     std::fs::create_dir_all(&folder).unwrap();
@@ -70,13 +76,17 @@ fn saved_progress_changed_files_and_missing_files() {
         },
     );
     rx.recv_timeout(Duration::from_secs(60)).unwrap().unwrap();
-    let row = wait_for(&engine, "seeding after the full check", 60, |r| r.status == Status::Seeding);
+    let row = wait_for(&engine, "seeding after the full check", 60, |r| {
+        r.status == Status::Seeding
+    });
     assert_eq!(row.done_bytes, total);
     drop(engine);
 
     // Started again: the saved progress passes its spot check.
     let engine = start(&base);
-    let row = wait_for(&engine, "seeding from saved progress", 60, |r| r.status == Status::Seeding);
+    let row = wait_for(&engine, "seeding from saved progress", 60, |r| {
+        r.status == Status::Seeding
+    });
     assert_eq!(row.done_bytes, total);
     drop(engine);
 
@@ -101,7 +111,9 @@ fn saved_progress_changed_files_and_missing_files() {
     // A file the saved progress has pieces of is gone: stop, don't fetch it again.
     std::fs::remove_file(&first).unwrap();
     let engine = start(&base);
-    let row = wait_for(&engine, "the missing-file error", 60, |r| r.status == Status::Error);
+    let row = wait_for(&engine, "the missing-file error", 60, |r| {
+        r.status == Status::Error
+    });
     assert_eq!(row.error.as_deref(), Some("Files missing"), "{row:?}");
     // (Opening the storage leaves an empty file in its place, as librqbit did.)
     assert_eq!(std::fs::metadata(&first).map_or(0, |m| m.len()), 0);
