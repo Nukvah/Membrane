@@ -56,6 +56,12 @@ pub trait PeerConnectionHandler {
     ) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Membrane: whether we wait on blocks we asked this peer for. Then a quiet peer is
+    /// a stalled one and the read timeout applies; otherwise a quiet connection is normal
+    /// (both sides choked or uninterested) and the peer only has to send keep-alives.
+    fn membrane_awaiting_data(&self) -> bool {
+        true
+    }
     fn client_name_and_version(&self) -> &str {
         crate::client_name_and_version()
     }
@@ -324,7 +330,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             let keep_alive_interval = self
                 .options
                 .keep_alive_interval
-                .unwrap_or_else(|| Duration::from_secs(120));
+                // Membrane: 60 s instead of 120 s. With choking, quiet connections are
+                // normal, and some clients close one that has been quiet for 2 minutes.
+                .unwrap_or_else(|| Duration::from_secs(60));
 
             if self.handler.should_send_bitfield() {
                 let mut write_buf = PooledBuf::take();
@@ -341,15 +349,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 trace!("sent bitfield");
             }
 
-            let mut small = [0u8; 16];
-            let len = Message::Unchoke.serialize(&mut small, &Default::default)?;
-            with_timeout(
-                "writing",
-                rwtimeout,
-                write.write_all(&small[..len]).map_err(Error::Write),
-            )
-            .await?;
-            trace!("sent unchoke");
+            // Membrane: no unchoke here any more; the choker sends it (see crate::choke).
 
             let mut broadcast_closed = false;
 
@@ -482,7 +482,10 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
 
         let reader = async move {
             loop {
-                let message = read_buf.read_message(&mut read, rwtimeout).await?;
+                let quiet_ok = || !self.handler.membrane_awaiting_data();
+                let message = read_buf
+                    .read_message(&mut read, rwtimeout, quiet_ok)
+                    .await?;
                 trace!("received: {:?}", &message);
 
                 tokio::task::yield_now().await;

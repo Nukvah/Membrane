@@ -13,6 +13,10 @@ use crate::membrane_bufpool::{BUFLEN, PooledBuf};
 
 /// Membrane: the first read of an idle connection goes here, without a buffer from the pool.
 /// Most messages of an idle peer (have, keep-alive, request) fit.
+/// Membrane: how long a connection we don't wait on may stay quiet. Peers send
+/// keep-alives every 2 minutes, so this leaves a margin over that.
+const MEMBRANE_IDLE_TIMEOUT: Duration = Duration::from_secs(150);
+
 const FIRST_READ: usize = 64;
 
 /// A ringbuffer for reading bittorrent messages from socket.
@@ -159,6 +163,7 @@ impl ReadBuf {
         &mut self,
         conn: &mut BoxAsyncReadVectored,
         timeout: Duration,
+        quiet_ok: impl Fn() -> bool,
     ) -> Result<Message<'_>> {
         if self.len == 0 {
             // Membrane: nothing buffered. A busy peer has the next bytes ready: read them
@@ -179,8 +184,24 @@ impl ReadBuf {
         }
         if self.len == 0 {
             let mut first = [0u8; FIRST_READ];
-            let n = with_timeout("reading", timeout, conn.read(&mut first).map_err(Error::Write))
-                .await?;
+            // Membrane: a peer we don't wait on (both sides choked or not interested) may
+            // stay quiet up to MEMBRANE_IDLE_TIMEOUT, as it only owes us keep-alives. Checked
+            // again after every `timeout`, as we may have asked it for blocks meanwhile.
+            // (Reading nothing is safe to cancel.) Once a message started, the rest has to
+            // arrive within `timeout`.
+            let mut quiet = Duration::ZERO;
+            let n = loop {
+                match with_timeout("reading", timeout, conn.read(&mut first).map_err(Error::Write))
+                    .await
+                {
+                    Err(Error::Timeout(_))
+                        if !timeout.is_zero() && quiet < MEMBRANE_IDLE_TIMEOUT && quiet_ok() =>
+                    {
+                        quiet += timeout;
+                    }
+                    r => break r?,
+                }
+            };
             if n == 0 {
                 return Err(Error::PeerDisconnected);
             }
@@ -469,7 +490,7 @@ mod tests {
 
             for piece in 0..ITERATIONS {
                 let msg = rb
-                    .read_message(&mut reader, Duration::from_millis(1000))
+                    .read_message(&mut reader, Duration::from_millis(1000), || false)
                     .await
                     .unwrap();
                 let utdata = match msg {
@@ -561,7 +582,7 @@ mod tests {
         };
 
         pollster::block_on(async {
-            let msg = rb.read_message(&mut src, Duration::ZERO).await.unwrap();
+            let msg = rb.read_message(&mut src, Duration::ZERO, || false).await.unwrap();
             match msg {
                 Message::Piece(p) => {
                     assert_eq!(p.index, 42);
@@ -571,7 +592,7 @@ mod tests {
                 _ => unreachable!(),
             }
             assert!(matches!(
-                rb.read_message(&mut src, Duration::ZERO)
+                rb.read_message(&mut src, Duration::ZERO, || false)
                     .await
                     .expect_err("expected error"),
                 crate::Error::PeerDisconnected,

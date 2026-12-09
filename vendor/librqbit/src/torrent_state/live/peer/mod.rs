@@ -42,7 +42,7 @@ impl Peer {
         counters: &PeerStates,
         connection_kind: ConnectionKind,
     ) -> Self {
-        let state = PeerState::Live(LivePeerState::new(peer_id, tx, true, connection_kind));
+        let state = PeerState::Live(LivePeerState::new(peer_id, tx, false, connection_kind));
         for counter in [&counters.session_stats, &counters.stats] {
             counter.inc(&state);
         }
@@ -219,7 +219,7 @@ impl Peer {
         match self.take_state(counters) {
             PeerState::Queued | PeerState::Dead | PeerState::NotNeeded => {
                 self.set_state(
-                    PeerState::Live(LivePeerState::new(peer_id, tx, true, connection_kind)),
+                    PeerState::Live(LivePeerState::new(peer_id, tx, false, connection_kind)),
                     counters,
                 );
             }
@@ -285,6 +285,10 @@ pub(crate) struct LivePeerState {
     // The main channel to send requests to peer.
     pub tx: PeerTx,
 
+    /// Membrane: we don't let it download from us. Connections start choked; the choker
+    /// unchokes (see `crate::choke`).
+    pub am_choking: bool,
+
     pub connection_kind: ConnectionKind,
 }
 
@@ -298,6 +302,8 @@ impl LivePeerState {
         LivePeerState {
             peer_id,
             client_name: None,
+            // Membrane: interested only once it says so; it then asks the choker for a
+            // slot (callers used to pass true for incoming peers, when everyone was unchoked).
             peer_interested: initial_interested,
             bitfield: BF::default(),
             seeder: false,
@@ -305,6 +311,7 @@ impl LivePeerState {
             late_cancelled_request_tolerance: 0,
             request_slots_changed: Default::default(),
             tx,
+            am_choking: true,
             connection_kind,
         }
     }

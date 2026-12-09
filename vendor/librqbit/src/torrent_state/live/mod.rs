@@ -250,9 +250,14 @@ pub struct TorrentStateLive {
     have_broadcast_tx: tokio::sync::broadcast::Sender<ValidPieceIndex>,
 
     ratelimit_upload_tx: tokio::sync::mpsc::UnboundedSender<(
+        PeerHandle,
         tokio::sync::mpsc::UnboundedSender<WriterRequest>,
         ChunkInfo,
     )>,
+    // Membrane: decides who we upload to (crate::choke). Rounds run in task_choker.
+    membrane_choker: parking_lot::Mutex<Box<dyn crate::choke::Choker>>,
+    membrane_choke_notify: Notify,
+
     // Membrane: the torrent's own traffic is `shared.membrane.traffic`; this is the
     // session's, kept here so the hot paths don't upgrade a weak pointer per block.
     session_traffic: Option<Arc<dyn Traffic>>,
@@ -300,6 +305,7 @@ impl TorrentStateLive {
         let (have_broadcast_tx, _) = tokio::sync::broadcast::channel(128);
 
         let (ratelimit_upload_tx, ratelimit_upload_rx) = tokio::sync::mpsc::unbounded_channel::<(
+            PeerHandle,
             tokio::sync::mpsc::UnboundedSender<WriterRequest>,
             ChunkInfo,
         )>();
@@ -350,7 +356,15 @@ impl TorrentStateLive {
                 .collect(),
             ratelimit_upload_tx,
             session_traffic,
+            membrane_choker: parking_lot::Mutex::new(paused.shared.membrane.choker.create()),
+            membrane_choke_notify: Notify::new(),
         });
+
+        state.spawn(
+            debug_span!(parent: state.shared.span.clone(), "choker"),
+            format!("[{}]choker", state.shared.id),
+            state.clone().membrane_task_choker(),
+        );
 
         state.spawn(
             debug_span!(parent: state.shared.span.clone(), "speed_estimator_updater"),
@@ -514,14 +528,83 @@ impl TorrentStateLive {
         Ok(AddIncomingPeerResult::Added)
     }
 
+    /// Membrane: a full choke round every 10 s, and a round that only unchokes whenever a
+    /// peer becomes interested.
+    async fn membrane_task_choker(self: Arc<Self>) -> crate::Result<()> {
+        const ROUND: Duration = Duration::from_secs(10);
+        let mut next_full = tokio::time::Instant::now();
+        loop {
+            let full = tokio::select! {
+                _ = tokio::time::sleep_until(next_full) => true,
+                _ = self.membrane_choke_notify.notified() => false,
+            };
+            if full {
+                next_full = tokio::time::Instant::now() + ROUND;
+            }
+            self.membrane_choke_round(full);
+        }
+    }
+
+    fn membrane_choke_round(&self, full: bool) {
+        use crate::choke::{ChokePeer, ChokeRound};
+        let upload_off = self.torrent().options.disable_upload();
+        let peers: Vec<ChokePeer> = self
+            .peers
+            .states
+            .iter()
+            .filter_map(|e| {
+                let p = e.value();
+                let l = p.get_live()?;
+                Some(ChokePeer {
+                    addr: p.addr,
+                    interested: l.peer_interested && !upload_off,
+                    unchoked: !l.am_choking,
+                    downloaded: p.stats.counters.fetched_bytes.load(Ordering::Relaxed),
+                    uploaded: p.stats.counters.uploaded_bytes.load(Ordering::Relaxed),
+                })
+            })
+            .collect();
+        let full_now = self.peer_semaphore.available_permits() == 0
+            || self
+                .global_peer_semaphore
+                .as_ref()
+                .is_some_and(|s| s.available_permits() == 0);
+        let round = ChokeRound {
+            now: Instant::now(),
+            full,
+            seeding: self.is_finished(),
+            crowded: full_now && self.peers.stats.queued.load(Ordering::Relaxed) > 0,
+        };
+        let decision = self.membrane_choker.lock().round(round, &peers);
+        if let Some(addr) = decision.drop {
+            debug!(?addr, "dropping a peer that gives and takes nothing, to make room");
+            self.peers.with_live(addr, |l| {
+                let _ = l.tx.send(WriterRequest::Disconnect(Ok(())));
+            });
+        }
+        let unchoke: HashSet<SocketAddr> = decision.unchoke.into_iter().collect();
+        for p in peers {
+            let want = unchoke.contains(&p.addr);
+            if want == p.unchoked {
+                continue;
+            }
+            self.peers.with_live_mut(p.addr, "choke round", |l| {
+                l.am_choking = !want;
+                let msg = if want { Message::Unchoke } else { Message::Choke };
+                let _ = l.tx.send(WriterRequest::Message(msg));
+            });
+        }
+    }
+
     async fn task_upload_scheduler(
         self: Arc<Self>,
         mut rx: tokio::sync::mpsc::UnboundedReceiver<(
+            PeerHandle,
             tokio::sync::mpsc::UnboundedSender<WriterRequest>,
             ChunkInfo,
         )>,
     ) -> crate::Result<()> {
-        while let Some((tx, ci)) = rx.recv().await {
+        while let Some((addr, tx, ci)) = rx.recv().await {
             let len = NonZeroU32::new(ci.size).unwrap();
             tokio::select! {
                 _ = tx.closed() => {
@@ -536,6 +619,10 @@ impl TorrentStateLive {
                     }
                     _ = session.upload(len) => {}
                 }
+            }
+            // Membrane: choked while it waited for its turn: its requests are dropped.
+            if self.peers.with_live(addr, |l| l.am_choking).unwrap_or(true) {
+                continue;
             }
             let _ = tx.send(WriterRequest::ReadChunkRequest(ci));
         }
@@ -1271,7 +1358,8 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             }
             Message::Have(h) => self.on_have(h),
             Message::NotInterested => {
-                trace!("received \"not interested\", but we don't process it yet")
+                // Membrane: frees its upload slot (see crate::choke).
+                self.state.peers.mark_peer_interested(self.addr, false);
             }
             Message::Cancel(_) => {
                 trace!("received \"cancel\", but we don't process it yet")
@@ -1426,6 +1514,13 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         }
 
         self.state.get_approx_have_bytes() > 0
+    }
+
+    fn membrane_awaiting_data(&self) -> bool {
+        self.state
+            .peers
+            .with_live(self.addr, |l| l.requested_inflight_count() > 0)
+            .unwrap_or(true)
     }
 
     fn should_transmit_have(&self, id: ValidPieceIndex) -> bool {
@@ -1647,6 +1742,17 @@ impl PeerHandler {
     }
 
     fn on_download_request(&self, request: Request) -> anyhow::Result<()> {
+        // Membrane: a choked peer's requests are dropped (BEP 3), not an error: it may have
+        // sent them before our choke reached it.
+        if self
+            .state
+            .peers
+            .with_live(self.addr, |l| l.am_choking)
+            .unwrap_or(true)
+        {
+            trace!("request from a peer we choke, ignoring");
+            return Ok(());
+        }
         if self.state.torrent().options.disable_upload() {
             anyhow::bail!("upload disabled, but peer requested a piece")
         }
@@ -1689,7 +1795,7 @@ impl PeerHandler {
 
         self.state
             .ratelimit_upload_tx
-            .send((self.tx.clone(), chunk_info))?;
+            .send((self.addr, self.tx.clone(), chunk_info))?;
         Ok(())
     }
 
@@ -1940,6 +2046,8 @@ impl PeerHandler {
     fn on_peer_interested(&self) {
         trace!("peer is interested");
         self.state.peers.mark_peer_interested(self.addr, true);
+        // Membrane: unchoke it now if there is a free slot.
+        self.state.membrane_choke_notify.notify_one();
     }
 
     fn on_i_am_unchoked(&self) {
