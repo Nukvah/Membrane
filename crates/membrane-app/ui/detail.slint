@@ -86,6 +86,8 @@ export global DetailData {
     // 0 Overview, 1 Trackers, 2 Peers, 3 Files
     in-out property <int> tab: 0;
     in-out property <bool> has-selection;
+    // Set while another Membrane's list is shown: its details stay over there.
+    in-out property <string> elsewhere;
     in-out property <string> title;
     // "4.2 GB · added today 18:02"
     in-out property <string> subtitle;
@@ -954,7 +956,9 @@ export component Inspector inherits Rectangle {
 
         if !DetailData.has-selection: Text {
             vertical-stretch: 1;
-            text: "Select a torrent to see its speed, pieces, trackers, peers and files.";
+            text: DetailData.elsewhere != ""
+                ? "Details of torrents on " + DetailData.elsewhere + " are shown on that computer."
+                : "Select a torrent to see its speed, pieces, trackers, peers and files.";
             color: Tokens.ink-faint;
             font-size: 13px;
             horizontal-alignment: center;

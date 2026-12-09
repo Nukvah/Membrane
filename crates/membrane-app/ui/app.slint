@@ -8,7 +8,7 @@ import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
 import { Inspector, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
 import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
-import { Sidebar, SideItem } from "sidebar.slint";
+import { Sidebar, SideItem, SideComputer } from "sidebar.slint";
 import { SettingsView, SettingsData, DayBar, LicenseLine, ControllerRow, AboutOverlay } from "settings.slint";
 import { OptionsDialog, OptionsData, PromptDialog } from "torrent_dialogs.slint";
 import { CreatePage, CreateData } from "create.slint";
@@ -21,7 +21,7 @@ import "fonts/FunnelSans-Bold.ttf";
 import "fonts/FunnelSans-ExtraBold.ttf";
 import "fonts/RobotoMono-Regular.ttf";
 
-export { SideItem, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow }
+export { SideItem, SideComputer, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -197,6 +197,14 @@ export component AppWindow inherits Window {
     in property <string> month-cap;
     in property <string> notice;
     in property <bool> drop-hover;
+    // Linked: this computer and the Membranes it controls; `computer` is the one shown
+    // (-1 this one). `remote-name` is the other Membrane's name while one is shown, and
+    // `list-note` says why its list is empty (connecting, can't reach it).
+    in property <[SideComputer]> side-computers;
+    in property <int> computer: -1;
+    in property <string> remote-name;
+    in property <string> list-note;
+    callback pick-computer(int);
     // 0 library, 1 settings, 2 create torrent, 3 statistics
     in-out property <int> view: 0;
     callback view-changed(int);
@@ -347,6 +355,9 @@ export component AppWindow inherits Window {
                 free-space: root.free-space;
                 month-used: root.month-used;
                 month-cap: root.month-cap;
+                computers: root.side-computers;
+                computer: root.computer;
+                pick-computer(k) => { root.pick-computer(k); }
                 pick(k) => {
                     root.filter = k;
                     root.filter-changed(k);
@@ -411,7 +422,9 @@ export component AppWindow inherits Window {
 
                 if root.view == 0 && root.torrents.length == 0: Text {
                     vertical-stretch: 1;
-                    text: root.torrent-count == 0
+                    text: root.list-note != "" ? root.list-note
+                        : root.remote-name != "" && root.torrent-count == 0 ? "No torrents on " + root.remote-name + " yet. Click Add to add one there."
+                        : root.torrent-count == 0
                         ? "No torrents yet. Click Add, paste a magnet link with Ctrl+V, or drop a .torrent file here."
                         : "Nothing matches.";
                     color: Tokens.ink-dim;
@@ -422,6 +435,7 @@ export component AppWindow inherits Window {
                 }
                 if root.view == 0 && root.torrents.length > 0: ContextMenuArea {
                     vertical-stretch: 1;
+                    enabled: root.remote-name == "";
                     Menu {
                         MenuItem { title: "Open folder"; activated => { root.open-folder-selected(); } }
                         MenuSeparator { }
@@ -510,6 +524,7 @@ export component AppWindow inherits Window {
         summary: root.add-summary;
         source-ok: root.add-source-ok;
         disk-size: root.add-disk-size;
+        local-save: root.remote-name == "";
         disk-used: root.add-disk-used;
         disk-selected: root.add-disk-selected;
         files-picked: root.add-files-picked;

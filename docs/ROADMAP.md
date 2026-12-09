@@ -154,8 +154,8 @@ Exit criteria
 - Dark theme.
 - Encryption (MSE/PE), if librqbit gains it or it can be contributed upstream.
 - Android: a separate UI on the same `membrane-core`, with its own memory budget.
-- Remote control: the web interface and being controlled by a paired Membrane are in
-  (Settings › Remote); controlling another Membrane from this window is next.
+- Remote control is in (Settings › Remote): the web interface and Linked both ways. Later:
+  the detail pane, Move, Rename and the other options for another Membrane's torrents.
 
 ## Open questions
 

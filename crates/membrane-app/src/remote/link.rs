@@ -22,8 +22,8 @@
 //!
 //! After that, every request from a paired controller is let in by its certificate alone.
 //!
-//! The controller's side (`client_config`, `PairingClient`, `request`) is only used by the
-//! tests until this window can control another Membrane.
+//! The controller's side is `client_config`, `PairingClient` and `request`, used by
+//! `control`.
 
 use std::{
     net::SocketAddr,
@@ -107,8 +107,7 @@ impl Identity {
 
     /// TLS for a controller: shows our certificate, and accepts the host only if its
     /// fingerprint is `pin` (any, when pairing).
-    #[allow(dead_code)]
-    pub fn client_config(&self, pin: Option<Fingerprint>) -> anyhow::Result<rustls::ClientConfig> {
+        pub fn client_config(&self, pin: Option<Fingerprint>) -> anyhow::Result<rustls::ClientConfig> {
         let mut verifier = AnyCert::new();
         verifier.pin = pin;
         Ok(rustls::ClientConfig::builder_with_provider(provider())
@@ -270,7 +269,6 @@ pub fn show_code(code: &str) -> String {
 }
 
 /// A code as typed: case, spaces and dashes don't matter.
-#[allow(dead_code)]
 pub fn normalize_code(typed: &str) -> String {
     typed.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
 }
@@ -322,14 +320,12 @@ impl PairingCode {
 }
 
 /// The controller's side of pairing.
-#[allow(dead_code)]
 pub struct PairingClient {
     state: Spake2<Ed25519Group>,
     /// The message to send in step 2.
     pub a: Vec<u8>,
 }
 
-#[allow(dead_code)]
 impl PairingClient {
     pub fn start(code: &str) -> Self {
         let (state, a) = Spake2::<Ed25519Group>::start_a(
@@ -369,7 +365,6 @@ fn check_mac(key: &[u8], role: &[u8], host: &Fingerprint, controller: &Fingerpri
 // ---- Talking to another Membrane ----
 
 /// One answer from another Membrane.
-#[allow(dead_code)]
 #[derive(Debug)]
 pub struct Reply {
     pub status: u16,
@@ -380,7 +375,6 @@ pub struct Reply {
 
 /// Sends one request to the Membrane at `addr` over TLS, as `me`. `pin`: the fingerprint
 /// it must have (`None` only for pairing).
-#[allow(dead_code)]
 pub async fn request(
     me: &Identity,
     addr: SocketAddr,
@@ -389,12 +383,32 @@ pub async fn request(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> anyhow::Result<Reply> {
+    let body = body.map(|v| v.to_string()).unwrap_or_default();
+    send(me, addr, pin, method, path, "application/json", bytes::Bytes::from(body)).await
+}
+
+/// `POST` of a .torrent file.
+pub async fn request_bytes(me: &Identity, addr: SocketAddr, pin: Option<Fingerprint>, path: &str, body: bytes::Bytes) -> anyhow::Result<Reply> {
+    send(me, addr, pin, "POST", path, "application/x-bittorrent", body).await
+}
+
+async fn send(
+    me: &Identity,
+    addr: SocketAddr,
+    pin: Option<Fingerprint>,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: bytes::Bytes,
+) -> anyhow::Result<Reply> {
     use http_body_util::BodyExt;
     let config = Arc::new(me.client_config(pin)?);
     let tcp = tokio::time::timeout(Duration::from_secs(5), tokio::net::TcpStream::connect(addr)).await??;
-    let tls = tokio_rustls::TlsConnector::from(config)
-        .connect(ServerName::try_from("membrane")?.to_owned(), tcp)
-        .await?;
+    let tls = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio_rustls::TlsConnector::from(config).connect(ServerName::try_from("membrane")?.to_owned(), tcp),
+    )
+    .await??;
     let peer = tls
         .get_ref()
         .1
@@ -402,19 +416,18 @@ pub async fn request(
         .and_then(|c| c.first())
         .map(|c| fingerprint(c))
         .ok_or_else(|| anyhow::anyhow!("no certificate"))?;
-    let (mut send, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls)).await?;
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls)).await?;
     tokio::spawn(conn);
-    let body = body.map(|v| v.to_string()).unwrap_or_default();
     let req = hyper::Request::builder()
         .method(method)
         .uri(path)
         .header("host", "membrane")
         .header("x-membrane", "1")
-        .header("content-type", "application/json")
-        .body(http_body_util::Full::new(bytes::Bytes::from(body)))?;
-    let res = tokio::time::timeout(Duration::from_secs(15), send.send_request(req)).await??;
+        .header("content-type", content_type)
+        .body(http_body_util::Full::new(body))?;
+    let res = tokio::time::timeout(Duration::from_secs(15), sender.send_request(req)).await??;
     let status = res.status().as_u16();
-    let body = res.into_body().collect().await?.to_bytes();
+    let body = tokio::time::timeout(Duration::from_secs(30), res.into_body().collect()).await??.to_bytes();
     Ok(Reply { status, body, peer })
 }
 

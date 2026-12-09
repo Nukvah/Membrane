@@ -20,6 +20,7 @@
 //! `SameSite=Strict` besides.
 
 pub mod auth;
+pub mod control;
 pub mod link;
 
 use std::{
@@ -41,7 +42,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use membrane_core::{Source, Status, TorrentRow};
+use membrane_core::{Shape, Source, Status, TorrentRow};
 use serde::{Deserialize, Serialize};
 
 use auth::{Guesses, Sessions};
@@ -53,8 +54,9 @@ pub enum Command {
     Pause(Vec<usize>),
     Resume(Vec<usize>),
     Remove { ids: Vec<usize>, delete_files: bool },
-    /// A magnet or http(s) link, or an info hash.
-    Add(Source),
+    /// A magnet or http(s) link, an info hash, or a .torrent file's contents; `paused`:
+    /// start paused or not (`None`: as Settings › General says).
+    Add { source: Source, paused: Option<bool> },
     /// A controller paired with the code shown here: remember it.
     Paired { name: String, fingerprint: Fingerprint },
     /// The pairing code was used up by wrong tries.
@@ -413,6 +415,8 @@ struct Removal {
 #[derive(Deserialize)]
 struct Link {
     link: String,
+    #[serde(default)]
+    paused: Option<bool>,
 }
 
 fn done(shared: &Shared, cmd: Command) -> Response {
@@ -435,17 +439,18 @@ async fn remove(State(shared): State<Arc<Shared>>, _: Auth, Json(b): Json<Remova
 async fn add(State(shared): State<Arc<Shared>>, _: Auth, Json(b): Json<Link>) -> Response {
     match Source::parse(&b.link) {
         // Paths name files on this computer: not for a browser to pick.
-        Some(s @ Source::Link(_)) => done(&shared, Command::Add(s)),
+        Some(s @ Source::Link(_)) => done(&shared, Command::Add { source: s, paused: b.paused }),
         _ => (StatusCode::BAD_REQUEST, "Not a magnet link, torrent link or info hash.").into_response(),
     }
 }
 
-async fn add_file(State(shared): State<Arc<Shared>>, _: Auth, body: Bytes) -> Response {
+async fn add_file(State(shared): State<Arc<Shared>>, _: Auth, uri: axum::http::Uri, body: Bytes) -> Response {
     // Every .torrent file is a bencoded dictionary.
     if !body.starts_with(b"d") {
         return (StatusCode::BAD_REQUEST, "Not a .torrent file.").into_response();
     }
-    done(&shared, Command::Add(Source::Bytes(body)))
+    let paused = uri.query().is_some_and(|q| q.split('&').any(|kv| kv == "paused=1")).then_some(true);
+    done(&shared, Command::Add { source: Source::Bytes(body), paused })
 }
 
 // ---- Pairing (Linked) ----
@@ -567,7 +572,11 @@ struct PageState<'a> {
 #[derive(Serialize)]
 struct PageRow<'a> {
     id: usize,
+    hash: &'a str,
     name: &'a str,
+    /// "file" (with `file`, its name, for the icon), "folder", or nothing while unknown.
+    kind: Option<&'static str>,
+    file: Option<&'a str>,
     status: &'static str,
     size: u64,
     done: u64,
@@ -593,7 +602,17 @@ pub fn state_json(rows: &[TorrentRow], t: Totals) -> String {
         .iter()
         .map(|r| PageRow {
             id: r.id,
+            hash: &r.info_hash,
             name: &r.name,
+            kind: match &r.shape {
+                Shape::File(_) => Some("file"),
+                Shape::Folder => Some("folder"),
+                Shape::Unknown => None,
+            },
+            file: match &r.shape {
+                Shape::File(f) => Some(f),
+                _ => None,
+            },
             status: match r.status {
                 Status::Queued => "queued",
                 Status::Checking => "checking",
@@ -626,6 +645,85 @@ pub fn state_json(rows: &[TorrentRow], t: Totals) -> String {
         version: env!("CARGO_PKG_VERSION"),
     };
     serde_json::to_string(&state).unwrap_or_default()
+}
+
+/// Another Membrane's list as its `state_json` gave it.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Remote {
+    torrents: Vec<RemoteRow>,
+    pub down: f64,
+    pub up: f64,
+    pub month_used: u64,
+    pub month_cap: u64,
+    pub free_space: Option<u64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RemoteRow {
+    id: usize,
+    hash: String,
+    name: String,
+    kind: Option<String>,
+    file: Option<String>,
+    status: String,
+    size: u64,
+    done: u64,
+    uploaded: u64,
+    down: f64,
+    up: f64,
+    eta: Option<u64>,
+    peers: u32,
+    error: Option<String>,
+    added: Option<i64>,
+}
+
+impl Remote {
+    pub fn parse(json: &str) -> Option<Self> {
+        serde_json::from_str(json).ok()
+    }
+
+    /// The list as rows like this Membrane's own. What isn't sent (folders, peers seen,
+    /// when it finished) is left empty.
+    pub fn rows(&self) -> Vec<TorrentRow> {
+        self.torrents
+            .iter()
+            .map(|r| TorrentRow {
+                id: r.id,
+                info_hash: r.hash.clone(),
+                name: r.name.clone(),
+                total_bytes: r.size,
+                done_bytes: r.done,
+                uploaded_bytes: r.uploaded,
+                status: match r.status.as_str() {
+                    "queued" => Status::Queued,
+                    "checking" => Status::Checking,
+                    "fetching" => Status::Fetching,
+                    "downloading" => Status::Downloading,
+                    "seeding" => Status::Seeding,
+                    "stalled" => Status::Stalled,
+                    "error" => Status::Error,
+                    _ => Status::Paused,
+                },
+                down_speed: r.down,
+                up_speed: r.up,
+                eta: r.eta.map(Duration::from_secs),
+                peers_live: r.peers,
+                peers_seen: r.peers,
+                error: r.error.clone(),
+                pending: r.status == "fetching" && r.hash.is_empty(),
+                completed_at: None,
+                added_at: r.added,
+                folder: Default::default(),
+                shape: match (r.kind.as_deref(), &r.file) {
+                    (Some("file"), Some(f)) => Shape::File(f.clone()),
+                    (Some("folder"), _) => Shape::Folder,
+                    _ => Shape::Unknown,
+                },
+            })
+            .collect()
+    }
 }
 
 /// This computer's address on the local network, as a browser there would reach it: the

@@ -381,15 +381,28 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
   (`allow_control`), then the address with its pill, the port (`link_port`, 8081),
   "Show pairing code" (`CodeBox`, 8 characters shown as `K7QP-9XM2`, 5 minutes, 3 tries,
   then Cancel) and the Membranes paired to control this one, each with Remove
-  (`[[remote.controllers]]`: name, certificate fingerprint, when). Controlling another
-  Membrane from this window is the next step; a note says so.
+  (`[[remote.controllers]]`: name, certificate fingerprint, when).
+- **Linked**, the side in control (`ControlGroup`, "Membranes you control"): the paired
+  Membranes, each with its address, online / offline and Remove, then "Pair with another
+  Membrane" (address, the default port 8081 when none is typed, and the code). Saved as
+  `[[remote.remotes]]` (name, address, certificate fingerprint). Pairing and every request
+  run on `remote::control::Controller`, a thread with a one-thread tokio runtime that
+  reports back through `Event`s; paired Membranes are probed every 30 seconds.
+- The sidebar gets a **Computers** section once one is paired (`SideComputer`: this one,
+  then each paired Membrane with a green / grey / red dot). Picking one swaps the list:
+  `App::stash` keeps this computer's list, `App::viewing` says which Membrane is shown and
+  its `/api/state` is read every 1.5 seconds. Pause, Resume, Remove and Add (a link, or the
+  `.torrent` file's bytes) go there; the add dialog then hides Save to, the files and
+  "in order", since it saves in its own folder. Details, Move, Rename, the options and the
+  context menu stay for this computer's torrents. When it can't be reached the list empties
+  and says why.
 - Linked runs over TLS 1.3 with a self-signed certificate per Membrane (`link-cert.der`,
   `link-key.der` in the state folder) checked by fingerprint on both sides; pairing is
   SPAKE2 over the code (`remote/link.rs` explains the steps).
 - Search: groups 9 (modes) and 10 (the mode's group) are on page 2, About moved to 11
   (`settings_view::page_of`, `TILE_WORDS`).
 - Screens: `docs/app/remote-settings/` (`web-on`, `web-problem`, `linked-code`,
-  `linked-paired`), the web page itself in
+  `linked-paired`, `linked-control`, `linked-sidebar`, `linked-offline`), the web page itself in
   `docs/app/web-interface/`.
 
 ### Statistics page (code map)
