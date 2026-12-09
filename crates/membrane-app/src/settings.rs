@@ -338,6 +338,20 @@ pub struct Remote {
     pub link_port: u16,
     /// Linked: the Membranes allowed to control this one.
     pub controllers: Vec<Controller>,
+    /// Linked: the Membranes this one controls.
+    pub remotes: Vec<RemoteMembrane>,
+}
+
+/// A Membrane this one is paired to control.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RemoteMembrane {
+    /// Its name, as it gave it when pairing.
+    pub name: String,
+    /// "host:port", as typed when pairing.
+    pub address: String,
+    /// SHA-256 of its certificate, hex.
+    pub fingerprint: String,
 }
 
 /// A Membrane paired to control this one.
@@ -362,6 +376,7 @@ impl Default for Remote {
             allow_control: false,
             link_port: 8081,
             controllers: Vec::new(),
+            remotes: Vec::new(),
         }
     }
 }

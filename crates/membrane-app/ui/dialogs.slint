@@ -296,6 +296,8 @@ export component AddDialog inherits Rectangle {
     in property <string> selected-size: "–";
     in property <string> free-space: "–";
     in property <string> disk-size;
+    // False when adding to another Membrane: it saves into its own folder.
+    in property <bool> local-save: true;
     // Parts of the disk bar: used by other files, then what this torrent would take.
     in property <float> disk-used;
     in property <float> disk-selected;
@@ -394,7 +396,7 @@ export component AddDialog inherits Rectangle {
                         wrap: word-wrap;
                     }
 
-                    VerticalLayout {
+                    if root.local-save: VerticalLayout {
                         spacing: 6px;
                         FieldLabel { text: "Save to"; }
                         HorizontalLayout {
@@ -469,7 +471,7 @@ export component AddDialog inherits Rectangle {
                         }
                     }
 
-                    if root.files.length > 1 || root.file-query != "": VerticalLayout {
+                    if root.local-save && (root.files.length > 1 || root.file-query != ""): VerticalLayout {
                         spacing: 7px;
                         vertical-stretch: 1;
                         HorizontalLayout {
@@ -550,7 +552,7 @@ export component AddDialog inherits Rectangle {
                     VerticalLayout {
                         spacing: 6px;
                         CheckOption { text: "Start downloading right away"; checked <=> root.start-now; }
-                        CheckOption { text: "Download pieces in order"; note: "to watch while it downloads"; checked <=> root.in-order; }
+                        if root.local-save: CheckOption { text: "Download pieces in order"; note: "to watch while it downloads"; checked <=> root.in-order; }
                     }
                 }
 

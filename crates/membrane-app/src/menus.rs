@@ -57,23 +57,45 @@ pub fn wire(ui: &AppWindow) {
             ui.set_remove_delete_files(true);
         })
     });
-    ui.on_move_selected(|| with_app(|app, ui| app.move_selected(ui)));
-    ui.on_rename_selected(|| with_app(|app, ui| app.rename_selected(ui)));
-    ui.on_options_selected(|| with_app(|app, ui| app.open_options(ui)));
+    ui.on_move_selected(|| with_app(|app, ui| {
+        if app.local_only(ui) {
+            app.move_selected(ui);
+        }
+    }));
+    ui.on_rename_selected(|| with_app(|app, ui| {
+        if app.local_only(ui) {
+            app.rename_selected(ui);
+        }
+    }));
+    ui.on_options_selected(|| with_app(|app, ui| {
+        if app.local_only(ui) {
+            app.open_options(ui);
+        }
+    }));
     ui.on_recheck_selected(|| {
-        with_app(|app, _| {
+        with_app(|app, ui| {
+            if !app.local_only(ui) {
+                return;
+            }
             app.engine().recheck(&app.list.selected_ids());
             after(Duration::from_millis(250), |app, ui| app.refresh(ui));
         })
     });
     ui.on_reannounce_selected(|| {
         with_app(|app, ui| {
+            if !app.local_only(ui) {
+                return;
+            }
             app.engine().reannounce(&app.list.selected_ids());
             app.notice(ui, "Asking the trackers for peers now.".into());
         })
     });
     ui.on_create_torrent(|| with_app(|app, ui| app.open_create(ui)));
-    ui.on_export_selected(|| with_app(|app, ui| app.export_selected(ui)));
+    ui.on_export_selected(|| with_app(|app, ui| {
+        if app.local_only(ui) {
+            app.export_selected(ui);
+        }
+    }));
     ui.on_prompt_confirm(|text| with_app(move |app, ui| app.prompt_confirm(ui, &text)));
     ui.on_prompt_cancel(|| {
         with_app(|app, ui| {
@@ -440,7 +462,7 @@ impl App {
             m.seeding = seeding;
         });
         self.meta.save();
-        let rows = self.list.all().to_vec();
+        let rows = self.local().all().to_vec();
         self.apply_torrent_limits(&rows);
         let engine = self.engine().clone();
         if engine.sequential(target.id) != o.get_in_order() {

@@ -221,6 +221,17 @@ fn main() -> anyhow::Result<()> {
         identity: None,
         pairing: None,
         controllers_model: Rc::new(VecModel::default()),
+        controller: None,
+        viewing: None,
+        stash: None,
+        remote_view: None,
+        view_problem: String::new(),
+        remote_seen: Default::default(),
+        last_probe: None,
+        pairing_busy: false,
+        pair_note: String::new(),
+        remotes_model: Rc::new(VecModel::default()),
+        computers_model: Rc::new(VecModel::default()),
     };
     drop(engine);
     app.after_engine_start();
@@ -229,11 +240,14 @@ fn main() -> anyhow::Result<()> {
     app.push_settings(&ui);
     app.detail.attach(&ui);
     ui.global::<SettingsData>().set_controllers(ModelRc::from(app.controllers_model.clone()));
+    ui.global::<SettingsData>().set_remotes(ModelRc::from(app.remotes_model.clone()));
+    ui.set_side_computers(ModelRc::from(app.computers_model.clone()));
     ui.set_torrents(ModelRc::from(app.rows_model.clone()));
     ui.set_side_statuses(ModelRc::from(app.statuses_model.clone()));
     ui.set_side_folders(ModelRc::from(app.folders_model.clone()));
     ui.set_add_files(ModelRc::from(app.files_model.clone()));
     ui.set_add_favorites(ModelRc::from(app.favorites_model.clone()));
+    app.push_computers(&ui);
     app.window.apply(&ui);
     app.sync_tray();
     if app.settings.settings.app.open_at_login {
@@ -377,6 +391,9 @@ fn wire(ui: &AppWindow) {
     ui.on_row_opened(|id| {
         let Ok(id) = usize::try_from(id) else { return };
         with_app(move |app, _| {
+            if app.viewing.is_some() {
+                return;
+            }
             if let Some(path) = app.engine().local_path(id, None) {
                 open::reveal(&path);
             }
@@ -384,6 +401,9 @@ fn wire(ui: &AppWindow) {
     });
     ui.on_open_folder_selected(|| {
         with_app(|app, _| {
+            if app.viewing.is_some() {
+                return;
+            }
             if let Some(path) = app.list.focused().and_then(|r| app.engine().local_path(r.id, None)) {
                 open::reveal(&path);
             }
@@ -405,20 +425,32 @@ fn wire(ui: &AppWindow) {
     ui.on_resume_selected(|| {
         with_app(|app, _| {
             let ids = app.list.selected_ids();
-            app.resume_ids(&ids);
+            if app.viewing.is_some() {
+                app.send_viewed("/api/resume", serde_json::json!({ "ids": ids }));
+            } else {
+                app.resume_ids(&ids);
+            }
         })
     });
     ui.on_pause_selected(|| {
         with_app(|app, _| {
             let ids = app.list.selected_ids();
-            app.pause_ids(&ids);
+            if app.viewing.is_some() {
+                app.send_viewed("/api/pause", serde_json::json!({ "ids": ids }));
+            } else {
+                app.pause_ids(&ids);
+            }
         })
     });
     ui.on_remove_selected(|| with_app(|app, ui| app.ask_remove(ui)));
     ui.on_remove_confirm(|delete| {
         with_app(move |app, ui| {
             let ids = std::mem::take(&mut app.remove_ids);
-            app.remove_torrents(&ids, delete);
+            if app.viewing.is_some() {
+                app.send_viewed("/api/remove", serde_json::json!({ "ids": ids, "delete_files": delete }));
+            } else {
+                app.remove_torrents(&ids, delete);
+            }
             ui.set_remove_open(false);
             ui.invoke_focus_list();
         })
@@ -663,6 +695,9 @@ fn engine_key(base: &EngineBase, s: &Settings) -> (PathBuf, u16, bool, bool, boo
     )
 }
 
+/// How often the paired Membranes not shown are checked for whether they answer.
+const PROBE_EVERY: Duration = Duration::from_secs(30);
+
 /// How long after the last change to a network setting the engine restarts.
 const RESTART_DELAY: Duration = Duration::from_millis(1200);
 /// How often usage and per-torrent data are written to disk.
@@ -733,6 +768,25 @@ struct App {
     /// The pairing code shown on the Remote page, and until when.
     pairing: Option<(String, Instant)>,
     controllers_model: Rc<VecModel<ControllerRow>>,
+    // ---- Controlling another Membrane (Linked) ----
+    /// Talks to the Membranes this one controls; started when first needed.
+    controller: Option<remote::control::Controller>,
+    /// The Membrane shown in the window, by certificate (`None`: this computer).
+    viewing: Option<remote::link::Fingerprint>,
+    /// This computer's list while another Membrane's is shown in `list`.
+    stash: Option<ListState>,
+    /// The last list and totals read from the Membrane shown.
+    remote_view: Option<remote::Remote>,
+    /// Why the Membrane shown can't be read right now.
+    view_problem: String,
+    /// What the last look at each paired Membrane found: (answers, still paired).
+    remote_seen: std::collections::HashMap<remote::link::Fingerprint, (bool, bool)>,
+    last_probe: Option<Instant>,
+    /// Pairing with another Membrane is under way.
+    pairing_busy: bool,
+    pair_note: String,
+    remotes_model: Rc<VecModel<ControllerRow>>,
+    computers_model: Rc<VecModel<SideComputer>>,
 }
 
 impl App {
@@ -744,8 +798,8 @@ impl App {
         self.sync_logo(ui);
         let rows = self.engine().snapshot();
         let rows = self.tick(ui, rows);
-        self.list.set_rows(rows);
-        self.detail.record_speeds(self.list.all());
+        self.local_mut().set_rows(rows);
+        self.detail.record_speeds(self.stash.as_ref().unwrap_or(&self.list).all());
         self.push_tray();
         if self.remote_retry.is_some_and(|t| Instant::now() >= t) {
             self.sync_remote();
@@ -753,6 +807,12 @@ impl App {
         }
         if self.pairing.is_some() {
             self.push_pairing(ui);
+        }
+        if self.linked_on()
+            && !self.settings.settings.remote.remotes.is_empty()
+            && self.last_probe.is_none_or(|t| t.elapsed() >= PROBE_EVERY)
+        {
+            self.probe_remotes();
         }
         self.publish_remote();
         if self.hidden {
@@ -772,27 +832,34 @@ impl App {
             ui.set_notice(SharedString::new());
         }
 
-        let rows = self.list.all();
+        let rows = self.local().all();
         let down: f64 = rows.iter().map(|r| r.down_speed).sum();
         let up: f64 = rows.iter().map(|r| r.up_speed).sum();
-        ui.set_total_down(format::speed(down).into());
-        ui.set_total_up(format::speed(up).into());
         let cap = &self.settings.settings.cap;
-        ui.set_month_used(format::size(self.usage.month.used(cap.count_uploads)).into());
+        // The sidebar's totals are those of the computer shown.
+        let (shown_down, shown_up, used, cap_bytes, free) = match (&self.viewing, &self.remote_view) {
+            (Some(_), Some(r)) => (r.down, r.up, r.month_used, r.month_cap, r.free_space),
+            (Some(_), None) => (0.0, 0.0, 0, 0, None),
+            _ => (
+                down,
+                up,
+                self.usage.month.used(cap.count_uploads),
+                if cap.on { cap.bytes() } else { 0 },
+                paths::free_space(self.engine().download_dir()),
+            ),
+        };
+        ui.set_total_down(format::speed(shown_down).into());
+        ui.set_total_up(format::speed(shown_up).into());
+        ui.set_month_used(format::size(used).into());
         ui.set_month_cap(
-            if cap.on && cap.bytes() > 0 {
-                format!("of {}", format::size(cap.bytes()).replace(".0 ", " "))
+            if cap_bytes > 0 {
+                format!("of {}", format::size(cap_bytes).replace(".0 ", " "))
             } else {
                 String::new()
             }
             .into(),
         );
-        ui.set_free_space(
-            paths::free_space(self.engine().download_dir())
-                .map(format::size)
-                .unwrap_or_default()
-                .into(),
-        );
+        ui.set_free_space(free.map(format::size).unwrap_or_default().into());
         if ui.get_view() == 1 {
             self.push_live(ui, down, up);
         }
@@ -803,7 +870,8 @@ impl App {
 
     fn push_stats(&mut self, ui: &AppWindow) {
         let today = chrono::Local::now().date_naive();
-        self.stats.push(ui, &self.usage, &self.settings.settings, self.list.all(), &self.meta, today);
+        let rows = self.stash.as_ref().unwrap_or(&self.list).all();
+        self.stats.push(ui, &self.usage, &self.settings.settings, rows, &self.meta, today);
     }
 
     fn set_priority(&mut self, ui: &AppWindow, line: usize, p: Priority) {
@@ -824,7 +892,9 @@ impl App {
     fn push_detail(&mut self, ui: &AppWindow) {
         self.detail.limits = self.detail_limits();
         let engine = self.engine().clone();
-        self.detail.refresh(&engine, self.list.focused(), ui);
+        // Details come from this computer's engine: none for another Membrane's torrents.
+        let focused = if self.viewing.is_some() { None } else { self.list.focused() };
+        self.detail.refresh(&engine, focused, ui);
     }
 
     /// Limits of the torrent shown below the list: its own or the global one, whichever
@@ -974,7 +1044,7 @@ impl App {
     /// Pause pressed: they leave the queue too, and stay paused.
     fn pause_ids(&mut self, ids: &[usize]) {
         let hashes: Vec<String> =
-            self.list.all().iter().filter(|r| ids.contains(&r.id)).map(|r| r.info_hash.clone()).collect();
+            self.local().all().iter().filter(|r| ids.contains(&r.id)).map(|r| r.info_hash.clone()).collect();
         for h in &hashes {
             self.meta.set_queued(h, false);
             self.meta.set_forced(h, false);
@@ -985,7 +1055,7 @@ impl App {
 
     fn remove_torrents(&mut self, ids: &[usize], delete_files: bool) {
         let hashes: Vec<String> =
-            self.list.all().iter().filter(|r| ids.contains(&r.id)).map(|r| r.info_hash.clone()).collect();
+            self.local().all().iter().filter(|r| ids.contains(&r.id)).map(|r| r.info_hash.clone()).collect();
         for h in &hashes {
             self.meta.forget(h);
         }
@@ -1122,6 +1192,11 @@ impl App {
             (None, None, Some(_)) => ("Reading the torrent…".into(), false),
             (None, None, None) => (String::new(), false),
         };
+        // Adding to another Membrane: it uses its own folder and takes every file.
+        let (hint, is_error) = match self.viewed() {
+            Some((m, _)) if !is_error => (format!("Adds to {}, in its own download folder, with every file.", m.name), false),
+            _ => (hint, is_error),
+        };
         ui.set_add_hint(hint.into());
         ui.set_add_hint_is_error(is_error);
 
@@ -1192,6 +1267,12 @@ impl App {
         let Some(source) = self.add.source.clone() else {
             return;
         };
+        if self.viewing.is_some() {
+            // The other Membrane picks its own folder and adds every file.
+            self.add_to_viewed(ui, source, !ui.get_add_start_now());
+            self.close_add(ui);
+            return;
+        }
         let save_text = ui.get_add_save_dir().trim().to_owned();
         let save_dir = (!save_text.is_empty()).then(|| PathBuf::from(&save_text));
         let mut req = match &self.add.preview {
@@ -1322,6 +1403,9 @@ impl App {
                     ui.set_add_handoff(true);
                     ui.set_add_source(text.as_str().into());
                     self.source_edited(ui, text);
+                } else if !dropped && self.viewing.is_some() {
+                    let paused = !self.settings.settings.downloads.start_now;
+                    self.add_to_viewed(ui, sources[0].1.clone(), paused);
                 } else if !dropped {
                     // The remove dialog is up: don't lose a link clicked in the browser.
                     let req = self.prepare(AddRequest {
@@ -1330,6 +1414,12 @@ impl App {
                     });
                     self.engine().add_with(req);
                     self.notice(ui, "Added 1 torrent.".into());
+                }
+            }
+            many if self.viewing.is_some() => {
+                let paused = !self.settings.settings.downloads.start_now;
+                for (_, s) in many {
+                    self.add_to_viewed(ui, s.clone(), paused);
                 }
             }
             many => {
@@ -1889,7 +1979,7 @@ impl App {
             month_cap: if cap.on { cap.bytes() } else { 0 },
             free_space: self.engine.as_ref().and_then(|e| paths::free_space(e.download_dir())),
         };
-        server.set_state(remote::state_json(self.list.all(), totals));
+        server.set_state(remote::state_json(self.local().all(), totals));
     }
 
     /// Something asked for from a browser or another Membrane.
@@ -1901,9 +1991,9 @@ impl App {
             remote::Command::Pause(ids) => self.pause_ids(&ids),
             remote::Command::Resume(ids) => self.resume_ids(&ids),
             remote::Command::Remove { ids, delete_files } => self.remove_torrents(&ids, delete_files),
-            remote::Command::Add(source) => {
+            remote::Command::Add { source, paused } => {
                 let req = self.prepare(AddRequest {
-                    paused: !self.settings.settings.downloads.start_now,
+                    paused: paused.unwrap_or(!self.settings.settings.downloads.start_now),
                     ..AddRequest::new(source)
                 });
                 self.engine().add_with(req);
@@ -1988,6 +2078,23 @@ impl App {
             })
             .collect();
         sync_model(&self.controllers_model, rows);
+        let remotes: Vec<ControllerRow> = r
+            .remotes
+            .iter()
+            .map(|m| {
+                let seen = remote::link::parse_fingerprint(&m.fingerprint).and_then(|fp| self.remote_seen.get(&fp));
+                let state = match seen {
+                    Some((true, true)) => "online",
+                    Some((true, false)) => "no longer lets this one control it",
+                    Some((false, _)) => "not reachable now",
+                    None => "checking…",
+                };
+                ControllerRow { name: m.name.as_str().into(), note: format!("{} · {state}", m.address).into() }
+            })
+            .collect();
+        sync_model(&self.remotes_model, remotes);
+        d.set_pair_note(self.pair_note.as_str().into());
+        d.set_pair_busy(self.pairing_busy);
         self.push_pairing(ui);
     }
 
@@ -2043,6 +2150,291 @@ impl App {
         self.sync_remote();
         self.push_remote(ui);
         self.notice(ui, format!("{} can no longer control this Membrane.", gone.name));
+    }
+
+    // ---- Controlling another Membrane ----
+
+    /// Whether a list action can run: only Pause, Resume, Remove and Add reach another
+    /// Membrane for now.
+    pub(crate) fn local_only(&mut self, ui: &AppWindow) -> bool {
+        if self.viewing.is_some() {
+            self.notice(ui, "Only Pause, Resume, Remove and Add work on another computer for now.".into());
+            return false;
+        }
+        true
+    }
+
+    /// This computer's own list, also while another Membrane's is shown.
+    fn local(&self) -> &ListState {
+        self.stash.as_ref().unwrap_or(&self.list)
+    }
+
+    fn local_mut(&mut self) -> &mut ListState {
+        match &mut self.stash {
+            Some(l) => l,
+            None => &mut self.list,
+        }
+    }
+
+    fn linked_on(&self) -> bool {
+        self.settings.settings.remote.mode == settings::RemoteMode::Linked
+    }
+
+    fn target_of(r: &settings::RemoteMembrane) -> Option<remote::control::Target> {
+        Some(remote::control::Target {
+            address: r.address.clone(),
+            fingerprint: remote::link::parse_fingerprint(&r.fingerprint)?,
+        })
+    }
+
+    fn viewed(&self) -> Option<(&settings::RemoteMembrane, remote::control::Target)> {
+        let fp = self.viewing?;
+        self.settings
+            .settings
+            .remote
+            .remotes
+            .iter()
+            .filter_map(|r| Some((r, Self::target_of(r)?)))
+            .find(|(_, t)| t.fingerprint == fp)
+    }
+
+    fn controller(&mut self) -> Option<&remote::control::Controller> {
+        if self.controller.is_none() {
+            let id = match self.identity() {
+                Ok(id) => id,
+                Err(e) => {
+                    tracing::warn!("linked: {e:#}");
+                    return None;
+                }
+            };
+            let events = |ev| with_app_later(move |app, ui| app.control_event(ui, ev));
+            self.controller = remote::control::Controller::start(id, events).ok();
+        }
+        self.controller.as_ref()
+    }
+
+    /// Show this computer (`None`) or a paired Membrane in the window.
+    fn view_computer(&mut self, ui: &AppWindow, which: Option<remote::link::Fingerprint>) {
+        let which = which.filter(|fp| {
+            self.linked_on()
+                && self.settings.settings.remote.remotes.iter().any(|r| remote::link::parse_fingerprint(&r.fingerprint) == Some(*fp))
+        });
+        if which != self.viewing {
+            match (self.viewing.is_some(), which.is_some()) {
+                (false, true) => self.stash = Some(std::mem::take(&mut self.list)),
+                (true, false) => {
+                    if let Some(local) = self.stash.take() {
+                        self.list = local;
+                    }
+                }
+                _ => self.list = ListState::default(),
+            }
+            self.viewing = which;
+            self.remote_view = None;
+            self.view_problem.clear();
+            let target = self.viewed().map(|(_, t)| t);
+            if let Some(c) = self.controller() {
+                c.watch(target);
+            }
+        }
+        self.push_computers(ui);
+        self.refresh(ui);
+    }
+
+    fn send_viewed(&mut self, path: &'static str, body: serde_json::Value) {
+        let Some((_, target)) = self.viewed() else { return };
+        if let Some(c) = self.controller() {
+            c.send(target, "POST", path, Some(body));
+        }
+    }
+
+    /// Add to the Membrane shown: a link as it is, a file's contents.
+    fn add_to_viewed(&mut self, ui: &AppWindow, source: Source, paused: bool) {
+        let Some((r, target)) = self.viewed() else { return };
+        let name = r.name.clone();
+        let bytes = match &source {
+            Source::Link(link) => {
+                let body = serde_json::json!({ "link": link, "paused": paused });
+                if let Some(c) = self.controller() {
+                    c.send(target, "POST", "/api/add", Some(body));
+                }
+                self.notice(ui, format!("Added 1 torrent to {name}."));
+                return;
+            }
+            Source::File(path) => match std::fs::read(path) {
+                Ok(b) => bytes::Bytes::from(b),
+                Err(e) => {
+                    self.notice(ui, format!("Could not read {}: {e}", path.display()));
+                    return;
+                }
+            },
+            Source::Bytes(b) => b.clone(),
+        };
+        if let Some(c) = self.controller() {
+            c.send_file(target, bytes, paused);
+        }
+        self.notice(ui, format!("Added 1 torrent to {name}."));
+    }
+
+    fn probe_remotes(&mut self) {
+        self.last_probe = Some(Instant::now());
+        let targets: Vec<_> = self.settings.settings.remote.remotes.iter().filter_map(Self::target_of).collect();
+        if let Some(c) = self.controller() {
+            c.probe(targets);
+        }
+    }
+
+    /// An answer from another Membrane.
+    fn control_event(&mut self, ui: &AppWindow, ev: remote::control::Event) {
+        use remote::control::Event;
+        match ev {
+            Event::State { target, result } => {
+                if self.viewing != Some(target.fingerprint) {
+                    return;
+                }
+                let parsed = result.and_then(|json| {
+                    remote::Remote::parse(&json).ok_or_else(|| format!("{} sent a list this Membrane can't read.", target.address))
+                });
+                match parsed {
+                    Ok(state) => {
+                        self.list.set_rows(state.rows());
+                        self.remote_view = Some(state);
+                        self.view_problem.clear();
+                        self.remote_seen.insert(target.fingerprint, (true, true));
+                    }
+                    Err(problem) => {
+                        // An old list would look live: show why it's gone instead.
+                        let (_, paired) = self.remote_seen.get(&target.fingerprint).copied().unwrap_or((false, true));
+                        self.list.set_rows(Vec::new());
+                        self.remote_view = None;
+                        self.view_problem = problem;
+                        self.remote_seen.insert(target.fingerprint, (false, paired));
+                    }
+                }
+                self.push_computers(ui);
+                self.refresh(ui);
+            }
+            Event::Probed { target, reachable, paired, name } => {
+                self.remote_seen.insert(target.fingerprint, (reachable, paired || !reachable));
+                // It may have been renamed there.
+                if let Some(name) = name.filter(|n| !n.is_empty()) {
+                    let fp = remote::link::hex(&target.fingerprint);
+                    if let Some(r) = self.settings.settings.remote.remotes.iter_mut().find(|r| r.fingerprint == fp)
+                        && r.name != name
+                    {
+                        r.name = name;
+                        self.settings.save();
+                    }
+                }
+                self.push_computers(ui);
+                self.push_remote(ui);
+            }
+            Event::Paired { address, result } => {
+                self.pairing_busy = false;
+                match result {
+                    Ok((name, fp)) => {
+                        let hex = remote::link::hex(&fp);
+                        let list = &mut self.settings.settings.remote.remotes;
+                        list.retain(|r| r.fingerprint != hex);
+                        list.push(settings::RemoteMembrane { name: name.clone(), address, fingerprint: hex });
+                        self.settings.save();
+                        self.remote_seen.insert(fp, (true, true));
+                        self.pair_note = format!("Paired with {name}. Pick it in the sidebar to control it.");
+                        let d = ui.global::<SettingsData>();
+                        d.set_pair_address(SharedString::new());
+                        d.set_pair_code(SharedString::new());
+                    }
+                    Err(e) => self.pair_note = e,
+                }
+                self.push_remote(ui);
+                self.push_computers(ui);
+            }
+            Event::Failed { target, message } => {
+                let name = self
+                    .settings
+                    .settings
+                    .remote
+                    .remotes
+                    .iter()
+                    .find(|r| remote::link::parse_fingerprint(&r.fingerprint) == Some(target.fingerprint))
+                    .map_or(target.address.clone(), |r| r.name.clone());
+                self.notice(ui, format!("{name}: {message}"));
+            }
+        }
+    }
+
+    /// "Pair" pressed under "Membranes you control".
+    fn pair_remote(&mut self, ui: &AppWindow) {
+        let d = ui.global::<SettingsData>();
+        let address = d.get_pair_address().trim().to_owned();
+        let code = d.get_pair_code().trim().to_owned();
+        if address.is_empty() || code.is_empty() {
+            self.pair_note = "Type the other computer's address and the code it shows.".into();
+            self.push_remote(ui);
+            return;
+        }
+        let name = self.computer_name();
+        let Some(c) = self.controller() else {
+            self.pair_note = "Could not make this computer's certificate.".into();
+            self.push_remote(ui);
+            return;
+        };
+        c.pair(address, code, name);
+        self.pairing_busy = true;
+        self.pair_note = "Pairing…".into();
+        self.push_remote(ui);
+    }
+
+    fn forget_remote(&mut self, ui: &AppWindow, i: usize) {
+        let list = &mut self.settings.settings.remote.remotes;
+        if i >= list.len() {
+            return;
+        }
+        let gone = list.remove(i);
+        self.settings.save();
+        if remote::link::parse_fingerprint(&gone.fingerprint) == self.viewing {
+            self.view_computer(ui, None);
+        }
+        // Said on the Remote page, where the row was removed.
+        self.pair_note = format!("Removed {}. Pair again to control it.", gone.name);
+        self.push_remote(ui);
+        self.push_computers(ui);
+    }
+
+    /// The sidebar's computers: this one and the paired Membranes, while Linked is on.
+    fn push_computers(&mut self, ui: &AppWindow) {
+        let r = &self.settings.settings.remote;
+        let mut items = Vec::new();
+        if self.linked_on() && !r.remotes.is_empty() {
+            items.push(SideComputer { label: self.computer_name().into(), key: -1, state: 0 });
+            for (i, m) in r.remotes.iter().enumerate() {
+                let seen = remote::link::parse_fingerprint(&m.fingerprint).and_then(|fp| self.remote_seen.get(&fp));
+                items.push(SideComputer {
+                    label: m.name.as_str().into(),
+                    key: i as i32,
+                    state: match seen {
+                        Some((true, true)) => 0,
+                        None => 1,
+                        _ => 2,
+                    },
+                });
+            }
+        }
+        sync_model(&self.computers_model, items);
+        let current = self
+            .viewing
+            .and_then(|fp| r.remotes.iter().position(|m| remote::link::parse_fingerprint(&m.fingerprint) == Some(fp)))
+            .map_or(-1, |i| i as i32);
+        ui.set_computer(current);
+        let (shown, note) = match self.viewed() {
+            Some((m, _)) if !self.view_problem.is_empty() => (m.name.clone(), self.view_problem.clone()),
+            Some((m, _)) if self.remote_view.is_none() => (m.name.clone(), format!("Connecting to {}…", m.name)),
+            Some((m, _)) => (m.name.clone(), String::new()),
+            None => (String::new(), String::new()),
+        };
+        ui.global::<DetailData>().set_elsewhere(shown.clone().into());
+        ui.set_remote_name(shown.into());
+        ui.set_list_note(note.into());
     }
 
     /// A new password typed on the Remote page.
@@ -2158,7 +2550,11 @@ impl App {
         self.settings.save();
         if remote_changed {
             self.sync_remote();
+            if !self.linked_on() && self.viewing.is_some() {
+                self.view_computer(ui, None);
+            }
             self.push_remote(ui);
+            self.push_computers(ui);
         }
         if tray_changed {
             self.sync_tray();
@@ -2168,8 +2564,8 @@ impl App {
         if restart {
             self.restart_at = Some(Instant::now() + RESTART_DELAY);
         }
-        let down: f64 = self.list.all().iter().map(|r| r.down_speed).sum();
-        let up: f64 = self.list.all().iter().map(|r| r.up_speed).sum();
+        let down: f64 = self.local().all().iter().map(|r| r.down_speed).sum();
+        let up: f64 = self.local().all().iter().map(|r| r.up_speed).sum();
         self.push_live(ui, down, up);
     }
 
@@ -2253,7 +2649,7 @@ impl App {
 
     fn push_tray(&mut self) {
         let Some(tray) = &mut self.tray else { return };
-        let rows = self.list.all();
+        let rows = self.stash.as_ref().unwrap_or(&self.list).all();
         let down: f64 = rows.iter().map(|r| r.down_speed).sum();
         let up: f64 = rows.iter().map(|r| r.up_speed).sum();
         let count = |f: fn(Status) -> bool| rows.iter().filter(|r| !r.pending && f(r.status)).count();
@@ -2283,7 +2679,7 @@ impl App {
         match ev {
             tray::TrayEvent::Show => self.show_window(ui),
             tray::TrayEvent::PauseAll => {
-                let rows: Vec<(usize, String)> = self.list.all().iter().filter(|r| !r.pending).map(|r| (r.id, r.info_hash.clone())).collect();
+                let rows: Vec<(usize, String)> = self.local().all().iter().filter(|r| !r.pending).map(|r| (r.id, r.info_hash.clone())).collect();
                 for (_, h) in &rows {
                     self.meta.set_queued(h, false);
                     self.meta.set_forced(h, false);
@@ -2450,6 +2846,18 @@ fn wire_settings(ui: &AppWindow) {
     d.on_show_pairing_code(|| with_app(|app, ui| app.show_pairing_code(ui)));
     d.on_cancel_pairing(|| with_app(|app, ui| app.cancel_pairing(ui)));
     d.on_forget_controller(|i| with_app(move |app, ui| app.forget_controller(ui, i.max(0) as usize)));
+    d.on_pair_remote(|| with_app(|app, ui| app.pair_remote(ui)));
+    d.on_forget_remote(|i| with_app(move |app, ui| app.forget_remote(ui, i.max(0) as usize)));
+    ui.on_pick_computer(|key| {
+        with_app(move |app, ui| {
+            let fp = usize::try_from(key)
+                .ok()
+                .and_then(|i| app.settings.settings.remote.remotes.get(i))
+                .and_then(|m| remote::link::parse_fingerprint(&m.fingerprint));
+            app.view_computer(ui, fp);
+            ui.set_view(0);
+        })
+    });
     d.on_use_membrane(|| with_app(|app, ui| app.use_membrane_for_links(ui)));
     d.on_open_settings_folder(|| {
         with_app(|app, _| {
@@ -2484,16 +2892,16 @@ fn wire_settings(ui: &AppWindow) {
         with_app(|app, ui| {
             ui.global::<SettingsData>().set_page(0);
             ui.set_view(1);
-            let down: f64 = app.list.all().iter().map(|r| r.down_speed).sum();
-            let up: f64 = app.list.all().iter().map(|r| r.up_speed).sum();
+            let down: f64 = app.local().all().iter().map(|r| r.down_speed).sum();
+            let up: f64 = app.local().all().iter().map(|r| r.up_speed).sum();
             app.push_live(ui, down, up);
         })
     });
     ui.on_view_changed(|view| {
         with_app(move |app, ui| {
             if view == 1 {
-                let down: f64 = app.list.all().iter().map(|r| r.down_speed).sum();
-                let up: f64 = app.list.all().iter().map(|r| r.up_speed).sum();
+                let down: f64 = app.local().all().iter().map(|r| r.down_speed).sum();
+                let up: f64 = app.local().all().iter().map(|r| r.up_speed).sum();
                 app.push_live(ui, down, up);
             } else if view == 3 {
                 app.stats.reset();

@@ -37,8 +37,9 @@
     seeding goals, open at login, notifications, theme (light, dark, follow the system).
   - **Remote:** a web interface: a page any browser on your network (a phone, another
     computer) can open with a password, to see the list, add, pause, resume and remove.
-    Or Linked: let another Membrane control this one after pairing with a one-time code,
-    over an encrypted connection.
+    Or Linked: pair two Membranes with a one-time code, then pick the other computer in the
+    sidebar to see its list here and add, pause, resume and remove there, over an encrypted
+    connection.
 - **Desktop:** tray icon with speeds and Pause all, close to tray, one window that takes over
   magnet links and `.torrent` files opened from elsewhere, and a handler for both.
 

@@ -148,6 +148,15 @@ export global SettingsData {
     callback show-pairing-code();
     callback cancel-pairing();
     callback forget-controller(int);
+    // Linked, the controlling side: the Membranes this one controls (name, address and
+    // whether it answers), and pairing with another one by its address and code.
+    in property <[ControllerRow]> remotes;
+    in-out property <string> pair-address;
+    in-out property <string> pair-code;
+    in property <string> pair-note;
+    in property <bool> pair-busy;
+    callback pair-remote();
+    callback forget-remote(int);
 
     // About
     in property <[LicenseLine]> licenses;
@@ -1303,6 +1312,7 @@ component LinkedGroup inherits Group {
         inset: 18px;
         label: "Let other Membranes control this one";
         hint: "Only the ones paired with a code shown here";
+        last: !SettingsData.allow-control;
         Toggle { label: "Let other Membranes control this one"; on <=> SettingsData.allow-control; toggled => { SettingsData.changed(); } }
     }
     if SettingsData.allow-control: SettingRow {
@@ -1361,7 +1371,49 @@ component LinkedGroup inherits Group {
         last: i == SettingsData.controllers.length - 1;
         DialogButton { height: 30px; text: "Remove"; clicked => { SettingsData.forget-controller(i); } }
     }
-    GroupNote { text: "Controlling another Membrane from this window comes in the next update."; }
+}
+
+component ControlGroup inherits Group {
+    index: 10;
+    GroupHead {
+        title: "Membranes you control";
+        hint: "Pick one in the sidebar to see its torrents here and pause, resume, remove or add.";
+    }
+    for m[i] in SettingsData.remotes: SettingRow {
+        inset: 18px;
+        label: m.name;
+        hint: m.note;
+        DialogButton { height: 30px; text: "Remove"; clicked => { SettingsData.forget-remote(i); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Pair with another Membrane";
+        hint: SettingsData.pair-note != "" ? SettingsData.pair-note : "On the other computer, turn on “Let other Membranes control this one” and show a code";
+        last: true;
+        NumberBox {
+            width: 170px;
+            label: "Address of the other computer";
+            text <=> SettingsData.pair-address;
+            placeholder: "192.168.1.20:8081";
+        }
+        NumberBox {
+            width: 110px;
+            label: "Pairing code";
+            text <=> SettingsData.pair-code;
+            placeholder: "Code";
+            done => {
+                if SettingsData.pair-address != "" && SettingsData.pair-code != "" && !SettingsData.pair-busy {
+                    SettingsData.pair-remote();
+                }
+            }
+        }
+        DialogButton {
+            height: 32px;
+            text: SettingsData.pair-busy ? "Pairing…" : "Pair";
+            enabled: !SettingsData.pair-busy;
+            clicked => { SettingsData.pair-remote(); }
+        }
+    }
 }
 
 component WebGroup inherits Group {
@@ -1538,6 +1590,7 @@ export component SettingsView inherits Rectangle {
                 if SettingsData.page == 1: AppGroup { }
                 if SettingsData.page == 2: ModeGroup { }
                 if SettingsData.page == 2 && SettingsData.remote-mode == 1: LinkedGroup { }
+                if SettingsData.page == 2 && SettingsData.remote-mode == 1: ControlGroup { }
                 if SettingsData.page == 2 && SettingsData.remote-mode == 2: WebGroup { }
                 if SettingsData.page == 3: AboutPage {
                     show-slint => { root.about-slint-open = true; }

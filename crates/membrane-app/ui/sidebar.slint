@@ -14,6 +14,14 @@ export struct SideItem {
     key: int,
 }
 
+// A computer in the Linked list: this one (key -1) or a paired Membrane (its index).
+export struct SideComputer {
+    label: string,
+    key: int,
+    // 0 answers, 1 not checked yet, 2 can't be reached (or no longer paired).
+    state: int,
+}
+
 component NavItem inherits Rectangle {
     in property <string> icon;
     in property <string> label;
@@ -77,6 +85,10 @@ export component Sidebar inherits Rectangle {
     // "412 GB" and, with a data cap, " of 2 TB".
     in property <string> month-used;
     in property <string> month-cap;
+    in property <[SideComputer]> computers;
+    // The computer shown: -1 this one.
+    in property <int> computer: -1;
+    callback pick-computer(int);
     callback pick(int);
     callback settings();
     callback create();
@@ -149,6 +161,31 @@ export component Sidebar inherits Rectangle {
                 label: "Statistics";
                 on: root.stats-open;
                 clicked => { root.statistics(); }
+            }
+            if root.computers.length > 0: HorizontalLayout {
+                padding-left: 10px;
+                padding-top: 16px;
+                padding-bottom: 5px;
+                Text { text: "Computers"; font-size: 12px; font-weight: 500; color: Tokens.ink-faint; }
+            }
+            for c in root.computers: Rectangle {
+                height: 30px;
+                NavItem {
+                    width: parent.width;
+                    icon: c.key < 0 ? Icons.monitor : Icons.link;
+                    label: c.label;
+                    on: !root.settings-open && !root.create-open && !root.stats-open && c.key == root.computer;
+                    clicked => { root.pick-computer(c.key); }
+                }
+                if c.key >= 0: Rectangle {
+                    x: parent.width - 18px;
+                    y: (parent.height - self.height) / 2;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: c.state == 0 ? Tokens.up : c.state == 2 ? Tokens.danger : Tokens.ink-faint;
+                    accessible-role: none;
+                }
             }
             if root.folders.length > 0: HorizontalLayout {
                 padding-left: 10px;
