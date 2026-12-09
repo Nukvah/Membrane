@@ -3647,9 +3647,23 @@ dependencies = [
  "anyhow",
  "bytes",
  "librqbit",
+ "membrane-engine",
  "tokio",
  "tracing",
  "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "membrane-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fs4",
+ "librqbit",
+ "parking_lot 0.12.5",
+ "tempfile",
+ "tracing",
  "windows-sys 0.61.2",
 ]
 

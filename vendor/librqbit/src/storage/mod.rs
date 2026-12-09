@@ -43,6 +43,18 @@ use librqbit_core::lengths::ValidPieceIndex;
 
 use crate::torrent_state::{ManagedTorrentShared, TorrentMetadata};
 
+/// Membrane: what went wrong with a file another program deleted or changed while
+/// the torrent wasn't holding it open. A storage returns it from reads, writes and
+/// `check_files_unchanged`; the torrent then stops with it as its error, and the owner
+/// rechecks or removes it. Membrane never keeps a file from other programs.
+#[derive(Debug, thiserror::Error)]
+pub enum OutsideChange {
+    #[error("files missing: {0:?} is gone")]
+    Gone(std::path::PathBuf),
+    #[error("files changed: {0:?} was changed by another program")]
+    Changed(std::path::PathBuf),
+}
+
 pub trait StorageFactory: Send + Sync + Any {
     type Storage: TorrentStorage;
 
@@ -70,6 +82,13 @@ pub trait StorageFactory: Send + Sync + Any {
         Self::type_id(self) == type_id
     }
     fn clone_box(&self) -> BoxStorageFactory;
+
+    /// Membrane: the storage keeps the files on disk under the torrent's output folder,
+    /// so session persistence can save the torrent and its fast-resume data. A
+    /// middleware forwards this to what it wraps.
+    fn on_disk(&self) -> bool {
+        false
+    }
 }
 
 pub type BoxStorageFactory = Box<dyn StorageFactory<Storage = Box<dyn TorrentStorage>>>;
@@ -100,6 +119,10 @@ impl<SF: StorageFactory> StorageFactoryExt for SF {
                 self.sf.is_type_id(type_id)
             }
 
+            fn on_disk(&self) -> bool {
+                self.sf.on_disk()
+            }
+
             fn clone_box(&self) -> BoxStorageFactory {
                 self.sf.clone_box()
             }
@@ -122,6 +145,10 @@ impl<U: StorageFactory + ?Sized> StorageFactory for Box<U> {
 
     fn is_type_id(&self, type_id: TypeId) -> bool {
         (**self).is_type_id(type_id)
+    }
+
+    fn on_disk(&self) -> bool {
+        (**self).on_disk()
     }
 
     fn clone_box(&self) -> BoxStorageFactory {
@@ -288,9 +315,24 @@ mod tests {
             self.underlying_factory.is_type_id(type_id)
         }
 
+        fn on_disk(&self) -> bool {
+            self.underlying_factory.on_disk()
+        }
+
         fn clone_box(&self) -> BoxStorageFactory {
             self.clone().boxed()
         }
+    }
+
+    #[test]
+    fn test_on_disk_survives_boxing_and_wrapping() {
+        assert!(FilesystemStorageFactory::default().on_disk());
+        assert!(FilesystemStorageFactory::default().boxed().on_disk());
+        let wrapped = Middleware {
+            underlying_factory: FilesystemStorageFactory::default(),
+        };
+        assert!(wrapped.clone().boxed().on_disk());
+        assert!(wrapped.boxed().clone_box().on_disk());
     }
 
     #[test]

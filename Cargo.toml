@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/membrane-core", "crates/membrane-app"]
+members = ["crates/membrane-engine", "crates/membrane-core", "crates/membrane-app"]
 
 # librqbit with Membrane's memory and connection-limit changes, see vendor/README.md.
 [patch.crates-io]

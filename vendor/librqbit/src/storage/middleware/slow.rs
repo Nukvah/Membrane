@@ -77,6 +77,10 @@ impl<U: StorageFactory + Clone> StorageFactory for SlowStorageFactory<U> {
         self.underlying_factory.is_type_id(type_id)
     }
 
+    fn on_disk(&self) -> bool {
+        self.underlying_factory.on_disk()
+    }
+
     fn clone_box(&self) -> crate::storage::BoxStorageFactory {
         self.clone().boxed()
     }

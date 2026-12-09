@@ -306,7 +306,7 @@ impl Engine {
                 opts.listen_port
             );
         }
-        let storage = librqbit::storage::filesystem::FilesystemStorageFactory {
+        let storage = membrane_engine::storage::FileStorageFactory {
             preallocate: opts.preallocate,
         };
         let renames = detail::RenameStore::load(opts.state_dir.as_deref());
