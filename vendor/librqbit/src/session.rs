@@ -29,7 +29,7 @@ use crate::{
     session_stats::SessionStats,
     spawn_utils::BlockingSpawner,
     storage::{
-        BoxStorageFactory, StorageFactoryExt, TorrentStorage, filesystem::FilesystemStorageFactory,
+        BoxStorageFactory, TorrentStorage,
     },
     stream_connect::{
         ConnectionKind, ConnectionOptions, SocksProxyConfig, StreamConnector, StreamConnectorArgs,
@@ -443,7 +443,7 @@ pub struct SessionOptions {
     /// Membrane: files renamed by the user (see `Session::membrane_set_renamed`).
     pub membrane_renames: HashMap<Id20, HashMap<usize, PathBuf>>,
 
-    /// Membrane: checks a torrent's files when it starts. `None` is librqbit's own.
+    /// Membrane: checks a torrent's files when it starts (membrane-engine). Required.
     pub membrane_checker: Option<Arc<dyn crate::storage::check::TorrentChecker>>,
 
     /// DHT configuration. Set to None to disable DHT entirely.
@@ -472,6 +472,7 @@ pub struct SessionOptions {
     /// Options for connecting to peers (for outgiong connections).
     pub connect: Option<ConnectionOptions>,
 
+    /// Membrane: required, librqbit has no storage of its own any more (membrane-engine).
     pub default_storage_factory: Option<BoxStorageFactory>,
 
     pub cancellation_token: Option<CancellationToken>,
@@ -854,7 +855,7 @@ impl Session {
                 membrane_renames: parking_lot::RwLock::new(opts.membrane_renames),
                 membrane_checker: opts
                     .membrane_checker
-                    .unwrap_or_else(|| Arc::new(crate::storage::check::DefaultChecker)),
+                    .context("no checker: set SessionOptions::membrane_checker")?,
 
                 #[cfg(feature = "disable-upload")]
                 _disable_upload: opts.disable_upload,
@@ -1389,7 +1390,8 @@ impl Session {
             .storage_factory
             .take()
             .or_else(|| self.default_storage_factory.as_ref().map(|f| f.clone_box()))
-            .unwrap_or_else(|| FilesystemStorageFactory::default().boxed());
+            // Membrane: the storage is Membrane's own (membrane-engine); librqbit has none.
+            .context("no storage: set SessionOptions::default_storage_factory")?;
 
         let id = if let Some(id) = opts.preferred_id {
             id

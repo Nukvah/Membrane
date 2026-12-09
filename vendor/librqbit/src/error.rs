@@ -112,9 +112,6 @@ pub enum Error {
     #[error("bug: invalid peer state")]
     BugInvalidPeerState,
 
-    #[error("file is None, torrent was probably paused")]
-    FsFileIsNone,
-
     #[error("session is dead")]
     SessionDestroyed,
 

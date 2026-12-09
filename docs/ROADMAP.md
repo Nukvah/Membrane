@@ -204,9 +204,11 @@ Exit criteria
 
 Progress: part 1 done, the file storage is Membrane's own (`crates/membrane-engine`), plugged in
 through librqbit's storage traits. Part 2 done, the start-up check (files present, spot check of
-saved progress, full check) is Membrane's own too, behind a new `TorrentChecker` trait. Left: the
-examples on Membrane's storage and checker, then deleting librqbit's `storage/filesystem` and
-`DefaultChecker`. The fast-resume bitfield file stays with session persistence (M7.5).
+saved progress, full check) is Membrane's own too, behind a new `TorrentChecker` trait. Part 3
+done: librqbit's file storage and its own start-up check are deleted, so a session needs
+Membrane's (the examples use them too). The fast-resume bitfield file stays with session
+persistence (M7.5). Left before M7.1 ends: the exit criteria on Windows (quit mid-download and
+resume without a re-check; another program opens a finished file).
 
 ### M7.2 · Speed limits and byte counting
 

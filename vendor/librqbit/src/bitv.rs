@@ -4,7 +4,7 @@ use anyhow::Context;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice, vec::BitVec};
 use tracing::debug_span;
 
-use crate::{spawn_utils::BlockingSpawner, storage::filesystem::OurFileExt};
+use crate::spawn_utils::BlockingSpawner;
 
 pub trait BitV: Send + Sync {
     fn as_slice(&self) -> &BitSlice<u8, Msb0>;
@@ -76,7 +76,7 @@ impl DiskBackedBitV {
 
                     if let Err(e) = spawner
                         .block_in_place_with_semaphore(|| {
-                            file.pwrite_all(0, req.snapshot.as_raw_slice())
+                            write_at_start(&file, req.snapshot.as_raw_slice())
                         })
                         .await
                     {
@@ -169,5 +169,27 @@ impl BitV for Box<dyn BitV> {
 
     fn into_dyn(self) -> Box<dyn BitV> {
         self
+    }
+}
+
+/// Membrane: writes the whole bitfield at the start of its file.
+fn write_at_start(file: &std::fs::File, buf: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::write_all_at(file, buf, 0)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        let (mut buf, mut offset) = (buf, 0u64);
+        while !buf.is_empty() {
+            let n = file.seek_write(buf, offset)?;
+            if n == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            offset += n as u64;
+            buf = &buf[n..];
+        }
+        Ok(())
     }
 }

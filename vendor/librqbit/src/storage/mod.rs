@@ -23,7 +23,6 @@
 //! Vectored so that we issue 1 write call for a potentially non-contiguous chunk.
 
 pub mod check;
-pub mod filesystem;
 
 #[cfg(feature = "storage_examples")]
 pub mod examples;
@@ -288,11 +287,34 @@ mod tests {
     use std::any::TypeId;
 
     use super::{
-        BoxStorageFactory, StorageFactory, StorageFactoryExt,
-        filesystem::FilesystemStorageFactory,
+        BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage,
         test_util::{Probe, assert_forwards_defaults},
     };
     use crate::torrent_state::{ManagedTorrentShared, TorrentMetadata};
+
+    // Stands in for a storage that keeps files on disk (Membrane's lives in membrane-engine).
+    #[derive(Clone, Copy, Default)]
+    struct Disk;
+
+    impl StorageFactory for Disk {
+        type Storage = Box<dyn TorrentStorage>;
+
+        fn create(
+            &self,
+            _: &ManagedTorrentShared,
+            _: &TorrentMetadata,
+        ) -> anyhow::Result<Self::Storage> {
+            anyhow::bail!("test only")
+        }
+
+        fn clone_box(&self) -> BoxStorageFactory {
+            self.boxed()
+        }
+
+        fn on_disk(&self) -> bool {
+            true
+        }
+    }
 
     // A middleware like the ones in storage::middleware: it wraps another factory and
     // forwards is_type_id, so that what it wraps stays recognizable through it.
@@ -327,10 +349,10 @@ mod tests {
 
     #[test]
     fn test_on_disk_survives_boxing_and_wrapping() {
-        assert!(FilesystemStorageFactory::default().on_disk());
-        assert!(FilesystemStorageFactory::default().boxed().on_disk());
+        assert!(Disk::default().on_disk());
+        assert!(Disk::default().boxed().on_disk());
         let wrapped = Middleware {
-            underlying_factory: FilesystemStorageFactory::default(),
+            underlying_factory: Disk::default(),
         };
         assert!(wrapped.clone().boxed().on_disk());
         assert!(wrapped.boxed().clone_box().on_disk());
@@ -338,16 +360,16 @@ mod tests {
 
     #[test]
     fn test_is_type_id_survives_boxing() {
-        let fs = TypeId::of::<FilesystemStorageFactory>();
+        let fs = TypeId::of::<Disk>();
 
-        assert!(FilesystemStorageFactory::default().is_type_id(fs));
+        assert!(Disk::default().is_type_id(fs));
         // Box<U> has to forward, or the answer is the TypeId of the box itself.
-        assert!(FilesystemStorageFactory::default().boxed().is_type_id(fs));
+        assert!(Disk::default().boxed().is_type_id(fs));
 
         // And boxed() has to forward too, or every middleware's override is lost and the
         // answer is the middleware's own type.
         let wrapped = Middleware {
-            underlying_factory: FilesystemStorageFactory::default(),
+            underlying_factory: Disk::default(),
         };
         assert!(wrapped.is_type_id(fs));
         assert!(wrapped.clone().boxed().is_type_id(fs));
@@ -356,10 +378,10 @@ mod tests {
         // A factory that isn't the one asked about still says so.
         assert!(
             !Middleware {
-                underlying_factory: FilesystemStorageFactory::default(),
+                underlying_factory: Disk::default(),
             }
             .boxed()
-            .is_type_id(TypeId::of::<Middleware<FilesystemStorageFactory>>())
+            .is_type_id(TypeId::of::<Middleware<Disk>>())
         );
     }
 

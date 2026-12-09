@@ -15,7 +15,10 @@
 
 use std::{io::Write, path::PathBuf};
 
-use librqbit::{CreateTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions};
+use librqbit::{
+    CreateTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
+    storage::StorageFactoryExt,
+};
 
 const NAMES: [&str; 6] = [
     "Moonforge OS 25.04 desktop amd64.iso",
@@ -42,6 +45,12 @@ async fn main() -> anyhow::Result<()> {
         SessionOptions {
             dht: None,
             persistence: None,
+            default_storage_factory: Some(
+                membrane_engine::storage::FileStorageFactory::default().boxed(),
+            ),
+            membrane_checker: Some(std::sync::Arc::new(
+                membrane_engine::storage::check::Checker,
+            )),
             fastresume: false,
             disable_local_service_discovery: true,
             ipv4_only: true,
@@ -61,7 +70,11 @@ async fn main() -> anyhow::Result<()> {
     let own: Vec<String> = std::env::var("LOCAL_SWARM_NAMES")
         .map(|n| n.split(',').map(str::to_owned).collect())
         .unwrap_or_default();
-    let names: Vec<&str> = if own.is_empty() { NAMES.to_vec() } else { own.iter().map(String::as_str).collect() };
+    let names: Vec<&str> = if own.is_empty() {
+        NAMES.to_vec()
+    } else {
+        own.iter().map(String::as_str).collect()
+    };
     for (i, name) in names.iter().cycle().take(count).enumerate() {
         let name = if i < names.len() {
             name.to_string()
@@ -81,7 +94,11 @@ async fn main() -> anyhow::Result<()> {
                     .join(format!("Volume {:02}", k % 40))
                     .join(format!("Chapter {:03}", k % 700));
                 std::fs::create_dir_all(&dir)?;
-                write_noise(&dir.join(format!("Mirelle page {k:05}.png")), 1024, k as u64 + 7)?;
+                write_noise(
+                    &dir.join(format!("Mirelle page {k:05}.png")),
+                    1024,
+                    k as u64 + 7,
+                )?;
             }
         } else if folder && !path.exists() {
             let bytes = size_mb * 1024 * 1024;
