@@ -319,6 +319,7 @@ impl Engine {
         let session = rt.block_on(async {
             let mut so = SessionOptions {
                 membrane_renames: renames.for_session(),
+                membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
                 // Fast resume keeps a bitfield of finished pieces next to the session list,
                 // so a restart only spot-checks a few pieces instead of hashing everything.
                 fastresume: opts.state_dir.is_some(),

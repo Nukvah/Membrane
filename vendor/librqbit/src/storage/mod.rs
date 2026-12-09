@@ -22,6 +22,7 @@
 //! Positioned so that writing can be done to files in parallel without locks.
 //! Vectored so that we issue 1 write call for a potentially non-contiguous chunk.
 
+pub mod check;
 pub mod filesystem;
 
 #[cfg(feature = "storage_examples")]

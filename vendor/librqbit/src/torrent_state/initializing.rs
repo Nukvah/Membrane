@@ -8,7 +8,6 @@ use std::{
 
 use anyhow::Context;
 
-use rand::{RngExt, seq::IteratorRandom};
 use size_format::SizeFormatterBinary as SF;
 use tracing::{info, trace, warn};
 
@@ -17,11 +16,9 @@ use crate::{
     bitv::BitV,
     bitv_factory::BitVFactory,
     chunk_tracker::{ChunkTracker, compute_selected_pieces},
-    file_ops::FileOps,
-    type_aliases::{BF, FileStorage},
+    storage::check::{CheckContext, TorrentChecker},
+    type_aliases::FileStorage,
 };
-
-const MAX_FASTRESUME_CHECKS: usize = 64;
 
 use super::{ManagedTorrentShared, TorrentMetadata, paused::TorrentStatePaused};
 
@@ -83,40 +80,24 @@ impl TorrentStateInitializing {
         self.check_running.store(false, Ordering::Release);
     }
 
-    /// Fails when a file we have pieces of is missing or empty on disk.
-    /// Storage `init` has already run, which creates missing files with length 0.
-    fn ensure_files_present(
-        &self,
-        have: &bitvec::slice::BitSlice<u8, bitvec::order::Msb0>,
-    ) -> anyhow::Result<()> {
-        let folder = &self.shared.options.output_folder;
-        let renamed = self
-            .shared
-            .session
-            .upgrade()
-            .map(|s| s.membrane_renamed_files(self.shared.info_hash))
-            .unwrap_or_default();
-        for (idx, fi) in self.metadata.file_infos.iter().enumerate() {
-            if fi.attrs.padding || fi.len == 0 {
-                continue;
-            }
-            let claims = have
-                .get(fi.piece_range_usize())
-                .is_some_and(|s| s.any());
-            if !claims {
-                continue;
-            }
-            let path = folder.join(renamed.get(&idx).unwrap_or(&fi.relative_filename));
-            let on_disk = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            if on_disk == 0 {
-                anyhow::bail!("files missing: {path:?} is gone");
-            }
+    fn check_context<'a>(
+        &'a self,
+        renamed: &'a std::collections::HashMap<usize, std::path::PathBuf>,
+    ) -> CheckContext<'a> {
+        CheckContext {
+            metadata: &self.metadata,
+            files: &*self.files,
+            output_folder: &self.shared.options.output_folder,
+            renamed,
+            checked_bytes: &self.checked_bytes,
+            pause_requested: &self.pause_requested,
         }
-        Ok(())
     }
 
     async fn validate_fastresume(
         &self,
+        checker: &dyn TorrentChecker,
+        renamed: &std::collections::HashMap<usize, std::path::PathBuf>,
         bitv_factory: &dyn BitVFactory,
         have_pieces: Option<Box<dyn BitV>>,
     ) -> Option<Box<dyn BitV>> {
@@ -132,77 +113,15 @@ impl TorrentStateInitializing {
             return None;
         }
 
-        let is_broken = self
+        let good = self
             .shared
             .spawner
             .block_in_place_with_semaphore(|| {
-                let fo = crate::file_ops::FileOps::new(
-                    &self.metadata.info,
-                    &self.files,
-                    &self.metadata.file_infos,
-                );
-
-                let mut to_validate = BF::from_boxed_slice(
-                    vec![0u8; self.metadata.lengths().piece_bitfield_bytes()].into_boxed_slice(),
-                );
-                let mut queue = hp.as_slice().to_owned();
-
-                // Validate at least one piece from each file, if we claim we have it.
-                for fi in self.metadata.file_infos.iter() {
-                    let prange = fi.piece_range_usize();
-                    let offset = prange.start;
-                    for piece_id in hp
-                        .as_slice()
-                        .get(fi.piece_range_usize())
-                        .into_iter()
-                        .flat_map(|s| s.iter_ones())
-                        .map(|pid| pid + offset)
-                        .take(1)
-                    {
-                        to_validate.set(piece_id, true);
-                        queue.set(piece_id, false);
-                    }
-                }
-
-                // For all the remaining pieces we claim we have, validate them with decreasing probability.
-                let queue = queue
-                    .iter_ones()
-                    .sample(&mut rand::rng(), MAX_FASTRESUME_CHECKS);
-
-                for (tmp_id, piece_id) in queue.into_iter().enumerate() {
-                    let denom: u32 = (tmp_id + 1).min(50).try_into().unwrap();
-                    if rand::rng().random_ratio(1, denom) {
-                        to_validate.set(piece_id, true);
-                    }
-                }
-
-                let to_validate_count = to_validate.count_ones();
-                for (id, piece_id) in to_validate
-                    .iter_ones()
-                    .filter_map(|id| {
-                        self.metadata
-                            .lengths()
-                            .validate_piece_index(id.try_into().ok()?)
-                    })
-                    .enumerate()
-                {
-                    if fo.check_piece(piece_id).is_err() {
-                        return true;
-                    }
-
-                    #[allow(clippy::cast_possible_truncation)]
-                    let progress = (self.metadata.lengths().total_length() as f64
-                        / to_validate_count as f64
-                        * (id + 1) as f64) as u64;
-                    let progress = progress.min(self.metadata.lengths().total_length());
-                    self.checked_bytes.store(progress, Ordering::Relaxed);
-                }
-
-                false
+                checker.spot_check(&self.check_context(renamed), hp.as_slice())
             })
             .await;
 
-        if is_broken {
+        if !good {
             warn!(
                 id = ?self.shared.id,
                 info_hash = ?self.shared.info_hash,
@@ -220,13 +139,11 @@ impl TorrentStateInitializing {
 
     pub async fn check(&self) -> anyhow::Result<TorrentStatePaused> {
         let id: TorrentIdOrHash = self.shared.info_hash.into();
-        let bitv_factory = self
-            .shared
-            .session
-            .upgrade()
-            .context("session is dead")?
-            .bitv_factory
-            .clone();
+        let session = self.shared.session.upgrade().context("session is dead")?;
+        let bitv_factory = session.bitv_factory.clone();
+        let checker = session.membrane_checker.clone();
+        drop(session);
+        let renamed = self.shared.membrane_renamed_files();
         let have_pieces = if self.previously_errored {
             if let Err(e) = bitv_factory.clear(id).await {
                 warn!(id=?self.shared.id, info_hash = ?self.shared.info_hash, error=?e, "error clearing bitfield");
@@ -244,10 +161,12 @@ impl TorrentStateInitializing {
         // rechecking and downloading everything again. Resuming after the error does
         // the full check.
         if let Some(hp) = have_pieces.as_ref() {
-            self.ensure_files_present(hp.as_slice())?;
+            checker.ensure_files_present(&self.check_context(&renamed), hp.as_slice())?;
         }
 
-        let have_pieces = self.validate_fastresume(&*bitv_factory, have_pieces).await;
+        let have_pieces = self
+            .validate_fastresume(&*checker, &renamed, &*bitv_factory, have_pieces)
+            .await;
 
         let have_pieces = match have_pieces {
             Some(h) => h,
@@ -257,8 +176,7 @@ impl TorrentStateInitializing {
                     .shared
                     .spawner
                     .block_in_place_with_semaphore(|| {
-                        FileOps::new(&self.metadata.info, &self.files, &self.metadata.file_infos)
-                            .initial_check(&self.checked_bytes, &self.pause_requested)
+                        checker.full_check(&self.check_context(&renamed))
                     })
                     .await?;
                 bitv_factory

@@ -8,8 +8,11 @@ description = "Membrane's own torrent engine, replacing librqbit one part at a t
 
 [dependencies]
 anyhow = "1"
+bitvec = "1"
 fs4 = { version = "0.13", features = ["sync"] }
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+# The same SHA-1 librqbit uses with rust-tls.
+librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 parking_lot = "0.12"
 tracing = "0.1"
 

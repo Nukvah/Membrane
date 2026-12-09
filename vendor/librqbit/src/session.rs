@@ -161,6 +161,8 @@ pub struct Session {
     /// Membrane: files the user renamed, per torrent: file index → path inside the
     /// torrent's folder. Read by the storage when it opens the files.
     membrane_renames: parking_lot::RwLock<HashMap<Id20, HashMap<usize, PathBuf>>>,
+    /// Membrane: checks a torrent's files when it starts.
+    pub(crate) membrane_checker: Arc<dyn crate::storage::check::TorrentChecker>,
 }
 
 /// A 40 character hex string is a v1 info hash. Checking the length alone
@@ -441,6 +443,9 @@ pub struct SessionOptions {
     /// Membrane: files renamed by the user (see `Session::membrane_set_renamed`).
     pub membrane_renames: HashMap<Id20, HashMap<usize, PathBuf>>,
 
+    /// Membrane: checks a torrent's files when it starts. `None` is librqbit's own.
+    pub membrane_checker: Option<Arc<dyn crate::storage::check::TorrentChecker>>,
+
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
     pub dht: Option<DhtSessionConfig>,
@@ -516,6 +521,7 @@ impl Default for SessionOptions {
     fn default() -> Self {
         Self {
             membrane_renames: HashMap::new(),
+            membrane_checker: None,
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
@@ -846,6 +852,9 @@ impl Session {
                 membrane_disable_pex: opts.disable_pex,
                 membrane_incoming_public: AtomicU64::new(0),
                 membrane_renames: parking_lot::RwLock::new(opts.membrane_renames),
+                membrane_checker: opts
+                    .membrane_checker
+                    .unwrap_or_else(|| Arc::new(crate::storage::check::DefaultChecker)),
 
                 #[cfg(feature = "disable-upload")]
                 _disable_upload: opts.disable_upload,
