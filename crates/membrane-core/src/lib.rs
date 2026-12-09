@@ -310,6 +310,12 @@ impl Engine {
             preallocate: opts.preallocate,
         };
         let renames = detail::RenameStore::load(opts.state_dir.as_deref());
+        // librqbit opens IPv6 sockets (listener, trackers) unless told not to, and fails to
+        // start on a host without IPv6 (kernel booted with it off, some containers).
+        let ipv4_only = !ipv6_available();
+        if ipv4_only {
+            tracing::warn!("IPv6 is not available here, using IPv4 only");
+        }
         let session = rt.block_on(async {
             let mut so = SessionOptions {
                 membrane_renames: renames.for_session(),
@@ -332,9 +338,11 @@ impl Engine {
                 listen: Some(ListenerOptions {
                     mode: ListenerMode::TcpAndUtp,
                     listen_addr: (std::net::Ipv6Addr::UNSPECIFIED, listen_port).into(),
+                    ipv4_only,
                     enable_upnp_port_forwarding: opts.upnp,
                     ..Default::default()
                 }),
+                ipv4_only,
                 disable_pex: !opts.enable_pex,
                 disable_local_service_discovery: !opts.enable_lsd,
                 default_storage_factory: Some(
@@ -351,8 +359,6 @@ impl Engine {
                 }),
                 ..Default::default()
             });
-            // Note: librqbit 9.1 always opens an IPv6 UDP socket for trackers, so a
-            // host booted with IPv6 disabled in the kernel can't start a session.
             Session::new_with_opts(opts.download_dir.clone(), so).await
         })?;
 
@@ -1319,6 +1325,11 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
 }
 
 /// Turns an engine error chain into a few words for the list row.
+/// Whether this host can open an IPv6 socket at all.
+fn ipv6_available() -> bool {
+    std::net::UdpSocket::bind((std::net::Ipv6Addr::UNSPECIFIED, 0)).is_ok()
+}
+
 pub fn friendly_error(e: &str) -> String {
     let lower = e.to_ascii_lowercase();
     // os error 28 = ENOSPC (Linux); 112 = ERROR_DISK_FULL, 39 = ERROR_HANDLE_DISK_FULL (Windows).

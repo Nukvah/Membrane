@@ -45,6 +45,8 @@ async fn main() -> anyhow::Result<()> {
             fastresume: false,
             disable_local_service_discovery: true,
             ipv4_only: true,
+            // Room for a `crowd` and the app at once (librqbit's default is 128 per torrent).
+            peer_limit: Some(1000),
             listen: Some(ListenerOptions {
                 mode: ListenerMode::TcpOnly,
                 listen_addr: ([127, 0, 0, 1], port).into(),

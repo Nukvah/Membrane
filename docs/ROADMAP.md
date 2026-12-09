@@ -186,6 +186,10 @@ Exit criteria
 - The interop swarm runs with one command on Linux and finishes in under 10 minutes.
 - Baseline numbers recorded.
 
+Progress: `tools/interop/interop.py` (qBittorrent and Transmission in Docker, all transfers pass,
+about 1 minute) and `tools/interop/baseline.py` (speed, cap, load); numbers in `docs/ram/m7.md`.
+Left: the real-swarm baseline on the owner's machine.
+
 ### M7.1 · Storage and files
 
 Scope
