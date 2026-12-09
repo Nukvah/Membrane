@@ -47,7 +47,7 @@ impl WindowState {
     /// Note the window as it is now; written when it changed.
     pub fn remember(&mut self, ui: &AppWindow) {
         let w = ui.window();
-        let maximized = w.is_maximized();
+        let maximized = crate::chrome::is_maximized(ui);
         let mut new = self.saved.clone();
         new.maximized = maximized;
         // A maximized or minimized window's size says nothing about the size to come back to.

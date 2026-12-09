@@ -614,7 +614,11 @@ fn wire_drops(ui: &AppWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     ui.window().on_winit_window_event(|_, event| {
         match event {
-            WindowEvent::Resized(_) => with_app(|_, ui| chrome::sync(ui)),
+            // Moved and Focused too: a window can leave the maximized state without
+            // a size change winit tells about (Windows), and the buttons must follow.
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_) => {
+                with_app(|_, ui| chrome::sync(ui))
+            }
             WindowEvent::HoveredFile(_) => with_app(|_, ui| ui.set_drop_hover(true)),
             WindowEvent::HoveredFileCancelled => with_app(|_, ui| ui.set_drop_hover(false)),
             WindowEvent::DroppedFile(path) => {
