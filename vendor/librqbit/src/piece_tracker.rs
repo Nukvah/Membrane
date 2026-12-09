@@ -52,6 +52,8 @@ where
     pub priority_pieces: I,
     /// File download priority ordering.
     pub file_priorities: &'a FilePriorities,
+    /// Membrane: how many of `file_priorities` are files to fetch first.
+    pub first_files: usize,
     /// File metadata for iterating pieces.
     pub file_infos: &'a FileInfos,
     /// Returns true if the peer has the given piece.
@@ -121,6 +123,7 @@ impl PieceTracker {
             queued: self.chunks.membrane_queued(),
             have: self.chunks.get_have_pieces().as_slice(),
             file_priorities: req.file_priorities,
+            first_files: req.first_files,
             file_infos: req.file_infos,
             file_have_bytes: self.chunks.per_file_have_bytes(),
             peer_has: &peer_has,

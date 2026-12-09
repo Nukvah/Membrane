@@ -26,6 +26,10 @@ pub(crate) struct PeerStates {
     pub live_outgoing_peers: RwLock<HashSet<PeerHandle>>,
     pub stats: AggregatePeerStatsAtomic,
     pub states: DashMap<PeerHandle, Peer>,
+    /// Membrane: who has which piece, for the piece picker's rarest first. Kept in step
+    /// with every live peer's bitfield: added when it arrives or grows, removed when the
+    /// peer stops being live.
+    pub availability: Option<Arc<dyn crate::piece_picker::PieceAvailability>>,
 }
 
 impl Drop for PeerStates {
@@ -37,6 +41,13 @@ impl Drop for PeerStates {
 }
 
 impl PeerStates {
+    /// Membrane: a peer leaves `state`; if it was live, its pieces no longer count.
+    pub(crate) fn membrane_peer_gone(&self, state: &PeerState) {
+        if let (PeerState::Live(l), Some(a)) = (state, &self.availability) {
+            a.remove(&l.bitfield);
+        }
+    }
+
     pub fn stats(&self) -> AggregatePeerStats {
         self.stats.snapshot()
     }
@@ -130,6 +141,10 @@ impl PeerStates {
         total_pieces: usize,
     ) -> Option<()> {
         self.with_live_mut(handle, "update_bitfield", |live| {
+            if let Some(a) = &self.availability {
+                a.remove(&live.bitfield);
+                a.add(&bitfield);
+            }
             live.bitfield = bitfield;
             self.update_seeder_flag(live, total_pieces);
         })
@@ -215,6 +230,7 @@ mod tests {
             live_outgoing_peers: Default::default(),
             stats: Default::default(),
             states: Default::default(),
+            availability: None,
         }
     }
 

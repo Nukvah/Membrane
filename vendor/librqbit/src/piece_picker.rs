@@ -7,6 +7,7 @@
 
 use std::{
     net::SocketAddr,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -44,8 +45,10 @@ pub struct PickRequest<'a> {
     pub queued: &'a BS,
     /// Pieces had and verified.
     pub have: &'a BS,
-    /// File indices in download order (files to fetch first, then the rest).
+    /// File indices in download order: the files to fetch first, then the rest.
     pub file_priorities: &'a [usize],
+    /// How many of `file_priorities` are files to fetch first, each before the next.
+    pub first_files: usize,
     pub file_infos: &'a FileInfos,
     /// Verified bytes per file.
     pub file_have_bytes: &'a [u64],
@@ -56,8 +59,21 @@ pub struct PickRequest<'a> {
     pub sequential: bool,
 }
 
+/// How many live peers have each piece. librqbit reports every peer's pieces here as they
+/// change, without holding the torrent's lock; the picker reads the counts.
+pub trait PieceAvailability: Send + Sync {
+    /// A peer has these pieces now (its bitfield, as sent).
+    fn add(&self, pieces: &BS);
+    /// A peer no longer counts for these pieces (it left, or sent a new bitfield).
+    fn remove(&self, pieces: &BS);
+    /// A peer has one more piece.
+    fn add_one(&self, piece: u32);
+}
+
 /// Picks pieces for one torrent while it runs. A new one is made on every resume.
 pub trait PiecePicker: Send + Sync {
+    /// Where librqbit reports who has which piece. Taken once, when the torrent starts.
+    fn availability(&self) -> Arc<dyn PieceAvailability>;
     fn pick(&mut self, req: PickRequest<'_>) -> Pick;
     fn inflight(&self, piece: u32) -> Option<Inflight>;
     fn for_each_inflight(&self, f: &mut dyn FnMut(u32, &Inflight));

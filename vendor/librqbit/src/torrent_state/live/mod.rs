@@ -127,7 +127,7 @@ use super::{
 pub(crate) fn membrane_file_order(
     file_infos: &crate::type_aliases::FileInfos,
     high: &[usize],
-) -> FilePriorities {
+) -> (FilePriorities, usize) {
     let mut pri: Vec<usize> = high
         .iter()
         .copied()
@@ -137,8 +137,9 @@ pub(crate) fn membrane_file_order(
         .filter(|i| !pri.contains(i))
         .collect();
     rest.sort_unstable_by_key(|id| file_infos.get(*id).map(|fi| fi.relative_filename.as_path()));
+    let first = pri.len();
     pri.extend(rest);
-    pri
+    (pri, first)
 }
 
 fn make_piece_bitfield(lengths: &Lengths) -> BF {
@@ -152,6 +153,8 @@ pub(crate) struct TorrentStateLocked {
 
     // The sorted file list in which order to download them.
     file_priorities: FilePriorities,
+    // Membrane: how many of them are files to fetch first.
+    membrane_first_files: usize,
 
     // If this is None, then it was already used
     fatal_errors_tx: Option<tokio::sync::oneshot::Sender<anyhow::Error>>,
@@ -289,7 +292,7 @@ impl TorrentStateLive {
         let lengths = *paused.chunk_tracker.get_lengths();
 
         // Membrane: files marked high priority first, then the rest by name.
-        let file_priorities = membrane_file_order(
+        let (file_priorities, membrane_first_files) = membrane_file_order(
             &paused.metadata.file_infos,
             &paused.shared.membrane.high_priority_files(),
         );
@@ -301,6 +304,8 @@ impl TorrentStateLive {
             ChunkInfo,
         )>();
         let session_traffic = paused.shared.session.upgrade().map(|s| s.traffic.clone());
+        let picker = paused.shared.membrane.picker.create(lengths.total_pieces());
+        let availability = picker.availability();
 
         let state = Arc::new(TorrentStateLive {
             shared: paused.shared.clone(),
@@ -310,13 +315,12 @@ impl TorrentStateLive {
                 stats: Default::default(),
                 states: Default::default(),
                 live_outgoing_peers: Default::default(),
+                availability: Some(availability),
             },
             _locked: RwLock::new(TorrentStateLocked {
-                pieces: Some(PieceTracker::new(
-                    paused.chunk_tracker,
-                    paused.shared.membrane.picker.create(lengths.total_pieces()),
-                )),
+                pieces: Some(PieceTracker::new(paused.chunk_tracker, picker)),
                 file_priorities,
+                membrane_first_files,
                 fatal_errors_tx: Some(fatal_errors_tx),
                 unflushed_bitv_bytes: 0,
             }),
@@ -1597,6 +1601,7 @@ impl PeerHandler {
                 let TorrentStateLocked {
                     pieces,
                     file_priorities,
+                    membrane_first_files,
                     ..
                 } = &mut **g;
                 let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
@@ -1605,6 +1610,7 @@ impl PeerHandler {
                     peer_avg_time: self.counters.average_piece_download_time(),
                     priority_pieces: self.state.streams.iter_next_pieces(&self.state.lengths),
                     file_priorities,
+                    first_files: *membrane_first_files,
                     file_infos: &self.state.metadata.file_infos,
                     peer_has_piece: |p| bf.get(p.get() as usize).map(|v| *v) == Some(true),
                     can_steal: |p| {
@@ -1697,7 +1703,15 @@ impl PeerHandler {
                     live.bitfield = make_piece_bitfield(&self.state.lengths);
                 }
                 match live.bitfield.get_mut(have as usize) {
-                    Some(mut v) => *v = true,
+                    Some(mut v) => {
+                        // Membrane: count it once for rarest first.
+                        if !*v
+                            && let Some(a) = &self.state.peers.availability
+                        {
+                            a.add_one(have);
+                        }
+                        *v = true
+                    }
                     None => {
                         warn!(
                             id = self.state.shared.id,
