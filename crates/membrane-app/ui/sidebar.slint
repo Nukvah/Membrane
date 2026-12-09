@@ -93,6 +93,8 @@ export component Sidebar inherits Rectangle {
     callback settings();
     callback create();
     callback statistics();
+    // Download / Upload clicked: Settings on the speed limits.
+    callback speeds();
     callback drag();
     callback toggle-maximized();
     width: 208px;
@@ -215,8 +217,26 @@ export component Sidebar inherits Rectangle {
             padding-top: 12px;
             padding-bottom: 4px;
             spacing: 6px;
-            Total { label: "Download"; value: root.total-down; tint: Tokens.down; }
-            Total { label: "Upload"; value: root.total-up; tint: Tokens.up; }
+            // Download and Upload open the speed limits.
+            Rectangle {
+                height: speeds.preferred-height;
+                accessible-role: button;
+                accessible-label: "Speed limits";
+                Rectangle {
+                    x: -6px;
+                    y: -3px;
+                    width: parent.width + 12px;
+                    height: parent.height + 6px;
+                    border-radius: 6px;
+                    background: speeds-ta.has-hover ? Tokens.side-hover : transparent;
+                }
+                speeds := VerticalLayout {
+                    spacing: 6px;
+                    Total { label: "Download"; value: root.total-down; tint: Tokens.down; }
+                    Total { label: "Upload"; value: root.total-up; tint: Tokens.up; }
+                }
+                speeds-ta := TouchArea { mouse-cursor: pointer; clicked => { root.speeds(); } }
+            }
             if root.free-space != "": Total { label: "Free space"; value: root.free-space; }
             Total { label: "This month"; value: root.month-used; rest: root.month-cap; }
         }

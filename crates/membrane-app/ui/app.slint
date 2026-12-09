@@ -377,6 +377,12 @@ export component AppWindow inherits Window {
                         root.view-changed(3);
                     }
                 }
+                speeds => {
+                    SettingsData.page = 0;
+                    SettingsData.reveal-limits = true;
+                    root.view = 1;
+                    root.view-changed(1);
+                }
                 drag => { root.window-drag(); }
                 toggle-maximized => { root.window-toggle-maximized(); }
             }

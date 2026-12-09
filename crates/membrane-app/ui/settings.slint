@@ -29,6 +29,9 @@ export struct ControllerRow {
 export global SettingsData {
     // 0 Speed & data, 1 General, 2 Remote, 3 About (always last).
     in-out property <int> page: 0;
+    // Set before opening Settings from the sidebar's speeds: the page scrolls to the
+    // speed limits once they are laid out.
+    in-out property <bool> reveal-limits;
     in-out property <string> search;
     // Tiles that match the search (by tile number, see Tile.index); empty search: all.
     in property <[bool]> hits;
@@ -1569,6 +1572,11 @@ export component SettingsView inherits Rectangle {
     // Each page starts at its top.
     property <int> page: SettingsData.page;
     changed page => { sv.content-y = 0; }
+    // Brings a group `top` from the column's top to the top of the view (12 px below it),
+    // as far as the page scrolls.
+    function scroll-to(top: length) {
+        sv.content-y = max(min(sv.visible-height - sv.content-height, 0px), -(top + 22px - 12px));
+    }
     sv := ScrollView {
         HorizontalLayout {
             alignment: center;
@@ -1581,7 +1589,18 @@ export component SettingsView inherits Rectangle {
                 alignment: start;
                 spacing: 22px;
                 if SettingsData.page == 0: CapGroup { }
-                if SettingsData.page == 0: LimitsGroup { }
+                if SettingsData.page == 0: limits := LimitsGroup {
+                    // Once laid out (the next frame), not at init, when the groups above
+                    // may not have their height yet.
+                    Timer {
+                        interval: 1ms;
+                        running: SettingsData.reveal-limits;
+                        triggered => {
+                            SettingsData.reveal-limits = false;
+                            root.scroll-to(limits.y);
+                        }
+                    }
+                }
                 if SettingsData.page == 0: ScheduleGroup { }
                 if SettingsData.page == 0: ConnectionsGroup { }
                 if SettingsData.page == 1: DownloadsGroup { }
