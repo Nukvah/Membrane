@@ -147,6 +147,7 @@ impl Peer {
     }
 
     pub fn destroy(self, counters: &PeerStates) {
+        counters.membrane_peer_gone(&self.state);
         for counter in [&counters.session_stats, &counters.stats] {
             counter.dec(&self.state);
         }
@@ -156,6 +157,7 @@ impl Peer {
     }
 
     pub fn set_state(&mut self, new: PeerState, counters: &PeerStates) -> PeerState {
+        counters.membrane_peer_gone(&self.state);
         for counter in [&counters.session_stats, &counters.stats] {
             counter.incdec(&self.state, &new);
         }

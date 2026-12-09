@@ -79,11 +79,7 @@ impl TorrentStateLive {
                 if let Some(bits) = pieces.chunks().membrane_selected().get(..total) {
                     selected.copy_from_bitslice(bits);
                 }
-                inflight.extend(
-                    pieces
-                        .iter_inflight()
-                        .map(|(piece, f)| (piece.get(), f.peer)),
-                );
+                pieces.for_each_inflight(&mut |piece, f| inflight.push((piece, f.peer)));
             }
         }
         // Pieces shown, in torrent order. Nothing picked: show them all.
@@ -128,7 +124,9 @@ impl TorrentStateLive {
 
     /// Download the given files before all others.
     pub(crate) fn membrane_set_file_order(&self, high: &[usize]) {
-        let order = super::membrane_file_order(&self.metadata.file_infos, high);
-        self.lock_write("membrane_set_file_order").file_priorities = order;
+        let (order, first) = super::membrane_file_order(&self.metadata.file_infos, high);
+        let mut g = self.lock_write("membrane_set_file_order");
+        g.file_priorities = order;
+        g.membrane_first_files = first;
     }
 }

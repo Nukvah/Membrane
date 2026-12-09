@@ -49,6 +49,7 @@ async fn main() -> anyhow::Result<()> {
                 membrane_traffic: Some(std::sync::Arc::new(
                     membrane_engine::traffic::MeterFactory,
                 )),
+                membrane_picker: Some(std::sync::Arc::new(membrane_engine::picker::PickerFactory)),
                 fastresume: false,
                 disable_local_service_discovery: true,
                 disable_trackers: true,

@@ -64,6 +64,7 @@ pub mod membrane;
 mod merge_streams;
 mod peer_connection;
 mod peer_info_reader;
+pub mod piece_picker;
 mod piece_tracker;
 mod read_buf;
 mod session;
