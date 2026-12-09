@@ -46,6 +46,9 @@ used through `[patch.crates-io]`; its first commit is unchanged. Change: `Tracke
 keeps a `TrackerReport` with each tracker's last answer (working or the error, seeders, leechers,
 peers handed out, next announce), and marks them stopped when the torrent pauses.
 `TrackerReport::reannounce` wakes every tracker that waits for its next announce (Force re-announce).
+Second change, in `tracker_comms_udp.rs`: the UDP tracker socket falls back to IPv4 only when an
+IPv6 socket can't be opened (a kernel booted with IPv6 off, some containers); the session used to
+fail to start there. `membrane-core` turns on librqbit's `ipv4_only` in the same case.
 
 ## i-slint-backend-winit 1.19.1
 
