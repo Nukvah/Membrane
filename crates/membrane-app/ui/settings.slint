@@ -101,6 +101,7 @@ export global SettingsData {
     in property <string> port-note: "TCP and uTP";
     in-out property <bool> upnp: true;
     in-out property <bool> discovery: true;
+    in-out property <int> encryption: 1; // 0 off, 1 allowed, 2 required
     in property <string> network-note;
 
     // Seeding
@@ -1018,9 +1019,13 @@ Middle {
     SettingRow {
         inset: 18px;
         label: "Encryption";
-        hint: "Not supported by the torrent engine yet";
+        hint: SettingsData.encryption == 0 ? "Never encrypt; encrypted peers are turned away" : SettingsData.encryption == 2 ? "All data encrypted; only peers that encrypt" : "Hides connections from traffic filters";
         last: SettingsData.network-note == "";
-        Pill { text: "Not available"; }
+        Segmented {
+            options: ["Off", "Allowed", "Required"];
+            current <=> SettingsData.encryption;
+            picked => { SettingsData.changed(); }
+        }
     }
     if SettingsData.network-note != "": GroupNote { text: SettingsData.network-note; }
 }

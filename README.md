@@ -34,7 +34,7 @@
   - **Speed & data:** a monthly data cap with usage per day and an action at the cap,
     speed limits, scheduled limits, connection limits and a download queue.
   - **General:** save folders, listening port, UPnP, DHT / peer exchange / local discovery,
-    seeding goals, open at login, notifications, theme (light, dark, follow the system).
+    connection encryption (off, allowed, required), seeding goals, open at login, notifications, theme (light, dark, follow the system).
   - **Remote:** a web interface: a page any browser on your network (a phone, another
     computer) can open with a password, to see the list, add, pause, resume and remove.
     Or Linked: pair two Membranes with a one-time code, then pick the other computer in the

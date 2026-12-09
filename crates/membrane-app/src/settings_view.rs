@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::{
     AppWindow, DayBar, LicenseLine, SettingsData, format,
     settings::{
-        self, CapAction, CapUnit, Rate, RateUnit, RemoteMode, SeedAction, Settings, Theme, number, parse_clock,
+        self, CapAction, CapUnit, Encryption, Rate, RateUnit, RemoteMode, SeedAction, Settings, Theme, number, parse_clock,
         parse_number,
     },
     usage::{self, Month},
@@ -150,6 +150,11 @@ impl SettingsView {
         });
         d.set_upnp(s.network.upnp);
         d.set_discovery(s.network.discovery);
+        d.set_encryption(match s.network.encryption {
+            Encryption::Off => 0,
+            Encryption::Allowed => 1,
+            Encryption::Required => 2,
+        });
 
         d.set_seed_ratio(if s.seeding.ratio > 0.0 {
             number(s.seeding.ratio).into()
@@ -249,6 +254,11 @@ impl SettingsView {
         }
         s.network.upnp = d.get_upnp();
         s.network.discovery = d.get_discovery();
+        s.network.encryption = match d.get_encryption() {
+            0 => Encryption::Off,
+            2 => Encryption::Required,
+            _ => Encryption::Allowed,
+        };
 
         let seed = |text: SharedString, old: f64| {
             if text.trim().is_empty() {

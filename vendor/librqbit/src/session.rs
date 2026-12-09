@@ -458,6 +458,9 @@ pub struct SessionOptions {
 
     /// Membrane: decides which peers we upload to (membrane-engine). Required.
     pub membrane_choker: Option<Arc<dyn crate::choke::ChokerFactory>>,
+    /// Membrane: encrypted connections and the Encryption setting (membrane-engine's MSE).
+    /// Required.
+    pub membrane_crypto: Option<Arc<dyn crate::peer_crypto::PeerCrypto>>,
 
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
@@ -539,6 +542,7 @@ impl Default for SessionOptions {
             membrane_traffic: None,
             membrane_picker: None,
             membrane_choker: None,
+            membrane_crypto: None,
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
@@ -788,6 +792,11 @@ impl Session {
                     utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
                     bind_device: bind_device.clone(),
                     ipv4_only: opts.ipv4_only,
+                    membrane_crypto: Some(
+                        opts.membrane_crypto
+                            .clone()
+                            .context("no encryption: set SessionOptions::membrane_crypto")?,
+                    ),
                 })
                 .await
                 .context("error creating stream connector")?,
@@ -984,7 +993,7 @@ impl Session {
         addr: SocketAddr,
         kind: ConnectionKind,
         mut reader: BoxAsyncReadVectored,
-        writer: BoxAsyncWrite,
+        mut writer: BoxAsyncWrite,
     ) -> anyhow::Result<(Arc<TorrentStateLive>, CheckedIncomingConnection)> {
         let rwtimeout = self
             .peer_opts
@@ -1007,11 +1016,65 @@ impl Session {
             bail!("Incoming ip {incoming_ip} is not in allowlist");
         }
 
+        // Membrane: a plain handshake starts with "\x13BitTorrent protocol"; anything else
+        // may be an encrypted one (see `peer_crypto`).
+        use crate::{
+            Error,
+            peer_connection::with_timeout,
+            peer_crypto::{DecryptRead, EncryptWrite},
+        };
+        let mut first = [0u8; 20];
+        with_timeout("reading", rwtimeout, async {
+            tokio::io::AsyncReadExt::read_exact(&mut reader, &mut first)
+                .await
+                .map_err(Error::ReadHandshake)
+        })
+        .await
+        .context("error reading handshake")?;
+        let plain = first[0] == 19 && &first[1..] == b"BitTorrent protocol";
+        let crypto = self.connector.membrane_crypto();
+        let mut encrypted_for = None;
+        let first: Vec<u8> = if plain {
+            if crypto.is_some_and(|(p, _)| p == crate::peer_crypto::Encryption::Required) {
+                bail!("plaintext peer, but encryption is required");
+            }
+            first.to_vec()
+        } else {
+            let Some((_, crypto)) =
+                crypto.filter(|(p, _)| *p != crate::peer_crypto::Encryption::Off)
+            else {
+                bail!("not a BitTorrent handshake, or an encrypted one with encryption off");
+            };
+            let hashes: Vec<[u8; 20]> = self
+                .db
+                .read()
+                .torrents
+                .values()
+                .map(|t| t.info_hash().0)
+                .collect();
+            let enc = with_timeout("encrypted handshake", rwtimeout, async {
+                crypto
+                    .respond(&mut reader, &mut writer, first.to_vec(), hashes)
+                    .await
+                    .map_err(Error::Anyhow)
+            })
+            .await
+            .context("encrypted handshake")?;
+            if let Some(c) = enc.cipher {
+                reader = Box::new(DecryptRead::new(reader, c.decrypt));
+                writer = Box::new(EncryptWrite::new(writer, c.encrypt));
+            }
+            encrypted_for = Some(enc.info_hash);
+            enc.leftover
+        };
         let mut read_buf = ReadBuf::new();
         let h = read_buf
-            .read_handshake(&mut reader, rwtimeout)
+            .read_handshake(&mut reader, &first, rwtimeout)
             .await
             .context("error reading handshake")?;
+        if encrypted_for.is_some_and(|ih| ih != h.info_hash.0) {
+            bail!("encrypted handshake and handshake name different torrents");
+        }
         trace!("received handshake from {addr}: {:?}", h);
         if crate::membrane::is_public_ip(addr.ip()) {
             self.membrane_incoming_public

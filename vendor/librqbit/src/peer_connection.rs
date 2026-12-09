@@ -4,7 +4,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Error, Result, session::CheckedIncomingConnection, stream_connect::ConnectionKind};
+use crate::{
+    Error, Result,
+    peer_crypto::{DecryptRead, EncryptWrite, Encryption},
+    session::CheckedIncomingConnection,
+    stream_connect::ConnectionKind,
+};
 use buffers::{ByteBuf, ByteBufOwned};
 use futures::TryFutureExt;
 use librqbit_core::{
@@ -245,17 +250,58 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             let mut write_buf = [0u8; HANDSHAKE_BUF];
             let handshake = Handshake::new(self.info_hash, self.peer_id);
             let hsz = handshake.serialize_unchecked_len(&mut write_buf);
-            with_timeout(
-                "writing",
-                rwtimeout,
-                write
-                    .write_all(&write_buf[..hsz])
-                    .map_err(Error::WriteHandshake),
-            )
-            .await?;
+
+            // Membrane: encrypted first unless Encryption is off; with it allowed, a peer
+            // that doesn't answer the encrypted handshake is tried again in plaintext.
+            // Our handshake travels inside the encrypted one.
+            let mut sent = false;
+            let mut first = Vec::new();
+            if let Some((policy, crypto)) = self
+                .connector
+                .membrane_crypto()
+                .filter(|(p, _)| *p != Encryption::Off)
+            {
+                let tried = with_timeout("encrypted handshake", rwtimeout, async {
+                    crypto
+                        .initiate(&mut read, &mut write, self.info_hash.0, write_buf[..hsz].to_vec())
+                        .await
+                        .map_err(Error::Anyhow)
+                })
+                .await;
+                match tried {
+                    Ok(enc) => {
+                        if let Some(c) = enc.cipher {
+                            read = Box::new(DecryptRead::new(read, c.decrypt));
+                            write = Box::new(EncryptWrite::new(write, c.encrypt));
+                        }
+                        first = enc.leftover;
+                        sent = true;
+                    }
+                    Err(e) if policy == Encryption::Allowed => {
+                        trace!("encrypted handshake failed, trying plaintext: {e:#}");
+                        (_, read, write) = with_timeout(
+                            "connecting",
+                            connect_timeout,
+                            self.connector.connect(self.addr),
+                        )
+                        .await?;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            if !sent {
+                with_timeout(
+                    "writing",
+                    rwtimeout,
+                    write
+                        .write_all(&write_buf[..hsz])
+                        .map_err(Error::WriteHandshake),
+                )
+                .await?;
+            }
 
             let mut read_buf = ReadBuf::new();
-            let h = read_buf.read_handshake(&mut read, rwtimeout).await?;
+            let h = read_buf.read_handshake(&mut read, &first, rwtimeout).await?;
             let handshake_supports_extended = h.supports_extended();
             trace!(
                 peer_id=?h.peer_id,

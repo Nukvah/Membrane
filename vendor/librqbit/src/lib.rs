@@ -46,6 +46,7 @@ mod api_error;
 mod bitv;
 mod bitv_factory;
 pub mod choke;
+pub mod peer_crypto;
 mod chunk_tracker;
 mod create_torrent_file;
 mod dht_utils;

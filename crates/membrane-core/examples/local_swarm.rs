@@ -57,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
             membrane_picker: Some(std::sync::Arc::new(membrane_engine::picker::PickerFactory)),
             // Unchokes everyone, so the test swarm moves data at once (see `UnchokeAll`).
             membrane_choker: Some(std::sync::Arc::new(membrane_engine::choke::UnchokeAll)),
+            membrane_crypto: Some(std::sync::Arc::new(membrane_engine::mse::Mse(membrane_core::encryption_from_env().unwrap_or_default()))),
             fastresume: false,
             disable_local_service_discovery: true,
             ipv4_only: true,

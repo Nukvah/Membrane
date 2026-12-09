@@ -42,6 +42,7 @@ fn main() -> anyhow::Result<()> {
     };
     opts.download_limit = env_limit("MEMBRANE_DOWN_LIMIT");
     opts.upload_limit = env_limit("MEMBRANE_UP_LIMIT");
+    opts.encryption = membrane_core::encryption_from_env().unwrap_or(opts.encryption);
     opts.listen_port = Some(port);
     opts.enable_dht = false;
     opts.enable_pex = false;

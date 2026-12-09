@@ -69,6 +69,8 @@ pub struct EngineOptions {
     pub enable_lsd: bool,
     /// Reserve each file's full size on disk when a torrent starts.
     pub preallocate: bool,
+    /// Encrypted peer connections: off, allowed (the default) or required.
+    pub encryption: Encryption,
 }
 
 impl EngineOptions {
@@ -88,7 +90,20 @@ impl EngineOptions {
             enable_pex: true,
             enable_lsd: true,
             preallocate: false,
+            encryption: Encryption::Allowed,
         }
+    }
+}
+
+pub use librqbit::peer_crypto::Encryption;
+
+/// `MEMBRANE_ENCRYPTION` (off, allowed or required), for the examples and test swarms.
+pub fn encryption_from_env() -> Option<Encryption> {
+    match std::env::var("MEMBRANE_ENCRYPTION").ok()?.as_str() {
+        "off" => Some(Encryption::Off),
+        "allowed" => Some(Encryption::Allowed),
+        "required" => Some(Encryption::Required),
+        _ => None,
     }
 }
 
@@ -323,6 +338,7 @@ impl Engine {
                 membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
                 membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
                 membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
+                membrane_crypto: Some(Arc::new(membrane_engine::mse::Mse(opts.encryption))),
                 // Fast resume keeps a bitfield of finished pieces next to the session list,
                 // so a restart only spot-checks a few pieces instead of hashing everything.
                 fastresume: opts.state_dir.is_some(),
