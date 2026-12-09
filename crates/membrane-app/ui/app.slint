@@ -3,9 +3,9 @@
 // Look: Quiet native (see docs/design/quiet-native/README.md).
 
 import { ListView, Palette } from "std-widgets.slint";
-import { Tokens, Icons, Icon, SlideName } from "theme.slint";
+import { Tokens, Icons, Icon } from "theme.slint";
 import { AddDialog, RemoveDialog, FileRow, SaveFolder } from "dialogs.slint";
-import { Inspector, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg } from "detail.slint";
+import { Inspector, WideFiles, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem } from "detail.slint";
 import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
 import { Sidebar, SideItem, SideComputer } from "sidebar.slint";
@@ -21,7 +21,7 @@ import "fonts/FunnelSans-Bold.ttf";
 import "fonts/FunnelSans-ExtraBold.ttf";
 import "fonts/RobotoMono-Regular.ttf";
 
-export { SideItem, SideComputer, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, NameSeg, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow }
+export { SideItem, SideComputer, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -125,11 +125,12 @@ component Row inherits Rectangle {
                     alignment: end;
                     horizontal-stretch: 1;
                     min-width: 60px;
-                    SlideName {
+                    Text {
                         text: item.name;
-                        hovered: ta.has-hover;
+                        color: Tokens.ink;
                         font-size: 13.5px;
                         font-weight: 500;
+                        overflow: elide;
                     }
                 }
                 Text { text: item.size; font-size: 12.5px; color: Tokens.ink-dim; vertical-alignment: bottom; }
@@ -343,7 +344,7 @@ export component AppWindow inherits Window {
         }
 
         HorizontalLayout {
-            Sidebar {
+            sidebar := Sidebar {
                 statuses: root.side-statuses;
                 folders: root.side-folders;
                 current: root.filter;
@@ -501,6 +502,19 @@ export component AppWindow inherits Window {
                 minimize => { root.window-minimize(); }
                 close => { root.window-close(); }
             }
+        }
+
+        // The Files tab opened wide: over the list and the inspector, right of the sidebar.
+        if root.view == 0 && DetailData.files-wide && DetailData.has-selection && DetailData.tab == 3: WideFiles {
+            x: sidebar.width;
+            y: 0;
+            width: root.width - sidebar.width;
+            height: root.height;
+            maximized: root.window-maximized;
+            drag => { root.window-drag(); }
+            toggle-maximized => { root.window-toggle-maximized(); }
+            minimize => { root.window-minimize(); }
+            close => { root.window-close(); }
         }
     }
 

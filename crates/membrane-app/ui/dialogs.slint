@@ -4,7 +4,7 @@
 // docs/design/quiet-native/mockups/add-torrent*; the others share its parts.
 
 import { ListView } from "std-widgets.slint";
-import { Tokens, Icons, Icon, Check, SlideName } from "theme.slint";
+import { Tokens, Icons, Icon, Check } from "theme.slint";
 
 // One line of the file tree in the add dialog.
 export struct FileRow {
@@ -320,11 +320,12 @@ component FileLine inherits Rectangle {
             alignment: center;
             horizontal-stretch: 1;
             min-width: 60px;
-            SlideName {
+            Text {
                 text: root.f.name + (root.f.folder ? "/" : "");
-                hovered: row-ta.has-hover;
-                ink: root.f.checked == 0 ? Tokens.ink-faint : Tokens.ink;
+                color: root.f.checked == 0 ? Tokens.ink-faint : Tokens.ink;
+                font-size: 13px;
                 font-weight: root.f.folder && root.f.depth == 0 ? 500 : 300;
+                overflow: elide;
             }
         }
         Text { text: root.f.size; color: Tokens.ink-dim; font-size: 13px; vertical-alignment: center; }

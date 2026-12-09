@@ -2,6 +2,7 @@
 //! and key/values always, and only the tab on screen, at most once a second.
 
 use std::{
+    cell::Cell,
     cmp::Ordering,
     collections::{HashMap, VecDeque},
     net::IpAddr,
@@ -13,10 +14,10 @@ use std::{
 use membrane_core::{
     Detail, Engine, Priority, Status, TorrentRow, Tracker, TrackerStatus, Want,
 };
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, StyledText, VecModel};
 
 use crate::{
-    AppWindow, CountryChip, DetailData, NameSeg, PeerItem, PieceDot, SourceCard,
+    AppWindow, CountryChip, DetailData, PeerItem, PieceDot, SourceCard, Tokens,
     TrackerItem, TreeItem, format,
     geo::{self, Country},
     sync_model,
@@ -131,10 +132,13 @@ struct Models {
     more_countries: Rc<VecModel<CountryChip>>,
     peers: Rc<VecModel<PeerItem>>,
     files: Rc<TreeModel<TreeItem>>,
+    /// Colour of search matches in file names (the theme's dark orange), read each refresh.
+    hit_ink: Rc<Cell<Color>>,
 }
 
 impl Models {
     fn new(icons: SharedIcons) -> Self {
+        let hit_ink = Rc::new(Cell::new(Color::from_rgb_u8(0x8A, 0x43, 0x13)));
         Self {
             dots: Rc::default(),
             fastest: Rc::default(),
@@ -143,7 +147,11 @@ impl Models {
             countries: Rc::default(),
             more_countries: Rc::default(),
             peers: Rc::default(),
-            files: Rc::new(TreeModel::new(move |l| tree_item(l, &icons))),
+            files: Rc::new(TreeModel::new({
+                let hit_ink = hit_ink.clone();
+                move |l| tree_item(l, &icons, hit_ink.get())
+            })),
+            hit_ink,
         }
     }
 }
@@ -226,6 +234,7 @@ impl DetailView {
         };
         d.set_has_selection(true);
         d.set_tab(self.tab as i32);
+        self.models.hit_ink.set(ui.global::<Tokens>().get_rare_ink());
         d.set_title(row.name.as_str().into());
         d.set_subtitle(subtitle(row, chrono::Local::now()).into());
         d.set_live(detail.live);
@@ -731,20 +740,40 @@ fn counts_line(t: &Tracker) -> String {
     if parts.is_empty() { "Working".to_owned() } else { parts.join(" · ") }
 }
 
-fn tree_item(l: &Line, icons: &SharedIcons) -> TreeItem {
+fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
     let icon = icons.try_borrow_mut().ok().and_then(|mut i| i.for_line(&l.name, l.folder));
     let progress = if l.len == 0 {
         1.0
     } else {
         (l.done as f64 / l.len as f64) as f32
     };
+    let size = format::size(l.len);
+    let percent = format!("{:.0}%", (progress * 100.0).floor());
+    // The short name: what is left after the start its folder says once.
+    let skip = if l.cut > 0 && l.cut < l.name.len() {
+        l.cut + (l.name.len() - l.cut - l.name[l.cut..].trim_start().len())
+    } else {
+        0
+    };
+    let searching = !l.hits.is_empty();
+    let (marked, marked_tail) = if searching {
+        (
+            marked(&l.name, &l.hits, 0, hit_ink),
+            if skip > 0 { marked(&l.name, &l.hits, skip, hit_ink) } else { StyledText::default() },
+        )
+    } else {
+        (StyledText::default(), StyledText::default())
+    };
     TreeItem {
         depth: l.depth as i32,
         name: l.name.as_str().into(),
+        shown: breakable(&l.name).into(),
         folder: l.folder,
         expanded: l.expanded,
         checked: l.checked as i32,
-        line: format!("{} · {:.0}%", format::size(l.len), (progress * 100.0).floor()).into(),
+        line: format!("{size} · {percent}").into(),
+        size: size.into(),
+        percent: percent.into(),
         progress,
         priority: match l.priority {
             Some(Priority::High) => 0,
@@ -753,30 +782,82 @@ fn tree_item(l: &Line, icons: &SharedIcons) -> TreeItem {
             None => 3,
         },
         complete: l.done >= l.len,
-        segs: ModelRc::new(VecModel::from(segments(&l.name, &l.hits))),
+        tail: if skip > 0 { breakable(&l.name[skip..]).into() } else { SharedString::new() },
+        shared: breakable(l.shared.trim_end()).into(),
+        searching,
+        marked,
+        marked_tail,
         selected: l.selected,
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
     }
 }
 
-fn segments(name: &str, hits: &[(usize, usize)]) -> Vec<NameSeg> {
-    if hits.is_empty() {
-        return Vec::new();
+/// `name[from..]` as styled text with the search matches underlined in `ink`; a shortened
+/// name starts with "…". Matches inside the part left out are dropped, cut ones kept in part.
+fn marked(name: &str, hits: &[(usize, usize)], from: usize, ink: Color) -> StyledText {
+    let mut md = String::with_capacity(name.len() * 2);
+    if from > 0 {
+        md.push('…');
     }
-    let mut v = Vec::new();
-    let mut at = 0;
+    let mut at = from;
     for &(a, b) in hits {
-        if a > at {
-            v.push(NameSeg { text: name[at..a].into(), hit: false });
+        let (a, b) = (a.max(from), b);
+        if b <= a {
+            continue;
         }
-        v.push(NameSeg { text: name[a..b].into(), hit: true });
+        escape_md(&name[at..a], &mut md);
+        md.push_str(&format!(
+            "<u><font color=\"#{:02x}{:02x}{:02x}\">",
+            ink.red(),
+            ink.green(),
+            ink.blue()
+        ));
+        escape_md(&name[a..b], &mut md);
+        md.push_str("</font></u>");
         at = b;
     }
-    if at < name.len() {
-        v.push(NameSeg { text: name[at..].into(), hit: false });
+    escape_md(&name[at..], &mut md);
+    StyledText::from_markdown(&md).unwrap_or_else(|_| StyledText::from_plain_text(&name[from..]))
+}
+
+/// Markdown escaping for a file name: every ASCII punctuation mark taken literally, and
+/// places to wrap added as in [`breakable`].
+fn escape_md(s: &str, out: &mut String) {
+    for c in breakable(s).chars() {
+        if c.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(c);
     }
-    v
+}
+
+/// Zero-width space: lets a line wrap there without showing anything.
+const ZWSP: char = '\u{200B}';
+/// A run of letters longer than this gets a place to wrap anyway.
+const LONG_RUN: usize = 24;
+
+/// A name with places to wrap added where a reader expects them: after dots and
+/// underscores ("Starfall.Chronicles.S02E01…" has no spaces), and inside very long runs
+/// (hashes), so a name never runs past the edge of its column.
+fn breakable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + s.len() / 8);
+    let mut run = 0;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c.is_whitespace() || c == '-' {
+            run = 0;
+            continue;
+        }
+        run += 1;
+        let more = chars.peek().is_some_and(|n| !n.is_whitespace());
+        if more && (matches!(c, '.' | '_') || run >= LONG_RUN) {
+            out.push(ZWSP);
+            run = 0;
+        }
+    }
+    out
 }
 
 
@@ -932,6 +1013,16 @@ fn short_path(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_get_places_to_wrap() {
+        let z = |s: &str| s.replace(ZWSP, "|");
+        assert_eq!(z(&breakable("Starfall.S02E01.mkv")), "Starfall.|S02E01.|mkv");
+        assert_eq!(z(&breakable("a_b c.")), "a_|b c.");
+        assert_eq!(z(&breakable("Moonforge - 01 (1080p).mkv")), "Moonforge - 01 (1080p).|mkv");
+        let hash = "0123456789ABCDEF0123456789ABCDEF";
+        assert_eq!(z(&breakable(hash)), "0123456789ABCDEF01234567|89ABCDEF");
+    }
 
     #[test]
     fn speed_chart_scale_and_limits() {
