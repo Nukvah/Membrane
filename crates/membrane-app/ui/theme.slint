@@ -161,6 +161,8 @@ export global Icons {
     out property <string> list: "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01";
     out property <string> alert: "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z";
     out property <string> copy: "M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9";
+    // Two corners pulling apart: open wide.
+    out property <string> expand: "M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6";
 }
 
 export component Icon inherits Path {
@@ -284,30 +286,4 @@ export component Field inherits Rectangle {
     height: 46px;
     border-radius: 14px;
     background: Tokens.field;
-}
-
-// A name that is cut off slides left on hover to show its end, and back on leave.
-export component SlideName inherits Rectangle {
-    in property <string> text;
-    in property <length> font-size: 13px;
-    in property <int> font-weight: 300;
-    in property <color> ink: Tokens.ink;
-    in property <bool> hovered;
-    property <length> full: label.preferred-width;
-    property <bool> cut: self.full > self.width;
-    clip: true;
-    height: label.preferred-height;
-    label := Text {
-        x: root.hovered && root.cut ? root.width - root.full : 0px;
-        // Elided at rest; whole while it slides (or slides back).
-        width: root.hovered || self.x < 0 ? root.full : root.width;
-        text: root.text;
-        color: root.ink;
-        font-size: root.font-size;
-        font-weight: root.font-weight;
-        overflow: elide;
-        // At a steady reading pace (about 80 px a second), after a short pause, so a long
-        // name doesn't fly past; never shorter than 0.9 s.
-        animate x { duration: max(900ms, (root.full - root.width) / 80px * 1000ms); delay: 250ms; easing: ease-in-out; }
-    }
 }

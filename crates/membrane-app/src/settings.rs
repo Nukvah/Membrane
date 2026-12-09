@@ -295,6 +295,8 @@ pub struct AppOptions {
     pub theme: Theme,
     /// Interface size in percent; 0 follows the system's scale. Read at start.
     pub interface_size: u32,
+    /// Files tab: leave out the start every file of a folder shares (its "Short names").
+    pub short_file_names: bool,
 }
 
 impl Default for AppOptions {
@@ -305,6 +307,7 @@ impl Default for AppOptions {
             notify_finished: true,
             theme: Theme::System,
             interface_size: 0,
+            short_file_names: true,
         }
     }
 }

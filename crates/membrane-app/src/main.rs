@@ -547,6 +547,12 @@ fn wire_detail(ui: &AppWindow) {
     d.on_peer_sort_order(|desc| with_app(move |app, ui| resort(ui, app, |v| v.peer_sort.desc = desc)));
     d.on_file_sort_pick(|k| with_app(move |app, ui| resort(ui, app, |v| v.sort_files(Some(k.max(0) as usize), None))));
     d.on_file_sort_order(|desc| with_app(move |app, ui| resort(ui, app, |v| v.sort_files(None, Some(desc)))));
+    d.on_short_names_changed(|on| {
+        with_app(move |app, _ui| {
+            app.settings.settings.app.short_file_names = on;
+            app.settings.save();
+        })
+    });
     d.on_country_picked(|i| {
         with_app(move |app, ui| {
             app.detail.pick_country(i);
@@ -2461,6 +2467,7 @@ impl App {
             _ => settings_view::theme_value(self.settings.settings.app.theme),
         };
         ui.global::<Tokens>().set_theme(theme);
+        ui.global::<DetailData>().set_short_names(self.settings.settings.app.short_file_names);
 
     }
 
