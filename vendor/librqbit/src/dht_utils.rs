@@ -7,7 +7,7 @@ use librqbit_core::torrent_metainfo::TorrentMetaV1Info;
 use tracing::{Instrument, debug, debug_span};
 
 use crate::{
-    peer_connection::PeerConnectionOptions, peer_info_reader, spawn_utils::BlockingSpawner,
+    peer_connection::PeerConnectionOptions, peer_info_reader, peer_wire::PeerWire,
     stream_connect::StreamConnector,
 };
 use librqbit_core::hash_id::Id20;
@@ -33,6 +33,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
     initial_addrs: Vec<SocketAddr>,
     addrs_stream: A,
     peer_connection_options: Option<PeerConnectionOptions>,
+    wire: Arc<dyn PeerWire>,
     connector: Arc<StreamConnector>,
     client_name_and_version: String,
 ) -> ReadMetainfoResult<A> {
@@ -44,6 +45,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
     let read_info_guarded = |addr| {
         let semaphore = &semaphore;
         let connector = connector.clone();
+        let wire = wire.clone();
         let client_name_and_version = client_name_and_version.clone();
         async move {
             let token = semaphore.acquire().await?;
@@ -52,9 +54,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                 peer_id,
                 info_hash,
                 peer_connection_options,
-                // This shouldn't be called anyway as we aren't reading/writing to disk, so it's
-                // ok not to use a shared one.
-                BlockingSpawner::new(1),
+                wire,
                 connector,
                 client_name_and_version,
             )

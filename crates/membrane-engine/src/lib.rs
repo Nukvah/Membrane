@@ -8,10 +8,10 @@
 //! - [`traffic`]: speed caps and byte counts (M7.2).
 //! - [`picker`]: which piece a peer downloads next (M7.3).
 //! - [`choke`]: which peers we upload to (M7.4).
-//! - [`mse`]: encrypted peer connections (M7.4).
+//! - [`wire`]: the peer connections themselves, encrypted or not (M7.4).
 
 pub mod choke;
-pub mod mse;
 pub mod picker;
 pub mod storage;
 pub mod traffic;
+pub mod wire;

@@ -65,8 +65,6 @@ pub(crate) struct StreamConnectorArgs {
     pub utp_socket: Option<Arc<UtpSocketUdp>>,
     pub bind_device: Option<BindDevice>,
     pub ipv4_only: bool,
-    /// Membrane: encrypted connections (see `peer_crypto`). None: never encrypt.
-    pub membrane_crypto: Option<Arc<dyn crate::peer_crypto::PeerCrypto>>,
 }
 
 impl SocksProxyConfig {
@@ -137,7 +135,6 @@ pub(crate) struct StreamConnector {
     utp_socket: Option<Arc<librqbit_utp::UtpSocketUdp>>,
     stats: ConnectStatsAtomic,
     ipv4_only: bool,
-    pub(crate) membrane_crypto: Option<Arc<dyn crate::peer_crypto::PeerCrypto>>,
 }
 
 impl StreamConnector {
@@ -163,7 +160,6 @@ impl StreamConnector {
             bind_device: config.bind_device,
             stats: Default::default(),
             ipv4_only: config.ipv4_only,
-            membrane_crypto: config.membrane_crypto,
         })
     }
 
@@ -207,14 +203,6 @@ impl StreamConnector {
             ),
         )
         .await
-    }
-
-    /// Membrane: the Encryption setting, and what runs the encrypted handshake.
-    pub(crate) fn membrane_crypto(
-        &self,
-    ) -> Option<(crate::peer_crypto::Encryption, &dyn crate::peer_crypto::PeerCrypto)> {
-        let c = self.membrane_crypto.as_deref()?;
-        Some((c.policy(), c))
     }
 
     pub fn stats(&self) -> &ConnectStatsAtomic {

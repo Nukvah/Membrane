@@ -1,28 +1,30 @@
+//! Reading messages from a peer: a ring buffer that holds one from the shared pool only
+//! while a message is not whole yet (M7.4 part 1), from librqbit's `read_buf.rs`.
+
 use std::{io::IoSliceMut, time::Duration};
 
-use crate::{Error, Result};
-use crate::{
-    peer_connection::with_timeout, type_aliases::BoxAsyncReadVectored,
-    vectored_traits::AsyncReadVectoredExt,
-};
+use librqbit::peer_wire::{AsyncReadVectoredExt, BoxAsyncReadVectored};
+use librqbit::{Error, Result};
+
+use super::with_timeout;
 use futures::{FutureExt, TryFutureExt};
 use peer_binary_protocol::{Handshake, Message, MessageDeserializeError};
 use tokio::io::AsyncReadExt;
 
-use crate::membrane_bufpool::{BUFLEN, PooledBuf};
+use super::bufpool::{BUFLEN, PooledBuf};
 
-/// Membrane: the first read of an idle connection goes here, without a buffer from the pool.
-/// Most messages of an idle peer (have, keep-alive, request) fit.
-/// Membrane: how long a connection we don't wait on may stay quiet. Peers send
-/// keep-alives every 2 minutes, so this leaves a margin over that.
-const MEMBRANE_IDLE_TIMEOUT: Duration = Duration::from_secs(150);
+/// How long a connection we don't wait on may stay quiet. Peers send keep-alives every 2
+/// minutes, so this leaves a margin over that.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(150);
 
+/// The first read of an idle connection goes here, without a buffer from the pool. Most
+/// messages of an idle peer (have, keep-alive, request) fit.
 const FIRST_READ: usize = 64;
 
 /// A ringbuffer for reading bittorrent messages from socket.
 /// Messages may thus span 2 slices (notably, Piece message and UtMetadata messages), which is reflected in their contents.
 pub struct ReadBuf {
-    // Membrane: from the shared pool, and only while a message is not whole yet (see
+    // From the shared pool, and only while a message is not whole yet (see
     // `read_message`). None when nothing is buffered.
     buf: Option<PooledBuf>,
     start: usize,
@@ -57,6 +59,32 @@ impl ReadBuf {
         }
     }
 
+    /// Starts with `leftover`, bytes read past the handshake.
+    pub fn with_leftover(leftover: &[u8]) -> Result<Self> {
+        let mut rb = Self::new();
+        if !leftover.is_empty() {
+            if leftover.len() > BUFLEN {
+                return Err(Error::Anyhow(anyhow::anyhow!(
+                    "too much data after the handshake"
+                )));
+            }
+            let mut buf = PooledBuf::take();
+            buf[..leftover.len()].copy_from_slice(leftover);
+            rb.buf = Some(buf);
+            rb.len = leftover.len();
+        }
+        Ok(rb)
+    }
+
+    /// What is buffered, as bytes (after the handshake: what was read past it).
+    pub fn into_leftover(self) -> Vec<u8> {
+        if self.len == 0 {
+            return Vec::new();
+        }
+        let (first, second) = as_slices!(self);
+        [first, second].concat()
+    }
+
     // Read the BT handshake.
     // This MUST be run as the first operation on the buffer.
     //
@@ -64,7 +92,7 @@ impl ReadBuf {
     // peer, or a proxy in between, writes it in more than one chunk), so keep
     // reading until it is complete. The timeout covers the whole handshake.
     //
-    // Membrane: `first` are bytes of it already read (to tell a plain handshake from an
+    // `first` are bytes of it already read (to tell a plain handshake from an
     // encrypted one).
     pub async fn read_handshake(
         &mut self,
@@ -75,7 +103,9 @@ impl ReadBuf {
         self.start = 0;
         self.len = first.len();
         if first.len() > BUFLEN {
-            return Err(Error::Anyhow(anyhow::anyhow!("too much data before the handshake")));
+            return Err(Error::Anyhow(anyhow::anyhow!(
+                "too much data before the handshake"
+            )));
         }
         let buf = self.buf.get_or_insert_with(PooledBuf::take);
         buf[..first.len()].copy_from_slice(first);
@@ -176,7 +206,7 @@ impl ReadBuf {
         quiet_ok: impl Fn() -> bool,
     ) -> Result<Message<'_>> {
         if self.len == 0 {
-            // Membrane: nothing buffered. A busy peer has the next bytes ready: read them
+            // nothing buffered. A busy peer has the next bytes ready: read them
             // into the buffer we hold. Otherwise give the buffer back while waiting, and
             // take one again once something arrives. (A read that isn't ready reads
             // nothing, so trying one is safe.)
@@ -194,18 +224,22 @@ impl ReadBuf {
         }
         if self.len == 0 {
             let mut first = [0u8; FIRST_READ];
-            // Membrane: a peer we don't wait on (both sides choked or not interested) may
-            // stay quiet up to MEMBRANE_IDLE_TIMEOUT, as it only owes us keep-alives. Checked
+            // a peer we don't wait on (both sides choked or not interested) may
+            // stay quiet up to IDLE_TIMEOUT, as it only owes us keep-alives. Checked
             // again after every `timeout`, as we may have asked it for blocks meanwhile.
             // (Reading nothing is safe to cancel.) Once a message started, the rest has to
             // arrive within `timeout`.
             let mut quiet = Duration::ZERO;
             let n = loop {
-                match with_timeout("reading", timeout, conn.read(&mut first).map_err(Error::Write))
-                    .await
+                match with_timeout(
+                    "reading",
+                    timeout,
+                    conn.read(&mut first).map_err(Error::Write),
+                )
+                .await
                 {
                     Err(Error::Timeout(_))
-                        if !timeout.is_zero() && quiet < MEMBRANE_IDLE_TIMEOUT && quiet_ok() =>
+                        if !timeout.is_zero() && quiet < IDLE_TIMEOUT && quiet_ok() =>
                     {
                         quiet += timeout;
                     }
@@ -292,12 +326,20 @@ mod tests {
     use std::{net::Ipv4Addr, task::Poll, time::Duration};
     use tokio::io::{AsyncRead, AsyncWriteExt};
 
-    use crate::{
-        tests::test_util::setup_test_logging, type_aliases::BoxAsyncReadVectored,
-        vectored_traits::AsyncReadVectored,
-    };
+    use librqbit::peer_wire::{AsyncReadVectored, BoxAsyncReadVectored};
 
-    use super::{BUFLEN, ReadBuf};
+    fn setup_test_logging() {}
+
+    use super::{BUFLEN, PooledBuf, ReadBuf};
+
+    /// A ReadBuf holding a zeroed buffer.
+    fn with_buf() -> ReadBuf {
+        let mut b = ReadBuf::new();
+        let mut buf = PooledBuf::take();
+        buf.fill(0);
+        b.buf = Some(buf);
+        b
+    }
 
     #[test]
     fn test_ringbuf_ranges() {
@@ -328,19 +370,19 @@ mod tests {
         b.start = 10;
         b.len = 10;
         assert_eq!(b.as_slice_ranges(), (10..20, 0..0));
-        b.advance(5);
+        advance!(b, 5);
         assert_eq!(b.as_slice_ranges(), (15..20, 0..0));
 
         b.start = BUFLEN - 5;
         b.len = 10;
         assert_eq!(b.as_slice_ranges(), (BUFLEN - 5..BUFLEN, 0..5));
-        b.advance(5);
+        advance!(b, 5);
         assert_eq!(b.as_slice_ranges(), (0..5, 0..0));
     }
 
     #[test]
     fn test_ringbuf_make_contiguous() {
-        let mut b = ReadBuf::new();
+        let mut b = with_buf();
         assert!(b.is_contiguous());
         assert!(b.make_contiguous().is_err());
 
@@ -350,17 +392,17 @@ mod tests {
             }
         }
 
-        fill(&mut b.buf[BUFLEN - 100..], 42);
-        fill(&mut b.buf[..200], 43);
+        fill(&mut b.buf.as_deref_mut().unwrap()[BUFLEN - 100..], 42);
+        fill(&mut b.buf.as_deref_mut().unwrap()[..200], 43);
         b.start = BUFLEN - 100;
         b.len = 300;
         assert!(!b.is_contiguous());
         assert!(b.make_contiguous().is_ok());
         assert_eq!(b.len, 300);
         assert_eq!(b.start, 0);
-        assert_eq!(&b.buf[..100], &[42u8; 100]);
-        assert_eq!(&b.buf[100..300], &[43u8; 200]);
-        assert_eq!(&b.buf[300..], &[0u8; BUFLEN - 300]);
+        assert_eq!(&b.buf.as_deref().unwrap()[..100], &[42u8; 100]);
+        assert_eq!(&b.buf.as_deref().unwrap()[100..300], &[43u8; 200]);
+        assert_eq!(&b.buf.as_deref().unwrap()[300..], &[0u8; BUFLEN - 300]);
     }
 
     #[test]
@@ -371,7 +413,8 @@ mod tests {
             if len == 0 {
                 return 0..0;
             }
-            let offset = unsafe { s.byte_offset_from(buf.buf.as_ptr()) } as usize;
+            let offset =
+                unsafe { s.byte_offset_from(buf.buf.as_deref().unwrap().as_ptr()) } as usize;
             offset..offset + len
         }
 
@@ -387,7 +430,7 @@ mod tests {
 
         #[track_caller]
         fn assert_one(start: usize, len: usize, ranges: [std::ops::Range<usize>; 2]) {
-            let mut b = ReadBuf::new();
+            let mut b = with_buf();
             b.start = start;
             b.len = len;
             let [f, s] = b.unfilled_ioslices();
@@ -424,7 +467,7 @@ mod tests {
         hs
     }
 
-    async fn read_handshake_written_as(chunks: Vec<Vec<u8>>) -> crate::Result<Handshake> {
+    async fn read_handshake_written_as(chunks: Vec<Vec<u8>>) -> librqbit::Result<Handshake> {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
@@ -446,7 +489,8 @@ mod tests {
             let reader = listener.accept().await.unwrap().0.into_split().0;
             let mut reader: BoxAsyncReadVectored = Box::new(reader);
             let mut rb = ReadBuf::new();
-            rb.read_handshake(&mut reader, &[], Duration::from_secs(5)).await
+            rb.read_handshake(&mut reader, &[], Duration::from_secs(5))
+                .await
         };
         let (h, ()) = tokio::join!(reader, writer);
         h
@@ -473,7 +517,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, crate::Error::PeerDisconnectedReadingHandshake),
+            matches!(err, librqbit::Error::PeerDisconnectedReadingHandshake),
             "{err:?}"
         );
     }
@@ -591,8 +635,11 @@ mod tests {
             Box::new(BufWrap(buf.into_iter())) as BoxAsyncReadVectored
         };
 
-        pollster::block_on(async {
-            let msg = rb.read_message(&mut src, Duration::ZERO, || false).await.unwrap();
+        futures::executor::block_on(async {
+            let msg = rb
+                .read_message(&mut src, Duration::ZERO, || false)
+                .await
+                .unwrap();
             match msg {
                 Message::Piece(p) => {
                     assert_eq!(p.index, 42);
@@ -605,7 +652,7 @@ mod tests {
                 rb.read_message(&mut src, Duration::ZERO, || false)
                     .await
                     .expect_err("expected error"),
-                crate::Error::PeerDisconnected,
+                librqbit::Error::PeerDisconnected,
             ));
         })
     }

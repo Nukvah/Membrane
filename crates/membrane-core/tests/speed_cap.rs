@@ -40,7 +40,7 @@ fn seeder(
                 membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
                 membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
                 membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-                membrane_crypto: Some(Arc::new(membrane_engine::mse::Mse(Default::default()))),
+                membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(Default::default()))),
                 disable_local_service_discovery: true,
                 ipv4_only: true,
                 ratelimits: LimitsConfig {

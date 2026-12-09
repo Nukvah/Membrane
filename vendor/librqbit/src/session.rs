@@ -24,7 +24,6 @@ use crate::{
     listen::{Accept, ListenerOptions},
     merge_streams::merge_streams,
     peer_connection::PeerConnectionOptions,
-    read_buf::ReadBuf,
     session_persistence::{SessionPersistenceStore, json::JsonSessionPersistenceStore},
     session_stats::SessionStats,
     spawn_utils::BlockingSpawner,
@@ -65,7 +64,6 @@ use librqbit_core::{
 use librqbit_lsd::{LocalServiceDiscovery, LocalServiceDiscoveryOptions};
 use librqbit_utp::BindDevice;
 use parking_lot::RwLock;
-use peer_binary_protocol::Handshake;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -141,6 +139,7 @@ pub struct Session {
     membrane_traffic: Arc<dyn TrafficFactory>,
     membrane_picker: Arc<dyn crate::piece_picker::PiecePickerFactory>,
     membrane_choker: Arc<dyn crate::choke::ChokerFactory>,
+    pub(crate) membrane_wire: Arc<dyn crate::peer_wire::PeerWire>,
 
     pub blocklist: IpRanges,
     pub allowlist: Option<IpRanges>,
@@ -458,9 +457,9 @@ pub struct SessionOptions {
 
     /// Membrane: decides which peers we upload to (membrane-engine). Required.
     pub membrane_choker: Option<Arc<dyn crate::choke::ChokerFactory>>,
-    /// Membrane: encrypted connections and the Encryption setting (membrane-engine's MSE).
-    /// Required.
-    pub membrane_crypto: Option<Arc<dyn crate::peer_crypto::PeerCrypto>>,
+    /// Membrane: the peer connections themselves, with the Encryption setting
+    /// (membrane-engine's `wire`). Required.
+    pub membrane_wire: Option<Arc<dyn crate::peer_wire::PeerWire>>,
 
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
@@ -542,7 +541,7 @@ impl Default for SessionOptions {
             membrane_traffic: None,
             membrane_picker: None,
             membrane_choker: None,
-            membrane_crypto: None,
+            membrane_wire: None,
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
@@ -594,10 +593,8 @@ fn torrent_file_from_info_bytes(info_bytes: &[u8], trackers: &[url::Url]) -> any
 pub(crate) struct CheckedIncomingConnection {
     pub kind: ConnectionKind,
     pub addr: SocketAddr,
-    pub reader: BoxAsyncReadVectored,
-    pub writer: BoxAsyncWrite,
-    pub read_buf: ReadBuf,
-    pub handshake: Handshake,
+    /// Membrane: the streams, the handshake and what was read past it.
+    pub accepted: crate::peer_wire::Accepted,
 }
 
 struct InternalAddResult {
@@ -792,11 +789,6 @@ impl Session {
                     utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
                     bind_device: bind_device.clone(),
                     ipv4_only: opts.ipv4_only,
-                    membrane_crypto: Some(
-                        opts.membrane_crypto
-                            .clone()
-                            .context("no encryption: set SessionOptions::membrane_crypto")?,
-                    ),
                 })
                 .await
                 .context("error creating stream connector")?,
@@ -852,6 +844,9 @@ impl Session {
             let choker_factory = opts
                 .membrane_choker
                 .context("no choker: set SessionOptions::membrane_choker")?;
+            let wire = opts
+                .membrane_wire
+                .context("no peer connections: set SessionOptions::membrane_wire")?;
             let session = Arc::new(Self {
                 persistence,
                 bitv_factory,
@@ -879,6 +874,7 @@ impl Session {
                 membrane_traffic: traffic_factory,
                 membrane_picker: picker_factory,
                 membrane_choker: choker_factory,
+                membrane_wire: wire,
                 ipv4_only: opts.ipv4_only,
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
@@ -992,8 +988,8 @@ impl Session {
         self: Arc<Self>,
         addr: SocketAddr,
         kind: ConnectionKind,
-        mut reader: BoxAsyncReadVectored,
-        mut writer: BoxAsyncWrite,
+        reader: BoxAsyncReadVectored,
+        writer: BoxAsyncWrite,
     ) -> anyhow::Result<(Arc<TorrentStateLive>, CheckedIncomingConnection)> {
         let rwtimeout = self
             .peer_opts
@@ -1016,65 +1012,19 @@ impl Session {
             bail!("Incoming ip {incoming_ip} is not in allowlist");
         }
 
-        // Membrane: a plain handshake starts with "\x13BitTorrent protocol"; anything else
-        // may be an encrypted one (see `peer_crypto`).
-        use crate::{
-            Error,
-            peer_connection::with_timeout,
-            peer_crypto::{DecryptRead, EncryptWrite},
-        };
-        let mut first = [0u8; 20];
-        with_timeout("reading", rwtimeout, async {
-            tokio::io::AsyncReadExt::read_exact(&mut reader, &mut first)
-                .await
-                .map_err(Error::ReadHandshake)
-        })
-        .await
-        .context("error reading handshake")?;
-        let plain = first[0] == 19 && &first[1..] == b"BitTorrent protocol";
-        let crypto = self.connector.membrane_crypto();
-        let mut encrypted_for = None;
-        let first: Vec<u8> = if plain {
-            if crypto.is_some_and(|(p, _)| p == crate::peer_crypto::Encryption::Required) {
-                bail!("plaintext peer, but encryption is required");
-            }
-            first.to_vec()
-        } else {
-            let Some((_, crypto)) =
-                crypto.filter(|(p, _)| *p != crate::peer_crypto::Encryption::Off)
-            else {
-                bail!("not a BitTorrent handshake, or an encrypted one with encryption off");
-            };
-            let hashes: Vec<[u8; 20]> = self
-                .db
-                .read()
-                .torrents
-                .values()
-                .map(|t| t.info_hash().0)
-                .collect();
-            let enc = with_timeout("encrypted handshake", rwtimeout, async {
-                crypto
-                    .respond(&mut reader, &mut writer, first.to_vec(), hashes)
-                    .await
-                    .map_err(Error::Anyhow)
-            })
-            .await
-            .context("encrypted handshake")?;
-            if let Some(c) = enc.cipher {
-                reader = Box::new(DecryptRead::new(reader, c.decrypt));
-                writer = Box::new(EncryptWrite::new(writer, c.encrypt));
-            }
-            encrypted_for = Some(enc.info_hash);
-            enc.leftover
-        };
-        let mut read_buf = ReadBuf::new();
-        let h = read_buf
-            .read_handshake(&mut reader, &first, rwtimeout)
-            .await
-            .context("error reading handshake")?;
-        if encrypted_for.is_some_and(|ih| ih != h.info_hash.0) {
-            bail!("encrypted handshake and handshake name different torrents");
-        }
+        // Membrane: the handshake, encrypted or not, is read by the wire (see `peer_wire`).
+        let hashes: Vec<Id20> = self
+            .db
+            .read()
+            .torrents
+            .values()
+            .map(|t| t.info_hash())
+            .collect();
+        let accepted = self
+            .membrane_wire
+            .accept(reader, writer, hashes, rwtimeout)
+            .await?;
+        let h = &accepted.handshake;
         trace!("received handshake from {addr}: {:?}", h);
         if crate::membrane::is_public_ip(addr.ip()) {
             self.membrane_incoming_public
@@ -1103,11 +1053,8 @@ impl Session {
             live,
             CheckedIncomingConnection {
                 addr,
-                reader,
-                writer,
                 kind,
-                handshake: h,
-                read_buf,
+                accepted,
             },
         ))
     }
@@ -1395,6 +1342,7 @@ impl Session {
             self.membrane_traffic.create(opts.ratelimits),
             self.membrane_picker.clone(),
             self.membrane_choker.clone(),
+            self.membrane_wire.clone(),
         ));
         membrane_info
             .sequential
@@ -1947,6 +1895,7 @@ impl Session {
             Default::default(),
             peer_rx,
             Some(self.merge_peer_opts(peer_opts)),
+            self.membrane_wire.clone(),
             self.connector.clone(),
             self.client_name_and_version.clone(),
         )

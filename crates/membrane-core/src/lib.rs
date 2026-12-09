@@ -95,7 +95,7 @@ impl EngineOptions {
     }
 }
 
-pub use librqbit::peer_crypto::Encryption;
+pub use membrane_engine::wire::Encryption;
 
 /// `MEMBRANE_ENCRYPTION` (off, allowed or required), for the examples and test swarms.
 pub fn encryption_from_env() -> Option<Encryption> {
@@ -338,7 +338,7 @@ impl Engine {
                 membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
                 membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
                 membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-                membrane_crypto: Some(Arc::new(membrane_engine::mse::Mse(opts.encryption))),
+                membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(opts.encryption))),
                 // Fast resume keeps a bitfield of finished pieces next to the session list,
                 // so a restart only spot-checks a few pieces instead of hashing everything.
                 fastresume: opts.state_dir.is_some(),

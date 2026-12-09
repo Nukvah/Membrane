@@ -30,6 +30,7 @@ impl<T: ?Sized + AsyncReadVectored> AsyncReadVectored for Box<T> {
     }
 }
 
+#[allow(async_fn_in_trait)] // Membrane: public for membrane-engine's wire
 pub trait AsyncReadVectoredExt {
     async fn read_vectored(&mut self, vec: &mut [IoSliceMut<'_>]) -> std::io::Result<usize>;
 }
