@@ -25,8 +25,9 @@ include shared system libraries.
    1 MB of change over the last 10 minutes.
 4. Record the numbers in `docs/ram/` (one file per milestone) with the window size and OS.
 
-The owner's internet has a monthly data cap, so real-swarm runs stay at one per milestone unless a
-fix needs checking, and never more than 1.5 GB each. Everything else uses the local swarm.
+Real-swarm traffic is limited to 30 GB per day in total. Up to M6 a real-swarm RAM check stays at
+1.5 GB per run; M7 uses the larger allowance for its real-swarm runs. Everything that can be tested
+without the internet uses the local swarm.
 
 ---
 
@@ -148,11 +149,108 @@ Exit criteria
 - Full RAM check (idle, local swarm, real swarm) on Windows and Debian recorded in `docs/ram/v0.1.md`.
 - Tagged `v0.1.0` release with the packages attached.
 
+## M7 · Our own engine, one part at a time
+
+The engine is librqbit 9.1.0 with about 25 Membrane changes on top (`vendor/README.md`). M7 replaces
+it part by part with Membrane's own code, until librqbit's main crate is gone. There is always one
+engine: each stage swaps one part behind the interface it already has, so `membrane-core` and the
+app don't change, and the old code is deleted when the stage ends. Stages go in order; a stage
+starts only when the one before it passes its exit criteria.
+
+Why: the per-peer memory under load (in the M1 profile 13.4 MB of a 28 MB peak was per-peer task
+state, buffers and channels), limits and counters designed in rather than patched on, encryption,
+and no waiting on upstream or rebasing our changes onto a newer librqbit.
+
+Not rewritten: bencode, `.torrent` parsing and the peer-protocol message types (no gain), and DHT,
+uTP, UPnP and LSD. Those are separate, self-contained crates that Membrane has never had to patch;
+they stay as ordinary dependencies unless one gets in the way.
+
+For every stage
+- Parts not yet replaced keep running on the vendored librqbit; the vendored copy shrinks stage
+  by stage.
+- Local swarm and `soak` pass before and after; the existing tests in `membrane-core` still pass.
+- Interop swarm (new in M7.0): the local swarm plus other clients (for example qBittorrent and
+  Transmission) running in containers, so most compatibility bugs show up without internet traffic.
+- One real-swarm run on public Linux ISO torrents, within the daily allowance, with memory flat
+  over the last 10 minutes and inside the load budget.
+
+### M7.0 · Test bed
+
+Scope
+- Interop swarm: a script that starts the other clients in containers with made-up torrents, seeds
+  to and downloads from Membrane, and checks the files.
+- A baseline: speed, memory and counted bytes for the current engine on the local, interop and real
+  swarm, recorded in `docs/ram/m7.md`. Every later stage compares against it.
+
+Exit criteria
+- The interop swarm runs with one command on Linux and finishes in under 10 minutes.
+- Baseline numbers recorded.
+
+### M7.1 · Storage and files
+
+Scope
+- Membrane's own storage: opening files only while used, renames, pre-allocation, missing and
+  changed files, re-check, resume data. Most of it is already Membrane code inside the vendored
+  `storage/` and `file_ops.rs`.
+
+Exit criteria
+- `file_access` tests pass; quitting mid-download and starting again resumes without a re-check.
+- On Windows another program can open a finished file while Membrane runs.
+
+### M7.2 · Speed limits and byte counting
+
+Scope
+- One place that limits and counts every byte: session and per-torrent caps, alternative limits,
+  the data cap and Statistics all read the same counters.
+
+Exit criteria
+- A 600 KB/s cap stays under 630 KB/s as a 5-second average on the local and real swarm.
+- Data-cap counts match the bytes sent and received within 1 %.
+
+### M7.3 · Piece picker
+
+Scope
+- Membrane's own piece and block picker: rarest first, file priorities and Skip, download in
+  order with take-over from slow peers, keeping written blocks of a piece that goes back to the
+  queue, endgame.
+
+Exit criteria
+- `in_order` tests pass; a video starts playing while it downloads in order on the real swarm.
+- Counted bytes not in verified pieces stay under 5 % on the local swarm paused every 3 s.
+
+### M7.4 · Peer connections
+
+Scope
+- Membrane's own peer connections: handshake, wire protocol, choking and unchoking, request
+  pipelining, fast extension, extension handshake, session-wide and per-torrent peer limits, the
+  retry queue and peer list limits from M1.
+- Shared buffer pool instead of a task with its own buffers per peer.
+- Encryption (MSE/PE): off, allowed or required; the Network setting stops saying "not available".
+- Peers tab and detail data (client, transport, source, pieces) from the new code.
+
+Exit criteria
+- Interop swarm passes with encryption off, allowed and required.
+- Load check (2 torrents, about 200 live peers, 2 MB/s down) at least 5 MB lower than the M7.0
+  baseline, and memory flat on the real swarm.
+- Download speed on the real swarm no lower than the baseline.
+
+### M7.5 · Session and torrent state
+
+Scope
+- Membrane's own session: adding from magnet (metadata from peers), trackers (with the tracker
+  report), PEX, saving and restoring the session, pause, resume and remove.
+- librqbit's main crate and `librqbit-tracker-comms` leave the workspace; DHT, uTP, UPnP and LSD
+  stay as published crates.
+
+Exit criteria
+- Everything in M2 to M5 exit criteria still holds.
+- Full RAM check (idle, local swarm, real swarm) on Windows and Debian recorded in `docs/ram/m7.md`.
+- `vendor/librqbit` and `vendor/librqbit-tracker-comms` deleted.
+
 ## Later
 
 - Statistics page and RSS/automation (both have a rail button in the design).
 - Dark theme.
-- Encryption (MSE/PE), if librqbit gains it or it can be contributed upstream.
 - Android: a separate UI on the same `membrane-core`, with its own memory budget.
 - Remote control is in (Settings › Remote): the web interface and Linked both ways. Later:
   the detail pane, Move, Rename and the other options for another Membrane's torrents.
