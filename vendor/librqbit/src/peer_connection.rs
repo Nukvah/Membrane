@@ -14,7 +14,7 @@ use librqbit_core::{
 };
 use parking_lot::RwLock;
 use peer_binary_protocol::{
-    Handshake, MAX_MSG_LEN, Message,
+    Handshake, Message,
     extended::{
         ExtendedMessage, PeerExtendedMessageIds, handshake::ExtendedHandshake,
         ut_metadata::UtMetadata, ut_pex::UtPex,
@@ -27,11 +27,15 @@ use tokio::time::timeout;
 use tracing::{Instrument, debug, trace, trace_span};
 
 use crate::{
+    membrane_bufpool::PooledBuf,
     read_buf::ReadBuf,
     spawn_utils::BlockingSpawner,
     stream_connect::StreamConnector,
     type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
 };
+
+/// Membrane: room for our handshake (68 bytes).
+const HANDSHAKE_BUF: usize = 128;
 
 pub trait PeerConnectionHandler {
     fn on_connected(&self, _connection_time: Duration) {}
@@ -119,7 +123,6 @@ pub(crate) async fn with_timeout<T>(
 struct ManagePeerArgs {
     handshake_supports_extended: bool,
     read_buf: ReadBuf,
-    write_buf: Box<[u8; MAX_MSG_LEN]>,
     read: BoxAsyncReadVectored,
     write: BoxAsyncWrite,
     outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
@@ -175,9 +178,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             try_decode_peer_id(incoming.handshake.peer_id)
         );
 
-        let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
+        let mut write_buf = [0u8; HANDSHAKE_BUF];
         let my_handshake = Handshake::new(self.info_hash, self.peer_id);
-        let hlen = my_handshake.serialize_unchecked_len(&mut *write_buf);
+        let hlen = my_handshake.serialize_unchecked_len(&mut write_buf);
         with_timeout(
             "writing handshake",
             rwtimeout,
@@ -198,7 +201,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         self.manage_peer(ManagePeerArgs {
             handshake_supports_extended,
             read_buf: incoming.read_buf,
-            write_buf,
             read: incoming.reader,
             write: incoming.writer,
             outgoing_chan,
@@ -234,9 +236,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         async move {
             self.handler.on_connected(now.elapsed());
 
-            let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
+            let mut write_buf = [0u8; HANDSHAKE_BUF];
             let handshake = Handshake::new(self.info_hash, self.peer_id);
-            let hsz = handshake.serialize_unchecked_len(&mut *write_buf);
+            let hsz = handshake.serialize_unchecked_len(&mut write_buf);
             with_timeout(
                 "writing",
                 rwtimeout,
@@ -267,7 +269,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             self.manage_peer(ManagePeerArgs {
                 handshake_supports_extended,
                 read_buf,
-                write_buf,
                 read,
                 write,
                 outgoing_chan,
@@ -283,7 +284,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         let ManagePeerArgs {
             handshake_supports_extended,
             mut read_buf,
-            mut write_buf,
             mut read,
             mut write,
             mut outgoing_chan,
@@ -310,6 +310,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 .map_err(Error::Anyhow)?;
             let my_extended = Message::Extended(ExtendedMessage::Handshake(my_extended));
             trace!("sending extended handshake: {:?}", &my_extended);
+            let mut write_buf = PooledBuf::take();
             let esz = my_extended.serialize(&mut *write_buf, &Default::default)?;
             with_timeout(
                 "writing extended handshake",
@@ -326,6 +327,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 .unwrap_or_else(|| Duration::from_secs(120));
 
             if self.handler.should_send_bitfield() {
+                let mut write_buf = PooledBuf::take();
                 let len = self
                     .handler
                     .serialize_bitfield_message_to_buf(&mut *write_buf)
@@ -339,11 +341,12 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 trace!("sent bitfield");
             }
 
-            let len = Message::Unchoke.serialize(&mut *write_buf, &Default::default)?;
+            let mut small = [0u8; 16];
+            let len = Message::Unchoke.serialize(&mut small, &Default::default)?;
             with_timeout(
                 "writing",
                 rwtimeout,
-                write.write_all(&write_buf[..len]).map_err(Error::Write),
+                write.write_all(&small[..len]).map_err(Error::Write),
             )
             .await?;
             trace!("sent unchoke");
@@ -381,6 +384,8 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 tokio::task::yield_now().await;
 
                 let mut uploaded_add = None;
+                // Membrane: a shared buffer, only while this message is written.
+                let mut write_buf = PooledBuf::take();
 
                 trace!("about to send: {:?}", &req);
                 let ext_msg_ids = &|| {
