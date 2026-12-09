@@ -187,8 +187,9 @@ Exit criteria
 - Baseline numbers recorded.
 
 Progress: `tools/interop/interop.py` (qBittorrent and Transmission in Docker, all transfers pass,
-about 1 minute) and `tools/interop/baseline.py` (speed, cap, load); numbers in `docs/ram/m7.md`.
-Left: the real-swarm baseline on the owner's machine.
+about 1 minute) and `tools/interop/baseline.py` (speed, cap, load); real-swarm baseline on
+Windows 11 (peak 29.3 MB Private Bytes, flat). Numbers in `docs/ram/m7.md`. Left: why the
+real-swarm run uploaded nothing (most likely no incoming connections).
 
 ### M7.1 · Storage and files
 
