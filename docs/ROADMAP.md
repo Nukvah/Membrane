@@ -242,6 +242,11 @@ Exit criteria
 - `in_order` tests pass; a video starts playing while it downloads in order on the real swarm.
 - Counted bytes not in verified pieces stay under 5 % on the local swarm paused every 3 s.
 
+Progress: part 1 done, picking moved to `crates/membrane-engine/src/picker.rs` behind a new
+`PiecePicker` interface, with librqbit's order unchanged (files by priority, each file's first
+and last piece first, in-order mode with take-over, pieces taken over from slow peers). Its
+tests run now. Next: rarest first (part 2), then endgame and the exit criteria (part 3).
+
 ### M7.4 · Peer connections
 
 Scope

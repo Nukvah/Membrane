@@ -139,6 +139,7 @@ pub struct Session {
     /// Membrane: the session's speed caps and byte counts (membrane-engine).
     pub traffic: Arc<dyn Traffic>,
     membrane_traffic: Arc<dyn TrafficFactory>,
+    membrane_picker: Arc<dyn crate::piece_picker::PiecePickerFactory>,
 
     pub blocklist: IpRanges,
     pub allowlist: Option<IpRanges>,
@@ -451,6 +452,9 @@ pub struct SessionOptions {
     /// Membrane: paces and counts traffic (membrane-engine). Required.
     pub membrane_traffic: Option<Arc<dyn TrafficFactory>>,
 
+    /// Membrane: picks the pieces to download (membrane-engine). Required.
+    pub membrane_picker: Option<Arc<dyn crate::piece_picker::PiecePickerFactory>>,
+
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
     pub dht: Option<DhtSessionConfig>,
@@ -529,6 +533,7 @@ impl Default for SessionOptions {
             membrane_renames: HashMap::new(),
             membrane_checker: None,
             membrane_traffic: None,
+            membrane_picker: None,
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
@@ -827,6 +832,9 @@ impl Session {
             let traffic_factory = opts
                 .membrane_traffic
                 .context("no traffic: set SessionOptions::membrane_traffic")?;
+            let picker_factory = opts
+                .membrane_picker
+                .context("no piece picker: set SessionOptions::membrane_picker")?;
             let session = Arc::new(Self {
                 persistence,
                 bitv_factory,
@@ -852,6 +860,7 @@ impl Session {
                 udp_tracker_client,
                 traffic: traffic_factory.create(opts.ratelimits),
                 membrane_traffic: traffic_factory,
+                membrane_picker: picker_factory,
                 ipv4_only: opts.ipv4_only,
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
@@ -1312,6 +1321,7 @@ impl Session {
         let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
         let membrane_info = Arc::new(crate::membrane::MembraneTorrentInfo::new(
             self.membrane_traffic.create(opts.ratelimits),
+            self.membrane_picker.clone(),
         ));
         membrane_info
             .sequential

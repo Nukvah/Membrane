@@ -79,11 +79,7 @@ impl TorrentStateLive {
                 if let Some(bits) = pieces.chunks().membrane_selected().get(..total) {
                     selected.copy_from_bitslice(bits);
                 }
-                inflight.extend(
-                    pieces
-                        .iter_inflight()
-                        .map(|(piece, f)| (piece.get(), f.peer)),
-                );
+                pieces.for_each_inflight(&mut |piece, f| inflight.push((piece, f.peer)));
             }
         }
         // Pieces shown, in torrent order. Nothing picked: show them all.

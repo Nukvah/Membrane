@@ -38,6 +38,7 @@ fn seeder(
                 ),
                 membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
                 membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
+                membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
                 disable_local_service_discovery: true,
                 ipv4_only: true,
                 ratelimits: LimitsConfig {

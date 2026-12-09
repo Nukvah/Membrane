@@ -6,6 +6,8 @@
 //!
 //! - [`storage`]: the torrent's files on disk (M7.1).
 //! - [`traffic`]: speed caps and byte counts (M7.2).
+//! - [`picker`]: which piece a peer downloads next (M7.3).
 
+pub mod picker;
 pub mod storage;
 pub mod traffic;

@@ -55,17 +55,23 @@ pub struct MembraneTorrentInfo {
     /// This torrent's own speed caps and byte counts, on top of the session's. Kept here
     /// so they survive pauses (a new live state is made on every resume).
     pub(crate) traffic: Arc<dyn crate::limits::Traffic>,
+    /// Makes the piece picker each time the torrent starts (membrane-engine).
+    pub(crate) picker: Arc<dyn crate::piece_picker::PiecePickerFactory>,
     /// Download pieces in order (for watching a video while it downloads).
     pub(crate) sequential: AtomicBool,
 }
 
 impl MembraneTorrentInfo {
-    pub(crate) fn new(traffic: Arc<dyn crate::limits::Traffic>) -> Self {
+    pub(crate) fn new(
+        traffic: Arc<dyn crate::limits::Traffic>,
+        picker: Arc<dyn crate::piece_picker::PiecePickerFactory>,
+    ) -> Self {
         Self {
             tracker_report: Default::default(),
             next_source: Default::default(),
             high_priority_files: Default::default(),
             traffic,
+            picker,
             sequential: Default::default(),
         }
     }
