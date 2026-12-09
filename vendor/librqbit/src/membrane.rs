@@ -57,6 +57,8 @@ pub struct MembraneTorrentInfo {
     pub(crate) traffic: Arc<dyn crate::limits::Traffic>,
     /// Makes the piece picker each time the torrent starts (membrane-engine).
     pub(crate) picker: Arc<dyn crate::piece_picker::PiecePickerFactory>,
+    /// Makes the choker each time the torrent starts (membrane-engine).
+    pub(crate) choker: Arc<dyn crate::choke::ChokerFactory>,
     /// Download pieces in order (for watching a video while it downloads).
     pub(crate) sequential: AtomicBool,
 }
@@ -65,6 +67,7 @@ impl MembraneTorrentInfo {
     pub(crate) fn new(
         traffic: Arc<dyn crate::limits::Traffic>,
         picker: Arc<dyn crate::piece_picker::PiecePickerFactory>,
+        choker: Arc<dyn crate::choke::ChokerFactory>,
     ) -> Self {
         Self {
             tracker_report: Default::default(),
@@ -72,6 +75,7 @@ impl MembraneTorrentInfo {
             high_priority_files: Default::default(),
             traffic,
             picker,
+            choker,
             sequential: Default::default(),
         }
     }

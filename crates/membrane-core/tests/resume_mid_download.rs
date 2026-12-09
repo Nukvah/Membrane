@@ -46,6 +46,7 @@ fn seeder(rt: &tokio::runtime::Runtime, folder: &Path, file: &Path) -> (Arc<Sess
                 membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
                 membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
                 membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
+                membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
                 disable_local_service_discovery: true,
                 ipv4_only: true,
                 ratelimits: LimitsConfig {

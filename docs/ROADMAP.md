@@ -269,9 +269,12 @@ Exit criteria
 
 Progress: part 1 done, message buffers are shared: a connection holds one only while it writes
 a message or reads one that isn't whole yet. Load check 29.6 MB peak against 38.3 MB for main
-in the same session (35.5 MB in the M7.0 baseline), flat, same speed. Next: choking with
-tit-for-tat and optimistic unchoke, dropping slow peers (part 2), encryption (part 3), the
-connection code into `membrane-engine` (part 4), Peers tab data (part 5).
+in the same session (35.5 MB in the M7.0 baseline), flat, same speed. Part 2 done, choking:
+tit-for-tat with optimistic unchoke, upload slots that grow while peers take their share
+(at least 4), and one idle peer a minute dropped when the torrent is full and others wait.
+Load check 19.9 MB peak against 32.6 MB for M7.3's main in the same session, flat, same speed and
+download. Next: encryption (part 3), the connection code into `membrane-engine` (part 4),
+Peers tab data (part 5).
 
 ### M7.5 · Session and torrent state
 

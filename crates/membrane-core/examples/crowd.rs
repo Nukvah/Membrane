@@ -50,6 +50,8 @@ async fn main() -> anyhow::Result<()> {
                     membrane_engine::traffic::MeterFactory,
                 )),
                 membrane_picker: Some(std::sync::Arc::new(membrane_engine::picker::PickerFactory)),
+                // Unchokes everyone, so the test swarm moves data at once (see `UnchokeAll`).
+                membrane_choker: Some(std::sync::Arc::new(membrane_engine::choke::UnchokeAll)),
                 fastresume: false,
                 disable_local_service_discovery: true,
                 disable_trackers: true,
