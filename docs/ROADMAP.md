@@ -203,8 +203,10 @@ Exit criteria
 - On Windows another program can open a finished file while Membrane runs.
 
 Progress: part 1 done, the file storage is Membrane's own (`crates/membrane-engine`), plugged in
-through librqbit's storage traits. Left: the start-up check and resume data (`initializing.rs`,
-`file_ops.rs`, the fast-resume bitfield), then deleting librqbit's `storage/filesystem`.
+through librqbit's storage traits. Part 2 done, the start-up check (files present, spot check of
+saved progress, full check) is Membrane's own too, behind a new `TorrentChecker` trait. Left: the
+examples on Membrane's storage and checker, then deleting librqbit's `storage/filesystem` and
+`DefaultChecker`. The fast-resume bitfield file stays with session persistence (M7.5).
 
 ### M7.2 · Speed limits and byte counting
 

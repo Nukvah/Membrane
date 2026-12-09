@@ -1,0 +1,111 @@
+//! What a torrent finds when it starts again: saved progress it can trust, a file that
+//! was changed (its pieces are fetched again) and a file that is gone (it stops).
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicU64, mpsc},
+    time::{Duration, Instant},
+};
+
+use membrane_core::{CreateRequest, Engine, EngineOptions, Status, TorrentRow};
+
+fn wait_for(engine: &Engine, what: &str, secs: u64, f: impl Fn(&TorrentRow) -> bool) -> TorrentRow {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let rows = engine.snapshot();
+        if let Some(r) = rows.iter().find(|r| f(r)) {
+            return r.clone();
+        }
+        assert!(Instant::now() < end, "timed out waiting for {what}: {rows:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn start(base: &std::path::Path) -> Engine {
+    let mut opts = EngineOptions::new(base.join("downloads"));
+    opts.enable_dht = false;
+    opts.upnp = false;
+    opts.enable_pex = false;
+    opts.enable_lsd = false;
+    opts.state_dir = Some(base.join("state"));
+    Engine::start(opts).unwrap()
+}
+
+fn noise(len: u32, seed: u32) -> Vec<u8> {
+    (0..len).map(|i| (i.wrapping_add(seed).wrapping_mul(2654435761) >> 13) as u8).collect()
+}
+
+const PIECE: u32 = 64 * 1024;
+
+#[test]
+fn saved_progress_changed_files_and_missing_files() {
+    let base: PathBuf = std::env::temp_dir().join(format!("membrane-start-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let folder = base.join("Mirelle sample set");
+    std::fs::create_dir_all(&folder).unwrap();
+    // Sizes that don't line up with pieces, so pieces span both files.
+    let first = folder.join("a.bin");
+    let second = folder.join("b.bin");
+    std::fs::write(&first, noise(700_001, 1)).unwrap();
+    std::fs::write(&second, noise(300_123, 2)).unwrap();
+    let total = 700_001 + 300_123;
+
+    // A new torrent from files on disk: the full check finds every piece.
+    let engine = start(&base);
+    let (tx, rx) = mpsc::channel();
+    let _task = engine.create_torrent(
+        CreateRequest {
+            path: folder.clone(),
+            trackers: vec![],
+            private: false,
+            comment: None,
+            piece_length: Some(PIECE),
+            name: None,
+            save_to: base.join("Mirelle.torrent"),
+            seed: true,
+        },
+        Arc::new(AtomicU64::new(0)),
+        move |r| {
+            let _ = tx.send(r.map_err(|e| format!("{e:#}")));
+        },
+    );
+    rx.recv_timeout(Duration::from_secs(60)).unwrap().unwrap();
+    let row = wait_for(&engine, "seeding after the full check", 60, |r| r.status == Status::Seeding);
+    assert_eq!(row.done_bytes, total);
+    drop(engine);
+
+    // Started again: the saved progress passes its spot check.
+    let engine = start(&base);
+    let row = wait_for(&engine, "seeding from saved progress", 60, |r| r.status == Status::Seeding);
+    assert_eq!(row.done_bytes, total);
+    drop(engine);
+
+    // The start of the second file changed while Membrane was closed. Its first piece is
+    // always in the spot check, so the saved progress is thrown away and the full check
+    // finds just the piece holding those bytes wrong.
+    let mut b = std::fs::read(&second).unwrap();
+    b[..10].fill(0x55);
+    std::fs::write(&second, b).unwrap();
+    let engine = start(&base);
+    let row = wait_for(&engine, "the full check after a changed file", 60, |r| {
+        r.status != Status::Checking && r.status != Status::Queued && r.total_bytes > 0
+    });
+    let piece_start = 700_001 / u64::from(PIECE) * u64::from(PIECE);
+    assert_eq!(
+        row.done_bytes,
+        total - u64::from(PIECE),
+        "only the piece at {piece_start} should be missing: {row:?}"
+    );
+    drop(engine);
+
+    // A file the saved progress has pieces of is gone: stop, don't fetch it again.
+    std::fs::remove_file(&first).unwrap();
+    let engine = start(&base);
+    let row = wait_for(&engine, "the missing-file error", 60, |r| r.status == Status::Error);
+    assert_eq!(row.error.as_deref(), Some("Files missing"), "{row:?}");
+    // (Opening the storage leaves an empty file in its place, as librqbit did.)
+    assert_eq!(std::fs::metadata(&first).map_or(0, |m| m.len()), 0);
+    drop(engine);
+
+    let _ = std::fs::remove_dir_all(&base);
+}

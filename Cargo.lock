@@ -3659,8 +3659,10 @@ name = "membrane-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bitvec",
  "fs4",
  "librqbit",
+ "librqbit-sha1-wrapper",
  "parking_lot 0.12.5",
  "tempfile",
  "tracing",
