@@ -42,6 +42,10 @@ impl StorageFactory for FilesystemStorageFactory {
     fn clone_box(&self) -> crate::storage::BoxStorageFactory {
         self.boxed()
     }
+
+    fn on_disk(&self) -> bool {
+        true
+    }
 }
 
 pub struct FilesystemStorage {

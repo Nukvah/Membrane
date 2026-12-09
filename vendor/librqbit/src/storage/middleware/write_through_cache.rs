@@ -59,6 +59,10 @@ impl<U: StorageFactory + Clone> StorageFactory for WriteThroughCacheStorageFacto
         self.underlying.is_type_id(type_id)
     }
 
+    fn on_disk(&self) -> bool {
+        self.underlying.on_disk()
+    }
+
     fn clone_box(&self) -> crate::storage::BoxStorageFactory {
         self.clone().boxed()
     }

@@ -206,6 +206,25 @@ impl ManagedTorrentShared {
     pub(crate) fn client_name_and_version(&self) -> &str {
         &self.client_name_and_version
     }
+
+    /// Membrane: the folder the torrent's files go in, for storages outside this crate.
+    pub fn output_folder(&self) -> &std::path::Path {
+        &self.options.output_folder
+    }
+
+    /// Membrane: whether a storage may open files that already exist.
+    pub fn allow_overwrite(&self) -> bool {
+        self.options.allow_overwrite
+    }
+
+    /// Membrane: files of this torrent the user renamed (file index → path inside
+    /// `output_folder`).
+    pub fn membrane_renamed_files(&self) -> std::collections::HashMap<usize, PathBuf> {
+        self.session
+            .upgrade()
+            .map(|s| s.membrane_renamed_files(self.info_hash))
+            .unwrap_or_default()
+    }
 }
 
 pub struct ManagedTorrent {

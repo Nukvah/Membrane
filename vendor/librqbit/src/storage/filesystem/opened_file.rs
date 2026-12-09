@@ -132,16 +132,7 @@ fn pwrite_all_unvectored(
     Ok(bufs[0].len() + bufs[1].len())
 }
 
-/// Membrane: what went wrong with a file another program deleted or changed while
-/// the torrent wasn't holding it open. The torrent stops with this as its error; the
-/// owner rechecks or removes it. Membrane never keeps a file from other programs.
-#[derive(Debug, thiserror::Error)]
-pub enum OutsideChange {
-    #[error("files missing: {0:?} is gone")]
-    Gone(PathBuf),
-    #[error("files changed: {0:?} was changed by another program")]
-    Changed(PathBuf),
-}
+pub use crate::storage::OutsideChange;
 
 /// Length and modification time of a file, as Membrane left it when closing it.
 type Stamp = (u64, Option<SystemTime>);

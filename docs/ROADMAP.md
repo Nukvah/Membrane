@@ -202,6 +202,10 @@ Exit criteria
 - `file_access` tests pass; quitting mid-download and starting again resumes without a re-check.
 - On Windows another program can open a finished file while Membrane runs.
 
+Progress: part 1 done, the file storage is Membrane's own (`crates/membrane-engine`), plugged in
+through librqbit's storage traits. Left: the start-up check and resume data (`initializing.rs`,
+`file_ops.rs`, the fast-resume bitfield), then deleting librqbit's `storage/filesystem`.
+
 ### M7.2 · Speed limits and byte counting
 
 Scope
