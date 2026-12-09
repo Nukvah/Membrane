@@ -18,7 +18,7 @@ fn seeder(
     file: &Path,
     port: u16,
     enc: Encryption,
-) -> Vec<u8> {
+) -> (Vec<u8>, String) {
     rt.block_on(async {
         let session = Session::new_with_opts(
             folder.to_owned(),
@@ -32,7 +32,7 @@ fn seeder(
                 membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
                 membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
                 membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-                membrane_crypto: Some(Arc::new(membrane_engine::mse::Mse(enc))),
+                membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(enc))),
                 disable_local_service_discovery: true,
                 ipv4_only: true,
                 listen: Some(ListenerOptions {
@@ -59,12 +59,23 @@ fn seeder(
             .unwrap();
         // Keep the session running for the rest of the test.
         std::mem::forget(session);
-        torrent.as_bytes().unwrap().to_vec()
+        (
+            torrent.as_bytes().unwrap().to_vec(),
+            torrent.info_hash().as_string(),
+        )
     })
 }
 
-/// Whether the engine (`ours`) downloads the file from a seeder (`theirs`) within `wait`.
-fn downloads(name: &str, port: u16, theirs: Encryption, ours: Encryption, wait: Duration) -> bool {
+/// Whether the engine (`ours`) downloads the file from a seeder (`theirs`) within `wait`,
+/// from the .torrent or, with `magnet`, from a magnet link (the metadata from the seeder).
+fn downloads(
+    name: &str,
+    port: u16,
+    theirs: Encryption,
+    ours: Encryption,
+    wait: Duration,
+    magnet: bool,
+) -> bool {
     let base = std::env::temp_dir().join(format!("membrane-enc-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let seed_dir = base.join("seed");
@@ -80,7 +91,7 @@ fn downloads(name: &str, port: u16, theirs: Encryption, ours: Encryption, wait: 
         .enable_all()
         .build()
         .unwrap();
-    let torrent = seeder(&rt, &seed_dir, &file, port, theirs);
+    let (torrent, info_hash) = seeder(&rt, &seed_dir, &file, port, theirs);
     let torrent_path = base.join("Starfall.torrent");
     std::fs::write(&torrent_path, &torrent).unwrap();
 
@@ -92,7 +103,11 @@ fn downloads(name: &str, port: u16, theirs: Encryption, ours: Encryption, wait: 
     opts.encryption = ours;
     opts.initial_peers = vec![SocketAddr::from(([127, 0, 0, 1], port))];
     let e = Engine::start(opts).unwrap();
-    e.add(torrent_path.to_str().unwrap());
+    if magnet {
+        e.add(&format!("magnet:?xt=urn:btih:{info_hash}"));
+    } else {
+        e.add(torrent_path.to_str().unwrap());
+    }
     let start = Instant::now();
     let done = loop {
         if e.snapshot().iter().any(|r| r.status == Status::Seeding) {
@@ -137,7 +152,8 @@ fn settings_that_fit_connect() {
                 17481 + i as u16,
                 theirs,
                 ours,
-                Duration::from_secs(30)
+                Duration::from_secs(30),
+                false,
             ),
             "seeder {theirs:?}, engine {ours:?}: no download"
         );
@@ -155,9 +171,32 @@ fn off_and_required_never_meet() {
                 17491 + i as u16,
                 theirs,
                 ours,
-                Duration::from_secs(8)
+                Duration::from_secs(8),
+                false,
             ),
             "seeder {theirs:?}, engine {ours:?}: downloaded anyway"
+        );
+    }
+}
+
+#[test]
+fn a_magnet_link_gets_its_metadata() {
+    use Encryption::*;
+    for (i, (theirs, ours)) in [(Required, Required), (Off, Allowed)]
+        .into_iter()
+        .enumerate()
+    {
+        let name = format!("magnet-{theirs:?}-{ours:?}");
+        assert!(
+            downloads(
+                &name,
+                17495 + i as u16,
+                theirs,
+                ours,
+                Duration::from_secs(30),
+                true
+            ),
+            "seeder {theirs:?}, engine {ours:?}: magnet link did not download"
         );
     }
 }

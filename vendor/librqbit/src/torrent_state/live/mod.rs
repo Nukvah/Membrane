@@ -91,9 +91,8 @@ use crate::{
     chunk_tracker::{ChunkMarkingResult, ChunkTracker, HaveNeededSelected},
     file_ops::FileOps,
     limits::Traffic,
-    peer_connection::{
-        PeerConnection, PeerConnectionHandler, PeerConnectionOptions, WriterRequest,
-    },
+    peer_connection::{PeerConnectionOptions, WriterRequest},
+    peer_wire::{BoxFuture, WireHandler, WirePeer},
     piece_tracker::{AcquireRequest, AcquireResult, PieceTracker},
     session::CheckedIncomingConnection,
     session_stats::SessionStats,
@@ -476,7 +475,7 @@ impl TorrentStateLive {
             Entry::Occupied(mut occ) => {
                 let peer = occ.get_mut();
                 if let Err(e) = peer.incoming_connection(
-                    checked_peer.handshake.peer_id,
+                    checked_peer.accepted.handshake.peer_id,
                     tx.clone(),
                     &self.peers,
                     checked_peer.kind,
@@ -498,7 +497,7 @@ impl TorrentStateLive {
                 atomic_inc(&self.peers.stats.seen);
                 let peer = Peer::new_live_for_incoming_connection(
                     *vac.key(),
-                    checked_peer.handshake.peer_id,
+                    checked_peer.accepted.handshake.peer_id,
                     tx.clone(),
                     &self.peers,
                     checked_peer.kind,
@@ -655,22 +654,23 @@ impl TorrentStateLive {
             read_write_timeout: self.shared.options.peer_read_write_timeout,
             ..Default::default()
         };
-        let peer_connection = PeerConnection::new(
-            checked_peer.addr,
-            self.shared.info_hash,
-            self.shared.peer_id,
-            &handler,
-            Some(options),
-            self.shared.spawner.clone(),
-            self.shared.connector.clone(),
-        );
+        let peer = WirePeer {
+            addr: checked_peer.addr,
+            info_hash: self.shared.info_hash,
+            peer_id: self.shared.peer_id,
+            options,
+        };
+        let handler_ref = &&handler;
         let requester = handler.task_peer_chunk_requester();
 
         let res = tokio::select! {
             r = requester => {r}
-            r = peer_connection.manage_peer_incoming(
+            r = self.shared.membrane.wire.incoming(
+                peer,
+                handler_ref,
+                checked_peer.kind,
+                checked_peer.accepted,
                 rx,
-                checked_peer,
                 self.have_broadcast_tx.subscribe()
             ) => {r}
         };
@@ -720,23 +720,30 @@ impl TorrentStateLive {
             read_write_timeout: state.shared.options.peer_read_write_timeout,
             ..Default::default()
         };
-        let peer_connection = PeerConnection::new(
+        let peer = WirePeer {
             addr,
-            state.shared.info_hash,
-            state.shared.peer_id,
-            &handler,
-            Some(options),
-            state.shared.spawner.clone(),
-            state.shared.connector.clone(),
-        );
+            info_hash: state.shared.info_hash,
+            peer_id: state.shared.peer_id,
+            options,
+        };
+        let handler_ref = &&handler;
         let requester = aframe!(
             handler
                 .task_peer_chunk_requester()
                 .instrument(debug_span!("chunk_requester"))
         );
         let conn_manager = aframe!(
-            peer_connection
-                .manage_peer_outgoing(rx, state.have_broadcast_tx.subscribe())
+            state
+                .shared
+                .membrane
+                .wire
+                .outgoing(
+                    peer,
+                    handler_ref,
+                    &*state.shared.connector,
+                    rx,
+                    state.have_broadcast_tx.subscribe()
+                )
                 .instrument(debug_span!("peer_connection"))
         );
 
@@ -1310,7 +1317,7 @@ struct PeerHandler {
     client_name_and_version: String,
 }
 
-impl PeerConnectionHandler for &'_ PeerHandler {
+impl WireHandler for &'_ PeerHandler {
     fn on_connected(&self, connection_time: Duration) {
         self.counters
             .outgoing_connections
@@ -1321,90 +1328,92 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             .fetch_add(connection_time.as_millis() as u64, Ordering::Relaxed);
     }
 
-    async fn on_received_message(&self, message: Message<'_>) -> anyhow::Result<()> {
-        // The first message must be "bitfield", but if it's not sent,
-        // assume the bitfield is all zeroes and was sent.
-        if !matches!(&message, Message::Bitfield(..))
-            && !self.first_message_received.swap(true, Ordering::Relaxed)
-        {
-            self.on_bitfield_notify.notify_waiters();
-        }
+    fn on_received_message<'a>(&'a self, message: Message<'a>) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            // The first message must be "bitfield", but if it's not sent,
+            // assume the bitfield is all zeroes and was sent.
+            if !matches!(&message, Message::Bitfield(..))
+                && !self.first_message_received.swap(true, Ordering::Relaxed)
+            {
+                self.on_bitfield_notify.notify_waiters();
+            }
 
-        match message {
-            Message::Request(request) => {
-                self.on_download_request(request)
-                    .context("on_download_request")?;
-            }
-            Message::Bitfield(b) => self
-                .on_bitfield(b.clone_to_owned(None))
-                .context("on_bitfield")?,
-            Message::Choke => self.on_i_am_choked(),
-            Message::Unchoke => self.on_i_am_unchoked(),
-            Message::Interested => self.on_peer_interested(),
-            Message::Piece(piece) => {
-                // Membrane: count every block that arrives and pace it (see limits.rs).
-                if let Some(len) = u32::try_from(piece.len()).ok().and_then(NonZeroU32::new) {
-                    self.state.shared.membrane.traffic.arrived(len).await;
-                    if let Some(session) = &self.state.session_traffic {
-                        session.arrived(len).await;
+            match message {
+                Message::Request(request) => {
+                    self.on_download_request(request)
+                        .context("on_download_request")?;
+                }
+                Message::Bitfield(b) => self
+                    .on_bitfield(b.clone_to_owned(None))
+                    .context("on_bitfield")?,
+                Message::Choke => self.on_i_am_choked(),
+                Message::Unchoke => self.on_i_am_unchoked(),
+                Message::Interested => self.on_peer_interested(),
+                Message::Piece(piece) => {
+                    // Membrane: count every block that arrives and pace it (see limits.rs).
+                    if let Some(len) = u32::try_from(piece.len()).ok().and_then(NonZeroU32::new) {
+                        self.state.shared.membrane.traffic.arrived(len).await;
+                        if let Some(session) = &self.state.session_traffic {
+                            session.arrived(len).await;
+                        }
+                    }
+                    self.on_received_piece(piece)
+                        .await
+                        .context("on_received_piece")?
+                }
+                Message::KeepAlive => {
+                    trace!("keepalive received");
+                }
+                Message::Have(h) => self.on_have(h),
+                Message::NotInterested => {
+                    // Membrane: frees its upload slot (see crate::choke).
+                    self.state.peers.mark_peer_interested(self.addr, false);
+                }
+                Message::Cancel(_) => {
+                    trace!("received \"cancel\", but we don't process it yet")
+                }
+                Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(
+                    metadata_piece_id,
+                ))) => {
+                    if self.state.metadata.info.info().private {
+                        warn!(
+                            id = self.state.shared.id,
+                            info_hash = ?self.state.shared.info_hash,
+                            "received noncompliant ut_metadata message from {}, ignoring",
+                            self.addr
+                        );
+                    } else {
+                        self.send_metadata_piece(metadata_piece_id)
+                            .with_context(|| {
+                                format!("error sending metadata piece {metadata_piece_id}")
+                            })?;
                     }
                 }
-                self.on_received_piece(piece)
-                    .await
-                    .context("on_received_piece")?
-            }
-            Message::KeepAlive => {
-                trace!("keepalive received");
-            }
-            Message::Have(h) => self.on_have(h),
-            Message::NotInterested => {
-                // Membrane: frees its upload slot (see crate::choke).
-                self.state.peers.mark_peer_interested(self.addr, false);
-            }
-            Message::Cancel(_) => {
-                trace!("received \"cancel\", but we don't process it yet")
-            }
-            Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(
-                metadata_piece_id,
-            ))) => {
-                if self.state.metadata.info.info().private {
+                Message::Extended(ExtendedMessage::UtPex(pex)) => {
+                    if self.state.metadata.info.info().private {
+                        warn!(
+                            id = self.state.shared.id,
+                            info_hash = ?self.state.shared.info_hash,
+                            "received noncompliant PEX message from {}, ignoring",
+                            self.addr
+                        );
+                    } else {
+                        // Membrane: unless the user switched peer exchange off.
+                        if self.pex_allowed() {
+                            self.on_pex_message(pex);
+                        }
+                    }
+                }
+                message => {
                     warn!(
                         id = self.state.shared.id,
                         info_hash = ?self.state.shared.info_hash,
-                        "received noncompliant ut_metadata message from {}, ignoring",
-                        self.addr
+                        "received unsupported message {:?}, ignoring", message
                     );
-                } else {
-                    self.send_metadata_piece(metadata_piece_id)
-                        .with_context(|| {
-                            format!("error sending metadata piece {metadata_piece_id}")
-                        })?;
                 }
-            }
-            Message::Extended(ExtendedMessage::UtPex(pex)) => {
-                if self.state.metadata.info.info().private {
-                    warn!(
-                        id = self.state.shared.id,
-                        info_hash = ?self.state.shared.info_hash,
-                        "received noncompliant PEX message from {}, ignoring",
-                        self.addr
-                    );
-                } else {
-                    // Membrane: unless the user switched peer exchange off.
-                    if self.pex_allowed() {
-                        self.on_pex_message(pex);
-                    }
-                }
-            }
-            message => {
-                warn!(
-                    id = self.state.shared.id,
-                    info_hash = ?self.state.shared.info_hash,
-                    "received unsupported message {:?}, ignoring", message
-                );
-            }
-        };
-        Ok(())
+            };
+            Ok(())
+        })
     }
 
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize> {
@@ -1439,16 +1448,29 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         }
     }
 
-    fn read_chunk(&self, chunk: &ChunkInfo, buf: &mut [u8]) -> anyhow::Result<()> {
-        let r = self.state.file_ops().read_chunk(self.addr, chunk, buf);
-        // Membrane: a file deleted or changed by another program stops the torrent
-        // with an error, like a failed write does, instead of failing peer by peer.
-        if let Err(e) = &r {
-            if e.downcast_ref::<OutsideChange>().is_some() {
-                let _ = self.state.on_fatal_error(anyhow::anyhow!("{e:#}"));
+    fn read_chunk<'a>(
+        &'a self,
+        chunk: &'a ChunkInfo,
+        buf: &'a mut [u8],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let r = self
+                .state
+                .shared
+                .spawner
+                .block_in_place_with_semaphore(|| {
+                    self.state.file_ops().read_chunk(self.addr, chunk, buf)
+                })
+                .await;
+            // Membrane: a file deleted or changed by another program stops the torrent
+            // with an error, like a failed write does, instead of failing peer by peer.
+            if let Err(e) = &r {
+                if e.downcast_ref::<OutsideChange>().is_some() {
+                    let _ = self.state.on_fatal_error(anyhow::anyhow!("{e:#}"));
+                }
             }
-        }
-        r
+            r
+        })
     }
 
     fn on_extended_handshake(&self, hs: &ExtendedHandshake<ByteBuf>) -> anyhow::Result<()> {

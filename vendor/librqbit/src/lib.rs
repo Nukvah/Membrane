@@ -46,7 +46,6 @@ mod api_error;
 mod bitv;
 mod bitv_factory;
 pub mod choke;
-pub mod peer_crypto;
 mod chunk_tracker;
 mod create_torrent_file;
 mod dht_utils;
@@ -63,13 +62,12 @@ mod ip_ranges;
 pub mod limits;
 mod listen;
 pub mod membrane;
-mod membrane_bufpool;
 mod merge_streams;
 mod peer_connection;
+pub mod peer_wire;
 mod peer_info_reader;
 pub mod piece_picker;
 mod piece_tracker;
-mod read_buf;
 mod session;
 mod session_persistence;
 pub mod session_stats;
@@ -83,7 +81,7 @@ pub mod tracing_subscriber_config_utils;
 mod type_aliases;
 #[cfg(all(feature = "http-api", feature = "upnp-serve-adapter"))]
 pub mod upnp_server_adapter;
-mod vectored_traits;
+pub mod vectored_traits;
 #[cfg(feature = "watch")]
 pub mod watch;
 

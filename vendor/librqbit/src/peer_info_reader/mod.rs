@@ -23,10 +23,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::trace;
 
 use crate::{
-    peer_connection::{
-        PeerConnection, PeerConnectionHandler, PeerConnectionOptions, WriterRequest,
-    },
-    spawn_utils::BlockingSpawner,
+    peer_connection::{PeerConnectionOptions, WriterRequest},
+    peer_wire::{BoxFuture, PeerWire, WireHandler, WirePeer},
     stream_connect::{ConnectionKind, StreamConnector},
 };
 
@@ -35,7 +33,7 @@ pub(crate) async fn read_metainfo_from_peer(
     peer_id: Id20,
     info_hash: Id20,
     peer_connection_options: Option<PeerConnectionOptions>,
-    spawner: BlockingSpawner,
+    wire: Arc<dyn PeerWire>,
     connector: Arc<StreamConnector>,
     client_name_and_version: String,
 ) -> anyhow::Result<TorrentAndInfoBytes> {
@@ -51,19 +49,17 @@ pub(crate) async fn read_metainfo_from_peer(
         locked: RwLock::new(None),
         client_name_and_version,
     };
-    let connection = PeerConnection::new(
-        addr,
-        info_hash,
-        peer_id,
-        handler,
-        peer_connection_options,
-        spawner,
-        connector,
-    );
 
     let result_reader = result_rx;
     let (_, brx) = tokio::sync::broadcast::channel(1);
-    let connection_runner = async move { connection.manage_peer_outgoing(writer_rx, brx).await };
+    let peer = WirePeer {
+        addr,
+        info_hash,
+        peer_id,
+        options: peer_connection_options.unwrap_or_default(),
+    };
+    let connection_runner =
+        async { wire.outgoing(peer, &handler, &*connector, writer_rx, brx).await };
 
     tokio::select! {
         result = result_reader => Ok(result??),
@@ -162,25 +158,8 @@ struct Handler {
     client_name_and_version: String,
 }
 
-impl PeerConnectionHandler for Handler {
-    fn should_send_bitfield(&self) -> bool {
-        false
-    }
-
-    fn serialize_bitfield_message_to_buf(&self, _buf: &mut [u8]) -> anyhow::Result<usize> {
-        Ok(0)
-    }
-
-    fn on_handshake(&self, handshake: Handshake, _kind: ConnectionKind) -> anyhow::Result<()> {
-        if !handshake.supports_extended() {
-            anyhow::bail!(
-                "this peer does not support extended handshaking, which is a prerequisite to download metadata"
-            )
-        }
-        Ok(())
-    }
-
-    async fn on_received_message(&self, msg: Message<'_>) -> anyhow::Result<()> {
+impl Handler {
+    fn on_message(&self, msg: Message<'_>) -> anyhow::Result<()> {
         trace!("{}: received message: {:?}", self.addr, msg);
 
         if let Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Data(utdata))) = msg {
@@ -215,11 +194,38 @@ impl PeerConnectionHandler for Handler {
         }
         Ok(())
     }
+}
+
+impl WireHandler for Handler {
+    fn should_send_bitfield(&self) -> bool {
+        false
+    }
+
+    fn serialize_bitfield_message_to_buf(&self, _buf: &mut [u8]) -> anyhow::Result<usize> {
+        Ok(0)
+    }
+
+    fn on_handshake(&self, handshake: Handshake, _kind: ConnectionKind) -> anyhow::Result<()> {
+        if !handshake.supports_extended() {
+            anyhow::bail!(
+                "this peer does not support extended handshaking, which is a prerequisite to download metadata"
+            )
+        }
+        Ok(())
+    }
+
+    fn on_received_message<'a>(&'a self, msg: Message<'a>) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move { self.on_message(msg) })
+    }
 
     fn on_uploaded_bytes(&self, _bytes: u32) {}
 
-    fn read_chunk(&self, _chunk: &ChunkInfo, _buf: &mut [u8]) -> anyhow::Result<()> {
-        anyhow::bail!("the peer is not supposed to be requesting chunks")
+    fn read_chunk<'a>(
+        &'a self,
+        _chunk: &'a ChunkInfo,
+        _buf: &'a mut [u8],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async { anyhow::bail!("the peer is not supposed to be requesting chunks") })
     }
 
     fn on_extended_handshake(

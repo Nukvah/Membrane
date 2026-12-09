@@ -9,14 +9,18 @@ description = "Membrane's own torrent engine, replacing librqbit one part at a t
 [dependencies]
 anyhow = "1"
 bitvec = "1"
+buffers = { package = "librqbit-buffers", version = "9.1" }
 fs4 = { version = "0.13", features = ["sync"] }
+futures = "0.3"
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
+peer_binary_protocol = { package = "librqbit-peer-protocol", version = "9.1" }
 # The same SHA-1 librqbit uses with rust-tls.
 librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 num-bigint = "0.4"
 parking_lot = "0.12"
 rand = "0.10"
-tokio = { version = "1", features = ["time", "io-util"] }
+tokio = { version = "1", features = ["time", "io-util", "sync", "net"] }
 tracing = "0.1"
 
 [target.'cfg(windows)'.dependencies]
@@ -24,4 +28,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["time", "rt", "macros", "test-util"] }
+tokio = { version = "1", features = ["time", "rt", "macros", "test-util", "net"] }

@@ -1,40 +1,26 @@
-//! Membrane: encrypted peer connections (M7.4 part 3), the handshake done outside the crate.
-//!
-//! librqbit had no encryption. A [`PeerCrypto`] runs the encrypted handshake on a fresh
-//! connection and returns the ciphers for the rest of it, if the data is to be encrypted,
-//! and the bytes it read past the handshake; the connection code then wraps the streams
-//! in [`DecryptRead`] and [`EncryptWrite`] and speaks BitTorrent as usual. A connection
-//! that ends up unencrypted keeps its plain streams. Membrane's is
-//! `membrane_engine::mse::Mse`.
+//! Encrypted connections: the setting, and the streams that encrypt and decrypt once the
+//! handshake (see [`super::mse`]) picked RC4. A connection that ends up unencrypted keeps its
+//! plain streams.
 
 use std::{
-    fmt::Debug,
-    future::Future,
     io::{self, IoSliceMut},
     pin::Pin,
     task::{Context, Poll, ready},
 };
 
+use librqbit::peer_wire::{AsyncReadVectored, BoxAsyncReadVectored, BoxAsyncWrite};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-
-use crate::{
-    type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
-    vectored_traits::AsyncReadVectored,
-};
-
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-pub type CryptoRead<'a> = &'a mut (dyn AsyncRead + Unpin + Send);
-pub type CryptoWrite<'a> = &'a mut (dyn AsyncWrite + Unpin + Send);
 
 /// The Encryption setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Encryption {
     /// Never encrypt; encrypted peers are turned away.
     Off,
-    /// The encrypted handshake first, plaintext accepted.
+    /// The encrypted handshake first, plaintext accepted; the data encrypted only when the
+    /// peer insists.
     #[default]
     Allowed,
-    /// Only encrypted connections.
+    /// Only encrypted connections, all data encrypted.
     Required,
 }
 
@@ -58,38 +44,14 @@ pub struct Encrypted {
     pub info_hash: [u8; 20],
 }
 
-pub trait PeerCrypto: Send + Sync + Debug {
-    fn policy(&self) -> Encryption;
-
-    /// The connecting side: `ia` (our BitTorrent handshake) is sent within the encrypted
-    /// handshake, so it must not be sent again.
-    fn initiate<'a>(
-        &'a self,
-        read: CryptoRead<'a>,
-        write: CryptoWrite<'a>,
-        info_hash: [u8; 20],
-        ia: Vec<u8>,
-    ) -> BoxFuture<'a, anyhow::Result<Encrypted>>;
-
-    /// The answering side, for a connection that didn't start with a plain BitTorrent
-    /// handshake. `first` are the bytes already read; `info_hashes` our torrents.
-    fn respond<'a>(
-        &'a self,
-        read: CryptoRead<'a>,
-        write: CryptoWrite<'a>,
-        first: Vec<u8>,
-        info_hashes: Vec<[u8; 20]>,
-    ) -> BoxFuture<'a, anyhow::Result<Encrypted>>;
-}
-
 /// Decrypts what it reads, vectored reads included.
-pub(crate) struct DecryptRead {
+pub struct DecryptRead {
     inner: BoxAsyncReadVectored,
     cipher: Box<dyn StreamCipher>,
 }
 
 impl DecryptRead {
-    pub(crate) fn new(inner: BoxAsyncReadVectored, cipher: Box<dyn StreamCipher>) -> Self {
+    pub fn new(inner: BoxAsyncReadVectored, cipher: Box<dyn StreamCipher>) -> Self {
         Self { inner, cipher }
     }
 }
@@ -135,7 +97,7 @@ const WRITE_CHUNK: usize = 17 * 1024;
 /// Encrypts what it writes. A write counts as done only once its encrypted copy has gone
 /// out, so nothing waits in here for a flush that may never come; the copy is freed after
 /// each write.
-pub(crate) struct EncryptWrite {
+pub struct EncryptWrite {
     inner: BoxAsyncWrite,
     cipher: Box<dyn StreamCipher>,
     pending: Vec<u8>,
@@ -143,7 +105,7 @@ pub(crate) struct EncryptWrite {
 }
 
 impl EncryptWrite {
-    pub(crate) fn new(inner: BoxAsyncWrite, cipher: Box<dyn StreamCipher>) -> Self {
+    pub fn new(inner: BoxAsyncWrite, cipher: Box<dyn StreamCipher>) -> Self {
         Self {
             inner,
             cipher,

@@ -30,9 +30,12 @@
 use std::sync::OnceLock;
 
 use anyhow::{Context as _, bail, ensure};
-use librqbit::peer_crypto::{
-    BoxFuture, Cipher, CryptoRead, CryptoWrite, Encrypted, Encryption, PeerCrypto, StreamCipher,
-};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use super::crypto::{Cipher, Encrypted, Encryption, StreamCipher};
+
+type CryptoRead<'a> = &'a mut (dyn AsyncRead + Unpin + Send);
+type CryptoWrite<'a> = &'a mut (dyn AsyncWrite + Unpin + Send);
 use librqbit_sha1_wrapper::{ISha1, Sha1};
 use num_bigint::BigUint;
 use rand::RngExt;
@@ -194,8 +197,16 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
+/// What the connecting side offers under `policy`.
+pub(super) fn provide(policy: Encryption) -> u32 {
+    match policy {
+        Encryption::Required => CRYPTO_RC4,
+        _ => CRYPTO_RC4 | CRYPTO_PLAIN,
+    }
+}
+
 /// The connecting side. `ia` goes along encrypted in step 3.
-async fn initiate(
+pub(super) async fn initiate(
     read: CryptoRead<'_>,
     write: CryptoWrite<'_>,
     skey: [u8; 20],
@@ -254,7 +265,7 @@ async fn initiate(
 
 /// The answering side. `first` are bytes already read (the start of Ya); `skeys` the info
 /// hashes of our torrents.
-async fn respond(
+pub(super) async fn respond(
     read: CryptoRead<'_>,
     write: CryptoWrite<'_>,
     first: Vec<u8>,
@@ -340,41 +351,6 @@ fn done(keys: Option<(Rc4, Rc4)>, leftover: Vec<u8>, info_hash: [u8; 20]) -> Enc
 impl StreamCipher for Rc4 {
     fn apply(&mut self, data: &mut [u8]) {
         Rc4::apply(self, data)
-    }
-}
-
-/// Membrane's [`PeerCrypto`]: MSE under the policy from Settings.
-#[derive(Debug, Clone, Copy)]
-pub struct Mse(pub Encryption);
-
-impl PeerCrypto for Mse {
-    fn policy(&self) -> Encryption {
-        self.0
-    }
-
-    fn initiate<'a>(
-        &'a self,
-        read: CryptoRead<'a>,
-        write: CryptoWrite<'a>,
-        info_hash: [u8; 20],
-        ia: Vec<u8>,
-    ) -> BoxFuture<'a, anyhow::Result<Encrypted>> {
-        let provide = match self.0 {
-            Encryption::Required => CRYPTO_RC4,
-            _ => CRYPTO_RC4 | CRYPTO_PLAIN,
-        };
-        Box::pin(async move { initiate(read, write, info_hash, &ia, provide).await })
-    }
-
-    fn respond<'a>(
-        &'a self,
-        read: CryptoRead<'a>,
-        write: CryptoWrite<'a>,
-        first: Vec<u8>,
-        info_hashes: Vec<[u8; 20]>,
-    ) -> BoxFuture<'a, anyhow::Result<Encrypted>> {
-        let policy = self.0;
-        Box::pin(async move { respond(read, write, first, &info_hashes, policy).await })
     }
 }
 
@@ -518,10 +494,15 @@ mod tests {
         // Required offers RC4 only, so a responder that would take plaintext still gets RC4.
         let (mut a_side, mut b_side) = pair();
         let a = tokio::spawn(async move {
-            Mse(Encryption::Required)
-                .initiate(&mut *a_side.0, &mut *a_side.1, HASH, vec![])
-                .await
-                .map(|e| e.cipher.is_some())
+            initiate(
+                &mut *a_side.0,
+                &mut *a_side.1,
+                HASH,
+                &[],
+                provide(Encryption::Required),
+            )
+            .await
+            .map(|e| e.cipher.is_some())
         });
         let mut first = [0u8; 20];
         b_side.0.read_exact(&mut first).await.unwrap();

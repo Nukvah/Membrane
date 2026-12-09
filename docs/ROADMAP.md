@@ -277,8 +277,12 @@ download. Part 3 done, encryption (MSE/PE, what qBittorrent and Transmission spe
 allowed (the default: the handshake hidden, the data encrypted only when the peer insists, as
 libtorrent does) or required (all data RC4), in Settings › Network. Interop passes with all
 three; all 9 pairs of settings tested between two sessions. Load check 20.6 MB against
-19.8 MB for main, same speed with allowed (2 GB in 4 to 5 s; 8 to 9 s with required). Next:
-the connection code into `membrane-engine` (part 4), Peers tab data (part 5).
+19.8 MB for main, same speed with allowed (2 GB in 4 to 5 s; 8 to 9 s with required). Part 4
+done, the connection code itself is Membrane's (`membrane-engine`'s `wire`): connecting, the
+handshakes (encrypted or not), reading and writing messages, keep-alives, timeouts and the
+shared buffers, behind a `PeerWire` seam; librqbit keeps what the messages mean. Load check
+17.0 MB against 20.4 MB for main in the same session, same speed and download. Next: the fast
+extension (part 4b), Peers tab data (part 5).
 
 ### M7.5 · Session and torrent state
 

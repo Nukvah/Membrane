@@ -1,4 +1,4 @@
-//! Membrane: message buffers shared by all peer connections (M7.4).
+//! Message buffers shared by all peer connections (M7.4 part 1).
 //!
 //! librqbit gave every connection its own read and write buffer of about 17 KiB each, held
 //! for as long as the peer was connected: about 7 MB at 200 peers, most of them idle. Now a
@@ -48,10 +48,4 @@ impl std::ops::DerefMut for PooledBuf {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.0.as_deref_mut().unwrap()
     }
-}
-
-/// Buffers taken now and kept free, for tests.
-#[cfg(test)]
-pub(crate) fn free_count() -> usize {
-    FREE.lock().len()
 }
