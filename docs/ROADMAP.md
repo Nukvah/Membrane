@@ -245,7 +245,11 @@ Exit criteria
 Progress: part 1 done, picking moved to `crates/membrane-engine/src/picker.rs` behind a new
 `PiecePicker` interface, with librqbit's order unchanged (files by priority, each file's first
 and last piece first, in-order mode with take-over, pieces taken over from slow peers). Its
-tests run now. Next: rarest first (part 2), then endgame and the exit criteria (part 3).
+tests run now. Part 2 done: rarest first (librqbit had none), within groups (each file to fetch
+first, then the rest), pieces 8 or more peers have staying in file order. Part 3: the exit
+criteria as tests, `tests/picker_swarm.rs`: paused every 3 s, 0.1–0.3 % of counted bytes not
+in verified pieces; a seeder 32 KiB/s slow next to a fast one doesn't hold up the end. Left:
+watching a video while it downloads in order on the real swarm, with the next Windows run.
 
 ### M7.4 · Peer connections
 
