@@ -20,7 +20,7 @@ use crate::{
     create_torrent_file::CreateTorrentResult,
     dht_utils::{ReadMetainfoResult, read_metainfo_from_peer_receiver},
     ip_ranges::IpRanges,
-    limits::{Limits, LimitsConfig},
+    limits::{LimitsConfig, Traffic, TrafficFactory},
     listen::{Accept, ListenerOptions},
     merge_streams::merge_streams,
     peer_connection::PeerConnectionOptions,
@@ -136,7 +136,9 @@ pub struct Session {
 
     // Limits and throttling
     pub(crate) concurrent_initialize_semaphore: Arc<tokio::sync::Semaphore>,
-    pub ratelimits: Limits,
+    /// Membrane: the session's speed caps and byte counts (membrane-engine).
+    pub traffic: Arc<dyn Traffic>,
+    membrane_traffic: Arc<dyn TrafficFactory>,
 
     pub blocklist: IpRanges,
     pub allowlist: Option<IpRanges>,
@@ -446,6 +448,9 @@ pub struct SessionOptions {
     /// Membrane: checks a torrent's files when it starts (membrane-engine). Required.
     pub membrane_checker: Option<Arc<dyn crate::storage::check::TorrentChecker>>,
 
+    /// Membrane: paces and counts traffic (membrane-engine). Required.
+    pub membrane_traffic: Option<Arc<dyn TrafficFactory>>,
+
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
     pub dht: Option<DhtSessionConfig>,
@@ -523,6 +528,7 @@ impl Default for SessionOptions {
         Self {
             membrane_renames: HashMap::new(),
             membrane_checker: None,
+            membrane_traffic: None,
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
@@ -818,6 +824,9 @@ impl Session {
                 }
             };
 
+            let traffic_factory = opts
+                .membrane_traffic
+                .context("no traffic: set SessionOptions::membrane_traffic")?;
             let session = Arc::new(Self {
                 persistence,
                 bitv_factory,
@@ -841,7 +850,8 @@ impl Session {
                     opts.concurrent_init_limit.unwrap_or(3),
                 )),
                 udp_tracker_client,
-                ratelimits: Limits::new(opts.ratelimits),
+                traffic: traffic_factory.create(opts.ratelimits),
+                membrane_traffic: traffic_factory,
                 ipv4_only: opts.ipv4_only,
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
@@ -1081,12 +1091,10 @@ impl Session {
     }
 
     /// Membrane: bytes of piece data received and sent by all torrents since the
-    /// session started.
+    /// session started, as counted where caps are applied (blocks not asked for count too:
+    /// they cost data all the same).
     pub fn membrane_transferred(&self) -> (u64, u64) {
-        (
-            self.stats.counters.fetched_bytes.load(Ordering::Relaxed),
-            self.stats.counters.uploaded_bytes.load(Ordering::Relaxed),
-        )
+        self.traffic.transferred()
     }
 
     pub fn get_dht(&self) -> Option<&Dht> {
@@ -1302,8 +1310,9 @@ impl Session {
         } = add_res;
 
         let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
-        let membrane_info = Arc::new(crate::membrane::MembraneTorrentInfo::default());
-        *membrane_info.ratelimits.lock() = opts.ratelimits;
+        let membrane_info = Arc::new(crate::membrane::MembraneTorrentInfo::new(
+            self.membrane_traffic.create(opts.ratelimits),
+        ));
         membrane_info
             .sequential
             .store(opts.membrane_sequential, std::sync::atomic::Ordering::Relaxed);

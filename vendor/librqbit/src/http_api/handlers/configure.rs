@@ -10,20 +10,11 @@ pub async fn h_update_session_ratelimits(
     State(state): State<ApiState>,
     Json(limits): Json<LimitsConfig>,
 ) -> Result<impl IntoResponse> {
-    state
-        .api
-        .session()
-        .ratelimits
-        .set_upload_bps(limits.upload_bps);
-    state
-        .api
-        .session()
-        .ratelimits
-        .set_download_bps(limits.download_bps);
+    state.api.session().traffic.set_limits(limits);
     Ok(Json(EmptyJsonResponse {}))
 }
 
 pub async fn h_get_session_ratelimits(State(state): State<ApiState>) -> Result<impl IntoResponse> {
-    let config = state.api.session().ratelimits.get_config();
+    let config = state.api.session().traffic.limits();
     Ok(Json(config))
 }

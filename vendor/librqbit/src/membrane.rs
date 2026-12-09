@@ -43,7 +43,7 @@ impl PeerSource {
 }
 
 /// Per-torrent state that lives as long as the torrent, across pauses.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MembraneTorrentInfo {
     pub tracker_report: Arc<TrackerReport>,
     /// Source of the address the peer adder is about to receive. The peer stream is
@@ -52,14 +52,24 @@ pub struct MembraneTorrentInfo {
     next_source: AtomicU8,
     /// Files to fetch before all others, in the order given.
     pub(crate) high_priority_files: parking_lot::Mutex<Vec<usize>>,
-    /// This torrent's own speed caps, on top of the session's. Kept here so they
-    /// survive pauses (a new live state is made on every resume).
-    pub(crate) ratelimits: parking_lot::Mutex<crate::limits::LimitsConfig>,
+    /// This torrent's own speed caps and byte counts, on top of the session's. Kept here
+    /// so they survive pauses (a new live state is made on every resume).
+    pub(crate) traffic: Arc<dyn crate::limits::Traffic>,
     /// Download pieces in order (for watching a video while it downloads).
     pub(crate) sequential: AtomicBool,
 }
 
 impl MembraneTorrentInfo {
+    pub(crate) fn new(traffic: Arc<dyn crate::limits::Traffic>) -> Self {
+        Self {
+            tracker_report: Default::default(),
+            next_source: Default::default(),
+            high_priority_files: Default::default(),
+            traffic,
+            sequential: Default::default(),
+        }
+    }
+
     pub(crate) fn stamp(&self, source: PeerSource) {
         self.next_source.store(source as u8, Ordering::Relaxed);
     }

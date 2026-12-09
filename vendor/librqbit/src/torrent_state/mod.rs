@@ -115,7 +115,7 @@ pub(crate) struct ManagedTorrentOptions {
     pub peer_max_request_window: Option<usize>,
     pub allow_overwrite: bool,
     pub output_folder: PathBuf,
-    // Membrane: kept in `membrane.ratelimits` instead, so it can change.
+    // Membrane: kept in `membrane.traffic` instead, so it can change.
     #[allow(dead_code)]
     pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
@@ -345,10 +345,7 @@ impl ManagedTorrent {
     /// Membrane: this torrent's own speed caps (bytes per second, `None` for none). The
     /// session's caps still apply on top. Not saved by librqbit.
     pub fn membrane_set_ratelimits(&self, config: LimitsConfig) {
-        *self.shared.membrane.ratelimits.lock() = config;
-        if let Some(live) = self.live() {
-            live.membrane_set_ratelimits(config);
-        }
+        self.shared.membrane.traffic.set_limits(config);
     }
 
     /// Membrane: ask every tracker for peers now.

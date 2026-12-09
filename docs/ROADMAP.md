@@ -224,6 +224,13 @@ Exit criteria
 - A 600 KB/s cap stays under 630 KB/s as a 5-second average on the local and real swarm.
 - Data-cap counts match the bytes sent and received within 1 %.
 
+Progress: speed caps and byte counts are Membrane's own (`crates/membrane-engine/src/traffic.rs`),
+behind a new `Traffic` interface in librqbit. One meter for the session and one per torrent; the
+global caps, scheduled and slow-mode caps, per-torrent caps, the data cap and Statistics all go
+through them. Local: `tests/speed_cap.rs` (600 KiB/s cap down and up: worst 5-second average
+601–611 KiB/s, counts equal to the file size on both ends). Left: the real-swarm check of the
+cap, with the next Windows run.
+
 ### M7.3 · Piece picker
 
 Scope
