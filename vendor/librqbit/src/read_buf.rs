@@ -5,19 +5,22 @@ use crate::{
     peer_connection::with_timeout, type_aliases::BoxAsyncReadVectored,
     vectored_traits::AsyncReadVectoredExt,
 };
-use futures::TryFutureExt;
+use futures::{FutureExt, TryFutureExt};
 use peer_binary_protocol::{Handshake, Message, MessageDeserializeError};
 use tokio::io::AsyncReadExt;
 
-// Must hold one whole message (MAX_MSG_LEN, about 16.1 KiB). Every live peer has one,
-// so 17 KiB instead of 32 KiB saves about 3 MB at 200 peers.
-const BUFLEN: usize = 17 * 1024;
-const _: () = assert!(BUFLEN >= peer_binary_protocol::MAX_MSG_LEN);
+use crate::membrane_bufpool::{BUFLEN, PooledBuf};
+
+/// Membrane: the first read of an idle connection goes here, without a buffer from the pool.
+/// Most messages of an idle peer (have, keep-alive, request) fit.
+const FIRST_READ: usize = 64;
 
 /// A ringbuffer for reading bittorrent messages from socket.
 /// Messages may thus span 2 slices (notably, Piece message and UtMetadata messages), which is reflected in their contents.
 pub struct ReadBuf {
-    buf: Box<[u8; BUFLEN]>,
+    // Membrane: from the shared pool, and only while a message is not whole yet (see
+    // `read_message`). None when nothing is buffered.
+    buf: Option<PooledBuf>,
     start: usize,
     len: usize,
 }
@@ -36,14 +39,15 @@ macro_rules! advance {
 macro_rules! as_slices {
     ($self:expr) => {{
         let (first, second) = $self.as_slice_ranges();
-        (&$self.buf[first], &$self.buf[second])
+        let b = $self.buf.as_deref().unwrap();
+        (&b[first], &b[second])
     }};
 }
 
 impl ReadBuf {
     pub fn new() -> Self {
         Self {
-            buf: Box::new([0u8; BUFLEN]),
+            buf: None,
             start: 0,
             len: 0,
         }
@@ -62,19 +66,20 @@ impl ReadBuf {
     ) -> Result<Handshake> {
         self.start = 0;
         self.len = 0;
+        let buf = self.buf.get_or_insert_with(PooledBuf::take);
         with_timeout("reading", timeout, async {
             loop {
                 let n = conn
-                    .read(&mut self.buf[self.len..])
+                    .read(&mut buf[self.len..])
                     .await
                     .map_err(Error::ReadHandshake)?;
                 if n == 0 {
                     return Err(Error::PeerDisconnectedReadingHandshake);
                 }
                 self.len += n;
-                match Handshake::deserialize(&self.buf[..self.len]) {
+                match Handshake::deserialize(&buf[..self.len]) {
                     Ok((h, size)) => {
-                        self.advance(size);
+                        advance!(self, size);
                         return Ok(h);
                     }
                     Err(MessageDeserializeError::NotEnoughData(..)) => continue,
@@ -111,7 +116,7 @@ impl ReadBuf {
         let (first, second) = as_slices!(self);
         new[..first.len()].copy_from_slice(first);
         new[first.len()..first.len() + second.len()].copy_from_slice(second);
-        *self.buf = new;
+        **self.buf.as_mut().unwrap() = new;
         self.start = 0;
         Ok(())
     }
@@ -128,10 +133,6 @@ impl ReadBuf {
         (first, second)
     }
 
-    fn advance(&mut self, len: usize) {
-        advance!(self, len);
-    }
-
     fn is_full(&self) -> bool {
         self.len == BUFLEN
     }
@@ -143,7 +144,7 @@ impl ReadBuf {
         let first_len = (BUFLEN.saturating_sub(write_start)).min(available_len);
         let second_len = available_len.saturating_sub(first_len);
 
-        let (second, first) = self.buf.split_at_mut(write_start);
+        let (second, first) = self.buf.as_deref_mut().unwrap().split_at_mut(write_start);
 
         let first_len = first_len.min(first.len());
         let second_len = second_len.min(second.len());
@@ -159,6 +160,35 @@ impl ReadBuf {
         conn: &mut BoxAsyncReadVectored,
         timeout: Duration,
     ) -> Result<Message<'_>> {
+        if self.len == 0 {
+            // Membrane: nothing buffered. A busy peer has the next bytes ready: read them
+            // into the buffer we hold. Otherwise give the buffer back while waiting, and
+            // take one again once something arrives. (A read that isn't ready reads
+            // nothing, so trying one is safe.)
+            self.start = 0;
+            let ready = match self.buf.as_deref_mut() {
+                Some(b) => conn.read(&mut b[..]).now_or_never(),
+                None => None,
+            };
+            match ready {
+                Some(Ok(0)) => return Err(Error::PeerDisconnected),
+                Some(Ok(n)) => self.len = n,
+                Some(Err(e)) => return Err(Error::Write(e)),
+                None => self.buf = None,
+            }
+        }
+        if self.len == 0 {
+            let mut first = [0u8; FIRST_READ];
+            let n = with_timeout("reading", timeout, conn.read(&mut first).map_err(Error::Write))
+                .await?;
+            if n == 0 {
+                return Err(Error::PeerDisconnected);
+            }
+            let buf = self.buf.insert(PooledBuf::take());
+            buf[..n].copy_from_slice(&first[..n]);
+            self.start = 0;
+            self.len = n;
+        }
         loop {
             let err = {
                 // A workaround for borrow-checker not understanding early returns.
