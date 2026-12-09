@@ -63,8 +63,7 @@ pub fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_window_toggle_maximized(move || {
         if let Some(ui) = weak.upgrade() {
-            let w = ui.window();
-            w.set_maximized(!w.is_maximized());
+            set_maximized(&ui, !is_maximized(&ui));
             sync(&ui);
         }
     });
@@ -127,20 +126,58 @@ fn fit_if_pending(ui: &AppWindow) {
         .flatten();
     let Some(too_big) = too_big else { return };
     FIT_PENDING.with(|p| p.set(false));
-    if too_big && !window.is_maximized() {
-        window.set_maximized(true);
+    if too_big && !is_maximized(ui) {
+        set_maximized(ui, true);
     }
 }
 
 /// Keeps the maximize button's icon and the resize edges in step with the window.
 pub fn sync(ui: &AppWindow) {
     fit_if_pending(ui);
-    let maximized = ui.window().is_maximized();
+    let maximized = is_maximized(ui);
     if ui.get_window_maximized() != maximized {
         ui.set_window_maximized(maximized);
     }
     #[cfg(windows)]
     round_corners(ui);
+}
+
+/// Whether the window is maximized. On Windows this asks the system: winit keeps its own
+/// flag, which it updates only from size messages, so it can say "maximized" for a window
+/// that is back to its normal size. The UI then showed the Restore button and hid the
+/// resize edges, and a Maximize click did nothing (winit skips a change to a flag that
+/// already has the asked value).
+pub fn is_maximized(ui: &AppWindow) -> bool {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(ui) {
+        // SAFETY: a live window handle.
+        return unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd) } != 0;
+    }
+    ui.window().is_maximized()
+}
+
+/// Maximizes or restores the window. On Windows straight through the system, for the
+/// reason above; the size message that follows also puts winit's flag right again.
+pub fn set_maximized(ui: &AppWindow, maximized: bool) {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(ui) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_MAXIMIZE, SW_RESTORE, ShowWindow};
+        // SAFETY: a live window handle.
+        unsafe { ShowWindow(hwnd, if maximized { SW_MAXIMIZE } else { SW_RESTORE }) };
+        return;
+    }
+    ui.window().set_maximized(maximized);
+}
+
+#[cfg(windows)]
+fn hwnd(ui: &AppWindow) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    ui.window()
+        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get() as windows_sys::Win32::Foundation::HWND),
+            _ => None,
+        })
+        .flatten()
 }
 
 /// The edges as the UI numbers them, clockwise from the top: 0 top, 1 top right, 2 right,
