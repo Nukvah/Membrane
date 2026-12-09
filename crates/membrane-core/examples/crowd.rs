@@ -12,7 +12,7 @@ use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
 
 use librqbit::{
     AddTorrent, AddTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
-    limits::LimitsConfig,
+    limits::LimitsConfig, storage::StorageFactoryExt,
 };
 
 /// Per peer and direction. 200 peers at this rate move about 3 MB/s in total.
@@ -40,6 +40,12 @@ async fn main() -> anyhow::Result<()> {
             SessionOptions {
                 dht: None,
                 persistence: None,
+                default_storage_factory: Some(
+                    membrane_engine::storage::FileStorageFactory::default().boxed(),
+                ),
+                membrane_checker: Some(std::sync::Arc::new(
+                    membrane_engine::storage::check::Checker,
+                )),
                 fastresume: false,
                 disable_local_service_discovery: true,
                 disable_trackers: true,

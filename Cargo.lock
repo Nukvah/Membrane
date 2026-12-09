@@ -3151,7 +3151,6 @@ dependencies = [
  "byteorder",
  "bytes",
  "dashmap",
- "fs4",
  "futures",
  "governor",
  "hex",
