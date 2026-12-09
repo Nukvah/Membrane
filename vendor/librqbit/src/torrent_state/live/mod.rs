@@ -90,7 +90,7 @@ use crate::{
     Error,
     chunk_tracker::{ChunkMarkingResult, ChunkTracker, HaveNeededSelected},
     file_ops::FileOps,
-    limits::Limits,
+    limits::Traffic,
     peer_connection::{
         PeerConnection, PeerConnectionHandler, PeerConnectionOptions, WriterRequest,
     },
@@ -250,7 +250,9 @@ pub struct TorrentStateLive {
         tokio::sync::mpsc::UnboundedSender<WriterRequest>,
         ChunkInfo,
     )>,
-    ratelimits: Limits,
+    // Membrane: the torrent's own traffic is `shared.membrane.traffic`; this is the
+    // session's, kept here so the hot paths don't upgrade a weak pointer per block.
+    session_traffic: Option<Arc<dyn Traffic>>,
 }
 
 /// Held for as long as a peer connection lives.
@@ -298,8 +300,7 @@ impl TorrentStateLive {
             tokio::sync::mpsc::UnboundedSender<WriterRequest>,
             ChunkInfo,
         )>();
-        // Membrane: the torrent's own caps, as last set (they outlive pauses).
-        let ratelimits = Limits::new(*paused.shared.membrane.ratelimits.lock());
+        let session_traffic = paused.shared.session.upgrade().map(|s| s.traffic.clone());
 
         let state = Arc::new(TorrentStateLive {
             shared: paused.shared.clone(),
@@ -341,7 +342,7 @@ impl TorrentStateLive {
                 .map(|_| RwLock::new(()))
                 .collect(),
             ratelimit_upload_tx,
-            ratelimits,
+            session_traffic,
         });
 
         state.spawn(
@@ -514,22 +515,19 @@ impl TorrentStateLive {
         )>,
     ) -> crate::Result<()> {
         while let Some((tx, ci)) = rx.recv().await {
+            let len = NonZeroU32::new(ci.size).unwrap();
             tokio::select! {
                 _ = tx.closed() => {
                     continue;
                 }
-                res = self.ratelimits.prepare_for_upload(NonZeroU32::new(ci.size).unwrap()) => {
-                    res?;
-                }
+                _ = self.shared.membrane.traffic.upload(len) => {}
             };
-            if let Some(session) = self.shared.session.upgrade() {
+            if let Some(session) = &self.session_traffic {
                 tokio::select! {
                     _ = tx.closed() => {
                         continue;
                     }
-                    res = session.ratelimits.prepare_for_upload(NonZeroU32::new(ci.size).unwrap()) => {
-                        res?;
-                    }
+                    _ = session.upload(len) => {}
                 }
             }
             let _ = tx.send(WriterRequest::ReadChunkRequest(ci));
@@ -1250,11 +1248,11 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             Message::Unchoke => self.on_i_am_unchoked(),
             Message::Interested => self.on_peer_interested(),
             Message::Piece(piece) => {
-                // Membrane: pace arrivals too (see limits.rs).
+                // Membrane: count every block that arrives and pace it (see limits.rs).
                 if let Some(len) = u32::try_from(piece.len()).ok().and_then(NonZeroU32::new) {
-                    self.state.ratelimits.throttle_arrived(len).await?;
-                    if let Some(session) = self.state.torrent().session.upgrade() {
-                        session.ratelimits.throttle_arrived(len).await?;
+                    self.state.shared.membrane.traffic.arrived(len).await;
+                    if let Some(session) = &self.state.session_traffic {
+                        session.arrived(len).await;
                     }
                 }
                 self.on_received_piece(piece)
@@ -1340,6 +1338,10 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             .counters
             .uploaded_bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
+        self.state.shared.membrane.traffic.sent(bytes);
+        if let Some(session) = &self.state.session_traffic {
+            session.sent(bytes);
+        }
     }
 
     fn read_chunk(&self, chunk: &ChunkInfo, buf: &mut [u8]) -> anyhow::Result<()> {
@@ -1867,16 +1869,10 @@ impl PeerHandler {
 
                 aframe!(self.wait_for_request_slot()).await;
 
-                self.state
-                    .ratelimits
-                    .prepare_for_download(NonZeroU32::new(request.length).unwrap())
-                    .await?;
-
-                if let Some(session) = self.state.torrent().session.upgrade() {
-                    session
-                        .ratelimits
-                        .prepare_for_download(NonZeroU32::new(request.length).unwrap())
-                        .await?;
+                let len = NonZeroU32::new(request.length).unwrap();
+                self.state.shared.membrane.traffic.request(len).await;
+                if let Some(session) = &self.state.session_traffic {
+                    session.request(len).await;
                 }
 
                 aframe!(self.wait_for_request_slot()).await;
@@ -2278,10 +2274,4 @@ fn format_peer_client_name(value: &ByteBuf<'_>) -> Option<String> {
     Some(client_name)
 }
 
-impl TorrentStateLive {
-    /// Membrane: change this torrent's own speed caps.
-    pub(crate) fn membrane_set_ratelimits(&self, config: crate::limits::LimitsConfig) {
-        self.ratelimits.set_download_bps(config.download_bps);
-        self.ratelimits.set_upload_bps(config.upload_bps);
-    }
-}
+

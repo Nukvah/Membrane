@@ -51,6 +51,9 @@ async fn main() -> anyhow::Result<()> {
             membrane_checker: Some(std::sync::Arc::new(
                 membrane_engine::storage::check::Checker,
             )),
+            membrane_traffic: Some(std::sync::Arc::new(
+                membrane_engine::traffic::MeterFactory,
+            )),
             fastresume: false,
             disable_local_service_discovery: true,
             ipv4_only: true,

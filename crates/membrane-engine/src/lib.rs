@@ -5,5 +5,7 @@
 //! `membrane-core` and the app don't change when a part moves over.
 //!
 //! - [`storage`]: the torrent's files on disk (M7.1).
+//! - [`traffic`]: speed caps and byte counts (M7.2).
 
 pub mod storage;
+pub mod traffic;

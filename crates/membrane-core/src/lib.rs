@@ -320,6 +320,7 @@ impl Engine {
             let mut so = SessionOptions {
                 membrane_renames: renames.for_session(),
                 membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
+                membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
                 // Fast resume keeps a bitfield of finished pieces next to the session list,
                 // so a restart only spot-checks a few pieces instead of hashing everything.
                 fastresume: opts.state_dir.is_some(),
@@ -418,13 +419,7 @@ impl Engine {
 
     /// Change the speed caps (bytes per second, `None` for no cap). Applies at once.
     pub fn set_limits(&self, down: Option<NonZeroU32>, up: Option<NonZeroU32>) {
-        let r = &self.session.ratelimits;
-        if r.get_download_bps() != down {
-            r.set_download_bps(down);
-        }
-        if r.get_upload_bps() != up {
-            r.set_upload_bps(up);
-        }
+        self.session.traffic.set_limits(LimitsConfig { download_bps: down, upload_bps: up });
     }
 
     /// Bytes of piece data received and sent since the engine started, all torrents.

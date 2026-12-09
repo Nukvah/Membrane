@@ -1,6 +1,6 @@
-use arc_swap::ArcSwapOption;
-use governor::DefaultDirectRateLimiter as RateLimiter;
-use governor::Quota;
+//! Membrane: speed caps and byte counting, behind an interface. The engine itself lives in
+//! membrane-engine (`traffic`); librqbit only calls it at the points where bytes move.
+use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde::Serialize;
 use std::num::NonZeroU32;
@@ -12,118 +12,26 @@ pub struct LimitsConfig {
     pub download_bps: Option<NonZeroU32>,
 }
 
-/// Smallest token bucket: one 16 KiB block. Larger requests are taken in parts of this.
-const MIN_BURST: u32 = 16 * 1024;
-
-struct Limit {
-    limiter: ArcSwapOption<RateLimiter>,
-    // Membrane: a second bucket with the same rate, taken when data arrives. Requests are
-    // paced by `limiter`, but answers from many peers come back bunched, so without this
-    // 5-second averages still reached 936 KB/s under a 600 KB/s cap.
-    arrived: ArcSwapOption<RateLimiter>,
-    current_bps: std::sync::atomic::AtomicU32,
+/// Paces and counts one scope's traffic: the whole session, or one torrent. A torrent's
+/// blocks go through its own and then the session's.
+pub trait Traffic: Send + Sync + std::fmt::Debug {
+    /// Wait until `len` more bytes may be asked of peers.
+    fn request(&self, len: NonZeroU32) -> BoxFuture<'_, ()>;
+    /// A block of `len` bytes came in (asked for or not): count it, and wait until it fits
+    /// the download rate. Waiting here holds a fast peer back through TCP flow control.
+    fn arrived(&self, len: NonZeroU32) -> BoxFuture<'_, ()>;
+    /// Wait until `len` more bytes may be sent.
+    fn upload(&self, len: NonZeroU32) -> BoxFuture<'_, ()>;
+    /// `len` bytes of piece data were sent.
+    fn sent(&self, len: u32);
+    fn set_limits(&self, limits: LimitsConfig);
+    fn limits(&self) -> LimitsConfig;
+    /// Piece bytes received and sent since this was made.
+    fn transferred(&self) -> (u64, u64);
 }
 
-impl Limit {
-    fn new_inner(bps: Option<NonZeroU32>) -> Option<Arc<RateLimiter>> {
-        let bps = bps?;
-        // Membrane: a bucket of a whole second let a cap of 600 KB/s run at up to
-        // 875 KB/s for a few seconds after a quiet moment. Keep a tenth of a second.
-        let burst = NonZeroU32::new((bps.get() / 10).max(MIN_BURST)).unwrap();
-        Some(Arc::new(RateLimiter::direct(
-            Quota::per_second(bps).allow_burst(burst),
-        )))
-    }
-
-    fn new(bps: Option<NonZeroU32>) -> Self {
-        use std::sync::atomic::AtomicU32;
-        Self {
-            limiter: ArcSwapOption::new(Self::new_inner(bps)),
-            arrived: ArcSwapOption::new(Self::new_inner(bps)),
-            current_bps: AtomicU32::new(bps.map(|v| v.get()).unwrap_or(0)),
-        }
-    }
-
-    async fn acquire(&self, size: NonZeroU32) -> crate::Result<()> {
-        Self::take(&self.limiter, size).await
-    }
-
-    async fn take(bucket: &ArcSwapOption<RateLimiter>, size: NonZeroU32) -> crate::Result<()> {
-        let lim = bucket.load().clone();
-        if let Some(rl) = lim.as_ref() {
-            // Membrane: the bucket can be smaller than a block now, so take big
-            // blocks in bucket-sized parts.
-            let mut left = size.get();
-            while left > 0 {
-                let part = left.min(MIN_BURST);
-                rl.until_n_ready(NonZeroU32::new(part).unwrap()).await?;
-                left -= part;
-            }
-        }
-        Ok(())
-    }
-
-    fn set(&self, limit: Option<NonZeroU32>) {
-        use std::sync::atomic::Ordering;
-        self.limiter.swap(Self::new_inner(limit));
-        self.arrived.swap(Self::new_inner(limit));
-        self.current_bps
-            .store(limit.map(|v| v.get()).unwrap_or(0), Ordering::Relaxed);
-    }
-
-    fn get(&self) -> Option<NonZeroU32> {
-        use std::sync::atomic::Ordering;
-        NonZeroU32::new(self.current_bps.load(Ordering::Relaxed))
-    }
-}
-
-pub struct Limits {
-    down: Limit,
-    up: Limit,
-}
-
-impl Limits {
-    pub fn new(config: LimitsConfig) -> Self {
-        Self {
-            down: Limit::new(config.download_bps),
-            up: Limit::new(config.upload_bps),
-        }
-    }
-
-    pub async fn prepare_for_upload(&self, len: NonZeroU32) -> crate::Result<()> {
-        self.up.acquire(len).await
-    }
-
-    pub async fn prepare_for_download(&self, len: NonZeroU32) -> crate::Result<()> {
-        self.down.acquire(len).await
-    }
-
-    /// Membrane: wait until `len` received bytes fit the download rate. Called before a
-    /// received block is handled, so a fast peer is held back by TCP flow control.
-    pub async fn throttle_arrived(&self, len: NonZeroU32) -> crate::Result<()> {
-        Limit::take(&self.down.arrived, len).await
-    }
-
-    pub fn set_upload_bps(&self, bps: Option<NonZeroU32>) {
-        self.up.set(bps);
-    }
-
-    pub fn set_download_bps(&self, bps: Option<NonZeroU32>) {
-        self.down.set(bps);
-    }
-
-    pub fn get_upload_bps(&self) -> Option<NonZeroU32> {
-        self.up.get()
-    }
-
-    pub fn get_download_bps(&self) -> Option<NonZeroU32> {
-        self.down.get()
-    }
-
-    pub fn get_config(&self) -> LimitsConfig {
-        LimitsConfig {
-            upload_bps: self.get_upload_bps(),
-            download_bps: self.get_download_bps(),
-        }
-    }
+/// Makes the [`Traffic`] for the session and for each torrent. Required in
+/// `SessionOptions::membrane_traffic`.
+pub trait TrafficFactory: Send + Sync {
+    fn create(&self, limits: LimitsConfig) -> Arc<dyn Traffic>;
 }
