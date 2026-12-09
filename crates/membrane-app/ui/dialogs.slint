@@ -280,6 +280,58 @@ component SearchBox inherits Rectangle {
     }
 }
 
+// One line of the add dialog's file tree.
+component FileLine inherits Rectangle {
+    in property <FileRow> f;
+    // The hairline under the line.
+    in property <bool> rule: true;
+    callback toggled();
+    callback expand();
+    height: 32px;
+    background: row-ta.has-hover ? Tokens.surface-soft : transparent;
+    row-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px + root.f.depth * 20px;
+        padding-right: 12px;
+        spacing: 8px;
+        Rectangle {
+            width: 12px;
+            if root.f.folder: Icon {
+                d: root.f.expanded ? Icons.chevron-down : Icons.chevron-right;
+                size: 12px;
+                weight: 2;
+                tint: Tokens.ink-faint;
+            }
+            if root.f.folder: TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.expand(); }
+            }
+        }
+        Check { state: root.f.checked; y: (parent.height - self.height) / 2; }
+        Rectangle {
+            width: 16px;
+            if root.f.has-icon: Image { source: root.f.icon; width: 16px; height: 16px; image-rendering: smooth; opacity: root.f.checked == 0 ? 0.5 : 1; }
+            if !root.f.has-icon: Icon { d: root.f.folder ? Icons.folder : Icons.file; size: 15px; tint: Tokens.ink-faint; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 60px;
+            SlideName {
+                text: root.f.name + (root.f.folder ? "/" : "");
+                hovered: row-ta.has-hover;
+                ink: root.f.checked == 0 ? Tokens.ink-faint : Tokens.ink;
+                font-weight: root.f.folder && root.f.depth == 0 ? 500 : 300;
+            }
+        }
+        Text { text: root.f.size; color: Tokens.ink-dim; font-size: 13px; vertical-alignment: center; }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.line-soft; visible: root.rule; }
+}
+
 export component AddDialog inherits Rectangle {
     in-out property <string> source-text;
     in-out property <string> save-dir;
@@ -495,55 +547,33 @@ export component AddDialog inherits Rectangle {
                             border-width: 1px;
                             border-color: Tokens.line;
                             clip: true;
-                            ListView {
+                            files-view := ListView {
                                 x: 1px;
                                 y: 1px;
                                 width: parent.width - 2px;
                                 height: parent.height - 2px;
-                                for f[i] in root.files: Rectangle {
-                                    height: 32px;
-                                    background: row-ta.has-hover ? Tokens.surface-soft : transparent;
-                                    row-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.toggle-file(i); }
-                                    }
-                                    HorizontalLayout {
-                                        padding-left: 12px + f.depth * 20px;
-                                        padding-right: 12px;
-                                        spacing: 8px;
-                                        Rectangle {
-                                            width: 12px;
-                                            if f.folder: Icon {
-                                                d: f.expanded ? Icons.chevron-down : Icons.chevron-right;
-                                                size: 12px;
-                                                weight: 2;
-                                                tint: Tokens.ink-faint;
-                                            }
-                                            if f.folder: TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.expand-file(i); }
-                                            }
-                                        }
-                                        Check { state: f.checked; y: (parent.height - self.height) / 2; }
-                                        Rectangle {
-                                            width: 16px;
-                                            if f.has-icon: Image { source: f.icon; width: 16px; height: 16px; image-rendering: smooth; opacity: f.checked == 0 ? 0.5 : 1; }
-                                            if !f.has-icon: Icon { d: f.folder ? Icons.folder : Icons.file; size: 15px; tint: Tokens.ink-faint; }
-                                        }
-                                        VerticalLayout {
-                                            alignment: center;
-                                            horizontal-stretch: 1;
-                                            min-width: 60px;
-                                            SlideName {
-                                                text: f.name + (f.folder ? "/" : "");
-                                                hovered: row-ta.has-hover;
-                                                ink: f.checked == 0 ? Tokens.ink-faint : Tokens.ink;
-                                                font-weight: f.folder && f.depth == 0 ? 500 : 300;
-                                            }
-                                        }
-                                        Text { text: f.size; color: Tokens.ink-dim; font-size: 13px; vertical-alignment: center; }
-                                    }
-                                    Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.line-soft; visible: i < root.files.length - 1; }
+                                for f[i] in root.files: FileLine {
+                                    f: f;
+                                    rule: i < root.files.length - 1;
+                                    toggled => { root.toggle-file(i); }
+                                    expand => { root.expand-file(i); }
+                                }
+                            }
+                            // The top folder stays on top while the tree scrolls, so its
+                            // checkbox (all files, or all matches while searching) is at hand.
+                            if files-view.content-y < 0 && root.files.length > 1 && root.files[0].folder && root.files[0].depth == 0: Rectangle {
+                                x: 1px;
+                                y: 1px;
+                                width: files-view.visible-width;
+                                height: 32px;
+                                background: Tokens.surface;
+                                drop-shadow-blur: 6px;
+                                drop-shadow-offset-y: 1px;
+                                drop-shadow-color: Tokens.shadow;
+                                FileLine {
+                                    f: root.files[0];
+                                    toggled => { root.toggle-file(0); }
+                                    expand => { root.expand-file(0); }
                                 }
                             }
                         }
