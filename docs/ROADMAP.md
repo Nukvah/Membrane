@@ -207,8 +207,12 @@ through librqbit's storage traits. Part 2 done, the start-up check (files presen
 saved progress, full check) is Membrane's own too, behind a new `TorrentChecker` trait. Part 3
 done: librqbit's file storage and its own start-up check are deleted, so a session needs
 Membrane's (the examples use them too). The fast-resume bitfield file stays with session
-persistence (M7.5). Left before M7.1 ends: the exit criteria on Windows (quit mid-download and
-resume without a re-check; another program opens a finished file).
+persistence (M7.5).
+
+Done. Exit criteria: `tests/file_access.rs` (another program opens a seeding file, nothing holds a
+paused one) and `tests/resume_mid_download.rs` (quit at a third, start again with no peer: the
+progress is all there from the saved state, then it finishes with the right bytes) run on Windows
+and Linux in CI; `tests/start_check.rs` covers changed and missing files.
 
 ### M7.2 · Speed limits and byte counting
 
