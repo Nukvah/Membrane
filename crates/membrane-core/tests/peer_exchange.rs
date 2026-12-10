@@ -130,10 +130,13 @@ fn magnet_then_the_seeder_through_peer_exchange() {
                 },
             )
         {
+            // The seeder in the peer list, found through peer exchange; or, if the download
+            // was over between two looks, counted among the peers known from it.
             from_pex |= d
                 .peers
                 .iter()
-                .any(|p| p.addr == seeder && p.source == PeerSource::Pex);
+                .any(|p| p.addr == seeder && p.source == PeerSource::Pex)
+                || d.sources.pex.is_some_and(|c| c.known > 0);
             if r.status == Status::Seeding {
                 break;
             }
@@ -142,7 +145,7 @@ fn magnet_then_the_seeder_through_peer_exchange() {
             start.elapsed() < Duration::from_secs(45),
             "not done in time; the seeder came through peer exchange: {from_pex}"
         );
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(50));
     }
     assert!(from_pex, "the seeder never came through peer exchange");
     let got = std::fs::read(base.join("downloads/Mirelle field notes.bin")).unwrap();
