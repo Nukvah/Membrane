@@ -54,6 +54,8 @@ async fn main() -> anyhow::Result<()> {
                 membrane_choker: Some(std::sync::Arc::new(membrane_engine::choke::UnchokeAll)),
                 membrane_wire: Some(std::sync::Arc::new(membrane_engine::wire::Wire(membrane_core::encryption_from_env().unwrap_or_default()))),
                 membrane_trackers: Some(std::sync::Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
+                membrane_metadata: Some(std::sync::Arc::new(membrane_engine::exchange::Metadata)),
+                membrane_pex: Some(std::sync::Arc::new(membrane_engine::exchange::Pex)),
                 fastresume: false,
                 disable_local_service_discovery: true,
                 disable_trackers: true,

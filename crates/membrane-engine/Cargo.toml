@@ -13,6 +13,7 @@ backon = "1.5"
 bencode = { package = "librqbit-bencode", version = "9.1", default-features = false }
 bitvec = "1"
 buffers = { package = "librqbit-buffers", version = "9.1" }
+bytes = "1"
 fs4 = { version = "0.13", features = ["sync"] }
 futures = "0.3"
 itertools = "0.15"

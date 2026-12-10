@@ -48,7 +48,7 @@ use std::{
     borrow::Cow,
     cmp::Reverse,
     collections::{BinaryHeap, HashSet},
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     num::NonZeroU32,
     sync::{
         Arc,
@@ -57,7 +57,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use buffers::{ByteBuf, ByteBufOwned};
 use clone_to_owned::CloneToOwned;
 use librqbit_core::{
@@ -72,7 +72,7 @@ use parking_lot::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use peer_binary_protocol::{
     Handshake, Message, Piece, Request,
     extended::{
-        self, ExtendedMessage,
+        ExtendedMessage,
         handshake::ExtendedHandshake,
         ut_metadata::{UtMetadata, UtMetadataData},
         ut_pex::UtPex,
@@ -1200,89 +1200,13 @@ impl TorrentStateLive {
             .take_while(|r| r.is_ok())
             .last();
     }
+}
 
-    async fn task_send_pex_to_peer(
-        self: Arc<Self>,
-        this_peer_addr: SocketAddr,
-        tx: PeerTx,
-    ) -> anyhow::Result<()> {
-        // As per BEP 11 we should not send more than 50 peers at once
-        // (here it also applies to fist message, should be OK as we anyhow really have more)
-        const MAX_SENT_PEERS: usize = 50;
-        // As per BEP 11 recommended interval is min 60 seconds
-        const PEX_MESSAGE_INTERVAL: Duration = Duration::from_secs(60);
-
-        let mut connected = Vec::with_capacity(MAX_SENT_PEERS);
-        let mut dropped = Vec::with_capacity(MAX_SENT_PEERS);
-        let mut peer_view_of_live_peers = HashSet::new();
-
-        // Wait 10 seconds before sending the first message to assure that peer will stay with us
-        tokio::time::sleep(Duration::from_secs(10)).await;
-
-        let mut interval = tokio::time::interval(PEX_MESSAGE_INTERVAL);
-
-        loop {
-            interval.tick().await;
-
-            // This task should die with the cancellation token, but check defensively just in case.
-            if tx.is_closed() {
-                return Ok(());
-            }
-
-            {
-                let live_peers = self.peers.live_outgoing_peers.read();
-                connected.clear();
-                dropped.clear();
-
-                connected.extend(
-                    live_peers
-                        .difference(&peer_view_of_live_peers)
-                        .take(MAX_SENT_PEERS)
-                        .copied(),
-                );
-                dropped.extend(
-                    peer_view_of_live_peers
-                        .difference(&live_peers)
-                        .take(MAX_SENT_PEERS)
-                        .copied(),
-                );
-            }
-
-            trace!(connected_len = connected.len(), dropped_len = dropped.len());
-
-            let peer_ip_non_local = match this_peer_addr.ip() {
-                IpAddr::V4(a) => !a.is_loopback() && !a.is_private(),
-                IpAddr::V6(a) => !a.is_loopback() && !a.is_unique_local(),
-            };
-
-            let other_ip_is_local = |addr: &IpAddr| match addr {
-                IpAddr::V4(a) => a.is_loopback() || a.is_private(),
-                IpAddr::V6(a) => {
-                    a.is_loopback() || a.is_unicast_link_local() || a.is_unique_local()
-                }
-            };
-
-            let filter = |addr: &SocketAddr| !(peer_ip_non_local && other_ip_is_local(&addr.ip()));
-
-            // BEP 11 - Dont send closed if they are now in live
-            // it's assured by mutual exclusion of two  above sets  if in sent_peers_live, it cannot be in addrs_live_to_sent,
-            // and addrs_closed_to_sent are only filtered addresses from sent_peers_live
-
-            if !connected.is_empty() || !dropped.is_empty() {
-                let pex_msg = extended::ut_pex::UtPex::from_addrs(
-                    connected.iter().copied(),
-                    dropped.iter().copied(),
-                );
-                if tx.send(WriterRequest::UtPex(pex_msg)).is_err() {
-                    return Ok(()); // Peer disconnected
-                }
-
-                for addr in &dropped {
-                    peer_view_of_live_peers.remove(addr);
-                }
-                peer_view_of_live_peers.extend(connected.iter().filter(|a| filter(a)).copied());
-            }
-        }
+// Membrane: what peer exchange tells other peers (see crate::exchange).
+impl crate::exchange::LivePeers for TorrentStateLive {
+    fn live_peers(&self, out: &mut HashSet<SocketAddr>) {
+        out.clear();
+        out.extend(self.peers.live_outgoing_peers.read().iter().copied());
     }
 }
 
@@ -1510,7 +1434,17 @@ impl WireHandler for &'_ PeerHandler {
             }
         }
 
-        if self.pex_allowed() && hs.m.ut_pex.is_some() {
+        // Membrane: membrane-engine's peer exchange sends the lists.
+        let pex = self
+            .state
+            .torrent()
+            .session
+            .upgrade()
+            .map(|s| s.membrane_pex.clone());
+        if let Some(pex) = pex
+            && self.pex_allowed()
+            && hs.m.ut_pex.is_some()
+        {
             spawn_with_cancel(
                 debug_span!(
                     parent: self.state.shared.span.clone(),
@@ -1522,9 +1456,7 @@ impl WireHandler for &'_ PeerHandler {
                     self.state.shared.id, self.addr
                 ),
                 self.cancel_token.clone(),
-                self.state
-                    .clone()
-                    .task_send_pex_to_peer(self.addr, self.tx.clone()),
+                pex.send_to(self.addr, self.state.clone(), self.tx.clone()),
             );
         }
         // Lets update outgoing Socket address for incoming connection
@@ -2446,7 +2378,11 @@ impl PeerHandler {
             .try_into()?;
 
         if piece_id as usize >= total_pieces {
-            bail!("piece out of bounds")
+            // Membrane: a reject (BEP 9) instead of dropping the peer.
+            self.tx
+                .send(WriterRequest::UtMetadata(UtMetadata::Reject(piece_id)))
+                .context("error sending UtMetadata: channel closed")?;
+            return Ok(());
         }
 
         let offset = piece_id * CHUNK_SIZE;
@@ -2477,22 +2413,24 @@ impl PeerHandler {
     }
 
     fn on_pex_message(&self, msg: UtPex<ByteBuf<'_>>) {
-        msg.dropped_peers()
-            .chain(msg.added_peers())
-            .for_each(|peer| {
-                self.state
-                    .add_peer_if_not_seen(peer.addr, crate::membrane::PeerSource::Pex)
-                    .map_err(|error| {
-                        warn!(
-                            id = self.state.shared.id,
-                            info_hash = ?self.state.shared.info_hash,
-                            ?peer,
-                            "failed to add peer: {error:#}"
-                        );
-                        error
-                    })
-                    .ok();
-            });
+        // Membrane: membrane-engine's peer exchange picks the peers worth trying.
+        let Some(session) = self.state.torrent().session.upgrade() else {
+            return;
+        };
+        for addr in session.membrane_pex.received(self.addr, &msg) {
+            self.state
+                .add_peer_if_not_seen(addr, crate::membrane::PeerSource::Pex)
+                .map_err(|error| {
+                    warn!(
+                        id = self.state.shared.id,
+                        info_hash = ?self.state.shared.info_hash,
+                        ?addr,
+                        "failed to add peer: {error:#}"
+                    );
+                    error
+                })
+                .ok();
+        }
     }
 
     fn is_choked(&self) -> bool {

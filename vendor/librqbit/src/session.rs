@@ -18,7 +18,7 @@ use crate::{
     bitv_factory::{BitVFactory, NonPersistentBitVFactory},
     create_torrent,
     create_torrent_file::CreateTorrentResult,
-    dht_utils::{ReadMetainfoResult, read_metainfo_from_peer_receiver},
+    exchange::{MetadataFetch, MetadataFetched},
     ip_ranges::IpRanges,
     limits::{LimitsConfig, Traffic, TrafficFactory},
     listen::{Accept, ListenerOptions},
@@ -59,7 +59,7 @@ use librqbit_core::{
     magnet::Magnet,
     peer_id::generate_azereus_style,
     spawn_utils::spawn_with_cancel,
-    torrent_metainfo::{TorrentMetaV1Owned, ValidatedTorrentMetaV1Info},
+    torrent_metainfo::{TorrentMetaV1Info, TorrentMetaV1Owned, ValidatedTorrentMetaV1Info},
 };
 use librqbit_lsd::{LocalServiceDiscovery, LocalServiceDiscoveryOptions};
 use librqbit_utp::BindDevice;
@@ -140,6 +140,8 @@ pub struct Session {
     membrane_picker: Arc<dyn crate::piece_picker::PiecePickerFactory>,
     membrane_choker: Arc<dyn crate::choke::ChokerFactory>,
     pub(crate) membrane_wire: Arc<dyn crate::peer_wire::PeerWire>,
+    membrane_metadata: Arc<dyn crate::exchange::MetadataFetcher>,
+    pub(crate) membrane_pex: Arc<dyn crate::exchange::PeerExchange>,
 
     pub blocklist: IpRanges,
     pub allowlist: Option<IpRanges>,
@@ -463,6 +465,11 @@ pub struct SessionOptions {
     /// Membrane: tracker announces and the Trackers tab report (membrane-engine's
     /// `tracker`). Required.
     pub membrane_trackers: Option<Arc<dyn crate::trackers::TrackersFactory>>,
+    /// Membrane: fetches a magnet link's metadata from peers (membrane-engine's
+    /// `exchange`). Required.
+    pub membrane_metadata: Option<Arc<dyn crate::exchange::MetadataFetcher>>,
+    /// Membrane: peer exchange (membrane-engine's `exchange`). Required.
+    pub membrane_pex: Option<Arc<dyn crate::exchange::PeerExchange>>,
 
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
@@ -546,6 +553,8 @@ impl Default for SessionOptions {
             membrane_choker: None,
             membrane_wire: None,
             membrane_trackers: None,
+            membrane_metadata: None,
+            membrane_pex: None,
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
@@ -858,6 +867,12 @@ impl Session {
             let wire = opts
                 .membrane_wire
                 .context("no peer connections: set SessionOptions::membrane_wire")?;
+            let membrane_metadata = opts
+                .membrane_metadata
+                .context("no magnet links: set SessionOptions::membrane_metadata")?;
+            let membrane_pex = opts
+                .membrane_pex
+                .context("no peer exchange: set SessionOptions::membrane_pex")?;
             let session = Arc::new(Self {
                 persistence,
                 bitv_factory,
@@ -886,6 +901,8 @@ impl Session {
                 membrane_picker: picker_factory,
                 membrane_choker: choker_factory,
                 membrane_wire: wire,
+                membrane_metadata,
+                membrane_pex,
                 ipv4_only: opts.ipv4_only,
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
@@ -1898,43 +1915,41 @@ impl Session {
         trackers: &[url::Url],
         peer_opts: Option<PeerConnectionOptions>,
     ) -> anyhow::Result<ResolveMagnetResult> {
-        match read_metainfo_from_peer_receiver(
-            self.peer_id,
-            info_hash,
-            Default::default(),
-            peer_rx,
-            Some(self.merge_peer_opts(peer_opts)),
-            self.membrane_wire.clone(),
-            self.connector.clone(),
-            self.client_name_and_version.clone(),
-        )
-        .await
-        {
-            ReadMetainfoResult::Found {
-                info,
+        let fetched = self
+            .membrane_metadata
+            .fetch(MetadataFetch {
+                info_hash,
+                peer_id: self.peer_id,
+                peers: peer_rx,
+                peer_opts: self.merge_peer_opts(peer_opts),
+                wire: self.membrane_wire.clone(),
+                connect: self.connector.clone(),
+                client_name: self.client_name_and_version.clone(),
+            })
+            .await;
+        match fetched {
+            MetadataFetched::Found {
                 info_bytes,
-                rx,
+                peers,
                 seen,
             } => {
-                trace!(?info, "received result from DHT");
+                let info = bencode::from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info_bytes)
+                    .map_err(|e| e.into_kind())
+                    .context("error decoding the metadata from peers")?
+                    .clone_to_owned(Some(&info_bytes));
+                trace!(?info, "received metadata from peers");
                 let info = info.validate()?;
                 Ok(ResolveMagnetResult {
                     metadata: TorrentMetadata::new(
                         info,
                         torrent_file_from_info_bytes(info_bytes.as_ref(), trackers)?,
-                        info_bytes.0,
+                        info_bytes,
                     )?,
-                    peer_rx: rx,
-                    seen_peers: {
-                        let seen = seen.into_iter().collect_vec();
-                        for peer in &seen {
-                            trace!(?peer, "seen")
-                        }
-                        seen
-                    },
+                    peer_rx: peers,
+                    seen_peers: seen,
                 })
             }
-            ReadMetainfoResult::ChannelClosed { .. } => {
+            MetadataFetched::NotFound => {
                 bail!("input address stream exhausted, no way to discover torrent metainfo")
             }
         }

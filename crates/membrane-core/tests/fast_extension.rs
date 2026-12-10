@@ -69,6 +69,8 @@ fn session_and_torrent(
                     membrane_core::Encryption::Allowed,
                 ))),
                 membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
+                membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
+                membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
                 disable_local_service_discovery: true,
                 ipv4_only: true,
                 listen: Some(ListenerOptions {

@@ -48,8 +48,8 @@ mod bitv_factory;
 pub mod choke;
 mod chunk_tracker;
 mod create_torrent_file;
-mod dht_utils;
 mod error;
+pub mod exchange;
 pub mod file_info;
 mod file_ops;
 #[cfg(feature = "http-api")]
@@ -65,7 +65,6 @@ pub mod membrane;
 mod merge_streams;
 mod peer_connection;
 pub mod peer_wire;
-mod peer_info_reader;
 pub mod piece_picker;
 mod piece_tracker;
 mod session;
