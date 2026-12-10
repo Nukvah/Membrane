@@ -121,6 +121,7 @@ pub struct SwarmPeer {
     pub addr: SocketAddr,
     pub client: Option<String>,
     pub utp: bool,
+    pub crypto: crate::peer_wire::WireCrypto,
     pub source: PeerSource,
     /// Bytes received from and sent to this peer since it was first seen.
     pub fetched_bytes: u64,

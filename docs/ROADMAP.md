@@ -286,7 +286,12 @@ the fast extension (BEP 6, which qBittorrent and Transmission speak): "have all"
 instead of the bitfield, a reject for a request we won't serve instead of silence, and a
 rejected piece goes back to the queue at once. Interop passes with all three encryption
 settings; load check 14.8 MB private against 14.5 MB for main in the same session (within
-noise), same speed and download. Next: Peers tab data (part 5).
+noise), same speed and download. Part 5 done, the Peers tab's data comes from the connection
+code: the client named from the peer id when a peer sends no name (it showed as "Unknown"),
+and each peer's encryption next to its transport ("encrypted", or "hidden" when only the
+handshake is). Load check 15.8 MB private against
+16.7 MB for main in the same session (within noise), same speed and download. Left for the exit criteria: memory and speed on the real swarm, with
+the next Windows run.
 
 ### M7.5 · Session and torrent state
 

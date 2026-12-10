@@ -68,6 +68,7 @@ pub struct Peer {
     pub addr: SocketAddr,
     pub client: String,
     pub utp: bool,
+    pub crypto: Crypto,
     /// 0.0 to 1.0.
     pub progress: f32,
     /// Bytes per second.
@@ -77,6 +78,28 @@ pub struct Peer {
     pub fetched: u64,
     pub uploaded: u64,
     pub source: Source,
+}
+
+/// How a peer connection is encrypted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Crypto {
+    #[default]
+    Plain,
+    /// Encrypted handshake, plain data: hidden from traffic filters.
+    Handshake,
+    /// All data encrypted (RC4).
+    Rc4,
+}
+
+impl From<librqbit::peer_wire::WireCrypto> for Crypto {
+    fn from(c: librqbit::peer_wire::WireCrypto) -> Self {
+        use librqbit::peer_wire::WireCrypto as W;
+        match c {
+            W::Plain => Crypto::Plain,
+            W::Handshake => Crypto::Handshake,
+            W::Rc4 => Crypto::Rc4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,6 +291,7 @@ pub(crate) fn build(
                     addr: p.addr,
                     client: p.client.clone().unwrap_or_default(),
                     utp: p.utp,
+                    crypto: p.crypto.into(),
                     progress: (p.have_pieces as f32 / total).min(1.0),
                     down_speed: down,
                     up_speed: up,

@@ -13,7 +13,7 @@ use buffers::ByteBuf;
 use futures::TryFutureExt;
 use librqbit::peer_wire::{
     Accepted, BoxAsyncReadVectored, BoxAsyncWrite, ConnectionKind, PeerConnectionOptions,
-    WireConnect, WireHandler, WriterRequest,
+    WireConnect, WireCrypto, WireHandler, WirePeerInfo, WriterRequest,
 };
 use librqbit::{Error, Result};
 use librqbit_core::{hash_id::Id20, lengths::ValidPieceIndex, peer_id::try_decode_peer_id};
@@ -28,6 +28,7 @@ use tracing::{Instrument, debug, trace, trace_span};
 
 use super::{
     bufpool::PooledBuf,
+    client,
     crypto::{DecryptRead, EncryptWrite, Encryption},
     mse,
     read_buf::ReadBuf,
@@ -57,6 +58,8 @@ struct ManagePeerArgs {
     handshake_supports_extended: bool,
     /// Both handshakes offer the fast extension (BEP 6).
     fast: bool,
+    /// For the Peers tab: the client from the peer id, and the encryption.
+    info: WirePeerInfo,
     read_buf: ReadBuf,
     read: BoxAsyncReadVectored,
     write: BoxAsyncWrite,
@@ -110,6 +113,10 @@ impl PeerConnection<'_> {
         // What the peer supports is in the peer's handshake, not in ours.
         let handshake_supports_extended = incoming.handshake.supports_extended();
         let fast = incoming.handshake.supports_fast();
+        let info = WirePeerInfo {
+            client: client::from_peer_id(&incoming.handshake.peer_id.0),
+            crypto: incoming.crypto,
+        };
 
         self.handler
             .on_handshake(incoming.handshake, kind)
@@ -118,6 +125,7 @@ impl PeerConnection<'_> {
         self.manage_peer(ManagePeerArgs {
             handshake_supports_extended,
             fast,
+            info,
             read_buf: ReadBuf::with_leftover(&incoming.leftover)?,
             read: incoming.reader,
             write: incoming.writer,
@@ -160,6 +168,7 @@ impl PeerConnection<'_> {
             // travels inside the encrypted one.
             let mut sent = false;
             let mut first = Vec::new();
+            let mut crypto = WireCrypto::Plain;
             let policy = self.encryption;
             if policy != Encryption::Off {
                 let tried = with_timeout("encrypted handshake", rwtimeout, async {
@@ -176,7 +185,9 @@ impl PeerConnection<'_> {
                 .await;
                 match tried {
                     Ok(enc) => {
+                        crypto = WireCrypto::Handshake;
                         if let Some(c) = enc.cipher {
+                            crypto = WireCrypto::Rc4;
                             read = Box::new(DecryptRead::new(read, c.decrypt));
                             write = Box::new(EncryptWrite::new(write, c.encrypt));
                         }
@@ -212,6 +223,10 @@ impl PeerConnection<'_> {
                 .await?;
             let handshake_supports_extended = h.supports_extended();
             let fast = h.supports_fast();
+            let info = WirePeerInfo {
+                client: client::from_peer_id(&h.peer_id.0),
+                crypto,
+            };
             trace!(
                 peer_id=?h.peer_id,
                 decoded_id=?try_decode_peer_id(h.peer_id),
@@ -230,6 +245,7 @@ impl PeerConnection<'_> {
             self.manage_peer(ManagePeerArgs {
                 handshake_supports_extended,
                 fast,
+                info,
                 read_buf,
                 read,
                 write,
@@ -246,6 +262,7 @@ impl PeerConnection<'_> {
         let ManagePeerArgs {
             handshake_supports_extended,
             fast,
+            info,
             mut read_buf,
             mut read,
             mut write,
@@ -259,6 +276,9 @@ impl PeerConnection<'_> {
             .options
             .read_write_timeout
             .unwrap_or_else(|| Duration::from_secs(10));
+
+        let crypto = info.crypto;
+        self.handler.membrane_peer_info(info);
 
         let extended_handshake: RwLock<Option<PeerExtendedMessageIds>> = RwLock::new(None);
         let extended_handshake_ref = &extended_handshake;
@@ -424,6 +444,16 @@ impl PeerConnection<'_> {
 
                 if let Message::Extended(ExtendedMessage::Handshake(h)) = &message {
                     *extended_handshake_ref.write() = Some(h.peer_extended_messages());
+                    // The name it gives itself beats the one guessed from its peer id.
+                    if let Some(name) =
+                        h.v.as_ref()
+                            .and_then(|v| client::from_handshake(v.as_ref()))
+                    {
+                        self.handler.membrane_peer_info(WirePeerInfo {
+                            client: Some(name),
+                            crypto,
+                        });
+                    }
                     self.handler
                         .on_extended_handshake(h)
                         .map_err(Error::Anyhow)?;
