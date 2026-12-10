@@ -519,10 +519,8 @@ impl TorrentStateLive {
                 "[{}][addr={}]manage_incoming_peer",
                 self.shared.id, checked_peer.addr
             ),
-            aframe!(
-                self.clone()
-                    .task_manage_incoming_peer(checked_peer, counters, tx, rx, permit)
-            ),
+            self.clone()
+                .task_manage_incoming_peer(checked_peer, counters, tx, rx, permit),
         );
         Ok(AddIncomingPeerResult::Added)
     }
@@ -546,7 +544,6 @@ impl TorrentStateLive {
 
     fn membrane_choke_round(&self, full: bool) {
         use crate::bt::choke::{ChokePeer, ChokeRound};
-        let upload_off = self.torrent().options.disable_upload();
         let peers: Vec<ChokePeer> = self
             .peers
             .states
@@ -556,7 +553,7 @@ impl TorrentStateLive {
                 let l = p.get_live()?;
                 Some(ChokePeer {
                     addr: p.addr,
-                    interested: l.peer_interested && !upload_off,
+                    interested: l.peer_interested,
                     unchoked: !l.am_choking,
                     downloaded: p.stats.counters.fetched_bytes.load(Ordering::Relaxed),
                     uploaded: p.stats.counters.uploaded_bytes.load(Ordering::Relaxed),
@@ -741,25 +738,21 @@ impl TorrentStateLive {
             options,
         };
         let handler_ref = &&handler;
-        let requester = aframe!(
-            handler
-                .task_peer_chunk_requester()
-                .instrument(debug_span!("chunk_requester"))
-        );
-        let conn_manager = aframe!(
-            state
-                .shared
-                .membrane
-                .wire
-                .outgoing(
-                    peer,
-                    handler_ref,
-                    &*state.shared.connector,
-                    rx,
-                    state.have_broadcast_tx.subscribe()
-                )
-                .instrument(debug_span!("peer_connection"))
-        );
+        let requester = handler
+            .task_peer_chunk_requester()
+            .instrument(debug_span!("chunk_requester"));
+        let conn_manager = state
+            .shared
+            .membrane
+            .wire
+            .outgoing(
+                peer,
+                handler_ref,
+                &*state.shared.connector,
+                rx,
+                state.have_broadcast_tx.subscribe(),
+            )
+            .instrument(debug_span!("peer_connection"));
 
         handler
             .counters
@@ -876,12 +869,6 @@ impl TorrentStateLive {
         let state = self;
         loop {
             let addr = peer_queue_rx.recv().await.ok_or(Error::TorrentIsNotLive)?;
-            if state.shared.options.disable_upload() && state.is_finished_and_no_active_streams() {
-                debug!(?addr, "ignoring peer as we are finished");
-                state.peers.mark_peer_not_needed(addr);
-                continue;
-            }
-
             let session = state
                 .shared
                 .session
@@ -926,7 +913,7 @@ impl TorrentStateLive {
             state.spawn(
                 debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
                 format!("[{}][addr={addr}]manage_peer", state.shared.id),
-                aframe!(state.clone().task_manage_outgoing_peer(addr, permit)),
+                state.clone().task_manage_outgoing_peer(addr, permit),
             );
         }
     }
@@ -1490,10 +1477,6 @@ impl WireHandler for &'_ PeerHandler {
     }
 
     fn should_send_bitfield(&self) -> bool {
-        if self.state.torrent().options.disable_upload() {
-            return false;
-        }
-
         self.state.get_approx_have_bytes() > 0
     }
 
@@ -1509,11 +1492,9 @@ impl WireHandler for &'_ PeerHandler {
     }
 
     fn membrane_have_all(&self) -> bool {
-        !self.state.torrent().options.disable_upload()
-            && self
-                .state
-                .get_hns()
-                .is_some_and(|h| h.have_bytes == self.state.lengths.total_length())
+        self.state
+            .get_hns()
+            .is_some_and(|h| h.have_bytes == self.state.lengths.total_length())
     }
 
     fn membrane_awaiting_data(&self) -> bool {
@@ -1524,9 +1505,6 @@ impl WireHandler for &'_ PeerHandler {
     }
 
     fn should_transmit_have(&self, id: ValidPieceIndex) -> bool {
-        if self.state.shared.options.disable_upload() {
-            return false;
-        }
         let have = self
             .state
             .peers
@@ -1760,10 +1738,6 @@ impl PeerHandler {
             }
             Some((false, _)) => {}
         }
-        if self.state.torrent().options.disable_upload() {
-            anyhow::bail!("upload disabled, but peer requested a piece")
-        }
-
         let piece_index = match self.state.lengths.validate_piece_index(request.index) {
             Some(p) => p,
             None => {
@@ -2025,7 +1999,7 @@ impl PeerHandler {
             }
 
             update_interest(self, true)?;
-            aframe!(self.wait_for_request_slot()).await;
+            self.wait_for_request_slot().await;
 
             // Acquire a piece using the strategy: try steal (10x) → reserve → steal (3x).
             let new_piece_notify = self.state.new_pieces_notify.notified();
@@ -2033,11 +2007,11 @@ impl PeerHandler {
                 Some(next) => next,
                 None => {
                     debug!("no pieces to request");
-                    match aframe!(tokio::time::timeout(
+                    match tokio::time::timeout(
                         // Half of default rw timeout not to race with it.
                         Duration::from_secs(5),
-                        new_piece_notify
-                    ))
+                        new_piece_notify,
+                    )
                     .await
                     {
                         Ok(()) => debug!("woken up, new pieces might be available"),
@@ -2065,7 +2039,7 @@ impl PeerHandler {
                     length: chunk.size,
                 };
 
-                aframe!(self.wait_for_request_slot()).await;
+                self.wait_for_request_slot().await;
 
                 let len = NonZeroU32::new(request.length).unwrap();
                 self.state.shared.membrane.traffic.request(len).await;
@@ -2073,7 +2047,7 @@ impl PeerHandler {
                     session.request(len).await;
                 }
 
-                aframe!(self.wait_for_request_slot()).await;
+                self.wait_for_request_slot().await;
 
                 match self
                     .state

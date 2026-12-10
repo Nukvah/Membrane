@@ -148,9 +148,6 @@ pub struct Session {
     pub(crate) stats: Arc<SessionStats>,
     root_span: Option<tracing::Span>,
 
-    // Feature flags
-    #[cfg(feature = "disable-upload")]
-    _disable_upload: bool,
     pub ipv4_only: bool,
     pub peer_limit: Option<usize>,
     /// Shared by all torrents: limits live peer connections across the session.
@@ -522,9 +519,6 @@ pub struct SessionOptions {
     /// Most live peer connections across all torrents. None means no session-wide limit.
     pub peer_limit_total: Option<usize>,
 
-    #[cfg(feature = "disable-upload")]
-    pub disable_upload: bool,
-
     /// Disable LSD multicast
     pub disable_local_service_discovery: bool,
 
@@ -570,8 +564,6 @@ impl Default for SessionOptions {
             trackers: HashSet::new(),
             peer_limit: None,
             peer_limit_total: None,
-            #[cfg(feature = "disable-upload")]
-            disable_upload: false,
             disable_local_service_discovery: false,
             disable_pex: false,
             ipv4_only: false,
@@ -641,11 +633,6 @@ impl Session {
                 .peer_id
                 .unwrap_or_else(|| generate_azereus_style(*b"rQ", crate_version!()));
             let token = opts.cancellation_token.take().unwrap_or_default();
-
-            #[cfg(feature = "disable-upload")]
-            if opts.disable_upload {
-                warn!("uploading disabled");
-            }
 
             let bind_device = match opts.bind_device_name.as_ref() {
                 Some(name) => Some(
@@ -908,8 +895,6 @@ impl Session {
                     .membrane_checker
                     .context("no checker: set SessionOptions::membrane_checker")?,
 
-                #[cfg(feature = "disable-upload")]
-                _disable_upload: opts.disable_upload,
                 blocklist,
                 allowlist,
                 lsd,
@@ -1497,8 +1482,6 @@ impl Session {
                     ratelimits: opts.ratelimits,
                     initial_peers: opts.initial_peers.clone().unwrap_or_default(),
                     peer_limit: opts.peer_limit.or(self.peer_limit),
-                    #[cfg(feature = "disable-upload")]
-                    _disable_upload: self._disable_upload,
                 },
                 connector: self.connector.clone(),
                 session: Arc::downgrade(self),

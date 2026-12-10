@@ -9,19 +9,6 @@
 
 #![warn(clippy::cast_possible_truncation)]
 
-macro_rules! aframe {
-    ($e:expr) => {{
-        #[cfg(feature = "async-bt")]
-        {
-            async_backtrace::frame!($e)
-        }
-        #[cfg(not(feature = "async-bt"))]
-        {
-            $e
-        }
-    }};
-}
-
 #[macro_use]
 mod stat_gen;
 

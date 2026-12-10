@@ -9,7 +9,9 @@ the workspace no longer depends on the `librqbit` crate. Peers still see the cli
 client (`http_api*`, all of `api.rs` but `TorrentIdOrHash`), the Postgres session store, the UPnP
 media server adapter, the folder watcher, the tracing setup helpers, the web UI build script,
 librqbit's end-to-end tests (they never built here), and the features and dependencies only
-those used. With the move, the inline tests that needed the missing test files went too, and
+those used. Step 3a deleted the rest of what was never turned on: the `disable-upload`,
+`timed_existence`, `async-bt`, `storage_examples` and `storage_middleware` features with their
+code (storage examples and middleware), and uTP's metrics export. With the move, the inline tests that needed the missing test files went too, and
 so did two switches for librqbit's own benchmarks.
 
 The first commit that added `vendor/librqbit` has the crate unchanged, so `git diff` against
