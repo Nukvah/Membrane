@@ -4,39 +4,68 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Membrane's own torrent engine, replacing librqbit one part at a time (roadmap M7)"
+description = "Membrane's own torrent engine (roadmap M7), grown out of librqbit"
+
+[features]
+# Kept from librqbit, none of them on: debugging aids and test storage.
+async-bt = ["dep:async-backtrace"]
+disable-upload = []
+storage_examples = []
+storage_middleware = ["dep:lru"]
+timed_existence = []
 
 [dependencies]
 anyhow = "1"
+arc-swap = "1.7"
+async-backtrace = { version = "0.2", optional = true }
+async-compression = { version = "0.4", features = ["tokio", "gzip"] }
 async-stream = "0.3"
+async-trait = "0.1"
 backon = "1.5"
 bencode = { package = "librqbit-bencode", version = "9.1", default-features = false }
 bitvec = "1"
 buffers = { package = "librqbit-buffers", version = "9.1" }
 bytes = "1"
+clone_to_owned = { package = "librqbit-clone-to-owned", version = "9.1" }
+dashmap = "6"
+dht = { package = "librqbit-dht", version = "9.1", default-features = false }
 fs4 = { version = "0.13", features = ["sync"] }
 futures = "0.3"
+hex = "0.4"
+http = "1"
+intervaltree = "0.2"
 itertools = "0.15"
-librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
 librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 librqbit-dualstack-sockets = "0.7"
-peer_binary_protocol = { package = "librqbit-peer-protocol", version = "9.1" }
-# The same SHA-1 librqbit uses with rust-tls.
+librqbit-lsd = { version = "9.1", default-features = false }
+librqbit-upnp = "9.1"
+librqbit-utp = { version = "0.7", features = ["export-metrics"] }
+lru = { version = "0.18", optional = true }
+peer_binary_protocol = { package = "librqbit-peer-protocol", version = "9.1", default-features = false }
 librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 num-bigint = "0.4"
 parking_lot = "0.12"
 rand = "0.10"
-reqwest = { version = "0.13", default-features = false }
-serde = "1"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["json", "socks", "stream", "rustls"] }
+rlimit = "0.11"
+serde = { version = "1", features = ["rc"] }
 serde_derive = "1"
+serde_json = "1"
 serde_with = "3"
-tokio = { version = "1", features = ["time", "io-util", "sync", "net"] }
-tokio-util = "0.7"
+size_format = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "io-util", "time", "sync", "net"] }
+tokio-socks = "0.5"
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["io"] }
 tracing = "0.1"
-url = { version = "2", default-features = false }
+url = { version = "2", default-features = false, features = ["serde"] }
 urlencoding = "2"
+walkdir = "2"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32", "Win32_System", "Win32_System_IO", "Win32_System_Ioctl"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl"] }
 
 [dev-dependencies]

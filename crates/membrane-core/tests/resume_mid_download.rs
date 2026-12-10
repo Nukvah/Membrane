@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use librqbit::{
+use membrane_engine::bt::{
     CreateTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
     limits::LimitsConfig, storage::StorageFactoryExt,
 };

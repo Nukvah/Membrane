@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use librqbit::choke::{ChokeDecision, ChokePeer, ChokeRound, Choker, ChokerFactory};
+use crate::bt::choke::{ChokeDecision, ChokePeer, ChokeRound, Choker, ChokerFactory};
 
 /// Regular upload slots per torrent at least, besides the optimistic ones.
 pub const SLOTS: usize = 4;

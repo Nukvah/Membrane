@@ -11,7 +11,9 @@
 //! - [`wire`]: the peer connections themselves, encrypted or not (M7.4).
 //! - [`tracker`]: announces to HTTP and UDP trackers (M7.5).
 //! - [`exchange`]: magnet links' metadata and peer exchange (M7.5).
+//! - [`bt`]: the rest, moved over from librqbit: sessions, torrents and the download loop (M7.5).
 
+pub mod bt;
 pub mod choke;
 pub mod exchange;
 pub mod picker;

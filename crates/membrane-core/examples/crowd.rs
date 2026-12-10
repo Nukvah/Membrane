@@ -10,7 +10,7 @@
 
 use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
 
-use librqbit::{
+use membrane_engine::bt::{
     AddTorrent, AddTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
     limits::LimitsConfig, storage::StorageFactoryExt,
 };

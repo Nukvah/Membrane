@@ -20,10 +20,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
-use bitvec::{order::Msb0, slice::BitSlice};
-use librqbit::piece_picker::{
+use crate::bt::piece_picker::{
     Inflight, Pick, PickRequest, PieceAvailability, PiecePicker, PiecePickerFactory,
 };
+use bitvec::{order::Msb0, slice::BitSlice};
 
 /// In order mode, the earliest piece in flight is taken over from a peer that has had it at
 /// least this long (and 3x the asking peer's time per piece).
@@ -252,8 +252,8 @@ impl PiecePickerFactory for PickerFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bt::{FileInfos, file_info::FileInfo};
     use bitvec::{boxed::BitBox, order::Msb0};
-    use librqbit::{FileInfos, file_info::FileInfo};
     use std::net::{IpAddr, Ipv4Addr};
 
     const PIECE: u64 = 16384;

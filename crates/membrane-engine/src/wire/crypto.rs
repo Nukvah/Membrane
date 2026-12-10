@@ -8,7 +8,7 @@ use std::{
     task::{Context, Poll, ready},
 };
 
-use librqbit::peer_wire::{AsyncReadVectored, BoxAsyncReadVectored, BoxAsyncWrite};
+use crate::bt::peer_wire::{AsyncReadVectored, BoxAsyncReadVectored, BoxAsyncWrite};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// The Encryption setting.

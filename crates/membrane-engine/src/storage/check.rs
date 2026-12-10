@@ -8,11 +8,11 @@
 
 use std::sync::atomic::Ordering;
 
-use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
-use librqbit::{
+use crate::bt::{
     FileInfos,
     storage::check::{CheckContext, TorrentChecker},
 };
+use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
 use librqbit_sha1_wrapper::{ISha1, Sha1};
 
 /// Pieces sampled at most when checking saved progress, besides one per file.
@@ -207,8 +207,8 @@ impl<'a> PieceReader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use crate::bt::file_info::FileInfo;
     use bitvec::{bitvec, order::Msb0};
-    use librqbit::file_info::FileInfo;
 
     use super::spot_check_pieces;
 

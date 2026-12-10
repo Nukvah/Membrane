@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use librqbit::limits::{LimitsConfig, Traffic, TrafficFactory};
+use crate::bt::limits::{LimitsConfig, Traffic, TrafficFactory};
 use parking_lot::Mutex;
 use tokio::time::Instant;
 

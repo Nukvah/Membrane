@@ -13,14 +13,14 @@ use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::bt::trackers::{
+    StopOnDrop, TorrentStatsProvider, TrackerReport, TrackerStart, TrackerState, TrackerStats,
+    TrackerStatsState,
+};
 use anyhow::{Context, bail};
 use backon::{ExponentialBuilder, Retryable};
 use futures::StreamExt;
 use futures::stream::{BoxStream, FuturesUnordered};
-use librqbit::trackers::{
-    StopOnDrop, TorrentStatsProvider, TrackerReport, TrackerStart, TrackerState, TrackerStats,
-    TrackerStatsState,
-};
 use librqbit_core::hash_id::Id20;
 use parking_lot::Mutex;
 use tracing::{Instrument, debug, debug_span, trace, trace_span};
@@ -235,7 +235,7 @@ impl Drop for StopAnnounce {
 }
 
 impl TrackerComms {
-    /// Starts announcing `start.trackers`; see [`librqbit::trackers::Trackers::start`].
+    /// Starts announcing `start.trackers`; see [`crate::bt::trackers::Trackers::start`].
     pub(super) fn start(
         start: TrackerStart,
         reqwest_client: reqwest::Client,

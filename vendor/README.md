@@ -1,19 +1,20 @@
 # Vendored crates
 
-## librqbit 9.1.0
+## librqbit 9.1.0 (moved into membrane-engine)
 
-`librqbit/` is the published librqbit 9.1.0 crate (Apache-2.0, notice in `librqbit/LICENSE`),
-used through `[patch.crates-io]` in the workspace `Cargo.toml`. The web UI and test resources
-are left out, so librqbit's own tests that read those files do not build here.
+librqbit 9.1.0 (Apache-2.0) was vendored here as `librqbit/`. M7.5 part 3 moved its code into
+`crates/membrane-engine/src/bt` (the notice is in `bt/LICENSE`), so `vendor/librqbit` is gone and
+the workspace no longer depends on the `librqbit` crate. Peers still see the client as
+"rqbit 9.1.0". Before the move, part 3 deleted what Membrane never built: the HTTP API and its
+client (`http_api*`, all of `api.rs` but `TorrentIdOrHash`), the Postgres session store, the UPnP
+media server adapter, the folder watcher, the tracing setup helpers, the web UI build script,
+librqbit's end-to-end tests (they never built here), and the features and dependencies only
+those used. With the move, the inline tests that needed the missing test files went too, and
+so did two switches for librqbit's own benchmarks.
 
-M7.5 moves what is left into `crates/membrane-engine`. Part 3 began by deleting what Membrane
-never built: the HTTP API and its client (`http_api*`, all of `api.rs` but `TorrentIdOrHash`),
-the Postgres session store, the UPnP media server adapter, the folder watcher, the tracing
-setup helpers, the web UI build script, librqbit's end-to-end tests (they never built here),
-and the features and dependencies only those used.
-
-The first commit that added it has the crate unchanged, so `git diff` against that commit
-shows everything Membrane changed. The changes, mostly aimed at memory in real swarms:
+The first commit that added `vendor/librqbit` has the crate unchanged, so `git diff` against
+that commit (and against `bt/` after the move) shows everything Membrane changed. The changes,
+mostly aimed at memory in real swarms (paths are under `crates/membrane-engine/src/bt`):
 
 | Change | Where | Why |
 |---|---|---|
@@ -62,7 +63,7 @@ shows everything Membrane changed. The changes, mostly aimed at memory in real s
 tab (each tracker's last answer, stopped on pause, Force re-announce), and a UDP tracker socket
 that falls back to IPv4 only when an IPv6 socket can't be opened. In M7.5 part 1 its code moved
 into `crates/membrane-engine/src/tracker/` (Apache-2.0, like librqbit; each file says where it
-came from), the report into `librqbit/src/trackers.rs`, and the vendored copy was deleted.
+came from), the report into librqbit's `trackers.rs` (now `crates/membrane-engine/src/bt/trackers.rs`), and the vendored copy was deleted.
 
 ## librqbit-peer-protocol 9.1.0
 

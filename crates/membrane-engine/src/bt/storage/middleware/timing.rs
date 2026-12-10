@@ -1,0 +1,156 @@
+/*
+A storage middleware that logs the time underlying storage operations took.
+*/
+
+use librqbit_core::lengths::ValidPieceIndex;
+
+use crate::bt::{
+    ManagedTorrentShared,
+    storage::{StorageFactory, StorageFactoryExt, TorrentStorage},
+    torrent_state::TorrentMetadata,
+};
+
+#[derive(Clone)]
+pub struct TimingStorageFactory<U> {
+    name: String,
+    underlying_factory: U,
+}
+
+impl<U> TimingStorageFactory<U> {
+    pub fn new(name: String, underlying: U) -> Self {
+        Self {
+            name,
+            underlying_factory: underlying,
+        }
+    }
+}
+
+impl<U: StorageFactory + Clone> StorageFactory for TimingStorageFactory<U> {
+    type Storage = TimingStorage<U::Storage>;
+
+    fn create(
+        &self,
+        shared: &crate::bt::ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<Self::Storage> {
+        Ok(TimingStorage {
+            name: self.name.clone(),
+            underlying: self.underlying_factory.create(shared, metadata)?,
+        })
+    }
+
+    fn is_type_id(&self, type_id: std::any::TypeId) -> bool {
+        self.underlying_factory.is_type_id(type_id)
+    }
+
+    fn on_disk(&self) -> bool {
+        self.underlying_factory.on_disk()
+    }
+
+    fn clone_box(&self) -> crate::bt::storage::BoxStorageFactory {
+        self.clone().boxed()
+    }
+}
+
+pub struct TimingStorage<U> {
+    name: String,
+    underlying: U,
+}
+
+macro_rules! timeit {
+    ($name:expr, $op:expr, $($rest:tt),*) => {
+        {
+            let start = std::time::Instant::now();
+            let r = $op;
+            let elapsed = start.elapsed();
+            tracing::debug!(name = $name, $($rest),*, elapsed_micros=elapsed.as_micros());
+            r
+        }
+    };
+}
+
+impl<U: TorrentStorage> TorrentStorage for TimingStorage<U> {
+    fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
+        let storage = &self.name;
+        let len = buf.len();
+        timeit!(
+            "pread_exact",
+            self.underlying.pread_exact(file_id, offset, buf),
+            file_id,
+            offset,
+            storage,
+            len
+        )
+    }
+
+    fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
+        let storage = &self.name;
+        let len = buf.len();
+        timeit!(
+            "pwrite_all",
+            self.underlying.pwrite_all(file_id, offset, buf),
+            file_id,
+            offset,
+            storage,
+            len
+        )
+    }
+
+    fn remove_file(&self, file_id: usize, filename: &std::path::Path) -> anyhow::Result<()> {
+        self.underlying.remove_file(file_id, filename)
+    }
+
+    fn ensure_file_length(&self, file_id: usize, length: u64) -> anyhow::Result<()> {
+        self.underlying.ensure_file_length(file_id, length)
+    }
+
+    fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        Ok(Box::new(TimingStorage {
+            underlying: self.underlying.take()?,
+            name: self.name.clone(),
+        }))
+    }
+
+    fn remove_directory_if_empty(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        self.underlying.remove_directory_if_empty(path)
+    }
+
+    fn init(
+        &mut self,
+        shared: &ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<()> {
+        self.underlying.init(shared, metadata)
+    }
+
+    fn on_piece_completed(&self, piece_index: ValidPieceIndex) -> anyhow::Result<()> {
+        self.underlying.on_piece_completed(piece_index)
+    }
+
+    fn release_file_handles(&self, file_id: Option<usize>) {
+        self.underlying.release_file_handles(file_id)
+    }
+
+    fn release_idle_file_handles(&self, idle: std::time::Duration) {
+        self.underlying.release_idle_file_handles(idle)
+    }
+
+    fn check_files_unchanged(&self) -> anyhow::Result<()> {
+        self.underlying.check_files_unchanged()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bt::storage::test_util::{Probe, assert_forwards_defaults};
+
+    #[test]
+    fn test_the_defaulted_methods_reach_the_underlying_storage() {
+        let storage = TimingStorage {
+            name: "test".to_owned(),
+            underlying: Probe::default(),
+        };
+        assert_forwards_defaults(&storage, &storage.underlying);
+    }
+}

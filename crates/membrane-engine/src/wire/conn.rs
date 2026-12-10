@@ -9,13 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use buffers::ByteBuf;
-use futures::TryFutureExt;
-use librqbit::peer_wire::{
+use crate::bt::peer_wire::{
     Accepted, BoxAsyncReadVectored, BoxAsyncWrite, ConnectionKind, PeerConnectionOptions,
     WireConnect, WireCrypto, WireHandler, WirePeerInfo, WriterRequest,
 };
-use librqbit::{Error, Result};
+use crate::bt::{Error, Result};
+use buffers::ByteBuf;
+use futures::TryFutureExt;
 use librqbit_core::{hash_id::Id20, lengths::ValidPieceIndex, peer_id::try_decode_peer_id};
 use parking_lot::RwLock;
 use peer_binary_protocol::{
