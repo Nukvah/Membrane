@@ -70,12 +70,7 @@ impl PeerStates {
                 .iter()
                 .find(|e| matches!(e.value().get_state(), PeerState::NotNeeded))
                 .map(|e| *e.key());
-            match done_with {
-                Some(old) => {
-                    self.drop_peer(old);
-                }
-                None => return None,
-            }
+            self.drop_peer(done_with?);
         }
         match self.states.entry(addr) {
             Entry::Occupied(_) => None,
@@ -177,14 +172,16 @@ impl PeerStates {
         self.session_stats.seeder_flag_changed(seeder);
     }
 
-    pub fn mark_peer_connecting(&self, h: PeerHandle) -> crate::bt::Result<(PeerRx, PeerTx)> {
-        let rx = self
-            .with_peer_mut(h, "mark_peer_connecting", |peer| {
-                peer.idle_to_connecting(self)
-                    .ok_or(Error::BugInvalidPeerState)
-            })
-            .ok_or(Error::BugPeerNotFound)??;
-        Ok(rx)
+    /// Moves a queued peer to connecting. `None` when the peer got there first: it
+    /// connected to us while it waited in the queue, so it is live (or connecting) already.
+    pub fn mark_peer_connecting(
+        &self,
+        h: PeerHandle,
+    ) -> crate::bt::Result<Option<(PeerRx, PeerTx)>> {
+        self.with_peer_mut(h, "mark_peer_connecting", |peer| {
+            peer.idle_to_connecting(self)
+        })
+        .ok_or(Error::BugPeerNotFound)
     }
 
     pub fn reset_peer_backoff(&self, handle: PeerHandle) {
@@ -344,5 +341,16 @@ mod tests {
 
         peers.drop_peer(a).unwrap();
         assert_eq!(live_seeders(&peers), (1, 1));
+    }
+
+    #[test]
+    fn queued_peer_that_connected_to_us_is_not_dialed() {
+        // A peer waits in the connect queue, then connects to us first. When its turn
+        // comes, it is left alone: no error, and it stays live.
+        let peers = make_peer_states();
+        let (addr, _rx) = add_live_peer(&peers, "127.0.0.1:1234");
+        assert!(peers.mark_peer_connecting(addr).unwrap().is_none());
+        assert!(peers.with_live(addr, |_| ()).is_some());
+        assert_eq!(peers.stats().live, 1);
     }
 }

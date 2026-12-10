@@ -101,9 +101,6 @@ pub enum Error {
     #[error("bug: peer not found")]
     BugPeerNotFound,
 
-    #[error("bug: invalid peer state")]
-    BugInvalidPeerState,
-
     #[error("session is dead")]
     SessionDestroyed,
 

@@ -706,7 +706,11 @@ impl TorrentStateLive {
         permit: PeerPermit,
     ) -> crate::bt::Result<()> {
         let state = self;
-        let (rx, tx) = state.peers.mark_peer_connecting(addr)?;
+        let Some((rx, tx)) = state.peers.mark_peer_connecting(addr)? else {
+            // It connected to us while it waited in the queue.
+            debug!(?addr, "peer already connected, not dialing it");
+            return Ok(());
+        };
         let counters = state
             .peers
             .with_peer(addr, |p| p.stats.counters.clone())
