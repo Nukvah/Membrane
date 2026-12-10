@@ -4,7 +4,7 @@
 //! `cargo run --release -p membrane-core --example soak -- DOWNLOAD_DIR MINUTES SOURCE...`
 //!
 //! Reads the same `MEMBRANE_PEERS`, `MEMBRANE_DOWN_LIMIT` and `MEMBRANE_UP_LIMIT` variables
-//! as the app, plus `MEMBRANE_PEERS_PER_TORRENT` and `MEMBRANE_PEERS_TOTAL`. Every 10 s prints elapsed time, live peers, speeds and memory
+//! as the app, plus `MEMBRANE_PEERS_PER_TORRENT`, `MEMBRANE_PEERS_TOTAL` and `MEMBRANE_PORT`. Every 10 s prints elapsed time, live peers, speeds and memory
 //! (RSS and PSS from /proc on Linux). With `RUST_LOG` set, the engine's log goes to stderr.
 
 use std::{num::NonZeroU32, time::Instant};
@@ -32,6 +32,8 @@ fn main() -> anyhow::Result<()> {
     };
     opts.download_limit = env_limit("MEMBRANE_DOWN_LIMIT");
     opts.upload_limit = env_limit("MEMBRANE_UP_LIMIT");
+    // A fixed listening port (one the router forwards), instead of a free one.
+    opts.listen_port = std::env::var("MEMBRANE_PORT").ok().and_then(|v| v.parse().ok());
     opts.encryption = membrane_core::encryption_from_env().unwrap_or(opts.encryption);
     if let Ok(p) = std::env::var("MEMBRANE_PEERS") {
         opts.initial_peers = p.split(',').filter_map(|a| a.trim().parse().ok()).collect();
