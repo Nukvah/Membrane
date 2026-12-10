@@ -116,7 +116,6 @@ use self::{
 use super::{
     ManagedTorrentShared, TorrentMetadata,
     paused::TorrentStatePaused,
-    streaming::TorrentStreams,
     utils::{TimedExistence, timeit},
 };
 
@@ -243,7 +242,6 @@ pub struct TorrentStateLive {
 
     session_stats: Arc<SessionStats>,
 
-    pub(crate) streams: Arc<TorrentStreams>,
     have_broadcast_tx: tokio::sync::broadcast::Sender<ValidPieceIndex>,
 
     ratelimit_upload_tx: tokio::sync::mpsc::UnboundedSender<(
@@ -347,7 +345,6 @@ impl TorrentStateLive {
             cancellation_token,
             have_broadcast_tx,
             session_stats,
-            streams: paused.streams,
             per_piece_locks: (0..lengths.total_pieces())
                 .map(|_| RwLock::new(()))
                 .collect(),
@@ -1071,7 +1068,6 @@ impl TorrentStateLive {
             metadata: self.metadata.clone(),
             files,
             chunk_tracker,
-            streams: self.streams.clone(),
         })
     }
 
@@ -1107,25 +1103,6 @@ impl TorrentStateLive {
         self.get_hns().map(|h| h.finished()).unwrap_or_default()
     }
 
-    fn has_active_streams_unfinished_files(&self, state: &TorrentStateLocked) -> bool {
-        let chunks = match state.get_chunks() {
-            Ok(c) => c,
-            Err(_) => return false,
-        };
-        self.streams
-            .streamed_file_ids()
-            .any(|file_id| !chunks.is_file_finished(&self.metadata.file_infos[file_id]))
-    }
-
-    // We might have the torrent "finished" i.e. no selected files. But if someone is streaming files despite
-    // them being selected, we aren't fully "finished".
-    fn is_finished_and_no_active_streams(&self) -> bool {
-        self.is_finished()
-            && !self.has_active_streams_unfinished_files(
-                &self.lock_read("is_finished_and_dont_need_peers"),
-            )
-    }
-
     fn on_piece_completed(&self, id: ValidPieceIndex) -> anyhow::Result<()> {
         if let Err(e) = self.files.on_piece_completed(id) {
             debug!(?id, "file storage errored in on_piece_completed(): {e:#}");
@@ -1151,9 +1128,6 @@ impl TorrentStateLive {
             }
         }
 
-        self.streams
-            .wake_streams_on_piece_completed(id, self.metadata.lengths());
-
         locked.unflushed_bitv_bytes += self.metadata.lengths().piece_length(id) as u64;
         if locked.unflushed_bitv_bytes >= FLUSH_BITV_EVERY_BYTES {
             locked.try_flush_bitv(&self.shared, true)
@@ -1167,13 +1141,11 @@ impl TorrentStateLive {
             }
             self.finished_notify.notify_waiters();
 
-            if !self.has_active_streams_unfinished_files(locked) {
-                // prevent deadlocks.
-                drop(g);
-                // There is not point being connected to peers that have all the torrent, when
-                // we don't need anything from them, and they don't need anything from us.
-                self.disconnect_all_peers_that_have_full_torrent();
-            }
+            // prevent deadlocks.
+            drop(g);
+            // There is not point being connected to peers that have all the torrent, when
+            // we don't need anything from them, and they don't need anything from us.
+            self.disconnect_all_peers_that_have_full_torrent();
         }
         Ok(())
     }
@@ -1213,6 +1185,17 @@ impl crate::bt::exchange::LivePeers for TorrentStateLive {
 }
 
 const DEFAULT_PEER_REQUEST_WINDOW: usize = 128;
+
+/// Membrane: what the chunk requester found when it went to ask for a block.
+enum AddRequest {
+    /// The block is now in flight with this peer: send the request.
+    Added,
+    /// The piece went to another peer or back to the queue meanwhile.
+    NotOurs,
+    /// Written already (a piece taken over, or resumed after a pause).
+    Written,
+    AlreadyRequested,
+}
 
 struct PeerFlowControl {
     i_am_choked: bool,
@@ -1414,10 +1397,10 @@ impl WireHandler for &'_ PeerHandler {
                 .await;
             // Membrane: a file deleted or changed by another program stops the torrent
             // with an error, like a failed write does, instead of failing peer by peer.
-            if let Err(e) = &r {
-                if e.downcast_ref::<OutsideChange>().is_some() {
-                    let _ = self.state.on_fatal_error(anyhow::anyhow!("{e:#}"));
-                }
+            if let Err(e) = &r
+                && e.downcast_ref::<OutsideChange>().is_some()
+            {
+                let _ = self.state.on_fatal_error(anyhow::anyhow!("{e:#}"));
             }
             r
         })
@@ -1616,7 +1599,7 @@ impl PeerHandler {
 
         self.counters.errors.fetch_add(1, Ordering::Relaxed);
 
-        if self.state.is_finished_and_no_active_streams() {
+        if self.state.is_finished() {
             debug!("torrent finished, not re-queueing");
             pe.value_mut().set_state(PeerState::NotNeeded, peers);
             return Ok(());
@@ -1682,7 +1665,6 @@ impl PeerHandler {
                 let result = pieces.acquire_piece(AcquireRequest {
                     peer: self.addr,
                     peer_avg_time: self.counters.average_piece_download_time(),
-                    priority_pieces: self.state.streams.iter_next_pieces(&self.state.lengths),
                     file_priorities,
                     first_files: *membrane_first_files,
                     file_infos: &self.state.metadata.file_infos,
@@ -1875,44 +1857,45 @@ impl PeerHandler {
         else {
             anyhow::bail!("peer rejected a request we can't have made: {request:?}");
         };
-        let ours = self
+        // The piece goes back to the queue under the peer's lock, so the chunk requester
+        // can't ask for another block of it in between.
+        let released = self
             .state
             .peers
             .with_live_mut(self.addr, "reject", |l| {
                 if !l.is_inflight(&chunk) {
-                    return false;
+                    return None;
                 }
                 let _ = l.remove_inflight_request(&chunk);
                 l.cancel_inflight_requests_for_piece(piece);
-                true
+                Some(self.release_pieces(&[piece]))
             })
-            .unwrap_or(false);
-        if !ours {
+            .flatten();
+        match released {
             // A reject answering one of our cancels.
-            trace!(?request, "reject for a request we no longer wait on");
-            return Ok(());
+            None => trace!(?request, "reject for a request we no longer wait on"),
+            Some(true) => self.state.new_pieces_notify.notify_waiters(),
+            Some(false) => {}
         }
-        self.release_pieces(&[piece]);
         Ok(())
     }
 
-    /// Membrane: gives pieces this peer was fetching back to the queue.
-    fn release_pieces(&self, pieces: &[ValidPieceIndex]) {
+    /// Membrane: gives pieces this peer was fetching back to the queue. Whether any went;
+    /// the caller wakes the other peers then (`new_pieces_notify`). Called with the
+    /// peer's lock held, which comes before the state lock.
+    fn release_pieces(&self, pieces: &[ValidPieceIndex]) -> bool {
         if pieces.is_empty() {
-            return;
+            return false;
         }
         let mut g = self.state.lock_write("membrane_release_pieces");
         let Ok(p) = g.get_pieces_mut() else {
-            return;
+            return false;
         };
         let mut released = false;
         for &piece in pieces {
             released |= p.release_piece_owned_by(piece, self.addr);
         }
-        drop(g);
-        if released {
-            self.state.new_pieces_notify.notify_waiters();
-        }
+        released
     }
 
     async fn wait_for_any_notify(&self, notify: &Notify, check: impl Fn() -> bool) {
@@ -1956,10 +1939,10 @@ impl PeerHandler {
         let handle = self.addr;
         self.wait_for_bitfield().await;
 
-        let mut update_interest = {
-            let mut current = false;
-            move |h: &PeerHandler, new_value: bool| -> crate::bt::Result<()> {
-                if new_value != current {
+        let mut interested = false;
+        let update_interest =
+            |h: &PeerHandler, new_value: bool, current: &mut bool| -> crate::bt::Result<()> {
+                if new_value != *current {
                     h.tx.send(if new_value {
                         WriterRequest::Message(Message::Interested)
                     } else {
@@ -1967,17 +1950,16 @@ impl PeerHandler {
                     })
                     .ok()
                     .ok_or(Error::PeerTaskDead)?;
-                    current = new_value;
+                    *current = new_value;
                 }
                 Ok(())
-            }
-        };
+            };
 
         loop {
             // If we have full torrent, we don't need to request more pieces.
             // However we might still need to seed them to the peer.
-            if self.state.is_finished_and_no_active_streams() {
-                update_interest(self, false)?;
+            if self.state.is_finished() {
+                update_interest(self, false, &mut interested)?;
                 if self
                     .state
                     .peers
@@ -1995,14 +1977,31 @@ impl PeerHandler {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     return Ok(());
                 } else {
-                    // TODO: wait for a notification of interest, e.g. update of selected files or new streams or change
+                    // TODO: wait for a notification of interest, e.g. update of selected files or change
                     // in peer interest.
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     continue;
                 }
             }
 
-            update_interest(self, true)?;
+            // Membrane: interested only in a peer that has a piece we need (BEP 3).
+            // Checked while not interested, and when there is nothing to pick; its haves
+            // (and a bitfield) wake us.
+            if !interested {
+                let bitfield_notify = self.on_bitfield_notify.notified();
+                let new_piece_notify = self.state.new_pieces_notify.notified();
+                if !self.peer_has_wanted() {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                        tokio::select! {
+                            _ = bitfield_notify => {}
+                            _ = new_piece_notify => {}
+                        }
+                    })
+                    .await;
+                    continue;
+                }
+            }
+            update_interest(self, true, &mut interested)?;
             self.wait_for_request_slot().await;
 
             // Acquire a piece using the strategy: try steal (10x) → reserve → steal (3x).
@@ -2011,6 +2010,10 @@ impl PeerHandler {
                 Some(next) => next,
                 None => {
                     debug!("no pieces to request");
+                    if !self.peer_has_wanted() {
+                        update_interest(self, false, &mut interested)?;
+                        continue;
+                    }
                     match tokio::time::timeout(
                         // Half of default rw timeout not to race with it.
                         Duration::from_secs(5),
@@ -2053,14 +2056,36 @@ impl PeerHandler {
 
                 self.wait_for_request_slot().await;
 
-                match self
+                // Membrane: the piece may have been taken from us meanwhile (a faster peer
+                // took it over, the peer rejected a block, or it choked us). Then the rest
+                // of it is no longer ours to ask for. Checked under the peer's lock, which
+                // a takeover needs to cancel our requests, so none slips through.
+                let added = self
                     .state
                     .peers
                     .with_live_mut(handle, "add chunk request", |live| {
-                        live.add_inflight_request(chunk)
-                    }) {
-                    Some(true) => {}
-                    Some(false) => {
+                        let g = self.state.lock_read("add chunk request");
+                        let pieces = g.get_pieces()?;
+                        Ok::<_, Error>(
+                            if pieces.get_inflight(next).is_none_or(|i| i.peer != handle) {
+                                AddRequest::NotOurs
+                            } else if pieces.chunks().is_chunk_downloaded(&chunk) {
+                                AddRequest::Written
+                            } else if live.add_inflight_request(chunk) {
+                                AddRequest::Added
+                            } else {
+                                AddRequest::AlreadyRequested
+                            },
+                        )
+                    });
+                match added.transpose()? {
+                    Some(AddRequest::Added) => {}
+                    Some(AddRequest::NotOurs) => {
+                        trace!(piece = next.get(), "piece no longer ours, picking another");
+                        break;
+                    }
+                    Some(AddRequest::Written) => continue,
+                    Some(AddRequest::AlreadyRequested) => {
                         // This request was already in-flight for this peer for this chunk.
                         // This might happen in theory, but not very likely.
                         //
@@ -2096,18 +2121,16 @@ impl PeerHandler {
         // Membrane: without the fast extension a choke drops every request we made
         // (BEP 3): give their pieces back now instead of waiting for another peer to take
         // them over. With it, each request still gets its block or a reject.
-        let dropped = self
+        let released = self
             .state
             .peers
             .with_live_mut(self.addr, "choked", |l| {
-                if l.fast {
-                    Vec::new()
-                } else {
-                    l.membrane_forget_all()
-                }
+                !l.fast && self.release_pieces(&l.membrane_forget_all())
             })
             .unwrap_or_default();
-        self.release_pieces(&dropped);
+        if released {
+            self.state.new_pieces_notify.notify_waiters();
+        }
         self.notify_request_slots_changed();
     }
 
@@ -2416,6 +2439,19 @@ impl PeerHandler {
                 })
                 .ok();
         }
+    }
+
+    /// Membrane: whether the peer has a piece we still need.
+    fn peer_has_wanted(&self) -> bool {
+        self.state
+            .peers
+            .with_live(self.addr, |live| {
+                self.state
+                    .lock_read("peer_has_wanted")
+                    .get_chunks()
+                    .is_ok_and(|c| c.membrane_wants_any_of(&live.bitfield))
+            })
+            .unwrap_or(false)
     }
 
     fn is_choked(&self) -> bool {

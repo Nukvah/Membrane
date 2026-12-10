@@ -59,8 +59,12 @@ fn choose_piece_length(_input_files: &[Cow<'_, Path>]) -> u32 {
     2 * 1024 * 1024
 }
 
-fn osstr_to_bytes(o: &OsStr) -> Vec<u8> {
-    o.to_str().unwrap().to_owned().into_bytes()
+/// Membrane: a name that isn't valid Unicode is an error, not a crash.
+fn osstr_to_bytes(o: &OsStr) -> anyhow::Result<Vec<u8>> {
+    Ok(o.to_str()
+        .with_context(|| format!("{o:?} is not a valid Unicode name"))?
+        .as_bytes()
+        .to_vec())
 }
 
 struct CreateTorrentRawResult {
@@ -82,7 +86,7 @@ async fn create_torrent_raw<'a>(
     let single_file_mode = !is_dir;
     let name: ByteBufOwned = match options.name {
         Some(name) => name.as_bytes().into(),
-        None => osstr_to_bytes(basename).into(),
+        None => osstr_to_bytes(basename)?.into(),
     };
     let output_folder: PathBuf;
 
@@ -137,8 +141,8 @@ async fn create_torrent_raw<'a>(
                     .context("internal error, can't strip prefix")?;
                 let path = filename
                     .components()
-                    .map(|c| osstr_to_bytes(c.as_os_str()).into())
-                    .collect();
+                    .map(|c| osstr_to_bytes(c.as_os_str()).map(Into::into))
+                    .collect::<anyhow::Result<_>>()?;
                 output_files.push(TorrentMetaV1File {
                     length,
                     path,
@@ -164,7 +168,10 @@ async fn create_torrent_raw<'a>(
         }
     }
 
-    if remaining_piece_length > 0 && length > 0 {
+    // Membrane: the last piece, if it is a part piece. This looked at the last file's
+    // length instead, so a torrent of whole pieces got an extra empty hash, and an empty
+    // last file dropped the last piece's hash.
+    if remaining_piece_length != piece_length {
         piece_hashes.extend_from_slice(&piece_checksum.finish());
     }
     Ok(CreateTorrentRawResult {
@@ -250,9 +257,81 @@ pub async fn create_torrent<'a>(
             creation_date: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()
-                .map(|d| d.as_secs() as usize),
+                .and_then(|d| usize::try_from(d.as_secs()).ok()),
             info_hash,
         },
         output_folder: res.output_folder,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use librqbit_sha1_wrapper::ISha1;
+
+    use super::{CreateTorrentOptions, create_torrent};
+    use crate::bt::spawn_utils::BlockingSpawner;
+
+    const PIECE: u32 = 32 * 1024;
+
+    fn sha1(data: &[u8]) -> [u8; 20] {
+        let mut h = librqbit_sha1_wrapper::Sha1::new();
+        h.update(data);
+        h.finish()
+    }
+
+    fn data(len: u32, seed: u32) -> Vec<u8> {
+        (0..len)
+            .map(|i| i.wrapping_add(seed).wrapping_mul(2654435761).to_be_bytes()[1])
+            .collect()
+    }
+
+    async fn pieces(path: &Path) -> Vec<u8> {
+        let t = create_torrent(
+            path,
+            CreateTorrentOptions {
+                piece_length: Some(PIECE),
+                ..Default::default()
+            },
+            &BlockingSpawner::new(1),
+        )
+        .await
+        .unwrap();
+        // It reads back as a valid torrent.
+        let bytes = t.as_bytes().unwrap();
+        let back = librqbit_core::torrent_metainfo::torrent_from_bytes(&bytes).unwrap();
+        assert_eq!(back.info_hash, t.info_hash());
+        t.as_info().info.data.pieces.0.to_vec()
+    }
+
+    // A file that ends exactly on a piece boundary got the hash of an empty extra piece:
+    // one hash more than the torrent has pieces.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_of_whole_pieces_has_one_hash_per_piece() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Starfall.bin");
+        let content = data(2 * PIECE, 1);
+        std::fs::write(&file, &content).unwrap();
+
+        let hashes = pieces(&file).await;
+        let want: Vec<u8> = content.chunks(PIECE as usize).flat_map(sha1).collect();
+        assert_eq!(hashes, want);
+    }
+
+    // Files are hashed in name order. When the last one was empty, the last part piece
+    // of the files before it lost its hash, and nobody could download that piece.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_empty_last_file_keeps_the_last_piece() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Moonforge");
+        std::fs::create_dir_all(&folder).unwrap();
+        let a = data(PIECE + PIECE / 2, 2);
+        std::fs::write(folder.join("a.flac"), &a).unwrap();
+        std::fs::write(folder.join("z.txt"), b"").unwrap();
+
+        let hashes = pieces(&folder).await;
+        let want: Vec<u8> = a.chunks(PIECE as usize).flat_map(sha1).collect();
+        assert_eq!(hashes, want);
+    }
 }

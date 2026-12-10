@@ -2,7 +2,6 @@ pub mod initializing;
 pub mod live;
 pub mod paused;
 pub mod stats;
-mod streaming;
 pub mod utils;
 
 use std::collections::HashSet;
@@ -38,7 +37,6 @@ use tracing::trace;
 use tracing::warn;
 
 use crate::bt::Session;
-use crate::bt::chunk_tracker::ChunkTracker;
 use crate::bt::file_info::FileInfo;
 use crate::bt::limits::LimitsConfig;
 use crate::bt::session::TorrentId;
@@ -269,21 +267,6 @@ impl ManagedTorrent {
 
     pub(crate) fn with_state_mut<R>(&self, f: impl FnOnce(&mut ManagedTorrentState) -> R) -> R {
         f(&mut self.locked.write().state)
-    }
-
-    pub(crate) fn with_chunk_tracker<R>(
-        &self,
-        f: impl FnOnce(&ChunkTracker) -> R,
-    ) -> anyhow::Result<R> {
-        let g = self.locked.read();
-        match &g.state {
-            ManagedTorrentState::Paused(p) => Ok(f(&p.chunk_tracker)),
-            ManagedTorrentState::Live(l) => Ok(f(l
-                .lock_read("chunk_tracker")
-                .get_chunks()
-                .context("error getting chunks")?)),
-            _ => bail!("no chunk tracker, torrent neither paused nor live"),
-        }
     }
 
     /// Get the live state if the torrent is live.

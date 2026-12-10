@@ -333,9 +333,14 @@ crate any more; no change in behaviour. All tests pass, interop passes with all 
 settings, and speed and the load check match main (16.5 MB PSS against 16.3 MB, within noise). Step
 3a done: the features nobody turned on are deleted with their code (about 330 lines), no behaviour
 change. Step 3b done: the peer list read, one bug fixed (a peer that connected to us while queued
-was dialed anyway, with a false "bug" error). Next in step 3: read each area for bugs (the download
-loop, starting, pausing and finishing a torrent, saving and restoring the session), fixes and tests
-in small PRs.
+was dialed anyway, with a false "bug" error). Step 3c done: the download loop read and file
+streaming deleted (Membrane has no player); eight bugs fixed, each with a test: the rest of a piece
+taken back from a peer was still requested from it, a pause during a piece's hash check stalled the
+torrent short of 100 % until restart, a file deselected and selected again while downloading lost
+its piece, deselected files were downloaded anyway when their peer left, interest was sent to peers
+with nothing we need, blocks at a file boundary reopened the file before it, and Create torrent
+wrote an extra hash for whole pieces and dropped the last one when the last file was empty. Next in
+step 3: starting, pausing and finishing a torrent, then saving and restoring the session.
 
 ## Later
 

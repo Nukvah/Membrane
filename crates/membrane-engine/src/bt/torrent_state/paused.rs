@@ -5,14 +5,13 @@ use crate::bt::{
     type_aliases::FileStorage,
 };
 
-use super::{ManagedTorrentShared, TorrentMetadata, streaming::TorrentStreams};
+use super::{ManagedTorrentShared, TorrentMetadata};
 
 pub struct TorrentStatePaused {
     pub(crate) shared: Arc<ManagedTorrentShared>,
     pub(crate) metadata: Arc<TorrentMetadata>,
     pub(crate) files: FileStorage,
     pub(crate) chunk_tracker: ChunkTracker,
-    pub(crate) streams: Arc<TorrentStreams>,
 }
 
 impl TorrentStatePaused {

@@ -259,7 +259,9 @@ impl ChunkTracker {
             return;
         }
         debug!("marking piece={} as broken", index);
-        self.queue_pieces.set(index.get() as usize, true);
+        // Membrane: queued again only if its file is still wanted.
+        let id = index.get() as usize;
+        self.queue_pieces.set(id, self.selected[id]);
         if let Some(s) = self.chunk_status.get_mut(self.lengths.chunk_range(index)) {
             s.fill(false);
         }
@@ -269,11 +271,37 @@ impl ChunkTracker {
     /// only the missing ones are fetched again. Used when its peer drops or the torrent
     /// is paused: wiping them (as on a hash failure) downloaded the same blocks again,
     /// which counted towards the data cap. On a real swarm a third of the bytes were.
+    ///
+    /// A piece of a file the user deselected stays out of the queue. A piece with every
+    /// block written but no hash result (the torrent paused during its check) loses its
+    /// blocks: nothing would check it again, and no peer would be asked for it.
     pub fn requeue_piece_keep_chunks(&mut self, index: ValidPieceIndex) {
-        if self.is_piece_have(index) {
+        let id = index.get() as usize;
+        if self.is_piece_have(index) || !self.selected[id] {
             return;
         }
-        self.queue_pieces.set(index.get() as usize, true);
+        if let Some(s) = self.chunk_status.get_mut(self.lengths.chunk_range(index))
+            && s.all()
+        {
+            s.fill(false);
+        }
+        self.queue_pieces.set(id, true);
+    }
+
+    /// Membrane: with no piece in flight (the torrent pausing), queue every piece still
+    /// needed. A piece whose hash was being checked was neither queued nor in flight.
+    pub fn requeue_all_needed_keep_chunks(&mut self) {
+        let lost: Vec<usize> = self
+            .selected
+            .iter_ones()
+            .filter(|&i| !self.have.as_slice()[i] && !self.queue_pieces[i])
+            .collect();
+        for i in lost {
+            #[allow(clippy::cast_possible_truncation)]
+            if let Some(p) = self.lengths.validate_piece_index(i as u32) {
+                self.requeue_piece_keep_chunks(p);
+            }
+        }
     }
 
     /// Membrane: whether this block is already written (and so needn't be requested).
@@ -366,10 +394,12 @@ impl ChunkTracker {
                 b.set(idx, true);
             }
 
+            // Membrane: blocks already written are kept (they were wiped). A piece still
+            // in flight is taken out of the queue again by PieceTracker.
             for idx in b.iter_ones() {
                 #[allow(clippy::cast_possible_truncation)]
                 if let Some(idx) = self.lengths.validate_piece_index(idx as u32) {
-                    self.mark_piece_broken_if_not_have(idx);
+                    self.requeue_piece_keep_chunks(idx);
                 }
             }
         }
@@ -387,16 +417,16 @@ impl ChunkTracker {
         Ok(self.hns)
     }
 
-    pub(crate) fn get_selected_pieces(&self) -> &BF {
-        &self.selected
+    /// Membrane: whether a peer with these pieces has one we still need.
+    pub fn membrane_wants_any_of(&self, peer_has: &BS) -> bool {
+        let have = self.have.as_slice();
+        self.selected
+            .iter_ones()
+            .any(|i| !have[i] && peer_has.get(i).is_some_and(|b| *b))
     }
 
-    pub fn is_file_finished(&self, file_info: &FileInfo) -> bool {
-        self.have
-            .as_slice()
-            .get(file_info.piece_range_usize())
-            .map(|r| r.all())
-            .unwrap_or(true)
+    pub(crate) fn get_selected_pieces(&self) -> &BF {
+        &self.selected
     }
 
     pub(crate) fn is_finished(&self) -> bool {

@@ -19,7 +19,7 @@ impl TorrentStateLive {
     pub fn membrane_detail(&self, cells: usize, with_peers: bool) -> SwarmDetail {
         let total = self.lengths.total_pieces() as usize;
         let mut out = SwarmDetail {
-            total_pieces: total as u32,
+            total_pieces: self.lengths.total_pieces(),
             ..Default::default()
         };
         // How many live peers have each piece. u16 is plenty: at most 1000 peers.
@@ -88,9 +88,11 @@ impl TorrentStateLive {
         if shown.is_empty() {
             shown = (0..total).collect();
         }
-        out.total_pieces = shown.len() as u32;
-        out.have_pieces = shown.iter().filter(|&&p| have[p]).count() as u32;
-        out.inflight_pieces = inflight.len() as u32;
+        // Piece counts: never more than the torrent's pieces, which fit a u32.
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        out.total_pieces = count(shown.len());
+        out.have_pieces = count(shown.iter().filter(|&&p| have[p]).count());
+        out.inflight_pieces = count(inflight.len());
         let from: std::collections::HashMap<usize, std::net::SocketAddr> =
             inflight.iter().map(|&(p, a)| (p as usize, a)).collect();
 

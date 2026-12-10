@@ -39,8 +39,6 @@ pub struct PickRequest<'a> {
     pub peer: SocketAddr,
     /// The peer's average time per piece so far.
     pub peer_avg_time: Option<Duration>,
-    /// Pieces a stream (video playing) waits on, most urgent first.
-    pub priority_pieces: &'a mut dyn Iterator<Item = u32>,
     /// Pieces waiting to be downloaded (selected, not had, not in flight).
     pub queued: &'a BS,
     /// Pieces had and verified.
