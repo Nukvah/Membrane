@@ -6,18 +6,9 @@ publish.workspace = true
 license.workspace = true
 description = "Membrane's own torrent engine (roadmap M7), grown out of librqbit"
 
-[features]
-# Kept from librqbit, none of them on: debugging aids and test storage.
-async-bt = ["dep:async-backtrace"]
-disable-upload = []
-storage_examples = []
-storage_middleware = ["dep:lru"]
-timed_existence = []
-
 [dependencies]
 anyhow = "1"
 arc-swap = "1.7"
-async-backtrace = { version = "0.2", optional = true }
 async-compression = { version = "0.4", features = ["tokio", "gzip"] }
 async-stream = "0.3"
 async-trait = "0.1"
@@ -39,8 +30,7 @@ librqbit-core = { version = "9.1", default-features = false, features = ["sha1-r
 librqbit-dualstack-sockets = "0.7"
 librqbit-lsd = { version = "9.1", default-features = false }
 librqbit-upnp = "9.1"
-librqbit-utp = { version = "0.7", features = ["export-metrics"] }
-lru = { version = "0.18", optional = true }
+librqbit-utp = "0.7"
 peer_binary_protocol = { package = "librqbit-peer-protocol", version = "9.1", default-features = false }
 librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 num-bigint = "0.4"

@@ -24,12 +24,6 @@
 
 pub mod check;
 
-#[cfg(feature = "storage_examples")]
-pub mod examples;
-
-#[cfg(feature = "storage_middleware")]
-pub mod middleware;
-
 #[cfg(test)]
 pub(crate) mod test_util;
 

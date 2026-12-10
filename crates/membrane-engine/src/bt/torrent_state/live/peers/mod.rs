@@ -193,13 +193,6 @@ impl PeerStates {
         });
     }
 
-    pub fn mark_peer_not_needed(&self, handle: PeerHandle) -> Option<PeerState> {
-        let prev = self.with_peer_mut(handle, "mark_peer_not_needed", |peer| {
-            peer.set_not_needed(self)
-        })?;
-        Some(prev)
-    }
-
     pub(crate) fn on_steal(
         &self,
         from_peer: SocketAddr,
@@ -324,7 +317,9 @@ mod tests {
             .unwrap();
         assert_eq!(live_seeders(&peers), (1, 1));
 
-        peers.mark_peer_not_needed(addr).unwrap();
+        peers
+            .with_peer_mut(addr, "test", |p| p.set_not_needed(&peers))
+            .unwrap();
         assert_eq!(live_seeders(&peers), (0, 0));
     }
 
