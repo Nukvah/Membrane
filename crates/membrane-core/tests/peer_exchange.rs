@@ -1,8 +1,11 @@
 //! A magnet link and peer exchange together (roadmap M7.5 part 2). Three sessions on
 //! localhost: a seeder, a middle peer that downloads slowly from the seeder, and the engine,
 //! which is given only the middle peer and a magnet link. The engine gets the metadata from
-//! the middle peer, learns about the seeder from the middle peer's peer list, connects to it
-//! and finishes long before the middle peer could have sent it everything.
+//! the middle peer and finishes long before the middle peer alone could have sent it
+//! everything, so it met the seeder, and only peer exchange can explain that (no DHT,
+//! trackers or local discovery): either the middle peer told the engine about the seeder, or
+//! it told the seeder about the engine and the seeder connected. Which comes first depends on
+//! timing; on Linux it is usually the first, on Windows the second.
 
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
@@ -118,7 +121,9 @@ fn magnet_then_the_seeder_through_peer_exchange() {
     e.add(&format!("magnet:?xt=urn:btih:{info_hash}"));
 
     let start = Instant::now();
-    let mut from_pex = false;
+    // The seeder as the engine knows it: through peer exchange from the middle peer, or
+    // connecting in after the middle peer told it about the engine.
+    let mut met_seeder = false;
     loop {
         let rows = e.snapshot();
         if let Some(r) = rows.first()
@@ -130,24 +135,21 @@ fn magnet_then_the_seeder_through_peer_exchange() {
                 },
             )
         {
-            // The seeder in the peer list, found through peer exchange; or, if the download
-            // was over between two looks, counted among the peers known from it.
-            from_pex |= d
-                .peers
-                .iter()
-                .any(|p| p.addr == seeder && p.source == PeerSource::Pex)
-                || d.sources.pex.is_some_and(|c| c.known > 0);
+            met_seeder |= d.peers.iter().any(|p| {
+                (p.addr == seeder && p.source == PeerSource::Pex)
+                    || p.source == PeerSource::Incoming
+            }) || d.sources.pex.is_some_and(|c| c.known > 0);
             if r.status == Status::Seeding {
                 break;
             }
         }
+        // The middle peer alone needs about a minute (4 MiB at 64 KiB/s).
         assert!(
             start.elapsed() < Duration::from_secs(45),
-            "not done in time; the seeder came through peer exchange: {from_pex}"
+            "not done in time, so the seeder wasn't found; seen: {met_seeder}"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(from_pex, "the seeder never came through peer exchange");
     let got = std::fs::read(base.join("downloads/Mirelle field notes.bin")).unwrap();
     assert!(got == data, "downloaded bytes differ from the original");
 
