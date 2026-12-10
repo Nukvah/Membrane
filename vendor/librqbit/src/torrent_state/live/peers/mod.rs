@@ -60,8 +60,22 @@ impl PeerStates {
         use dashmap::mapref::entry::Entry;
         // Bound the peer list, like libtorrent's max_peerlist_size. Unreachable
         // peers leave it after a few failed tries, which makes room again.
-        if self.states.len() >= MAX_KNOWN_PEERS {
-            return None;
+        // Membrane: so do peers we are done with (NotNeeded: a clean disconnect, or any
+        // end once the torrent is complete). They used to stay for good, so a full list
+        // stopped taking new peers: a finished torrent ran out of peers to upload to while
+        // the DHT and trackers kept naming downloaders.
+        if self.states.len() >= MAX_KNOWN_PEERS && !self.states.contains_key(&addr) {
+            let done_with = self
+                .states
+                .iter()
+                .find(|e| matches!(e.value().get_state(), PeerState::NotNeeded))
+                .map(|e| *e.key());
+            match done_with {
+                Some(old) => {
+                    self.drop_peer(old);
+                }
+                None => return None,
+            }
         }
         match self.states.entry(addr) {
             Entry::Occupied(_) => None,
