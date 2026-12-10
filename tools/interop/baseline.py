@@ -153,7 +153,11 @@ def main():
         }
     finally:
         for p in procs:
-            p.send_signal(signal.SIGINT)
+            # Windows has no SIGINT for other processes: end them there.
+            if os.name == "nt":
+                p.terminate()
+            else:
+                p.send_signal(signal.SIGINT)
         for p in procs:
             try:
                 p.wait(10)

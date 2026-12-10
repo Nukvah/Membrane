@@ -285,11 +285,11 @@ shared buffers, behind a `PeerWire` seam; librqbit keeps what the messages mean.
 the fast extension (BEP 6, which qBittorrent and Transmission speak): "have all" / "have none"
 instead of the bitfield, a reject for a request we won't serve instead of silence, and a
 rejected piece goes back to the queue at once. Interop passes with all three encryption
-settings; load check 14.8 MB private against 14.5 MB for main in the same session (within
+settings; load check 14.8 MB PSS against 14.5 MB for main in the same session (within
 noise), same speed and download. Part 5 done, the Peers tab's data comes from the connection
 code: the client named from the peer id when a peer sends no name (it showed as "Unknown"),
 and each peer's encryption next to its transport ("encrypted", or "hidden" when only the
-handshake is). Load check 15.8 MB private against
+handshake is). Load check 15.8 MB PSS against
 16.7 MB for main in the same session (within noise), same speed and download. Left for the exit criteria: memory and speed on the real swarm, with
 the next Windows run.
 
