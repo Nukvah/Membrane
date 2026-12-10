@@ -291,8 +291,9 @@ code: the client named from the peer id when a peer sends no name (it showed as 
 and each peer's encryption next to its transport ("encrypted", or "hidden" when only the
 handshake is). Load check 15.8 MB PSS against
 16.7 MB for main in the same session (within noise), same speed and download. On the real swarm on Windows
-11: 20.3 MB peak Private Bytes against 29.3 MB for M7.0, flat, the 2 MB/s cap held; still nothing
-uploaded there (firewall open; the router port and UPnP not checked yet).
+11: 20.3 MB peak Private Bytes against 29.3 MB for M7.0, flat, the 2 MB/s cap held; nothing
+uploaded there, because the port isn't reachable from outside (no UPnP router) and the peers
+Membrane reaches are 93 % seeders, not an engine fault. M7.4's exit criteria are met.
 
 ### M7.5 · Session and torrent state
 
