@@ -259,7 +259,9 @@ pub(crate) struct LivePeerState {
     #[allow(dead_code)]
     peer_id: Id20,
 
+    /// Membrane: name and encryption come from the wire (`WireHandler::membrane_peer_info`).
     pub client_name: Option<String>,
+    pub crypto: crate::peer_wire::WireCrypto,
 
     pub peer_interested: bool,
 
@@ -306,6 +308,7 @@ impl LivePeerState {
         LivePeerState {
             peer_id,
             client_name: None,
+            crypto: Default::default(),
             // Membrane: interested only once it says so; it then asks the choker for a
             // slot (callers used to pass true for incoming peers, when everyone was unchoked).
             peer_interested: initial_interested,

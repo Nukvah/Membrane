@@ -5,10 +5,12 @@
 //!   keep-alives and timeouts (part 4).
 //! - [`read_buf`] and [`bufpool`]: message buffers shared by all connections (part 1).
 //! - [`mse`] and [`crypto`]: encrypted connections (part 3).
+//! - [`client`]: the peer's client name for the Peers tab (part 5).
 //!
 //! It plugs into librqbit as a [`PeerWire`]; librqbit keeps what the messages mean.
 
 mod bufpool;
+mod client;
 mod conn;
 pub mod crypto;
 mod mse;
@@ -19,7 +21,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use librqbit::peer_wire::{
     Accepted, BoxAsyncReadVectored, BoxAsyncWrite, BoxFuture, ConnectionKind, PeerWire,
-    WireConnect, WireHandler, WirePeer, WriterRequest,
+    WireConnect, WireCrypto, WireHandler, WirePeer, WriterRequest,
 };
 use librqbit::{Error, Result};
 use librqbit_core::{hash_id::Id20, lengths::ValidPieceIndex};
@@ -76,6 +78,7 @@ async fn accept(
     .context("error reading handshake")?;
     let plain = first[0] == 19 && &first[1..] == b"BitTorrent protocol";
     let mut encrypted_for = None;
+    let mut crypto = WireCrypto::Plain;
     let first: Vec<u8> = if plain {
         if policy == Encryption::Required {
             bail!("plaintext peer, but encryption is required");
@@ -93,7 +96,9 @@ async fn accept(
         })
         .await
         .context("encrypted handshake")?;
+        crypto = WireCrypto::Handshake;
         if let Some(c) = enc.cipher {
+            crypto = WireCrypto::Rc4;
             reader = Box::new(DecryptRead::new(reader, c.decrypt));
             writer = Box::new(EncryptWrite::new(writer, c.encrypt));
         }
@@ -113,6 +118,7 @@ async fn accept(
         writer,
         handshake,
         leftover: read_buf.into_leftover(),
+        crypto,
     })
 }
 

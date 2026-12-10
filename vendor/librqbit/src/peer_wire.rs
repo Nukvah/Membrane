@@ -37,6 +37,27 @@ pub enum WriterRequest {
     Disconnect(anyhow::Result<()>),
 }
 
+/// How a connection is encrypted (MSE/PE).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WireCrypto {
+    /// Plain BitTorrent.
+    #[default]
+    Plain,
+    /// The encrypted handshake, then plain data: the connection is hidden from traffic
+    /// filters, the data isn't encrypted.
+    Handshake,
+    /// Everything RC4-encrypted.
+    Rc4,
+}
+
+/// What the connection learnt about the peer, for the Peers tab.
+#[derive(Debug, Clone, Default)]
+pub struct WirePeerInfo {
+    /// Client name and version, from the extension handshake or the peer id.
+    pub client: Option<String>,
+    pub crypto: WireCrypto,
+}
+
 /// The torrent's side of a connection: what the messages mean.
 pub trait WireHandler: Send + Sync {
     fn on_connected(&self, _connection_time: Duration) {}
@@ -72,6 +93,8 @@ pub trait WireHandler: Send + Sync {
     fn membrane_awaiting_data(&self) -> bool {
         true
     }
+    /// Who the peer is and how the connection is encrypted; again when it learns more.
+    fn membrane_peer_info(&self, _info: WirePeerInfo) {}
     fn client_name_and_version(&self) -> &str {
         crate::client_name_and_version()
     }
@@ -109,6 +132,7 @@ pub struct Accepted {
     pub handshake: Handshake,
     /// What was read past the handshake.
     pub leftover: Vec<u8>,
+    pub crypto: WireCrypto,
 }
 
 pub trait PeerWire: Send + Sync + Debug {

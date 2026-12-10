@@ -27,7 +27,7 @@ mod memory;
 pub mod port;
 mod source;
 pub use detail::{
-    Cell, Detail, File, Peer, Priority, Source as PeerSource, SourceCount, Sources, Tracker,
+    Cell, Crypto as PeerCrypto, Detail, File, Peer, Priority, Source as PeerSource, SourceCount, Sources, Tracker,
     TrackerStatus, Want, tracker_error,
 };
 pub use memory::{Memory, process_memory};

@@ -31,6 +31,15 @@ const REJECT: u8 = 0x10;
 /// A Membrane session on `port` with one torrent, complete (`seed`) or with nothing
 /// downloaded. Returns the info hash.
 fn session(rt: &tokio::runtime::Runtime, base: &Path, port: u16, seed: bool) -> [u8; 20] {
+    session_and_torrent(rt, base, port, seed).0
+}
+
+fn session_and_torrent(
+    rt: &tokio::runtime::Runtime,
+    base: &Path,
+    port: u16,
+    seed: bool,
+) -> ([u8; 20], Arc<librqbit::ManagedTorrent>) {
     let seed_dir = base.join("seed");
     std::fs::create_dir_all(&seed_dir).unwrap();
     let file = seed_dir.join("Moonforge charts.bin");
@@ -84,10 +93,11 @@ fn session(rt: &tokio::runtime::Runtime, base: &Path, port: u16, seed: bool) -> 
             .await
             .unwrap();
         let info_hash = handle.info_hash().0;
+        let mut handle = handle;
         if !seed {
             // The same torrent in a session that has none of it.
             session.delete(handle.id().into(), false).await.unwrap();
-            session
+            handle = session
                 .add_torrent(
                     AddTorrent::from_bytes(torrent.as_bytes().unwrap().to_vec()),
                     Some(AddTorrentOptions {
@@ -97,10 +107,12 @@ fn session(rt: &tokio::runtime::Runtime, base: &Path, port: u16, seed: bool) -> 
                     }),
                 )
                 .await
+                .unwrap()
+                .into_handle()
                 .unwrap();
         }
         std::mem::forget(session);
-        info_hash
+        (info_hash, handle)
     })
 }
 
@@ -125,7 +137,7 @@ fn connect(port: u16, info_hash: [u8; 20], fast: bool) -> (TcpStream, bool) {
     hs.extend_from_slice(b"BitTorrent protocol");
     hs.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, if fast { FAST } else { 0 }]);
     hs.extend_from_slice(&info_hash);
-    hs.extend_from_slice(b"-ZZ0001-starfall0001");
+    hs.extend_from_slice(b"-ZZ1230-starfall0001");
     s.write_all(&hs).unwrap();
     let mut back = [0u8; 68];
     s.read_exact(&mut back).unwrap();
@@ -241,6 +253,41 @@ fn a_new_download_says_have_none() {
     let (mut s, offered) = connect(17503, info_hash, true);
     assert!(offered);
     assert_eq!(next(&mut s).unwrap().0, HAVE_NONE, "first message");
+
+    std::mem::forget(rt);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The Peers tab's data comes from the connection: the client from the peer id when the
+/// peer sends no name, and how the connection is encrypted.
+#[test]
+fn the_peers_tab_knows_the_client_and_encryption() {
+    let base = base("peers");
+    let rt = runtime();
+    let (info_hash, torrent) = session_and_torrent(&rt, &base, 17504, true);
+
+    // Peer id "-ZZ1230-starfall0001", no extension handshake.
+    let (mut s, _) = connect(17504, info_hash, true);
+    assert_eq!(next(&mut s).unwrap().0, HAVE_ALL);
+    let start = Instant::now();
+    let peer = loop {
+        let peers = torrent
+            .membrane_detail(1, true)
+            .map(|d| d.peers)
+            .unwrap_or_default();
+        if let Some(p) = peers.into_iter().find(|p| p.client.is_some()) {
+            break p;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "peer never showed up"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(peer.client.as_deref(), Some("ZZ 1.2.3"));
+    assert_eq!(peer.crypto, librqbit::peer_wire::WireCrypto::Plain);
+    assert!(!peer.utp);
+    drop(s);
 
     std::mem::forget(rt);
     let _ = std::fs::remove_dir_all(&base);

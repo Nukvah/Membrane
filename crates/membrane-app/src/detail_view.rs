@@ -411,7 +411,7 @@ impl DetailView {
         PeerItem {
             flag: c.map(|c| self.flag(c)).unwrap_or_default(),
             country: c.map(geo::code_str).unwrap_or_default().into(),
-            address: format!("{} · {}", address(p.addr.ip()), if p.utp { "uTP" } else { "TCP" }).into(),
+            address: format!("{} · {}", address(p.addr.ip()), transport(p.utp, p.crypto)).into(),
             client: client_name(&p.client).into(),
             progress: p.progress,
             has: if seed { "Seed".to_owned() } else { format!("{:.0}%", (p.progress * 100.0).floor()) }.into(),
@@ -981,6 +981,18 @@ fn address(ip: IpAddr) -> String {
 }
 
 /// Peer id client strings come as "rqbit 9.1.0" or "-TR4000-": keep them short.
+/// "uTP", "TCP · encrypted" (all data) or "uTP · hidden" (only the handshake encrypted,
+/// as the Encryption setting's "Hides connections from traffic filters").
+fn transport(utp: bool, crypto: membrane_core::PeerCrypto) -> String {
+    use membrane_core::PeerCrypto as C;
+    let t = if utp { "uTP" } else { "TCP" };
+    match crypto {
+        C::Plain => t.to_owned(),
+        C::Handshake => format!("{t} · hidden"),
+        C::Rc4 => format!("{t} · encrypted"),
+    }
+}
+
 fn client_name(c: &str) -> String {
     let c = c.trim();
     if c.is_empty() {
@@ -1056,6 +1068,14 @@ mod tests {
         assert_eq!(thousands(42), "42");
         assert_eq!(short_duration(Duration::from_secs(1440)), "24 min");
         assert_eq!(short_duration(Duration::from_secs(42)), "42 s");
+    }
+
+    #[test]
+    fn transport_and_encryption() {
+        use membrane_core::PeerCrypto as C;
+        assert_eq!(transport(true, C::Plain), "uTP");
+        assert_eq!(transport(false, C::Handshake), "TCP · hidden");
+        assert_eq!(transport(false, C::Rc4), "TCP · encrypted");
     }
 
     #[test]

@@ -49,6 +49,7 @@ impl TorrentStateLive {
                         live.connection_kind,
                         crate::stream_connect::ConnectionKind::Utp
                     ),
+                    crypto: live.crypto,
                     source: peer.source,
                     fetched_bytes: c.fetched_bytes.load(Ordering::Relaxed),
                     uploaded_bytes: c.uploaded_bytes.load(Ordering::Relaxed),
