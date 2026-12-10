@@ -289,6 +289,10 @@ pub(crate) struct LivePeerState {
     /// unchokes (see `crate::choke`).
     pub am_choking: bool,
 
+    /// Membrane: both sides offered the fast extension (BEP 6). Every request we get is
+    /// then answered, with its block or a reject; requests to us are not dropped silently.
+    pub fast: bool,
+
     pub connection_kind: ConnectionKind,
 }
 
@@ -312,6 +316,7 @@ impl LivePeerState {
             request_slots_changed: Default::default(),
             tx,
             am_choking: true,
+            fast: false,
             connection_kind,
         }
     }
@@ -346,6 +351,30 @@ impl LivePeerState {
         } else {
             RemoveInflightRequestResult::Unexpected
         }
+    }
+
+    /// Membrane: a choke without the fast extension drops every request (BEP 3). Forgets
+    /// them, tolerating blocks already on their way. Returns the pieces they were for.
+    pub fn membrane_forget_all(&mut self) -> Vec<ValidPieceIndex> {
+        let mut pieces: Vec<ValidPieceIndex> = self
+            .inflight_requests
+            .iter()
+            .map(|r| r.piece_index)
+            .collect();
+        pieces.sort_unstable_by_key(|p| p.get());
+        pieces.dedup();
+        let n = u32::try_from(self.inflight_requests.len()).unwrap_or(u32::MAX);
+        self.late_cancelled_request_tolerance =
+            self.late_cancelled_request_tolerance.saturating_add(n);
+        self.inflight_requests.clear();
+        if n > 0 {
+            self.request_slots_changed.notify_waiters();
+        }
+        pieces
+    }
+
+    pub fn is_inflight(&self, chunk: &ChunkInfo) -> bool {
+        self.inflight_requests.contains(chunk)
     }
 
     pub fn cancel_inflight_requests_for_piece(&mut self, piece: ValidPieceIndex) {

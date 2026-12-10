@@ -41,6 +41,10 @@ pub enum WriterRequest {
 pub trait WireHandler: Send + Sync {
     fn on_connected(&self, _connection_time: Duration) {}
     fn should_send_bitfield(&self) -> bool;
+    /// We have every piece: with the fast extension "have all" goes instead of the bitfield.
+    fn membrane_have_all(&self) -> bool {
+        false
+    }
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()>;
     fn on_extended_handshake(

@@ -179,6 +179,21 @@ impl PieceTracker {
         released.len()
     }
 
+    /// Membrane: gives one piece back to the queue if `peer` is fetching it (after the peer
+    /// rejected or dropped our requests for it). Blocks already written are kept.
+    pub fn release_piece_owned_by(&mut self, piece: ValidPieceIndex, peer: PeerHandle) -> bool {
+        if self
+            .picker
+            .inflight(piece.get())
+            .is_none_or(|i| i.peer != peer)
+        {
+            return false;
+        }
+        self.picker.finish(piece.get());
+        self.requeue_keep_chunks(piece.get());
+        true
+    }
+
     // === QUERIES ===
 
     /// Get the inflight info for a piece, if it's currently being downloaded.

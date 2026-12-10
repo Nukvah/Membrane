@@ -619,9 +619,16 @@ impl TorrentStateLive {
                     _ = session.upload(len) => {}
                 }
             }
-            // Membrane: choked while it waited for its turn: its requests are dropped.
-            if self.peers.with_live(addr, |l| l.am_choking).unwrap_or(true) {
-                continue;
+            // Membrane: choked while it waited for its turn: its requests are dropped,
+            // or rejected with the fast extension.
+            match self.peers.with_live(addr, |l| (l.am_choking, l.fast)) {
+                None | Some((true, false)) => continue,
+                Some((true, true)) => {
+                    let reject = Request::new(ci.piece_index.get(), ci.offset, ci.size);
+                    let _ = tx.send(WriterRequest::Message(Message::Reject(reject)));
+                    continue;
+                }
+                Some((false, _)) => {}
             }
             let _ = tx.send(WriterRequest::ReadChunkRequest(ci));
         }
@@ -946,6 +953,11 @@ impl TorrentStateLive {
     fn set_peer_live(&self, handle: PeerHandle, h: Handshake, connection_kind: ConnectionKind) {
         self.peers.with_peer_mut(handle, "set_peer_live", |p| {
             p.connecting_to_live(h.peer_id, &self.peers, connection_kind);
+            // Membrane: our wire always offers the fast extension, so it is on when the
+            // peer offers it too.
+            if let Some(l) = p.get_live_mut() {
+                l.fast = h.supports_fast();
+            }
         });
     }
 
@@ -1332,8 +1344,10 @@ impl WireHandler for &'_ PeerHandler {
         Box::pin(async move {
             // The first message must be "bitfield", but if it's not sent,
             // assume the bitfield is all zeroes and was sent.
-            if !matches!(&message, Message::Bitfield(..))
-                && !self.first_message_received.swap(true, Ordering::Relaxed)
+            if !matches!(
+                &message,
+                Message::Bitfield(..) | Message::HaveAll | Message::HaveNone
+            ) && !self.first_message_received.swap(true, Ordering::Relaxed)
             {
                 self.on_bitfield_notify.notify_waiters();
             }
@@ -1346,6 +1360,13 @@ impl WireHandler for &'_ PeerHandler {
                 Message::Bitfield(b) => self
                     .on_bitfield(b.clone_to_owned(None))
                     .context("on_bitfield")?,
+                // Membrane: the fast extension (BEP 6).
+                Message::HaveAll => self.on_have_all_or_none(true),
+                Message::HaveNone => self.on_have_all_or_none(false),
+                Message::Reject(request) => self.on_reject(request).context("on_reject")?,
+                Message::Suggest(_) | Message::AllowedFast(_) => {
+                    trace!("ignoring {message:?}: we pick pieces ourselves");
+                }
                 Message::Choke => self.on_i_am_choked(),
                 Message::Unchoke => self.on_i_am_unchoked(),
                 Message::Interested => self.on_peer_interested(),
@@ -1536,6 +1557,14 @@ impl WireHandler for &'_ PeerHandler {
         }
 
         self.state.get_approx_have_bytes() > 0
+    }
+
+    fn membrane_have_all(&self) -> bool {
+        !self.state.torrent().options.disable_upload()
+            && self
+                .state
+                .get_hns()
+                .is_some_and(|h| h.have_bytes == self.state.lengths.total_length())
     }
 
     fn membrane_awaiting_data(&self) -> bool {
@@ -1766,14 +1795,24 @@ impl PeerHandler {
     fn on_download_request(&self, request: Request) -> anyhow::Result<()> {
         // Membrane: a choked peer's requests are dropped (BEP 3), not an error: it may have
         // sent them before our choke reached it.
-        if self
+        // With the fast extension it gets a reject instead.
+        match self
             .state
             .peers
-            .with_live(self.addr, |l| l.am_choking)
-            .unwrap_or(true)
+            .with_live(self.addr, |l| (l.am_choking, l.fast))
         {
-            trace!("request from a peer we choke, ignoring");
-            return Ok(());
+            None | Some((true, false)) => {
+                trace!("request from a peer we choke, ignoring");
+                return Ok(());
+            }
+            Some((true, true)) => {
+                trace!("request from a peer we choke, rejecting");
+                let _ = self
+                    .tx
+                    .send(WriterRequest::Message(Message::Reject(request)));
+                return Ok(());
+            }
+            Some((false, _)) => {}
         }
         if self.state.torrent().options.disable_upload() {
             anyhow::bail!("upload disabled, but peer requested a piece")
@@ -1871,6 +1910,23 @@ impl PeerHandler {
             );
         }
         let bf = BF::from_boxed_slice(bitfield.0.to_vec().into_boxed_slice());
+        self.set_bitfield(bf);
+        Ok(())
+    }
+
+    /// Membrane: "have all" or "have none" instead of a bitfield (fast extension).
+    fn on_have_all_or_none(&self, all: bool) {
+        let total = self.state.lengths.total_pieces() as usize;
+        let mut bf = BF::from_boxed_slice(
+            vec![0u8; self.state.lengths.piece_bitfield_bytes()].into_boxed_slice(),
+        );
+        if all {
+            bf[..total].fill(true);
+        }
+        self.set_bitfield(bf);
+    }
+
+    fn set_bitfield(&self, bf: BF) {
         if let Some(true) = bf
             .get(..self.state.lengths.total_pieces() as usize)
             .map(|s| s.all())
@@ -1881,7 +1937,60 @@ impl PeerHandler {
             .peers
             .update_bitfield(self.addr, bf, self.state.lengths.total_pieces() as usize);
         self.on_bitfield_notify.notify_waiters();
+    }
+
+    /// Membrane: the peer won't send a block we asked for (fast extension). The piece goes
+    /// back to the queue, with the rest of its requests to this peer cancelled, so that
+    /// any peer can fetch what is missing.
+    fn on_reject(&self, request: Request) -> anyhow::Result<()> {
+        let Some(piece) = self.state.lengths.validate_piece_index(request.index) else {
+            anyhow::bail!("peer rejected a request for a piece that doesn't exist: {request:?}");
+        };
+        let Some(chunk) =
+            self.state
+                .lengths
+                .chunk_info_from_received_data(piece, request.begin, request.length)
+        else {
+            anyhow::bail!("peer rejected a request we can't have made: {request:?}");
+        };
+        let ours = self
+            .state
+            .peers
+            .with_live_mut(self.addr, "reject", |l| {
+                if !l.is_inflight(&chunk) {
+                    return false;
+                }
+                let _ = l.remove_inflight_request(&chunk);
+                l.cancel_inflight_requests_for_piece(piece);
+                true
+            })
+            .unwrap_or(false);
+        if !ours {
+            // A reject answering one of our cancels.
+            trace!(?request, "reject for a request we no longer wait on");
+            return Ok(());
+        }
+        self.release_pieces(&[piece]);
         Ok(())
+    }
+
+    /// Membrane: gives pieces this peer was fetching back to the queue.
+    fn release_pieces(&self, pieces: &[ValidPieceIndex]) {
+        if pieces.is_empty() {
+            return;
+        }
+        let mut g = self.state.lock_write("membrane_release_pieces");
+        let Ok(p) = g.get_pieces_mut() else {
+            return;
+        };
+        let mut released = false;
+        for &piece in pieces {
+            released |= p.release_piece_owned_by(piece, self.addr);
+        }
+        drop(g);
+        if released {
+            self.state.new_pieces_notify.notify_waiters();
+        }
     }
 
     async fn wait_for_any_notify(&self, notify: &Notify, check: impl Fn() -> bool) {
@@ -2062,6 +2171,21 @@ impl PeerHandler {
 
     fn on_i_am_choked(&self) {
         self.lock_flow_control("i_am_choked = true").i_am_choked = true;
+        // Membrane: without the fast extension a choke drops every request we made
+        // (BEP 3): give their pieces back now instead of waiting for another peer to take
+        // them over. With it, each request still gets its block or a reject.
+        let dropped = self
+            .state
+            .peers
+            .with_live_mut(self.addr, "choked", |l| {
+                if l.fast {
+                    Vec::new()
+                } else {
+                    l.membrane_forget_all()
+                }
+            })
+            .unwrap_or_default();
+        self.release_pieces(&dropped);
         self.notify_request_slots_changed();
     }
 
