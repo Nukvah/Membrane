@@ -1,5 +1,3 @@
-#[cfg(feature = "http-api")]
-use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use serde::{Serialize, Serializer};
 
@@ -206,14 +204,5 @@ impl std::error::Error for ApiError {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:#}", self.kind)
-    }
-}
-
-#[cfg(feature = "http-api")]
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let mut response = axum::Json(&self).into_response();
-        *response.status_mut() = self.status();
-        response
     }
 }

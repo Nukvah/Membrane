@@ -6,6 +6,12 @@
 used through `[patch.crates-io]` in the workspace `Cargo.toml`. The web UI and test resources
 are left out, so librqbit's own tests that read those files do not build here.
 
+M7.5 moves what is left into `crates/membrane-engine`. Part 3 began by deleting what Membrane
+never built: the HTTP API and its client (`http_api*`, all of `api.rs` but `TorrentIdOrHash`),
+the Postgres session store, the UPnP media server adapter, the folder watcher, the tracing
+setup helpers, the web UI build script, librqbit's end-to-end tests (they never built here),
+and the features and dependencies only those used.
+
 The first commit that added it has the crate unchanged, so `git diff` against that commit
 shows everything Membrane changed. The changes, mostly aimed at memory in real swarms:
 

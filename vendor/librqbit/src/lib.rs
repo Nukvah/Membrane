@@ -19,8 +19,8 @@
 //! # Overview
 //! The main type to start off with is [`Session`].
 //!
-//! It also proved useful to use the [`Api`] when building the rqbit desktop app, as it provides
-//! a facade that works with simple serializable types.
+//! Membrane: the HTTP API, its client, the Postgres session store, the web UI build and
+//! other parts Membrane never built are deleted (M7.5 part 3).
 //!
 
 #![warn(clippy::cast_possible_truncation)]
@@ -52,12 +52,6 @@ mod error;
 pub mod exchange;
 pub mod file_info;
 mod file_ops;
-#[cfg(feature = "http-api")]
-pub mod http_api;
-#[cfg(feature = "http-api-client")]
-pub mod http_api_client;
-#[cfg(any(feature = "http-api", feature = "http-api-client"))]
-pub mod http_api_types;
 mod ip_ranges;
 pub mod limits;
 mod listen;
@@ -76,18 +70,11 @@ pub mod storage;
 mod stream_connect;
 mod torrent_state;
 pub mod trackers;
-#[cfg(feature = "tracing-subscriber-utils")]
-pub mod tracing_subscriber_config_utils;
 mod type_aliases;
-#[cfg(all(feature = "http-api", feature = "upnp-serve-adapter"))]
-pub mod upnp_server_adapter;
 pub mod vectored_traits;
-#[cfg(feature = "watch")]
-pub mod watch;
 
 pub use error::{Error, Result};
 
-pub use api::Api;
 pub use api_error::{ApiError, WithStatus, WithStatusError};
 pub use create_torrent_file::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub use dht;
@@ -110,9 +97,6 @@ pub use clone_to_owned::CloneToOwned;
 pub use librqbit_core::magnet::*;
 pub use librqbit_core::peer_id::*;
 pub use librqbit_core::torrent_metainfo::*;
-
-#[cfg(test)]
-mod tests;
 
 /// The cargo version of librqbit.
 pub const fn version() -> &'static str {

@@ -408,8 +408,6 @@ impl<'a> AddTorrent<'a> {
 pub enum SessionPersistenceConfig {
     /// The filename for persistence. By default uses an OS-specific folder.
     Json { folder: Option<PathBuf> },
-    #[cfg(feature = "postgres")]
-    Postgres { connection_string: String },
 }
 
 impl SessionPersistenceConfig {
@@ -740,12 +738,6 @@ impl Session {
                         );
 
                         make_result!(s)
-                    }
-                    #[cfg(feature = "postgres")]
-                    Some(SessionPersistenceConfig::Postgres { connection_string }) => {
-                        use crate::session_persistence::postgres::PostgresSessionStorage;
-                        let p = Arc::new(PostgresSessionStorage::new(connection_string).await?);
-                        make_result!(p)
                     }
                     None => Ok((None, Arc::new(NonPersistentBitVFactory {}))),
                 }
