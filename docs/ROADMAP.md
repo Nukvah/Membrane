@@ -332,8 +332,10 @@ into `membrane-engine` (`bt`), `vendor/librqbit` is deleted and nothing depends 
 crate any more; no change in behaviour. All tests pass, interop passes with all three encryption
 settings, and speed and the load check match main (16.5 MB PSS against 16.3 MB, within noise). Step
 3a done: the features nobody turned on are deleted with their code (about 330 lines), no behaviour
-change. Next in step 3: read each area for bugs (the peer list, the download loop, starting, pausing
-and finishing a torrent, saving and restoring the session), fixes and tests in small PRs.
+change. Step 3b done: the peer list read, one bug fixed (a peer that connected to us while queued
+was dialed anyway, with a false "bug" error). Next in step 3: read each area for bugs (the download
+loop, starting, pausing and finishing a torrent, saving and restoring the session), fixes and tests
+in small PRs.
 
 ## Later
 
