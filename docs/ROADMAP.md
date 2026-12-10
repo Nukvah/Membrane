@@ -325,6 +325,9 @@ pieces arrive instead of taking the size the peer claims up front. A new test do
 magnet link given only one slow peer, finding the seeder through peer exchange. Load check
 16.0 MB PSS against 15.8 MB for main in the same session (within noise), same speed and
 download; interop passes with all three encryption settings.
+Part 3: what is left of librqbit moves into `membrane-engine` as Membrane's own code, then
+gets trimmed and read for bugs, area by area. Step 1 done: about 4,900 lines Membrane never
+built are deleted (HTTP API, Postgres store, web UI build, librqbit's own tests).
 
 ## Later
 
