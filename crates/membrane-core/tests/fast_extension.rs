@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use librqbit::{
+use membrane_engine::bt::{
     AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerMode, ListenerOptions, Session,
     SessionOptions, storage::StorageFactoryExt,
 };
@@ -39,7 +39,7 @@ fn session_and_torrent(
     base: &Path,
     port: u16,
     seed: bool,
-) -> ([u8; 20], Arc<librqbit::ManagedTorrent>) {
+) -> ([u8; 20], Arc<membrane_engine::bt::ManagedTorrent>) {
     let seed_dir = base.join("seed");
     std::fs::create_dir_all(&seed_dir).unwrap();
     let file = seed_dir.join("Moonforge charts.bin");
@@ -288,7 +288,7 @@ fn the_peers_tab_knows_the_client_and_encryption() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(peer.client.as_deref(), Some("ZZ 1.2.3"));
-    assert_eq!(peer.crypto, librqbit::peer_wire::WireCrypto::Plain);
+    assert_eq!(peer.crypto, membrane_engine::bt::peer_wire::WireCrypto::Plain);
     assert!(!peer.utp);
     drop(s);
 

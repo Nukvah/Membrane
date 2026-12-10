@@ -3,8 +3,8 @@
 
 use std::{io::IoSliceMut, time::Duration};
 
-use librqbit::peer_wire::{AsyncReadVectoredExt, BoxAsyncReadVectored};
-use librqbit::{Error, Result};
+use crate::bt::peer_wire::{AsyncReadVectoredExt, BoxAsyncReadVectored};
+use crate::bt::{Error, Result};
 
 use super::with_timeout;
 use futures::{FutureExt, TryFutureExt};
@@ -326,7 +326,7 @@ mod tests {
     use std::{net::Ipv4Addr, task::Poll, time::Duration};
     use tokio::io::{AsyncRead, AsyncWriteExt};
 
-    use librqbit::peer_wire::{AsyncReadVectored, BoxAsyncReadVectored};
+    use crate::bt::peer_wire::{AsyncReadVectored, BoxAsyncReadVectored};
 
     fn setup_test_logging() {}
 
@@ -467,7 +467,7 @@ mod tests {
         hs
     }
 
-    async fn read_handshake_written_as(chunks: Vec<Vec<u8>>) -> librqbit::Result<Handshake> {
+    async fn read_handshake_written_as(chunks: Vec<Vec<u8>>) -> crate::bt::Result<Handshake> {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
@@ -517,7 +517,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, librqbit::Error::PeerDisconnectedReadingHandshake),
+            matches!(err, crate::bt::Error::PeerDisconnectedReadingHandshake),
             "{err:?}"
         );
     }
@@ -652,7 +652,7 @@ mod tests {
                 rb.read_message(&mut src, Duration::ZERO, || false)
                     .await
                     .expect_err("expected error"),
-                librqbit::Error::PeerDisconnected,
+                crate::bt::Error::PeerDisconnected,
             ));
         })
     }

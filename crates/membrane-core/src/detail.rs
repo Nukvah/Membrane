@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use librqbit::{
+use membrane_engine::bt::{
     ManagedTorrent, Session,
     membrane::{PeerSource, SwarmDetail, TrackerState},
 };
@@ -91,9 +91,9 @@ pub enum Crypto {
     Rc4,
 }
 
-impl From<librqbit::peer_wire::WireCrypto> for Crypto {
-    fn from(c: librqbit::peer_wire::WireCrypto) -> Self {
-        use librqbit::peer_wire::WireCrypto as W;
+impl From<membrane_engine::bt::peer_wire::WireCrypto> for Crypto {
+    fn from(c: membrane_engine::bt::peer_wire::WireCrypto) -> Self {
+        use membrane_engine::bt::peer_wire::WireCrypto as W;
         match c {
             W::Plain => Crypto::Plain,
             W::Handshake => Crypto::Handshake,
@@ -674,7 +674,7 @@ impl RenameStore {
     }
 
     /// The same table keyed the way librqbit wants it.
-    pub fn for_session(&self) -> HashMap<librqbit::dht::Id20, HashMap<usize, PathBuf>> {
+    pub fn for_session(&self) -> HashMap<membrane_engine::bt::dht::Id20, HashMap<usize, PathBuf>> {
         self.map
             .iter()
             .filter_map(|(h, m)| Some((h.parse().ok()?, m.clone())))

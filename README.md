@@ -52,8 +52,8 @@
 Pre-release. Milestones M0 to M5 of the [roadmap](docs/ROADMAP.md) are built; packaging for the
 first release (M6) is in progress. Windows and Debian are the targets; Android may follow, macOS is not planned.
 
-Built on [librqbit](https://github.com/ikatson/rqbit) (Apache-2.0, wrapped by `crates/membrane-core`)
-and [Slint](https://slint.dev) with its software renderer (`crates/membrane-app`).
+Built on [librqbit](https://github.com/ikatson/rqbit) (Apache-2.0), whose code is becoming
+Membrane's own engine in `crates/membrane-engine`, and [Slint](https://slint.dev) with its software renderer (`crates/membrane-app`).
 The design for every screen, light and dark, is in [docs/design](docs/design/README.md).
 
 ## Install
@@ -148,7 +148,7 @@ Memory measurements: [docs/prototype-ram.md](docs/prototype-ram.md), [docs/ram/m
 Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
 option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` with cargo-about.
 
-- librqbit is Apache-2.0. A patched copy lives in `vendor/librqbit`, see [vendor/README.md](vendor/README.md).
+- librqbit is Apache-2.0. Its code, with Membrane's changes, now lives in `crates/membrane-engine/src/bt` (notice in `bt/LICENSE`), see [vendor/README.md](vendor/README.md).
 - Slint is used under its royalty-free desktop licence; the app credits it in Settings › About.
 - The Funnel Sans and Roboto Mono fonts are under the SIL Open Font License, see
   [crates/membrane-app/ui/fonts](crates/membrane-app/ui/fonts/README.md).

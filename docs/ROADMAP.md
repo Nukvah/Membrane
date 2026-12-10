@@ -327,7 +327,12 @@ magnet link given only one slow peer, finding the seeder through peer exchange. 
 download; interop passes with all three encryption settings.
 Part 3: what is left of librqbit moves into `membrane-engine` as Membrane's own code, then
 gets trimmed and read for bugs, area by area. Step 1 done: about 4,900 lines Membrane never
-built are deleted (HTTP API, Postgres store, web UI build, librqbit's own tests).
+built are deleted (HTTP API, Postgres store, web UI build, librqbit's own tests). Step 2 done:
+the rest moved into `membrane-engine` (`bt`), `vendor/librqbit` is deleted and nothing depends
+on the `librqbit` crate any more; no change in behaviour. All tests pass, interop passes with
+all three encryption settings, and speed and the load check match main (16.5 MB PSS against 16.3 MB, within noise). Next, step 3: trim it and read
+each area for bugs (the peer list, the download loop, starting, pausing and finishing a
+torrent, saving and restoring the session), fixes and tests in small PRs.
 
 ## Later
 

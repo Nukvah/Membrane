@@ -18,12 +18,12 @@ mod read_buf;
 
 use std::time::Duration;
 
-use anyhow::{Context, bail};
-use librqbit::peer_wire::{
+use crate::bt::peer_wire::{
     Accepted, BoxAsyncReadVectored, BoxAsyncWrite, BoxFuture, ConnectionKind, PeerWire,
     WireConnect, WireCrypto, WireHandler, WirePeer, WriterRequest,
 };
-use librqbit::{Error, Result};
+use crate::bt::{Error, Result};
+use anyhow::{Context, bail};
 use librqbit_core::{hash_id::Id20, lengths::ValidPieceIndex};
 use tokio::io::AsyncReadExt;
 

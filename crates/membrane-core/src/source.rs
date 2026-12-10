@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use librqbit::{AddTorrent, Magnet};
+use membrane_engine::bt::{AddTorrent, Magnet};
 
 #[derive(Debug, Clone)]
 pub enum Source {

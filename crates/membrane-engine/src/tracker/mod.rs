@@ -9,10 +9,10 @@ mod udp;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use crate::bt::peer_wire::BoxFuture;
+use crate::bt::trackers::{TrackerContext, TrackerStart, Trackers, TrackersFactory};
 use anyhow::Context;
 use futures::stream::BoxStream;
-use librqbit::peer_wire::BoxFuture;
-use librqbit::trackers::{TrackerContext, TrackerStart, Trackers, TrackersFactory};
 
 /// Makes a session's [`SessionTrackers`]: opens the UDP socket every UDP announce of the
 /// session goes through.

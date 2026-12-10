@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use librqbit::trackers::{
+use librqbit_core::hash_id::Id20;
+use membrane_engine::bt::trackers::{
     TorrentStatsProvider, TrackerContext, TrackerReport, TrackerStart, TrackerState, TrackerStats,
     TrackerStatsState, Trackers, TrackersFactory,
 };
-use librqbit_core::hash_id::Id20;
 use membrane_engine::tracker::SessionTrackersFactory;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;

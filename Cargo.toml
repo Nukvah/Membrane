@@ -2,9 +2,8 @@
 resolver = "3"
 members = ["crates/membrane-engine", "crates/membrane-core", "crates/membrane-app"]
 
-# librqbit with Membrane's memory and connection-limit changes, see vendor/README.md.
+# librqbit's peer protocol with Membrane's memory changes, see vendor/README.md.
 [patch.crates-io]
-librqbit = { path = "vendor/librqbit" }
 librqbit-peer-protocol = { path = "vendor/librqbit-peer-protocol" }
 # Slint's winit backend: a minimized window gives back its pixel buffer, see vendor/README.md.
 i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }

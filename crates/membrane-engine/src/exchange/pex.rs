@@ -13,9 +13,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::bt::exchange::{LivePeers, PeerExchange};
+use crate::bt::peer_wire::{BoxFuture, WriterRequest};
 use buffers::ByteBuf;
-use librqbit::exchange::{LivePeers, PeerExchange};
-use librqbit::peer_wire::{BoxFuture, WriterRequest};
 use peer_binary_protocol::extended::ut_pex::UtPex;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::trace;

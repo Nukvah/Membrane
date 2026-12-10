@@ -6,7 +6,7 @@
 //! Files are opened only while they are used: closed when the torrent pauses, when a file
 //! completes (reads reopen it read-only) and after 30 s unused, so other programs can open,
 //! move or delete them. A file another program deleted or changed stops the torrent with
-//! [`OutsideChange`](librqbit::storage::OutsideChange) instead of being recreated. Renamed
+//! [`OutsideChange`](crate::bt::storage::OutsideChange) instead of being recreated. Renamed
 //! files are opened under their new name. Files are sparse unless pre-allocation is on.
 
 pub mod check;
@@ -21,11 +21,11 @@ use std::{
     time::Duration,
 };
 
-use anyhow::Context;
-use librqbit::{
+use crate::bt::{
     ManagedTorrentShared, TorrentMetadata,
     storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
 };
+use anyhow::Context;
 
 use file::TorrentFile;
 

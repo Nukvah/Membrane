@@ -15,7 +15,7 @@
 
 use std::{io::Write, path::PathBuf};
 
-use librqbit::{
+use membrane_engine::bt::{
     CreateTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
     storage::StorageFactoryExt,
 };

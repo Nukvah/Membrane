@@ -12,16 +12,16 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::bt::exchange::{MetadataFetch, MetadataFetched, MetadataFetcher};
+use crate::bt::peer_wire::{
+    BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect, WireHandler, WirePeer,
+    WriterRequest,
+};
 use anyhow::{Context, bail};
 use buffers::ByteBuf;
 use bytes::Bytes;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use librqbit::exchange::{MetadataFetch, MetadataFetched, MetadataFetcher};
-use librqbit::peer_wire::{
-    BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect, WireHandler, WirePeer,
-    WriterRequest,
-};
 use librqbit_core::constants::CHUNK_SIZE;
 use librqbit_core::hash_id::Id20;
 use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};

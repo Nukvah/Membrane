@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::Context;
-use librqbit::{
+use membrane_engine::bt::{
     AddTorrentOptions, AddTorrentResponse, ListenerMode, ListenerOptions, ManagedTorrent, Session,
     SessionOptions, SessionPersistenceConfig, TorrentStatsState, limits::LimitsConfig,
 };
@@ -369,14 +369,14 @@ impl Engine {
                 disable_pex: !opts.enable_pex,
                 disable_local_service_discovery: !opts.enable_lsd,
                 default_storage_factory: Some(
-                    librqbit::storage::StorageFactoryExt::boxed(storage),
+                    membrane_engine::bt::storage::StorageFactoryExt::boxed(storage),
                 ),
                 ..Default::default()
             };
             // The DHT routing table goes in the state folder with everything else (librqbit
             // would use an rqbit folder of its own, which an uninstall doesn't know about).
-            so.dht = opts.enable_dht.then(|| librqbit::DhtSessionConfig {
-                persistence: opts.state_dir.as_ref().map(|d| librqbit::dht::DhtPersistenceConfig {
+            so.dht = opts.enable_dht.then(|| membrane_engine::bt::DhtSessionConfig {
+                persistence: opts.state_dir.as_ref().map(|d| membrane_engine::bt::dht::DhtPersistenceConfig {
                     config_filename: Some(d.join("dht.json")),
                     ..Default::default()
                 }),
@@ -638,8 +638,8 @@ impl Engine {
                 let can_start = t.with_state(|s| {
                     matches!(
                         s,
-                        librqbit::ManagedTorrentState::Paused(_)
-                            | librqbit::ManagedTorrentState::Error(_)
+                        membrane_engine::bt::ManagedTorrentState::Paused(_)
+                            | membrane_engine::bt::ManagedTorrentState::Error(_)
                     )
                 });
                 if !can_start {
@@ -945,8 +945,8 @@ impl Engine {
         let session = self.session.clone();
         let task = self.rt.spawn(async move {
             let result = async {
-                let spawner = librqbit::spawn_utils::BlockingSpawner::new(1);
-                let opts = librqbit::CreateTorrentOptions {
+                let spawner = membrane_engine::bt::spawn_utils::BlockingSpawner::new(1);
+                let opts = membrane_engine::bt::CreateTorrentOptions {
                     name: req.name.as_deref(),
                     trackers: req.trackers.clone(),
                     piece_length: req.piece_length,
@@ -954,7 +954,7 @@ impl Engine {
                     comment: req.comment.as_deref(),
                     progress: Some(&progress),
                 };
-                let made = librqbit::create_torrent(&req.path, opts, &spawner).await?;
+                let made = membrane_engine::bt::create_torrent(&req.path, opts, &spawner).await?;
                 let bytes = made.as_bytes()?;
                 tokio::fs::write(&req.save_to, &bytes)
                     .await
@@ -967,7 +967,7 @@ impl Engine {
                         .to_owned();
                     session
                         .add_torrent(
-                            librqbit::AddTorrent::from_bytes(bytes),
+                            membrane_engine::bt::AddTorrent::from_bytes(bytes),
                             Some(AddTorrentOptions {
                                 overwrite: true,
                                 output_folder: Some(folder),
@@ -1165,7 +1165,7 @@ async fn cycle(
         ..Default::default()
     };
     let added = session
-        .add_torrent(librqbit::AddTorrent::from_bytes(bytes), Some(opts))
+        .add_torrent(membrane_engine::bt::AddTorrent::from_bytes(bytes), Some(opts))
         .await
         .with_context(|| format!("adding {} back", name.unwrap_or_default()))?;
     // librqbit keeps file priorities with the torrent, not the session: set them again.
@@ -1212,7 +1212,7 @@ struct RenamesHandle {
     store: Option<PathBuf>,
 }
 
-fn session_set_renamed(h: &RenamesHandle, hash: librqbit::dht::Id20, file: usize, path: Option<PathBuf>) {
+fn session_set_renamed(h: &RenamesHandle, hash: membrane_engine::bt::dht::Id20, file: usize, path: Option<PathBuf>) {
     if let Some(s) = h.session.upgrade() {
         s.membrane_set_renamed(hash, file, path.clone());
     }
