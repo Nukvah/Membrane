@@ -317,6 +317,14 @@ and never the other two), and HTTP trackers are asked at their "interval", not t
 only through a tracker); a new test downloads through a tracker alone. Load check 16.1 MB PSS
 against 15.9 MB for main in the same session (within noise), same speed and download. Real
 trackers get checked with the next Windows run.
+Part 2 done, magnet links' metadata and peer exchange are Membrane's (`membrane-engine`'s
+`exchange`), behind two seams. Fixed on the way: addresses on our own network are no longer
+sent to peers on the internet, a peer list's dropped peers are no longer tried as new ones, a
+peer that never sends the metadata is given up after a minute, and the metadata buffer grows as
+pieces arrive instead of taking the size the peer claims up front. A new test downloads from a
+magnet link given only one slow peer, finding the seeder through peer exchange. Load check
+16.0 MB PSS against 15.8 MB for main in the same session (within noise), same speed and
+download; interop passes with all three encryption settings.
 
 ## Later
 

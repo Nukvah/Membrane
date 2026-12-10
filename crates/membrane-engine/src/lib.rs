@@ -10,8 +10,10 @@
 //! - [`choke`]: which peers we upload to (M7.4).
 //! - [`wire`]: the peer connections themselves, encrypted or not (M7.4).
 //! - [`tracker`]: announces to HTTP and UDP trackers (M7.5).
+//! - [`exchange`]: magnet links' metadata and peer exchange (M7.5).
 
 pub mod choke;
+pub mod exchange;
 pub mod picker;
 pub mod storage;
 pub mod tracker;
