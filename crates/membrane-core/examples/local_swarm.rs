@@ -58,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
             // Unchokes everyone, so the test swarm moves data at once (see `UnchokeAll`).
             membrane_choker: Some(std::sync::Arc::new(membrane_engine::choke::UnchokeAll)),
             membrane_wire: Some(std::sync::Arc::new(membrane_engine::wire::Wire(membrane_core::encryption_from_env().unwrap_or_default()))),
+            membrane_trackers: Some(std::sync::Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
             fastresume: false,
             disable_local_service_discovery: true,
             ipv4_only: true,

@@ -339,6 +339,7 @@ impl Engine {
                 membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
                 membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
                 membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(opts.encryption))),
+                membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
                 // Fast resume keeps a bitfield of finished pieces next to the session list,
                 // so a restart only spot-checks a few pieces instead of hashing everything.
                 fastresume: opts.state_dir.is_some(),

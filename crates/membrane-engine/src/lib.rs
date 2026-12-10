@@ -9,9 +9,11 @@
 //! - [`picker`]: which piece a peer downloads next (M7.3).
 //! - [`choke`]: which peers we upload to (M7.4).
 //! - [`wire`]: the peer connections themselves, encrypted or not (M7.4).
+//! - [`tracker`]: announces to HTTP and UDP trackers (M7.5).
 
 pub mod choke;
 pub mod picker;
 pub mod storage;
+pub mod tracker;
 pub mod traffic;
 pub mod wire;

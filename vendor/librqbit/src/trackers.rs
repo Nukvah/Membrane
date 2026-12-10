@@ -1,7 +1,94 @@
-//! Membrane: what each tracker last answered, for the Trackers tab.
+//! Membrane: tracker announces outside the crate (M7.5 part 1).
+//!
+//! A [`Trackers`] announces a torrent to its trackers and hands out the peers they return,
+//! keeping a [`TrackerReport`] for the Trackers tab. Membrane's is
+//! `membrane_engine::tracker`. A [`TrackersFactory`] makes it once per session, with the
+//! session's HTTP client (and its proxy) and cancellation token.
 
-use std::sync::Mutex;
+use std::collections::HashSet;
+use std::fmt::Debug;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use futures::stream::BoxStream;
+use librqbit_core::hash_id::Id20;
+use url::Url;
+
+use crate::peer_wire::BoxFuture;
+
+/// Where the torrent is, for the announce ("left", "downloaded", events).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum TrackerStatsState {
+    #[default]
+    None,
+    Initializing,
+    Paused,
+    Live,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TrackerStats {
+    pub uploaded_bytes: u64,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub torrent_state: TrackerStatsState,
+}
+
+impl TrackerStats {
+    pub fn get_left_to_download_bytes(&self) -> u64 {
+        self.total_bytes.saturating_sub(self.downloaded_bytes)
+    }
+
+    pub fn is_completed(&self) -> bool {
+        self.downloaded_bytes >= self.total_bytes
+    }
+}
+
+/// The torrent's current numbers, asked before each announce.
+pub trait TorrentStatsProvider: Send + Sync {
+    fn get(&self) -> TrackerStats;
+}
+
+impl TorrentStatsProvider for () {
+    fn get(&self) -> TrackerStats {
+        Default::default()
+    }
+}
+
+/// One torrent's announces.
+pub struct TrackerStart {
+    pub info_hash: Id20,
+    pub peer_id: Id20,
+    pub trackers: HashSet<Url>,
+    pub stats: Box<dyn TorrentStatsProvider>,
+    /// Announce this often instead of what the tracker asks.
+    pub force_interval: Option<Duration>,
+    /// The port peers can reach us on (trackers don't take 0).
+    pub announce_port: u16,
+    pub report: Arc<TrackerReport>,
+}
+
+pub trait Trackers: Send + Sync + Debug {
+    /// Starts announcing; the stream yields the peers trackers return and stops the
+    /// announces when dropped. None if no tracker is usable.
+    fn start(&self, start: TrackerStart) -> Option<BoxStream<'static, SocketAddr>>;
+}
+
+/// What a session gives its trackers.
+pub struct TrackerContext {
+    /// The session's HTTP client (with its proxy, if any).
+    pub http: reqwest::Client,
+    pub cancel: tokio_util::sync::CancellationToken,
+    pub bind_device: Option<librqbit_dualstack_sockets::BindDevice>,
+}
+
+pub trait TrackersFactory: Send + Sync + Debug {
+    fn create(&self, ctx: TrackerContext) -> BoxFuture<'_, anyhow::Result<Arc<dyn Trackers>>>;
+}
+
+// ---- What each tracker last answered, for the Trackers tab. ----
+
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrackerState {
@@ -45,7 +132,7 @@ impl TrackerReport {
     }
 
     /// Wait until [`TrackerReport::reannounce`] is called.
-    pub(crate) async fn kicked(&self) {
+    pub async fn kicked(&self) {
         self.kick.notified().await
     }
 
@@ -72,7 +159,7 @@ impl TrackerReport {
         }
     }
 
-    pub(crate) fn update(&self, url: &str, f: impl FnOnce(&mut TrackerStatus)) {
+    pub fn update(&self, url: &str, f: impl FnOnce(&mut TrackerStatus)) {
         if let Some(t) = self
             .trackers
             .lock()
@@ -84,7 +171,7 @@ impl TrackerReport {
         }
     }
 
-    pub(crate) fn ok(&self, url: &str, seeders: u32, leechers: u32, peers: usize, next: Duration) {
+    pub fn ok(&self, url: &str, seeders: u32, leechers: u32, peers: usize, next: Duration) {
         self.update(url, |t| {
             t.state = TrackerState::Working;
             t.seeders = Some(seeders);
@@ -94,7 +181,7 @@ impl TrackerReport {
         })
     }
 
-    pub(crate) fn failed(&self, url: &str, error: &anyhow::Error, retry_in: Option<Duration>) {
+    pub fn failed(&self, url: &str, error: &anyhow::Error, retry_in: Option<Duration>) {
         let text = format!("{error:#}");
         self.update(url, |t| {
             t.state = TrackerState::Error(text);
@@ -102,7 +189,7 @@ impl TrackerReport {
         })
     }
 
-    pub(crate) fn stop_all(&self, urls: &[String]) {
+    pub fn stop_all(&self, urls: &[String]) {
         let mut g = self.trackers.lock().unwrap();
         for t in g.iter_mut().filter(|t| urls.contains(&t.url)) {
             t.state = TrackerState::Stopped;
@@ -112,7 +199,8 @@ impl TrackerReport {
 }
 
 /// Marks the trackers stopped when the announce stream is dropped (torrent paused).
-pub(crate) struct StopOnDrop {
+#[derive(Debug)]
+pub struct StopOnDrop {
     pub report: std::sync::Arc<TrackerReport>,
     pub urls: Vec<String>,
 }
