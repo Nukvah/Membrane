@@ -3134,7 +3134,6 @@ dependencies = [
  "librqbit-lsd",
  "librqbit-peer-protocol",
  "librqbit-sha1-wrapper",
- "librqbit-tracker-comms",
  "librqbit-upnp",
  "librqbit-utp",
  "memmap2",
@@ -3328,33 +3327,6 @@ checksum = "4633bfa4c77dd7153be92584947d669a0ff8f61b82bb8bf283ff5f11ddee75be"
 dependencies = [
  "assert_cfg",
  "aws-lc-rs",
-]
-
-[[package]]
-name = "librqbit-tracker-comms"
-version = "9.1.0"
-dependencies = [
- "anyhow",
- "async-stream",
- "backon",
- "byteorder",
- "futures",
- "itertools",
- "librqbit-bencode",
- "librqbit-buffers",
- "librqbit-core",
- "librqbit-dualstack-sockets",
- "parking_lot 0.12.5",
- "rand 0.10.4",
- "reqwest",
- "serde",
- "serde_derive",
- "serde_with",
- "tokio",
- "tokio-util",
- "tracing",
- "url",
- "urlencoding",
 ]
 
 [[package]]
@@ -3625,20 +3597,32 @@ name = "membrane-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-stream",
+ "backon",
  "bitvec",
  "fs4",
  "futures",
+ "itertools",
  "librqbit",
+ "librqbit-bencode",
  "librqbit-buffers",
  "librqbit-core",
+ "librqbit-dualstack-sockets",
  "librqbit-peer-protocol",
  "librqbit-sha1-wrapper",
  "num-bigint",
  "parking_lot 0.12.5",
  "rand 0.10.4",
+ "reqwest",
+ "serde",
+ "serde_derive",
+ "serde_with",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
+ "url",
+ "urlencoding",
  "windows-sys 0.61.2",
 ]
 

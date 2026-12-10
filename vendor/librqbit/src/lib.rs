@@ -76,6 +76,7 @@ pub mod spawn_utils;
 pub mod storage;
 mod stream_connect;
 mod torrent_state;
+pub mod trackers;
 #[cfg(feature = "tracing-subscriber-utils")]
 pub mod tracing_subscriber_config_utils;
 mod type_aliases;

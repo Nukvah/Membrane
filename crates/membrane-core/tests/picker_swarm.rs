@@ -46,6 +46,7 @@ fn seeder(
                 membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
                 membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
                 membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(Default::default()))),
+                membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
                 disable_local_service_discovery: true,
                 ipv4_only: true,
                 ratelimits: LimitsConfig {

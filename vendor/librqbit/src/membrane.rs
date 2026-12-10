@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-pub use tracker_comms::{TrackerReport, TrackerState, TrackerStatus};
+pub use crate::trackers::{TrackerReport, TrackerState, TrackerStatus};
 
 /// Where a peer's address came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

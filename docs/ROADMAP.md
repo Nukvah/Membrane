@@ -308,6 +308,16 @@ Exit criteria
 - Full RAM check (idle, local swarm, real swarm) on Windows and Debian recorded in `docs/ram/m7.md`.
 - `vendor/librqbit` and `vendor/librqbit-tracker-comms` deleted.
 
+Progress: part 1 done, the tracker code is Membrane's (`membrane-engine`'s `tracker`): HTTP and
+UDP announces and the Trackers tab report, behind a `Trackers` seam; `librqbit-tracker-comms` is
+deleted. Each tracker now gets "started" once, "completed" when the download finishes and
+"stopped" when the torrent is paused or removed (librqbit sent "started" on every UDP announce
+and never the other two), and HTTP trackers are asked at their "interval", not their shorter
+"min interval". Interop passes with all three encryption settings (the clients find each other
+only through a tracker); a new test downloads through a tracker alone. Load check 16.1 MB PSS
+against 15.9 MB for main in the same session (within noise), same speed and download. Real
+trackers get checked with the next Windows run.
+
 ## Later
 
 - Statistics page and RSS/automation (both have a rail button in the design).

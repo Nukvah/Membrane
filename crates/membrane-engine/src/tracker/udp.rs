@@ -1,3 +1,6 @@
+//! UDP announces (BEP 15), from librqbit's `tracker_comms_udp.rs`: one socket per session
+//! shared by every torrent, with each tracker's connection id kept for a minute.
+
 use std::{
     collections::{HashMap, hash_map::Entry},
     ffi::CStr,
@@ -103,9 +106,7 @@ impl Request {
 #[derive(Debug)]
 pub struct AnnounceResponse {
     pub interval: u32,
-    #[allow(dead_code)]
     pub leechers: u32,
-    #[allow(dead_code)]
     pub seeders: u32,
     pub addrs: Vec<SocketAddr>,
 }
@@ -424,85 +425,12 @@ impl UdpTrackerClient {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Write, str::FromStr};
-
-    use librqbit_core::{hash_id::Id20, peer_id::generate_peer_id};
-
-    use crate::tracker_comms_udp::{
-        AnnounceFields, EVENT_NONE, Request, Response, new_transaction_id,
-    };
+    use super::Response;
 
     #[test]
     fn test_parse_announce() {
-        let b = include_bytes!("../resources/test/udp-tracker-announce-response.bin");
+        let b = include_bytes!("udp-announce-response.bin");
         let (tid, response) = Response::parse(b, false).unwrap();
         dbg!(tid, response);
-    }
-
-    #[ignore]
-    #[tokio::test]
-    async fn test_announce() {
-        let sock = tokio::net::UdpSocket::bind("0.0.0.0:0").await.unwrap();
-        sock.connect("opentor.net:6969").await.unwrap();
-
-        let tid = new_transaction_id();
-        let mut write_buf = [0u8; 16384];
-        let mut read_buf = vec![0u8; 4096];
-
-        let len = Request::Connect.serialize(tid, &mut write_buf).unwrap();
-
-        sock.send(&write_buf[..len]).await.unwrap();
-
-        let size = sock.recv(&mut read_buf).await.unwrap();
-
-        let (rtid, response) = Response::parse(&read_buf[..size], false).unwrap();
-        assert_eq!(tid, rtid);
-        let connection_id = match response {
-            Response::Connect(connection_id) => {
-                dbg!(connection_id)
-            }
-            other => panic!("unexpected response {:?}", other),
-        };
-
-        let hash = Id20::from_str("775459190aa65566591634203f8d9f17d341f969").unwrap();
-
-        let tid = new_transaction_id();
-        let request = Request::Announce(
-            connection_id,
-            AnnounceFields {
-                info_hash: hash,
-                peer_id: generate_peer_id(b"-xx1234-"),
-                downloaded: 0,
-                left: 0,
-                uploaded: 0,
-                event: EVENT_NONE,
-                key: 0, // whatever that is?
-                port: 24563,
-            },
-        );
-        let size = request.serialize(tid, &mut write_buf).unwrap();
-
-        sock.send(&write_buf[..size]).await.unwrap();
-        let size = sock.recv(&mut read_buf).await.unwrap();
-
-        {
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(true)
-                .write(true)
-                .open("/tmp/proto.bin")
-                .unwrap();
-            f.write_all(&read_buf[..size]).unwrap();
-        }
-
-        dbg!(&read_buf[..size]);
-        let (rtid, response) = Response::parse(&read_buf[..size], false).unwrap();
-        assert_eq!(tid, rtid);
-        match response {
-            Response::Announce(r) => {
-                dbg!(r);
-            }
-            other => panic!("unexpected response {:?}", other),
-        }
     }
 }

@@ -1,3 +1,6 @@
+//! HTTP announces (BEP 3, compact peers from BEP 23 and BEP 7), from librqbit's
+//! `tracker_comms_http.rs`: the request's query string and the tracker's bencoded answer.
+
 use buffers::ByteBuf;
 use itertools::Either;
 use serde::Deserializer;
@@ -16,9 +19,7 @@ use librqbit_core::{
 #[derive(Clone, Copy)]
 pub enum TrackerRequestEvent {
     Started,
-    #[allow(dead_code)]
     Stopped,
-    #[allow(dead_code)]
     Completed,
 }
 
@@ -137,16 +138,13 @@ pub struct TrackerResponse<'a> {
     #[allow(dead_code)]
     #[serde(rename = "warning message", borrow)]
     pub warning_message: Option<ByteBuf<'a>>,
-    #[allow(dead_code)]
     #[serde(default)]
     pub complete: u64,
     pub interval: u64,
-    #[allow(dead_code)]
     #[serde(rename = "min interval")]
     pub min_interval: Option<u64>,
     #[allow(dead_code)]
     pub tracker_id: Option<ByteBuf<'a>>,
-    #[allow(dead_code)]
     #[serde(default)]
     pub incomplete: u64,
     #[serde(borrow)]

@@ -68,7 +68,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{Instrument, debug, debug_span, error, info, trace, warn};
-use tracker_comms::{TrackerComms, UdpTrackerClient};
+use crate::trackers::{TrackerContext, TrackerStart, Trackers};
 
 pub const SUPPORTED_SCHEMES: [&str; 3] = ["http:", "https:", "magnet:"];
 
@@ -116,7 +116,7 @@ pub struct Session {
     dht: Option<Dht>,
     pub(crate) connector: Arc<StreamConnector>,
     reqwest_client: reqwest::Client,
-    udp_tracker_client: UdpTrackerClient,
+    membrane_trackers: Arc<dyn Trackers>,
     disable_trackers: bool,
 
     // Lifecycle management
@@ -460,6 +460,9 @@ pub struct SessionOptions {
     /// Membrane: the peer connections themselves, with the Encryption setting
     /// (membrane-engine's `wire`). Required.
     pub membrane_wire: Option<Arc<dyn crate::peer_wire::PeerWire>>,
+    /// Membrane: tracker announces and the Trackers tab report (membrane-engine's
+    /// `tracker`). Required.
+    pub membrane_trackers: Option<Arc<dyn crate::trackers::TrackersFactory>>,
 
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
@@ -542,6 +545,7 @@ impl Default for SessionOptions {
             membrane_picker: None,
             membrane_choker: None,
             membrane_wire: None,
+            membrane_trackers: None,
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
@@ -816,9 +820,16 @@ impl Session {
                 None
             };
 
-            let udp_tracker_client = UdpTrackerClient::new(token.clone(), bind_device.as_ref())
+            let membrane_trackers = opts
+                .membrane_trackers
+                .context("no trackers: set SessionOptions::membrane_trackers")?
+                .create(TrackerContext {
+                    http: reqwest_client.clone(),
+                    cancel: token.clone(),
+                    bind_device: bind_device.clone(),
+                })
                 .await
-                .context("error creating UDP tracker client")?;
+                .context("error starting trackers")?;
 
             let lsd = {
                 if opts.disable_local_service_discovery {
@@ -869,7 +880,7 @@ impl Session {
                 concurrent_initialize_semaphore: Arc::new(tokio::sync::Semaphore::new(
                     opts.concurrent_init_limit.unwrap_or(3),
                 )),
-                udp_tracker_client,
+                membrane_trackers,
                 traffic: traffic_factory.create(opts.ratelimits),
                 membrane_traffic: traffic_factory,
                 membrane_picker: picker_factory,
@@ -1704,18 +1715,18 @@ impl Session {
             info_hash,
             session: self.clone(),
         };
-        let tracker_rx = TrackerComms::start_with_report(
-            info_hash,
-            self.peer_id,
-            trackers.into_iter().collect(),
-            Box::new(tracker_rx_stats),
-            force_tracker_interval,
-            self.announce_port().unwrap_or(4240),
-            self.reqwest_client.clone(),
-            self.udp_tracker_client.clone(),
-            membrane.tracker_report.clone(),
-        )
-        .map(|s| s.map(stamp(PeerSource::Tracker)));
+        let tracker_rx = self
+            .membrane_trackers
+            .start(TrackerStart {
+                info_hash,
+                peer_id: self.peer_id,
+                trackers: trackers.into_iter().collect(),
+                stats: Box::new(tracker_rx_stats),
+                force_interval: force_tracker_interval,
+                announce_port: self.announce_port().unwrap_or(4240),
+                report: membrane.tracker_report.clone(),
+            })
+            .map(|s| s.map(stamp(PeerSource::Tracker)));
 
         let initial_peers_rx = if initial_peers.is_empty() {
             None
@@ -1823,20 +1834,18 @@ impl Session {
         if is_private || self.disable_trackers {
             return Ok(true);
         }
-        let Some(mut rx) = TrackerComms::start_with_report(
-            handle.info_hash(),
-            self.peer_id,
-            HashSet::from([url]),
-            Box::new(PeerRxTorrentInfo {
+        let Some(mut rx) = self.membrane_trackers.start(TrackerStart {
+            info_hash: handle.info_hash(),
+            peer_id: self.peer_id,
+            trackers: HashSet::from([url]),
+            stats: Box::new(PeerRxTorrentInfo {
                 info_hash: handle.info_hash(),
                 session: self.clone(),
             }),
-            handle.shared().options.force_tracker_interval,
-            self.announce_port().unwrap_or(4240),
-            self.reqwest_client.clone(),
-            self.udp_tracker_client.clone(),
-            handle.shared().membrane.tracker_report.clone(),
-        ) else {
+            force_interval: handle.shared().options.force_tracker_interval,
+            announce_port: self.announce_port().unwrap_or(4240),
+            report: handle.shared().membrane.tracker_report.clone(),
+        }) else {
             return Ok(true);
         };
         // Feed it into the running torrent until it stops; the next start includes it.
@@ -2013,14 +2022,14 @@ fn remove_files_and_dirs(infos: &FileInfos, files: &dyn TorrentStorage) {
     }
 }
 
-// Ad adapter for converting stats into the format that tracker_comms accepts.
+// Adapter from the torrent's stats to what the trackers announce.
 struct PeerRxTorrentInfo {
     info_hash: Id20,
     session: Arc<Session>,
 }
 
-impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
-    fn get(&self) -> tracker_comms::TrackerCommsStats {
+impl crate::trackers::TorrentStatsProvider for PeerRxTorrentInfo {
+    fn get(&self) -> crate::trackers::TrackerStats {
         let mt = self.session.with_torrents(|torrents| {
             for (_, mt) in torrents {
                 if mt.info_hash() == self.info_hash {
@@ -2039,9 +2048,9 @@ impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
         let stats = mt.stats();
 
         use crate::torrent_state::stats::TorrentStatsState as TS;
-        use tracker_comms::TrackerCommsStatsState as S;
+        use crate::trackers::TrackerStatsState as S;
 
-        tracker_comms::TrackerCommsStats {
+        crate::trackers::TrackerStats {
             downloaded_bytes: stats.progress_bytes,
             total_bytes: stats.total_bytes,
             uploaded_bytes: stats.uploaded_bytes,
