@@ -5,13 +5,19 @@
 //!
 //! Reads the same `MEMBRANE_PEERS`, `MEMBRANE_DOWN_LIMIT` and `MEMBRANE_UP_LIMIT` variables
 //! as the app, plus `MEMBRANE_PEERS_PER_TORRENT` and `MEMBRANE_PEERS_TOTAL`. Every 10 s prints elapsed time, live peers, speeds and memory
-//! (RSS and PSS from /proc on Linux).
+//! (RSS and PSS from /proc on Linux). With `RUST_LOG` set, the engine's log goes to stderr.
 
 use std::{num::NonZeroU32, time::Instant};
 
 use membrane_core::{Engine, EngineOptions, process_memory};
 
 fn main() -> anyhow::Result<()> {
+    if let Ok(filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let mut args = std::env::args().skip(1);
     let dir = args.next().expect("DOWNLOAD_DIR");
     let minutes: f64 = args.next().expect("MINUTES").parse()?;
