@@ -6,6 +6,7 @@ members = ["crates/membrane-engine", "crates/membrane-core", "crates/membrane-ap
 [patch.crates-io]
 librqbit = { path = "vendor/librqbit" }
 librqbit-tracker-comms = { path = "vendor/librqbit-tracker-comms" }
+librqbit-peer-protocol = { path = "vendor/librqbit-peer-protocol" }
 # Slint's winit backend: a minimized window gives back its pixel buffer, see vendor/README.md.
 i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
 # The clipboard under Wayland: also takes drag and drop, see vendor/README.md.

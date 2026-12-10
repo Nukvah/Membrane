@@ -34,6 +34,13 @@ use super::{
     with_timeout,
 };
 
+/// Our handshake: extension protocol (BEP 10) and fast extension (BEP 6).
+fn my_handshake(info_hash: Id20, peer_id: Id20) -> Handshake {
+    let mut h = Handshake::new(info_hash, peer_id);
+    h.reserved |= Handshake::FAST;
+    h
+}
+
 /// Room for our handshake (68 bytes).
 const HANDSHAKE_BUF: usize = 128;
 
@@ -48,6 +55,8 @@ pub(super) struct PeerConnection<'a> {
 
 struct ManagePeerArgs {
     handshake_supports_extended: bool,
+    /// Both handshakes offer the fast extension (BEP 6).
+    fast: bool,
     read_buf: ReadBuf,
     read: BoxAsyncReadVectored,
     write: BoxAsyncWrite,
@@ -86,7 +95,7 @@ impl PeerConnection<'_> {
         );
 
         let mut write_buf = [0u8; HANDSHAKE_BUF];
-        let my_handshake = Handshake::new(self.info_hash, self.peer_id);
+        let my_handshake = my_handshake(self.info_hash, self.peer_id);
         let hlen = my_handshake.serialize_unchecked_len(&mut write_buf);
         with_timeout(
             "writing handshake",
@@ -100,6 +109,7 @@ impl PeerConnection<'_> {
 
         // What the peer supports is in the peer's handshake, not in ours.
         let handshake_supports_extended = incoming.handshake.supports_extended();
+        let fast = incoming.handshake.supports_fast();
 
         self.handler
             .on_handshake(incoming.handshake, kind)
@@ -107,6 +117,7 @@ impl PeerConnection<'_> {
 
         self.manage_peer(ManagePeerArgs {
             handshake_supports_extended,
+            fast,
             read_buf: ReadBuf::with_leftover(&incoming.leftover)?,
             read: incoming.reader,
             write: incoming.writer,
@@ -141,7 +152,7 @@ impl PeerConnection<'_> {
             self.handler.on_connected(now.elapsed());
 
             let mut write_buf = [0u8; HANDSHAKE_BUF];
-            let handshake = Handshake::new(self.info_hash, self.peer_id);
+            let handshake = my_handshake(self.info_hash, self.peer_id);
             let hsz = handshake.serialize_unchecked_len(&mut write_buf);
 
             // Encrypted first unless Encryption is off; with it allowed, a peer that doesn't
@@ -200,6 +211,7 @@ impl PeerConnection<'_> {
                 .read_handshake(&mut read, &first, rwtimeout)
                 .await?;
             let handshake_supports_extended = h.supports_extended();
+            let fast = h.supports_fast();
             trace!(
                 peer_id=?h.peer_id,
                 decoded_id=?try_decode_peer_id(h.peer_id),
@@ -217,6 +229,7 @@ impl PeerConnection<'_> {
 
             self.manage_peer(ManagePeerArgs {
                 handshake_supports_extended,
+                fast,
                 read_buf,
                 read,
                 write,
@@ -232,6 +245,7 @@ impl PeerConnection<'_> {
     async fn manage_peer(&self, args: ManagePeerArgs) -> Result<()> {
         let ManagePeerArgs {
             handshake_supports_extended,
+            fast,
             mut read_buf,
             mut read,
             mut write,
@@ -249,6 +263,32 @@ impl PeerConnection<'_> {
         let extended_handshake: RwLock<Option<PeerExtendedMessageIds>> = RwLock::new(None);
         let extended_handshake_ref = &extended_handshake;
         let supports_extended = handshake_supports_extended;
+
+        // What we have comes first: the bitfield, or with the fast extension "have all" or
+        // "have none" (then one of the three is required). Nothing if we have nothing.
+        {
+            let mut write_buf = PooledBuf::take();
+            let len = if fast && self.handler.membrane_have_all() {
+                Message::HaveAll.serialize(&mut *write_buf, &Default::default)?
+            } else if self.handler.should_send_bitfield() {
+                self.handler
+                    .serialize_bitfield_message_to_buf(&mut *write_buf)
+                    .map_err(Error::Anyhow)?
+            } else if fast {
+                Message::HaveNone.serialize(&mut *write_buf, &Default::default)?
+            } else {
+                0
+            };
+            if len > 0 {
+                with_timeout(
+                    "writing bitfield",
+                    rwtimeout,
+                    write.write_all(&write_buf[..len]).map_err(Error::Write),
+                )
+                .await?;
+                trace!(len, "sent what we have");
+            }
+        }
 
         if supports_extended {
             let mut my_extended = ExtendedHandshake::new();
@@ -276,21 +316,6 @@ impl PeerConnection<'_> {
                 // 60 s instead of 120 s. With choking, quiet connections are
                 // normal, and some clients close one that has been quiet for 2 minutes.
                 .unwrap_or_else(|| Duration::from_secs(60));
-
-            if self.handler.should_send_bitfield() {
-                let mut write_buf = PooledBuf::take();
-                let len = self
-                    .handler
-                    .serialize_bitfield_message_to_buf(&mut *write_buf)
-                    .map_err(Error::Anyhow)?;
-                with_timeout(
-                    "writing bitfield",
-                    rwtimeout,
-                    write.write_all(&write_buf[..len]).map_err(Error::Write),
-                )
-                .await?;
-                trace!("sent bitfield");
-            }
 
             // no unchoke here any more; the choker sends it (see crate::choke).
 

@@ -281,8 +281,12 @@ three; all 9 pairs of settings tested between two sessions. Load check 20.6 MB a
 done, the connection code itself is Membrane's (`membrane-engine`'s `wire`): connecting, the
 handshakes (encrypted or not), reading and writing messages, keep-alives, timeouts and the
 shared buffers, behind a `PeerWire` seam; librqbit keeps what the messages mean. Load check
-17.0 MB against 20.4 MB for main in the same session, same speed and download. Next: the fast
-extension (part 4b), Peers tab data (part 5).
+17.0 MB against 20.4 MB for main in the same session, same speed and download. Part 4b done,
+the fast extension (BEP 6, which qBittorrent and Transmission speak): "have all" / "have none"
+instead of the bitfield, a reject for a request we won't serve instead of silence, and a
+rejected piece goes back to the queue at once. Interop passes with all three encryption
+settings; load check 14.8 MB private against 14.5 MB for main in the same session (within
+noise), same speed and download. Next: Peers tab data (part 5).
 
 ### M7.5 · Session and torrent state
 
