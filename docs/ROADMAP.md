@@ -290,8 +290,9 @@ noise), same speed and download. Part 5 done, the Peers tab's data comes from th
 code: the client named from the peer id when a peer sends no name (it showed as "Unknown"),
 and each peer's encryption next to its transport ("encrypted", or "hidden" when only the
 handshake is). Load check 15.8 MB PSS against
-16.7 MB for main in the same session (within noise), same speed and download. Left for the exit criteria: memory and speed on the real swarm, with
-the next Windows run.
+16.7 MB for main in the same session (within noise), same speed and download. On the real swarm on Windows
+11: 20.3 MB peak Private Bytes against 29.3 MB for M7.0, flat, the 2 MB/s cap held; still nothing
+uploaded there (firewall open; the router port and UPnP not checked yet).
 
 ### M7.5 · Session and torrent state
 
