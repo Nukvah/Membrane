@@ -58,13 +58,20 @@ impl PeerStates {
         source: crate::bt::membrane::PeerSource,
     ) -> Option<PeerHandle> {
         use dashmap::mapref::entry::Entry;
+        // Membrane: most addresses trackers, the DHT and peer exchange name are known
+        // already. `entry` reserves room before it looks, and on a list where peers come
+        // and go (deleted slots) that grew or rebuilt the table again and again: about
+        // 0.7 KB of memory per new peer that the allocator never gave back.
+        if self.states.contains_key(&addr) {
+            return None;
+        }
         // Bound the peer list, like libtorrent's max_peerlist_size. Unreachable
         // peers leave it after a few failed tries, which makes room again.
         // Membrane: so do peers we are done with (NotNeeded: a clean disconnect, or any
         // end once the torrent is complete). They used to stay for good, so a full list
         // stopped taking new peers: a finished torrent ran out of peers to upload to while
         // the DHT and trackers kept naming downloaders.
-        if self.states.len() >= MAX_KNOWN_PEERS && !self.states.contains_key(&addr) {
+        if self.states.len() >= MAX_KNOWN_PEERS {
             let done_with = self
                 .states
                 .iter()
