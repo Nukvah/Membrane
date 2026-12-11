@@ -291,7 +291,6 @@ pub struct Engine {
     peer_speeds: Mutex<detail::PeerSpeeds>,
     listen_port: u16,
     port_moved: bool,
-    state_dir: Option<PathBuf>,
 }
 
 /// How long a freshly started torrent may sit without peers before it counts as stalled.
@@ -409,7 +408,6 @@ impl Engine {
             peer_speeds: Mutex::default(),
             listen_port: announced.unwrap_or(listen_port),
             port_moved,
-            state_dir: opts.state_dir,
         })
     }
 
@@ -730,9 +728,8 @@ impl Engine {
     }
 
     /// Move a torrent's files to the folder `to` (what [`Engine::output_folder`] will
-    /// say afterwards) and carry on from there, without checking every piece again. librqbit
-    /// can't change a torrent's folder, so the torrent is taken out of the session, its
-    /// files moved, and added back with the same id and its saved progress.
+    /// say afterwards) and carry on from there, without checking every piece again. The
+    /// torrent stays in the list, paused while its files move.
     /// `done` runs on an engine thread with the outcome.
     pub fn relocate(
         &self,
@@ -744,10 +741,8 @@ impl Engine {
             return;
         };
         let session = self.session.clone();
-        let state_dir = self.state_dir.clone();
-        let initial_peers = self.peers();
         self.rt.spawn(async move {
-            let result = relocate(&session, t, id, to, state_dir, initial_peers).await;
+            let result = relocate(&session, t, to).await;
             done(result);
         });
     }
@@ -809,8 +804,8 @@ impl Engine {
     }
 
     /// Rename one file of a torrent on disk (`name` is the new file name; it stays in
-    /// its folder). The torrent is briefly taken out of the session so the file isn't
-    /// open, then added back with its progress. `done` runs on an engine thread.
+    /// its folder). The torrent is paused while the file isn't open, and carries on with
+    /// its progress. `done` runs on an engine thread.
     pub fn rename_file(
         &self,
         id: usize,
@@ -851,10 +846,8 @@ impl Engine {
             .ok()
             .flatten();
         let session = self.session.clone();
-        let state_dir = self.state_dir.clone();
-        let initial_peers = self.peers();
         self.rt.spawn(async move {
-            let result = cycle(&session, t, id, state_dir, initial_peers, move |from, renamed| {
+            let result = session.membrane_change_files(&t, move |from, renamed| {
                 let (src, dst) = (from.join(&rel), from.join(&new_rel));
                 if src.exists()
                     && let Err(e) = std::fs::rename(&src, &dst)
@@ -870,7 +863,7 @@ impl Engine {
                 (from, Ok(()))
             })
             .await;
-            done(result.map(|_| ()));
+            done(result);
         });
     }
 
@@ -1030,96 +1023,23 @@ impl Drop for Engine {
     }
 }
 
-async fn relocate(
-    session: &Arc<Session>,
-    t: Arc<ManagedTorrent>,
-    id: usize,
-    to: PathBuf,
-    state_dir: Option<PathBuf>,
-    initial_peers: Option<Vec<SocketAddr>>,
-) -> anyhow::Result<PathBuf> {
+async fn relocate(session: &Arc<Session>, t: Arc<ManagedTorrent>, to: PathBuf) -> anyhow::Result<PathBuf> {
     if t.output_folder() == to {
         return Ok(to);
     }
     let files: Vec<PathBuf> = file_paths(&t)?.into_iter().map(|(_, p)| p).collect();
-    cycle(session, t, id, state_dir, initial_peers, move |from, _| {
-        let moved = move_files(&from, &to, &files);
-        // If moving failed part way, add it back where the files are now (the move puts
-        // back what it had moved before it gives up).
-        match moved {
-            Ok(()) => (to.clone(), Ok(())),
-            Err(e) => (from, Err(e)),
-        }
-    })
-    .await
-}
-
-/// Take a torrent out of the session, run `work` on its files (it gets the folder and the
-/// renamed files, and says which folder to add the torrent back from), then add it back
-/// with the same id, its progress, files, trackers, paused state, priorities and renamed
-/// files, without checking every piece.
-async fn cycle(
-    session: &Arc<Session>,
-    t: Arc<ManagedTorrent>,
-    id: usize,
-    state_dir: Option<PathBuf>,
-    initial_peers: Option<Vec<SocketAddr>>,
-    work: impl FnOnce(PathBuf, &mut HashMap<usize, PathBuf>) -> (PathBuf, anyhow::Result<()>)
-    + Send
-    + 'static,
-) -> anyhow::Result<PathBuf> {
-    let bytes = t
-        .with_metadata(|m| m.torrent_bytes.clone())
-        .context("the torrent has no file list yet")?;
-    let from = t.output_folder().to_owned();
-    let name = t.name();
-    let only_files = t.only_files();
-    let trackers: Vec<String> = t.shared().trackers.read().iter().map(|u| u.to_string()).collect();
-    let hash = t.info_hash().as_string();
-    let was_paused = t.is_paused();
-    let sequential = t.membrane_sequential();
-    let high = t.shared().membrane.high_priority_files();
-    let mut renamed = t.shared().membrane_renamed_files();
-
-    // Pausing writes the finished-pieces bitfield; keep a copy, since removing the
-    // torrent deletes it.
-    if !was_paused {
-        session.pause(&t).await?;
-    }
-    let bitv = state_dir.as_ref().map(|d| d.join(format!("{hash}.bitv")));
-    let kept = match &bitv {
-        Some(b) => tokio::fs::read(b).await.ok(),
-        None => None,
-    };
-    drop(t);
-    session.delete(id.into(), false).await?;
-
-    let (folder, result, renamed) = tokio::task::spawn_blocking(move || {
-        let (folder, result) = work(from, &mut renamed);
-        (folder, result, renamed)
-    })
-    .await?;
-    if let (Some(b), Some(bytes)) = (&bitv, &kept) {
-        let _ = tokio::fs::write(b, bytes).await;
-    }
-    let opts = AddTorrentOptions {
-        overwrite: true,
-        paused: was_paused,
-        only_files,
-        output_folder: Some(folder.to_str().context("folder name is not valid text")?.to_owned()),
-        trackers: (!trackers.is_empty()).then_some(trackers),
-        preferred_id: Some(id),
-        initial_peers,
-        membrane_sequential: sequential,
-        membrane_high_priority: high,
-        membrane_renamed: renamed,
-        ..Default::default()
-    };
+    let dest = to.clone();
     session
-        .add_torrent(membrane_engine::bt::AddTorrent::from_bytes(bytes), Some(opts))
-        .await
-        .with_context(|| format!("adding {} back", name.unwrap_or_default()))?;
-    result.map(|_| folder)
+        .membrane_change_files(&t, move |from, _| {
+            // If moving failed part way, it carries on where the files are now (the move
+            // puts back what it had moved before it gives up).
+            match move_files(&from, &dest, &files) {
+                Ok(()) => (dest, Ok(())),
+                Err(e) => (from, Err(e)),
+            }
+        })
+        .await?;
+    Ok(to)
 }
 
 /// Every file of a torrent as (index, path inside its folder), padding left out and

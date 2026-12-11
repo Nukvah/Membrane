@@ -1440,7 +1440,6 @@ impl Session {
                     peer_read_write_timeout: peer_opts.read_write_timeout,
                     peer_max_request_window: peer_opts.max_request_window,
                     allow_overwrite: opts.overwrite,
-                    output_folder,
                     ratelimits: opts.ratelimits,
                     initial_peers: opts.initial_peers.clone().unwrap_or_default(),
                     peer_limit: opts.peer_limit.or(self.peer_limit),
@@ -1448,6 +1447,7 @@ impl Session {
                 connector: self.connector.clone(),
                 session: Arc::downgrade(self),
                 magnet_name: name,
+                output_folder: RwLock::new(output_folder),
                 client_name_and_version: self.client_name_and_version.clone(),
             });
 
@@ -1579,14 +1579,10 @@ impl Session {
             (Ok(storage), true) => {
                 debug!("will delete files");
                 remove_files_and_dirs(&metadata.file_infos, &storage);
-                if removed.shared().options.output_folder != self.output_folder
+                if removed.output_folder() != self.output_folder
                     && let Err(e) = storage.remove_directory_if_empty(Path::new(""))
                 {
-                    warn!(
-                        ?id,
-                        "error removing {:?}: {e:#}",
-                        removed.shared().options.output_folder
-                    )
+                    warn!(?id, "error removing {:?}: {e:#}", removed.output_folder())
                 }
             }
             (_, false) => {
@@ -1706,6 +1702,112 @@ impl Session {
         {
             warn!(storage=?p, error=?e, "error saving the torrent")
         }
+    }
+
+    /// Membrane: change a torrent's files on disk in place (Move, Rename). `work` gets the
+    /// folder and the renamed files (file index → path inside the folder) while no file of
+    /// the torrent is open, changes the files, and says which folder the torrent uses from
+    /// then on (the old one if it put everything back). The torrent keeps its place, its
+    /// progress and everything set on it; one that was running carries on. It can't start
+    /// meanwhile, and one still checking its files is refused.
+    pub async fn membrane_change_files<F>(
+        self: &Arc<Self>,
+        handle: &ManagedTorrentHandle,
+        work: F,
+    ) -> anyhow::Result<()>
+    where
+        F: FnOnce(PathBuf, &mut HashMap<usize, PathBuf>) -> (PathBuf, anyhow::Result<()>)
+            + Send
+            + 'static,
+    {
+        use std::sync::atomic::Ordering::AcqRel;
+        let flag = &handle.shared().membrane.changing_files;
+        if flag.swap(true, AcqRel) {
+            bail!("its files are being moved already");
+        }
+        let result = self.change_files_flagged(handle, work).await;
+        flag.store(false, std::sync::atomic::Ordering::Release);
+        let (was_running, result) = result?;
+        self.membrane_save(handle).await;
+        if was_running {
+            self.unpause(handle).await?;
+        }
+        result
+    }
+
+    /// `membrane_change_files` with the torrent's `changing_files` set. Returns whether
+    /// it was running, and `work`'s outcome.
+    async fn change_files_flagged<F>(
+        self: &Arc<Self>,
+        handle: &ManagedTorrentHandle,
+        work: F,
+    ) -> anyhow::Result<(bool, anyhow::Result<()>)>
+    where
+        F: FnOnce(PathBuf, &mut HashMap<usize, PathBuf>) -> (PathBuf, anyhow::Result<()>)
+            + Send
+            + 'static,
+    {
+        let was_running = match handle.with_state(|s| match s {
+            ManagedTorrentState::Live(_) => Ok(true),
+            ManagedTorrentState::Paused(_) | ManagedTorrentState::Error(_) => Ok(false),
+            ManagedTorrentState::Initializing(_) => {
+                Err(anyhow::anyhow!("it is still checking its files"))
+            }
+            ManagedTorrentState::None => Err(anyhow::anyhow!("bug: torrent is in empty state")),
+        }) {
+            Ok(r) => r,
+            Err(e) => return Err(e),
+        };
+        if was_running {
+            handle.pause()?;
+        }
+        handle.with_state(|s| {
+            if let ManagedTorrentState::Paused(p) = s {
+                p.files.release_file_handles(None);
+            }
+        });
+
+        let from = handle.output_folder();
+        let renamed = handle.shared().membrane_renamed_files();
+        let (folder, result, renamed) = tokio::task::spawn_blocking(move || {
+            let mut renamed = renamed;
+            let (folder, result) = work(from, &mut renamed);
+            (folder, result, renamed)
+        })
+        .await?;
+        *handle.shared().output_folder.write() = folder;
+        *handle.shared().membrane.renamed.lock() = renamed;
+
+        // A paused torrent keeps its storage: open it again where the files are now.
+        // An errored one makes a new one when resumed.
+        let metadata = handle.metadata.load_full();
+        if let Some(metadata) = metadata
+            && handle.with_state(|s| matches!(s, ManagedTorrentState::Paused(_)))
+        {
+            let files = self.spawner.block_in_place(|| {
+                handle
+                    .shared
+                    .storage_factory
+                    .create_and_init(handle.shared(), &metadata)
+            });
+            match files {
+                Ok(files) => {
+                    files.release_file_handles(None);
+                    handle.with_state_mut(|s| {
+                        if let ManagedTorrentState::Paused(p) = s {
+                            p.files = files;
+                        }
+                    });
+                }
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    handle.with_state_mut(|s| *s = ManagedTorrentState::Error(e));
+                    handle.state_change_notify.notify_waiters();
+                    return Ok((false, result.and(Err(anyhow::anyhow!(msg)))));
+                }
+            }
+        }
+        Ok((was_running, result))
     }
 
     /// Membrane: hash every piece on disk again, forgetting the saved progress. A torrent
