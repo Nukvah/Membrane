@@ -965,10 +965,35 @@ impl Session {
                         st = ps.next(), if !added_all => {
                             match st {
                                 Some(st) => {
-                                    let (id, st) = st?;
+                                    // Membrane: one bad entry is skipped; it used to stop the
+                                    // whole session (and the app) from starting.
+                                    let (id, st) = match st {
+                                        Ok(st) => st,
+                                        Err(e) => {
+                                            error!("error reading a saved torrent: {e:#}");
+                                            continue;
+                                        }
+                                    };
                                     let span = add_torrent_span(st.info_hash());
-                                    let (add_torrent, mut opts) = st.into_add_torrent()?;
+                                    let (add_torrent, mut opts) = match st.into_add_torrent() {
+                                        Ok(r) => r,
+                                        Err(e) => {
+                                            error!(parent: &span, "error restoring a saved torrent: {e:#}");
+                                            continue;
+                                        }
+                                    };
                                     opts.preferred_id = Some(id);
+                                    // Membrane: a torrent restored from its info hash (its
+                                    // .torrent file is gone or damaged) waits for its details
+                                    // from peers, which can take forever. The start no longer
+                                    // waits for it.
+                                    if matches!(add_torrent, AddTorrent::Url(_)) {
+                                        let s = session.clone();
+                                        session.spawn(span.clone(), "restore_from_info_hash", async move {
+                                            s.add_torrent(add_torrent, Some(opts)).await.map(|_| ())
+                                        }.instrument(span));
+                                        continue;
+                                    }
                                     let fut = session.add_torrent(add_torrent, Some(opts));
                                     let fut = fut.instrument(span);
                                     futs.push(fut);

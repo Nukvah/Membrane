@@ -20,10 +20,6 @@ pub enum Error {
         tcp: librqbit_dualstack_sockets::Error,
         utp: librqbit_utp::Error,
     },
-    #[error("uTP disabled")]
-    UtpDisabled,
-    #[error("TCP connections disabled")]
-    TcpDisabled,
 
     #[error("wrong info hash")]
     WrongInfoHash,
@@ -37,8 +33,6 @@ pub enum Error {
 
     #[error("error writing: {0:#}")]
     Write(#[source] std::io::Error),
-    #[error("error reading: {0:#}")]
-    Read(#[source] std::io::Error),
 
     #[error("timeout {0}")]
     Timeout(&'static str),
@@ -77,10 +71,6 @@ pub enum Error {
 
     #[error("read buffer is full. need_additional_bytes={need_additional_bytes}")]
     ReadBufFull { need_additional_bytes: u16 },
-
-    #[cfg(test)]
-    #[error("disconnected to simulate failure in tests")]
-    TestDisconnect,
 
     #[error("torrent is not live")]
     TorrentIsNotLive,

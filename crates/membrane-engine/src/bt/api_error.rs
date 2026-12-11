@@ -62,28 +62,6 @@ impl ApiError {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn not_implemented(msg: &'static str) -> Self {
-        Self {
-            status: Some(StatusCode::INTERNAL_SERVER_ERROR),
-            kind: ApiErrorKind::Text(msg),
-        }
-    }
-
-    pub const fn dht_disabled() -> Self {
-        Self {
-            status: Some(StatusCode::NOT_FOUND),
-            kind: ApiErrorKind::DhtDisabled,
-        }
-    }
-
-    pub const fn unauthorized() -> Self {
-        Self {
-            status: Some(StatusCode::UNAUTHORIZED),
-            kind: ApiErrorKind::Unauthorized,
-        }
-    }
-
     pub fn status(&self) -> StatusCode {
         self.status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
@@ -93,10 +71,6 @@ impl ApiError {
 pub enum ApiErrorKind {
     #[error("torrent not found {0}")]
     TorrentNotFound(TorrentIdOrHash),
-    #[error("DHT is disabled")]
-    DhtDisabled,
-    #[error("unauthorized")]
-    Unauthorized,
     #[error("{0}")]
     Text(&'static str),
 
@@ -132,8 +106,6 @@ impl Serialize for ApiError {
         let mut serr: SerializedError = SerializedError {
             error_kind: match self.kind {
                 ApiErrorKind::TorrentNotFound(_) => "torrent_not_found",
-                ApiErrorKind::DhtDisabled => "dht_disabled",
-                ApiErrorKind::Unauthorized => "unauthorized",
                 ApiErrorKind::OtherAnyhow(_) => "internal_error",
                 ApiErrorKind::OtherError(_) => "internal_error",
                 ApiErrorKind::OtherCore(_) => "internal_error",
