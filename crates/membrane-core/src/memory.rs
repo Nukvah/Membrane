@@ -14,6 +14,16 @@ pub fn process_memory() -> Option<Memory> {
     imp::read()
 }
 
+/// Hands freed memory back to the system.
+///
+/// Every peer connection, even one that fails at once, makes and frees about 16 KB of
+/// short-lived blocks. The allocator keeps the freed pages for reuse, and with peers coming
+/// and going all day the gaps between blocks still in use add up: about 0.5 KB per new peer
+/// that was never returned (`docs/ram/m7.md`). The engine calls this once a minute.
+pub fn give_back_free_memory() {
+    imp::give_back();
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     use super::Memory;
@@ -32,6 +42,15 @@ mod imp {
             resident: kib("Rss:")? * 1024,
             private: kib("Pss:")? * 1024,
         })
+    }
+
+    pub fn give_back() {
+        // SAFETY: plain call; glibc releases free pages from every arena (not only the
+        // top of the heap) and keeps the blocks in use where they are.
+        #[cfg(target_env = "gnu")]
+        unsafe {
+            libc::malloc_trim(0);
+        }
     }
 }
 
@@ -62,6 +81,29 @@ mod imp {
             private: c.PrivateUsage as u64,
         })
     }
+
+    pub fn give_back() {
+        use windows_sys::Win32::System::{
+            Memory::{HeapOptimizeResources, HeapSetInformation},
+            SystemServices::{
+                HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+            },
+        };
+        let info = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+            Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+            Flags: 0,
+        };
+        // SAFETY: a null heap handle means every heap of the process; the struct is plain
+        // data of the size passed. The heaps decommit the free memory they hold.
+        unsafe {
+            HeapSetInformation(
+                std::ptr::null_mut(),
+                HeapOptimizeResources,
+                (&raw const info).cast(),
+                std::mem::size_of::<HEAP_OPTIMIZE_RESOURCES_INFORMATION>(),
+            );
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -69,4 +111,6 @@ mod imp {
     pub fn read() -> Option<super::Memory> {
         None
     }
+
+    pub fn give_back() {}
 }

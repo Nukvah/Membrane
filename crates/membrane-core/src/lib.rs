@@ -30,7 +30,7 @@ pub use detail::{
     Cell, Crypto as PeerCrypto, Detail, File, Peer, Priority, Source as PeerSource, SourceCount, Sources, Tracker,
     TrackerStatus, Want, tracker_error,
 };
-pub use memory::{Memory, process_memory};
+pub use memory::{Memory, give_back_free_memory, process_memory};
 pub use source::Source;
 
 /// Ids of rows for magnet links still fetching their file list start here, so they
@@ -305,6 +305,16 @@ impl Engine {
             .enable_all()
             .build()
             .context("starting tokio runtime")?;
+        // Freed memory goes back to the system once a minute (see `give_back_free_memory`).
+        rt.spawn(async {
+            let mut every = tokio::time::interval(Duration::from_secs(60));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            every.tick().await;
+            loop {
+                every.tick().await;
+                let _ = tokio::task::spawn_blocking(give_back_free_memory).await;
+            }
+        });
 
         std::fs::create_dir_all(&opts.download_dir)
             .with_context(|| format!("creating {}", opts.download_dir.display()))?;

@@ -388,10 +388,17 @@ Part 5, the full RAM check (`docs/ram/m7.md`): idle 8.9 MB on Windows and 25 MB 
 local swarm 18.4 and 34.9 MB, the Windows real swarm 33.2 MB at peak, all inside the budget. The
 real swarm isn't flat over its last 10 minutes (+2.7 MB): freed memory from many short peer
 connections that the allocator keeps (about 0.7 KB per new peer, reproduced on localhost; the live
-heap stays under 8 MB). Open before M7.5 can close: make that flat, then run the real swarm again.
+heap stays under 8 MB). Fixed: the peer list rebuilt its table for addresses it already knew, and
+freed memory now goes back to the system once a minute; the real swarm again had no steady climb
+(+1.3 MB end to end over its last 10 minutes, down and back up). Left: idle with the window
+maximized at 3840×2160 is 37 MB, over budget, all of it the pixel buffer.
 
 ## Later
 
+- Engine goal: beat other torrent engines on how fast the rarest pieces arrive and on total
+  finish time under the same speed cap. First a benchmark to compete on: the same made-up swarm
+  and cap for Membrane and other clients in containers (like `tools/interop`), timing the first
+  copy of each rare piece and the finish.
 - Statistics page and RSS/automation (both have a rail button in the design).
 - Dark theme.
 - Android: a separate UI on the same `membrane-core`, with its own memory budget.
