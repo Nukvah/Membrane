@@ -1,4 +1,4 @@
-//! Peers found through a tracker only (roadmap M7.5 part 1): no DHT, no local discovery, no
+//! Peers found through a tracker only: no DHT, no local discovery, no
 //! peer exchange and no peer given by hand. A small UDP tracker run by the test keeps who
 //! announced each torrent; the seeder announces, the engine announces and gets the seeder
 //! back, downloads, and the Trackers tab shows the tracker working.

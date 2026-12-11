@@ -1,7 +1,7 @@
 //! Membrane's torrent engine.
 //!
-//! Owns a small tokio runtime and a librqbit [`Session`], and hands the UI
-//! plain snapshots of every torrent. The UI never touches librqbit types.
+//! Owns a small tokio runtime and the engine's [`Session`], and hands the UI
+//! plain snapshots of every torrent. The UI never touches engine types.
 
 use std::{
     collections::HashMap,
@@ -52,9 +52,9 @@ pub struct EngineOptions {
     pub download_limit: Option<NonZeroU32>,
     /// Global upload cap in bytes per second.
     pub upload_limit: Option<NonZeroU32>,
-    /// Most peer connections per torrent. librqbit's own default is 128.
+    /// Most peer connections per torrent.
     pub peers_per_torrent: usize,
-    /// Most peer connections across all torrents (enforced by our librqbit patch).
+    /// Most peer connections across all torrents.
     pub peers_total: usize,
     /// Where the list of torrents and their fast-resume data are kept, so they come
     /// back after a restart. `None` keeps nothing.
@@ -335,7 +335,7 @@ impl Engine {
             .map(membrane_engine::store::TorrentStore::open)
             .transpose()
             .context("opening the saved torrent list")?;
-        // librqbit opens IPv6 sockets (listener, trackers) unless told not to, and fails to
+        // The engine opens IPv6 sockets (listener, trackers) unless told not to, and fails to
         // start on a host without IPv6 (kernel booted with it off, some containers).
         let ipv4_only = !ipv6_available();
         if ipv4_only {
@@ -379,8 +379,8 @@ impl Engine {
                 ),
                 ..Default::default()
             };
-            // The DHT routing table goes in the state folder with everything else (librqbit
-            // would use an rqbit folder of its own, which an uninstall doesn't know about).
+            // The DHT routing table goes in the state folder with everything else, which an
+            // uninstall knows about.
             so.dht = opts.enable_dht.then(|| membrane_engine::session::DhtSessionConfig {
                 persistence: opts.state_dir.as_ref().map(|d| membrane_engine::bt::dht::DhtPersistenceConfig {
                     config_filename: Some(d.join("dht.json")),
@@ -1025,7 +1025,7 @@ impl Drop for Engine {
         let session = self.session.clone();
         self.rt.block_on(async move {
             // Save which pieces are done, so the next start resumes exactly here.
-            // Writes go through librqbit's background flusher; give it a moment.
+            // Writes go through the engine's background flusher; give it a moment.
             session.with_torrents(|it| it.for_each(|(_, t)| t.flush_have_pieces()));
             tokio::time::sleep(Duration::from_millis(300)).await;
             let _ = tokio::time::timeout(Duration::from_secs(2), session.stop()).await;

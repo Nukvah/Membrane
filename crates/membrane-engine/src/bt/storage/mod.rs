@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 //! Storage engine for torrent data.
 //!
 //! This is deliberately sync, not async by design, for several reasons.
@@ -37,7 +38,7 @@ use librqbit_core::lengths::ValidPieceIndex;
 
 use crate::bt::torrent_state::{ManagedTorrentShared, TorrentMetadata};
 
-/// Membrane: what went wrong with a file another program deleted or changed while
+/// What went wrong with a file another program deleted or changed while
 /// the torrent wasn't holding it open. A storage returns it from reads, writes and
 /// `check_files_unchanged`; the torrent then stops with it as its error, and the owner
 /// rechecks or removes it. Membrane never keeps a file from other programs.
@@ -77,7 +78,7 @@ pub trait StorageFactory: Send + Sync + Any {
     }
     fn clone_box(&self) -> BoxStorageFactory;
 
-    /// Membrane: the storage keeps the files on disk under the torrent's output folder,
+    /// The storage keeps the files on disk under the torrent's output folder,
     /// so session persistence can save the torrent and its fast-resume data. A
     /// middleware forwards this to what it wraps.
     fn on_disk(&self) -> bool {
@@ -202,15 +203,15 @@ pub trait TorrentStorage: Send + Sync {
         Ok(())
     }
 
-    /// Membrane: close the OS handles of one file (`Some`) or of all of them (`None`),
+    /// Close the OS handles of one file (`Some`) or of all of them (`None`),
     /// so other programs can use the files freely. A storage reopens a file the next
     /// time it is read or written. Called when a file completes and when pausing.
     fn release_file_handles(&self, _file_id: Option<usize>) {}
 
-    /// Membrane: close the handles of files nobody read or wrote for `idle`.
+    /// Close the handles of files nobody read or wrote for `idle`.
     fn release_idle_file_handles(&self, _idle: std::time::Duration) {}
 
-    /// Membrane: fail if another program deleted or changed a file while its handle
+    /// Fail if another program deleted or changed a file while its handle
     /// was closed. The torrent then stops with that error.
     fn check_files_unchanged(&self) -> anyhow::Result<()> {
         Ok(())
@@ -343,10 +344,10 @@ mod tests {
 
     #[test]
     fn test_on_disk_survives_boxing_and_wrapping() {
-        assert!(Disk::default().on_disk());
-        assert!(Disk::default().boxed().on_disk());
+        assert!(Disk.on_disk());
+        assert!(Disk.boxed().on_disk());
         let wrapped = Middleware {
-            underlying_factory: Disk::default(),
+            underlying_factory: Disk,
         };
         assert!(wrapped.clone().boxed().on_disk());
         assert!(wrapped.boxed().clone_box().on_disk());
@@ -356,14 +357,14 @@ mod tests {
     fn test_is_type_id_survives_boxing() {
         let fs = TypeId::of::<Disk>();
 
-        assert!(Disk::default().is_type_id(fs));
+        assert!(Disk.is_type_id(fs));
         // Box<U> has to forward, or the answer is the TypeId of the box itself.
-        assert!(Disk::default().boxed().is_type_id(fs));
+        assert!(Disk.boxed().is_type_id(fs));
 
         // And boxed() has to forward too, or every middleware's override is lost and the
         // answer is the middleware's own type.
         let wrapped = Middleware {
-            underlying_factory: Disk::default(),
+            underlying_factory: Disk,
         };
         assert!(wrapped.is_type_id(fs));
         assert!(wrapped.clone().boxed().is_type_id(fs));
@@ -372,7 +373,7 @@ mod tests {
         // A factory that isn't the one asked about still says so.
         assert!(
             !Middleware {
-                underlying_factory: Disk::default(),
+                underlying_factory: Disk,
             }
             .boxed()
             .is_type_id(TypeId::of::<Middleware<Disk>>())

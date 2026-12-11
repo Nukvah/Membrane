@@ -64,6 +64,17 @@ impl crate::bt::trackers::TorrentStatsProvider for PeerRxTorrentInfo {
     }
 }
 
+/// What [`Session::make_peer_rx`] needs to know about the torrent.
+pub(super) struct PeerRxFor {
+    pub info_hash: Id20,
+    pub trackers: Vec<url::Url>,
+    pub announce: bool,
+    pub force_tracker_interval: Option<Duration>,
+    pub initial_peers: Vec<SocketAddr>,
+    pub is_private: bool,
+    pub membrane: Arc<crate::bt::membrane::MembraneTorrentInfo>,
+}
+
 impl Session {
     pub fn make_peer_rx_managed_torrent(
         self: &Arc<Self>,
@@ -71,30 +82,31 @@ impl Session {
         announce: bool,
     ) -> Option<PeerStream> {
         let is_private = t.with_metadata(|m| m.info.info().private).unwrap_or(false);
-        self.make_peer_rx(
-            t.info_hash(),
-            t.shared().trackers.read().iter().cloned().collect(),
+        self.make_peer_rx(PeerRxFor {
+            info_hash: t.info_hash(),
+            trackers: t.shared().trackers.read().iter().cloned().collect(),
             announce,
-            t.shared().options.force_tracker_interval,
-            t.shared().options.initial_peers.clone(),
+            force_tracker_interval: t.shared().options.force_tracker_interval,
+            initial_peers: t.shared().options.initial_peers.clone(),
             is_private,
-            t.shared().membrane.clone(),
-        )
+            membrane: t.shared().membrane.clone(),
+        })
     }
 
-    // Get a peer stream from both DHT and trackers.
-    pub(super) fn make_peer_rx(
-        self: &Arc<Self>,
-        info_hash: Id20,
-        mut trackers: Vec<url::Url>,
-        announce: bool,
-        force_tracker_interval: Option<Duration>,
-        initial_peers: Vec<SocketAddr>,
-        is_private: bool,
-        membrane: Arc<crate::bt::membrane::MembraneTorrentInfo>,
-    ) -> Option<PeerStream> {
+    /// One stream of peers for a torrent from the DHT, local discovery, its trackers and
+    /// the peers it was given.
+    pub(super) fn make_peer_rx(self: &Arc<Self>, of: PeerRxFor) -> Option<PeerStream> {
         use crate::bt::membrane::PeerSource;
-        // Membrane: each source stamps its addresses so the peer table knows where they came from.
+        let PeerRxFor {
+            info_hash,
+            mut trackers,
+            announce,
+            force_tracker_interval,
+            initial_peers,
+            is_private,
+            membrane,
+        } = of;
+        // Each source stamps its addresses so the peer table knows where they came from.
         let stamp = |source: PeerSource| {
             let m = membrane.clone();
             move |addr: SocketAddr| {

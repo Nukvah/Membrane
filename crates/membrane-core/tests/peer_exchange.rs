@@ -1,4 +1,4 @@
-//! A magnet link and peer exchange together (roadmap M7.5 part 2). Three sessions on
+//! A magnet link and peer exchange together. Three sessions on
 //! localhost: a seeder, a middle peer that downloads slowly from the seeder, and the engine,
 //! which is given only the middle peer and a magnet link. The engine gets the metadata from
 //! the middle peer and finishes long before the middle peer alone could have sent it

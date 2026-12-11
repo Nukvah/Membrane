@@ -19,7 +19,7 @@ pub fn process_memory() -> Option<Memory> {
 /// Every peer connection, even one that fails at once, makes and frees about 16 KB of
 /// short-lived blocks. The allocator keeps the freed pages for reuse, and with peers coming
 /// and going all day the gaps between blocks still in use add up: about 0.5 KB per new peer
-/// that was never returned (`docs/ram/m7.md`). The engine calls this once a minute.
+/// that is never returned. The engine calls this once a minute.
 pub fn give_back_free_memory() {
     imp::give_back();
 }

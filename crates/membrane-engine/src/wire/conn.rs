@@ -1,4 +1,4 @@
-//! One peer connection, from connecting to its end (M7.4 part 4), from librqbit's
+//! One peer connection, from connecting to its end, from librqbit's
 //! `peer_connection.rs`: the encrypted handshake if any (see [`super::mse`]), the
 //! BitTorrent handshake and extension handshake, then a reader that hands each message to
 //! the torrent ([`WireHandler`]) and a writer that sends what the torrent asks for, with
@@ -337,7 +337,7 @@ impl PeerConnection<'_> {
                 // normal, and some clients close one that has been quiet for 2 minutes.
                 .unwrap_or_else(|| Duration::from_secs(60));
 
-            // no unchoke here any more; the choker sends it (see crate::choke).
+            // No unchoke here: the choker sends it (see crate::choke).
 
             let mut broadcast_closed = false;
 

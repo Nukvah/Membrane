@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 // The main logic of rqbit is here - connecting to peers, reading and writing messages
 // to them, tracking peer state etc.
 //
@@ -104,10 +105,7 @@ use crate::session::CheckedIncomingConnection;
 use self::{
     peer::{
         PeerRx, PeerState, PeerTx, RemoveInflightRequestResult,
-        stats::{
-            atomic::PeerCountersAtomic as AtomicPeerCounters,
-            snapshot::{PeerStatsFilter, PeerStatsSnapshot},
-        },
+        stats::atomic::PeerCountersAtomic as AtomicPeerCounters,
     },
     peers::PeerStates,
     stats::{atomic::AtomicStats, snapshot::StatsSnapshot},
@@ -119,7 +117,7 @@ use super::{
     utils::{TimedExistence, timeit},
 };
 
-/// Membrane: the order files are downloaded in. High priority files first (in the
+/// The order files are downloaded in. High priority files first (in the
 /// order given), then everything else sorted by name, since many torrents list
 /// their files in random order.
 pub(crate) fn membrane_file_order(
@@ -149,7 +147,7 @@ pub(crate) struct TorrentStateLocked {
 
     // The sorted file list in which order to download them.
     file_priorities: FilePriorities,
-    // Membrane: how many of them are files to fetch first.
+    // How many of them are files to fetch first.
     membrane_first_files: usize,
 
     // If this is None, then it was already used
@@ -194,7 +192,7 @@ impl TorrentStateLocked {
 
 const FLUSH_BITV_EVERY_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Membrane: how often to close idle file handles and look for files other programs
+/// How often to close idle file handles and look for files other programs
 /// deleted or changed, and how long a file must go unused before its handle is closed,
 /// so seeding doesn't keep files open for good.
 const MEMBRANE_FILE_IDLE_CHECK: Duration = Duration::from_secs(10);
@@ -249,11 +247,11 @@ pub struct TorrentStateLive {
         tokio::sync::mpsc::UnboundedSender<WriterRequest>,
         ChunkInfo,
     )>,
-    // Membrane: decides who we upload to (crate::bt::choke). Rounds run in task_choker.
+    // Decides who we upload to (crate::bt::choke). Rounds run in task_choker.
     membrane_choker: parking_lot::Mutex<Box<dyn crate::bt::choke::Choker>>,
     membrane_choke_notify: Notify,
 
-    // Membrane: the torrent's own traffic is `shared.membrane.traffic`; this is the
+    // The torrent's own traffic is `shared.membrane.traffic`; this is the
     // session's, kept here so the hot paths don't upgrade a weak pointer per block.
     session_traffic: Option<Arc<dyn Traffic>>,
 }
@@ -291,7 +289,7 @@ impl TorrentStateLive {
         let have_bytes = paused.chunk_tracker.get_hns().have_bytes;
         let lengths = *paused.chunk_tracker.get_lengths();
 
-        // Membrane: files marked high priority first, then the rest by name.
+        // Files marked high priority first, then the rest by name.
         let (file_priorities, membrane_first_files) = membrane_file_order(
             &paused.metadata.file_infos,
             &paused.shared.membrane.high_priority_files(),
@@ -522,7 +520,7 @@ impl TorrentStateLive {
         Ok(AddIncomingPeerResult::Added)
     }
 
-    /// Membrane: a full choke round every 10 s, and a round that only unchokes whenever a
+    /// A full choke round every 10 s, and a round that only unchokes whenever a
     /// peer becomes interested.
     async fn membrane_task_choker(self: Arc<Self>) -> crate::bt::Result<()> {
         const ROUND: Duration = Duration::from_secs(10);
@@ -620,7 +618,7 @@ impl TorrentStateLive {
                     _ = session.upload(len) => {}
                 }
             }
-            // Membrane: choked while it waited for its turn: its requests are dropped,
+            // Choked while it waited for its turn: its requests are dropped,
             // or rejected with the fast extension.
             match self.peers.with_live(addr, |l| (l.am_choking, l.fast)) {
                 None | Some((true, false)) => continue,
@@ -928,7 +926,7 @@ impl TorrentStateLive {
     fn set_peer_live(&self, handle: PeerHandle, h: Handshake, connection_kind: ConnectionKind) {
         self.peers.with_peer_mut(handle, "set_peer_live", |p| {
             p.connecting_to_live(h.peer_id, &self.peers, connection_kind);
-            // Membrane: our wire always offers the fast extension, so it is on when the
+            // Our wire always offers the fast extension, so it is on when the
             // peer offers it too.
             if let Some(l) = p.get_live_mut() {
                 l.fast = h.supports_fast();
@@ -938,11 +936,6 @@ impl TorrentStateLive {
 
     pub fn get_uploaded_bytes(&self) -> u64 {
         self.stats.uploaded_bytes.load(Ordering::Relaxed)
-    }
-    pub fn get_downloaded_bytes(&self) -> u64 {
-        self.stats
-            .downloaded_and_checked_bytes
-            .load(Ordering::Acquire)
     }
 
     pub fn get_approx_have_bytes(&self) -> u64 {
@@ -990,18 +983,6 @@ impl TorrentStateLive {
         }
     }
 
-    pub fn per_peer_stats_snapshot(&self, filter: PeerStatsFilter) -> PeerStatsSnapshot {
-        PeerStatsSnapshot {
-            peers: self
-                .peers
-                .states
-                .iter()
-                .filter(|e| filter.state.matches(e.value().get_state()))
-                .map(|e| (e.key().to_string(), e.value().into()))
-                .collect(),
-        }
-    }
-
     pub async fn wait_until_completed(&self) {
         if self.is_finished() {
             return;
@@ -1009,7 +990,7 @@ impl TorrentStateLive {
         self.finished_notify.notified().await;
     }
 
-    /// Membrane: write the finished-pieces bitfield to disk (before quitting).
+    /// Write the finished-pieces bitfield to disk (before quitting).
     pub(crate) fn flush_bitv(&self) {
         self.lock_write("flush_bitv")
             .try_flush_bitv(&self.shared, false);
@@ -1023,7 +1004,7 @@ impl TorrentStateLive {
         // It should be impossible to make a fatal error after pausing.
         g.fatal_errors_tx.take();
 
-        // Membrane: save the finished-pieces bitfield now. Otherwise up to
+        // Save the finished-pieces bitfield now. Otherwise up to
         // FLUSH_BITV_EVERY_BYTES of progress is forgotten if the app quits while paused.
         g.try_flush_bitv(&self.shared, false);
 
@@ -1035,7 +1016,7 @@ impl TorrentStateLive {
         let chunk_tracker = piece_tracker.into_chunks();
 
         let files = self.files.take()?;
-        // Membrane: a paused torrent holds no files open, so other programs can open,
+        // A paused torrent holds no files open, so other programs can open,
         // move or delete them. They are reopened when the torrent next needs them.
         files.release_file_handles(None);
 
@@ -1097,7 +1078,7 @@ impl TorrentStateLive {
             .take_while(|(_, fi)| fi.piece_range.contains(&id.get()))
         {
             let remaining = pieces.update_file_have_on_piece_completed(id, idx, file_info);
-            // Membrane: close the finished file's write handle; reads (seeding) reopen
+            // Close the finished file's write handle; reads (seeding) reopen
             // it read-only, which other programs can open alongside.
             if remaining == 0 {
                 self.files.release_file_handles(Some(idx));
@@ -1152,7 +1133,7 @@ impl TorrentStateLive {
     }
 }
 
-// Membrane: what peer exchange tells other peers (see crate::bt::exchange).
+// What peer exchange tells other peers (see crate::bt::exchange).
 impl crate::bt::exchange::LivePeers for TorrentStateLive {
     fn live_peers(&self, out: &mut HashSet<SocketAddr>) {
         out.clear();
@@ -1162,7 +1143,7 @@ impl crate::bt::exchange::LivePeers for TorrentStateLive {
 
 const DEFAULT_PEER_REQUEST_WINDOW: usize = 128;
 
-/// Membrane: what the chunk requester found when it went to ask for a block.
+/// What the chunk requester found when it went to ask for a block.
 enum AddRequest {
     /// The block is now in flight with this peer: send the request.
     Added,
@@ -1248,7 +1229,7 @@ impl WireHandler for &'_ PeerHandler {
                 Message::Bitfield(b) => self
                     .on_bitfield(b.clone_to_owned(None))
                     .context("on_bitfield")?,
-                // Membrane: the fast extension (BEP 6).
+                // The fast extension (BEP 6).
                 Message::HaveAll => self.on_have_all_or_none(true),
                 Message::HaveNone => self.on_have_all_or_none(false),
                 Message::Reject(request) => self.on_reject(request).context("on_reject")?,
@@ -1259,7 +1240,7 @@ impl WireHandler for &'_ PeerHandler {
                 Message::Unchoke => self.on_i_am_unchoked(),
                 Message::Interested => self.on_peer_interested(),
                 Message::Piece(piece) => {
-                    // Membrane: count every block that arrives and pace it (see limits.rs).
+                    // Count every block that arrives and pace it (see limits.rs).
                     if let Some(len) = u32::try_from(piece.len()).ok().and_then(NonZeroU32::new) {
                         self.state.shared.membrane.traffic.arrived(len).await;
                         if let Some(session) = &self.state.session_traffic {
@@ -1275,7 +1256,7 @@ impl WireHandler for &'_ PeerHandler {
                 }
                 Message::Have(h) => self.on_have(h),
                 Message::NotInterested => {
-                    // Membrane: frees its upload slot (see crate::bt::choke).
+                    // Frees its upload slot (see crate::bt::choke).
                     self.state.peers.mark_peer_interested(self.addr, false);
                 }
                 Message::Cancel(_) => {
@@ -1307,7 +1288,7 @@ impl WireHandler for &'_ PeerHandler {
                             self.addr
                         );
                     } else {
-                        // Membrane: unless the user switched peer exchange off.
+                        // Unless the user switched peer exchange off.
                         if self.pex_allowed() {
                             self.on_pex_message(pex);
                         }
@@ -1371,7 +1352,7 @@ impl WireHandler for &'_ PeerHandler {
                     self.state.file_ops().read_chunk(self.addr, chunk, buf)
                 })
                 .await;
-            // Membrane: a file deleted or changed by another program stops the torrent
+            // A file deleted or changed by another program stops the torrent
             // with an error, like a failed write does, instead of failing peer by peer.
             if let Err(e) = &r
                 && e.downcast_ref::<OutsideChange>().is_some()
@@ -1398,7 +1379,7 @@ impl WireHandler for &'_ PeerHandler {
             }
         }
 
-        // Membrane: membrane-engine's peer exchange sends the lists.
+        // Membrane-engine's peer exchange sends the lists.
         let pex = self
             .state
             .torrent()
@@ -1520,8 +1501,8 @@ impl PeerHandler {
             PeerState::Live(live) => {
                 let mut g = self.state.lock_write("mark_chunk_requests_canceled");
 
-                // Release all pieces owned by this peer (fixes the bug where pieces
-                // could be in both queue_pieces AND inflight_pieces after peer death)
+                // Release all pieces owned by this peer, so none stays in flight for a
+                // dead peer.
                 let released = g.get_pieces_mut()?.release_pieces_owned_by(self.addr);
                 if released > 0 {
                     trace!(
@@ -1679,7 +1660,7 @@ impl PeerHandler {
     }
 
     fn on_download_request(&self, request: Request) -> anyhow::Result<()> {
-        // Membrane: a choked peer's requests are dropped (BEP 3), not an error: it may have
+        // A choked peer's requests are dropped (BEP 3), not an error: it may have
         // sent them before our choke reached it.
         // With the fast extension it gets a reject instead.
         match self
@@ -1753,7 +1734,7 @@ impl PeerHandler {
                 }
                 match live.bitfield.get_mut(have as usize) {
                     Some(mut v) => {
-                        // Membrane: count it once for rarest first.
+                        // Count it once for rarest first.
                         if !*v && let Some(a) = &self.state.peers.availability {
                             a.add_one(have);
                         }
@@ -1794,7 +1775,7 @@ impl PeerHandler {
         Ok(())
     }
 
-    /// Membrane: "have all" or "have none" instead of a bitfield (fast extension).
+    /// "have all" or "have none" instead of a bitfield (fast extension).
     fn on_have_all_or_none(&self, all: bool) {
         let total = self.state.lengths.total_pieces() as usize;
         let mut bf = BF::from_boxed_slice(
@@ -1819,7 +1800,7 @@ impl PeerHandler {
         self.on_bitfield_notify.notify_waiters();
     }
 
-    /// Membrane: the peer won't send a block we asked for (fast extension). The piece goes
+    /// The peer won't send a block we asked for (fast extension). The piece goes
     /// back to the queue, with the rest of its requests to this peer cancelled, so that
     /// any peer can fetch what is missing.
     fn on_reject(&self, request: Request) -> anyhow::Result<()> {
@@ -1856,7 +1837,7 @@ impl PeerHandler {
         Ok(())
     }
 
-    /// Membrane: gives pieces this peer was fetching back to the queue. Whether any went;
+    /// Gives pieces this peer was fetching back to the queue. Whether any went;
     /// the caller wakes the other peers then (`new_pieces_notify`). Called with the
     /// peer's lock held, which comes before the state lock.
     fn release_pieces(&self, pieces: &[ValidPieceIndex]) -> bool {
@@ -1960,7 +1941,7 @@ impl PeerHandler {
                 }
             }
 
-            // Membrane: interested only in a peer that has a piece we need (BEP 3).
+            // Interested only in a peer that has a piece we need (BEP 3).
             // Checked while not interested, and when there is nothing to pick; its haves
             // (and a bitfield) wake us.
             if !interested {
@@ -2005,7 +1986,7 @@ impl PeerHandler {
             };
 
             for chunk in self.state.lengths.iter_chunk_infos(next) {
-                // Membrane: a piece taken over from another peer, or after a pause, may
+                // A piece taken over from another peer, or after a pause, may
                 // have blocks written already. Don't download them twice.
                 if self
                     .state
@@ -2032,7 +2013,7 @@ impl PeerHandler {
 
                 self.wait_for_request_slot().await;
 
-                // Membrane: the piece may have been taken from us meanwhile (a faster peer
+                // The piece may have been taken from us meanwhile (a faster peer
                 // took it over, the peer rejected a block, or it choked us). Then the rest
                 // of it is no longer ours to ask for. Checked under the peer's lock, which
                 // a takeover needs to cancel our requests, so none slips through.
@@ -2094,7 +2075,7 @@ impl PeerHandler {
 
     fn on_i_am_choked(&self) {
         self.lock_flow_control("i_am_choked = true").i_am_choked = true;
-        // Membrane: without the fast extension a choke drops every request we made
+        // Without the fast extension a choke drops every request we made
         // (BEP 3): give their pieces back now instead of waiting for another peer to take
         // them over. With it, each request still gets its block or a reject.
         let released = self
@@ -2113,7 +2094,7 @@ impl PeerHandler {
     fn on_peer_interested(&self) {
         trace!("peer is interested");
         self.state.peers.mark_peer_interested(self.addr, true);
-        // Membrane: unchoke it now if there is a free slot.
+        // Unchoke it now if there is a free slot.
         self.state.membrane_choke_notify.notify_one();
     }
 
@@ -2275,9 +2256,8 @@ impl PeerHandler {
                 None => return Ok(()),
             };
 
-            // Membrane: a piece that can't be read back for its check goes back to the
-            // queue, and the torrent stops with the error, as on a failed write. It was
-            // lost before: neither queued nor in flight, and the torrent never finished.
+            // A piece that can't be read back for its check goes back to the
+            // queue, and the torrent stops with the error, as on a failed write.
             let hash_ok = match state.file_ops().check_piece(chunk_info.piece_index) {
                 Ok(ok) => ok,
                 Err(e) => {
@@ -2377,7 +2357,7 @@ impl PeerHandler {
             .try_into()?;
 
         if piece_id as usize >= total_pieces {
-            // Membrane: a reject (BEP 9) instead of dropping the peer.
+            // A reject (BEP 9) instead of dropping the peer.
             self.tx
                 .send(WriterRequest::UtMetadata(UtMetadata::Reject(piece_id)))
                 .context("error sending UtMetadata: channel closed")?;
@@ -2400,7 +2380,7 @@ impl PeerHandler {
         Ok(())
     }
 
-    /// Membrane: peer exchange is off for private torrents and when the user turned it off.
+    /// Peer exchange is off for private torrents and when the user turned it off.
     fn pex_allowed(&self) -> bool {
         !self.state.metadata.info.info().private
             && !self
@@ -2412,7 +2392,7 @@ impl PeerHandler {
     }
 
     fn on_pex_message(&self, msg: UtPex<ByteBuf<'_>>) {
-        // Membrane: membrane-engine's peer exchange picks the peers worth trying.
+        // Membrane-engine's peer exchange picks the peers worth trying.
         let Some(session) = self.state.torrent().session.upgrade() else {
             return;
         };
@@ -2432,7 +2412,7 @@ impl PeerHandler {
         }
     }
 
-    /// Membrane: whether the peer has a piece we still need.
+    /// Whether the peer has a piece we still need.
     fn peer_has_wanted(&self) -> bool {
         self.state
             .peers

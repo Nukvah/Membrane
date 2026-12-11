@@ -1,4 +1,4 @@
-//! The torrent's files on disk, plugged into librqbit through its `StorageFactory` and
+//! The torrent's files on disk, plugged into `bt` through its `StorageFactory` and
 //! `TorrentStorage` traits.
 //!
 //! [`check`] checks the files when a torrent starts.

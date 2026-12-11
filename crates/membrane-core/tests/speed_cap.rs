@@ -1,5 +1,5 @@
 //! Speed caps hold, and the bytes counted (what the data cap and Statistics read) match the
-//! bytes moved. Roadmap M7.2: a 600 KB/s cap stays under 630 KB/s as a 5-second average,
+//! bytes moved: a 600 KB/s cap stays under 630 KB/s as a 5-second average,
 //! and counts are within 1%.
 
 use std::{

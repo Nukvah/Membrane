@@ -1,5 +1,6 @@
-//! Membrane: the connection itself moved to `membrane_engine::wire` (M7.4 part 4, see
-//! `peer_wire`); what stays is its options.
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
+//! Options for peer connections; the connections themselves are `crate::wire`'s (see
+//! `peer_wire`).
 
 use std::time::Duration;
 

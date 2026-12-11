@@ -1,6 +1,6 @@
 //! Picking a listening port that both TCP and UDP (uTP) can open.
 //!
-//! librqbit binds TCP first and then UDP on the same number. With port 0 the OS picks a
+//! The session binds TCP first and then UDP on the same number. With port 0 the OS picks a
 //! TCP port that may sit in a range Windows reserves for UDP (os error 10013), and uTP
 //! then doesn't listen at all. So Membrane picks the number itself and checks both.
 

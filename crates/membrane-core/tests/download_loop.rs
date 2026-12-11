@@ -1,4 +1,4 @@
-//! The download loop (M7.5 part 3, step 3c), seen from a plain TCP client that talks to
+//! The download loop, seen from a plain TCP client that talks to
 //! a downloading Membrane session byte by byte: once a piece is taken back from a peer
 //! (it rejected a block, or choked us), Membrane stops asking that peer for the rest of
 //! that piece.

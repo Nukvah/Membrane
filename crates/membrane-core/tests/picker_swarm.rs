@@ -1,4 +1,4 @@
-//! The piece picker on a local swarm (roadmap M7.3): pausing and resuming wastes little,
+//! The piece picker on a local swarm: pausing and resuming wastes little,
 //! and a slow peer doesn't hold up the end of a download.
 
 use std::{

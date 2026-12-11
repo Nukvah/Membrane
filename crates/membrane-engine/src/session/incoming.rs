@@ -32,7 +32,7 @@ impl Session {
             .read_write_timeout
             .unwrap_or_else(|| Duration::from_secs(10));
 
-        // Membrane: the handshake, encrypted or not, is read by the wire (see `peer_wire`).
+        // The handshake, encrypted or not, is read by the wire (see `peer_wire`).
         let hashes: Vec<Id20> = self
             .db
             .read()

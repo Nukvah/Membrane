@@ -1,4 +1,4 @@
-//! Move and Rename change a torrent in place (M7.5 part 4b): it keeps its place in the list
+//! Move and Rename change a torrent in place: it keeps its place in the list
 //! and its progress, never shows 0 % or "Checking", and a running one carries on.
 
 use std::{

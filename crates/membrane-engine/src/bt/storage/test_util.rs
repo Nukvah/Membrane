@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 // A storage that records what reached it, to check the wrappers around one against.
 //
 // A middleware is transparent: anything it has no opinion about has to reach what it

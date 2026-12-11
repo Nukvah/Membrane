@@ -78,7 +78,7 @@ def window(W, H, state="busy"):
             f'<div class="set" style="flex:1;min-height:0"><div class="col">{body}</div></div>{foot(state)}</div></div>')
 
 FONTS = "".join(
-    f"@font-face{{font-family:Funnel;src:url(../../../../../crates/membrane-app/ui/fonts/FunnelSans-{n}.ttf);font-weight:{w}}}"
+    f"@font-face{{font-family:Funnel;src:url(../../../../crates/membrane-app/ui/fonts/FunnelSans-{n}.ttf);font-weight:{w}}}"
     for n, w in [("Light", 300), ("Regular", 400), ("Medium", 500), ("SemiBold", 600), ("Bold", 700)])
 
 def page(b, w, h):

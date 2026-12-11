@@ -1,4 +1,4 @@
-//! Membrane's torrent store (M7.5 part 4): what the session keeps of each torrent between
+//! Membrane's torrent store: what the session keeps of each torrent between
 //! runs, in the state folder.
 //!
 //! - `torrents.json`: the list, in list order. Each torrent's folder, the files to
@@ -8,10 +8,8 @@
 //! - `<info hash>.bitv`: its finished pieces (written by the session's fast resume,
 //!   `bt::bitv_factory`, not here).
 //!
-//! It replaces librqbit's JSON session store (`session.json`) and the three files
-//! Membrane kept beside it because librqbit had no place for them (`renames.txt`,
-//! `priorities.txt`, `sequential.txt`). Those are read once, moved into `torrents.json`
-//! and deleted ([`migrate`]).
+//! A state folder from an older Membrane (`session.json`, `renames.txt`, `priorities.txt`,
+//! `sequential.txt`) is read once, moved into `torrents.json` and deleted ([`migrate`]).
 //!
 //! Every write goes to a temporary file that is synced before it replaces the old one,
 //! so a power cut leaves either the old or the new copy, never a cut-off one.

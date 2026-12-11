@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 pub mod stats;
 
 use std::collections::HashSet;
@@ -30,7 +31,7 @@ pub(crate) struct Peer {
     state: PeerState,
     pub stats: stats::atomic::PeerStats,
     pub outgoing_address: Option<SocketAddr>,
-    /// Membrane: where the address came from.
+    /// Where the address came from.
     pub(crate) source: crate::bt::membrane::PeerSource,
 }
 
@@ -262,7 +263,7 @@ pub(crate) struct LivePeerState {
     #[allow(dead_code)]
     peer_id: Id20,
 
-    /// Membrane: name and encryption come from the wire (`WireHandler::membrane_peer_info`).
+    /// Name and encryption come from the wire (`WireHandler::membrane_peer_info`).
     pub client_name: Option<String>,
     pub crypto: crate::bt::peer_wire::WireCrypto,
 
@@ -290,11 +291,11 @@ pub(crate) struct LivePeerState {
     // The main channel to send requests to peer.
     pub tx: PeerTx,
 
-    /// Membrane: we don't let it download from us. Connections start choked; the choker
+    /// We don't let it download from us. Connections start choked; the choker
     /// unchokes (see `crate::bt::choke`).
     pub am_choking: bool,
 
-    /// Membrane: both sides offered the fast extension (BEP 6). Every request we get is
+    /// Both sides offered the fast extension (BEP 6). Every request we get is
     /// then answered, with its block or a reject; requests to us are not dropped silently.
     pub fast: bool,
 
@@ -312,8 +313,7 @@ impl LivePeerState {
             peer_id,
             client_name: None,
             crypto: Default::default(),
-            // Membrane: interested only once it says so; it then asks the choker for a
-            // slot (callers used to pass true for incoming peers, when everyone was unchoked).
+            // Interested only once it says so; it then asks the choker for a slot.
             peer_interested: initial_interested,
             bitfield: BF::default(),
             seeder: false,
@@ -359,7 +359,7 @@ impl LivePeerState {
         }
     }
 
-    /// Membrane: a choke without the fast extension drops every request (BEP 3). Forgets
+    /// A choke without the fast extension drops every request (BEP 3). Forgets
     /// them, tolerating blocks already on their way. Returns the pieces they were for.
     pub fn membrane_forget_all(&mut self) -> Vec<ValidPieceIndex> {
         let mut pieces: Vec<ValidPieceIndex> = self

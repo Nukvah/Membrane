@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::marker::PhantomData;
 
 use anyhow::Context;
@@ -329,10 +330,9 @@ mod tests {
         (info, file_infos)
     }
 
-    // A block that starts where a file ends touched that file for 0 bytes: a finished
-    // file's handle, closed so other programs can use it, was reopened for writing, and a
-    // file that is gone (not selected, deleted by the user) stopped the torrent as
-    // "files missing".
+    // A block that starts where a file ends must not touch that file: a finished file
+    // would be reopened for writing, and a missing one (not selected, deleted by the user)
+    // would stop the torrent as "files missing".
     #[test]
     fn a_block_at_a_file_boundary_touches_only_its_own_file() {
         let (info, file_infos) = two_files();

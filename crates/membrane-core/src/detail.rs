@@ -338,7 +338,7 @@ pub(crate) fn build(
 }
 
 /// The pieces grid of a paused torrent: what we have, nothing about peers.
-/// Cells cover pieces the same way as for a running torrent (see librqbit's
+/// Cells cover pieces the same way as for a running torrent (see the engine's
 /// `membrane_detail`).
 fn offline_cells(t: &ManagedTorrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
     let total = d.total_pieces as usize;
@@ -503,7 +503,7 @@ fn files(
     renamed: &HashMap<usize, std::path::PathBuf>,
 ) -> Vec<File> {
     let stats = t.stats();
-    // Look-up tables: `contains` on the lists was quadratic for big torrents.
+    // Look-up tables: `contains` on the lists would be quadratic for big torrents.
     let mark = |list: &[usize]| {
         let mut v = vec![false; list.iter().max().map_or(0, |m| m + 1)];
         for &i in list {

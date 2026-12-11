@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/app/readme/overview-light.png" width="49%" alt="Torrent list with the Overview tab, light theme">
-  <img src="docs/app/readme/overview-dark.png" width="49%" alt="Torrent list with the Overview tab, dark theme">
+  <img src="docs/screenshots/overview-light.png" width="49%" alt="Torrent list with the Overview tab, light theme">
+  <img src="docs/screenshots/overview-dark.png" width="49%" alt="Torrent list with the Overview tab, dark theme">
 </p>
 
 ## Features
@@ -20,14 +20,16 @@
   (Ctrl+V), or by dropping `.torrent` files on the window. Pick files, the save folder (with
   favourites) and whether to start right away; magnets fetch their file list while the dialog is open.
 - **The list:** pause, resume and remove one or many torrents, filter (Downloading, Seeding, Paused,
-  Errors), search by name and sort by any column. Errors such as a full disk or a missing folder
+  Completed, Errors, starred folders), search by name and sort by size, progress, status, speed,
+  time left, peers, ratio, date added or name. Errors such as a full disk or a missing folder
   show on the row. Everything is kept across restarts without rechecking every piece.
-- **Detail panel** for the selected torrent:
-  - **Overview:** live pieces map, percent done, time left, speeds, peers, availability and ratio.
-  - **Trackers:** status, seeds, peers and next announce, errors in words; add a tracker.
-  - **Peers:** country flag, client, progress, speeds, uTP or TCP.
+- **Detail panel** for the selected torrent, with its speed over the last minute, progress,
+  peers, ratio and folder on top:
+  - **Overview:** live pieces map and the fastest peers.
+  - **Trackers:** status, seeds, leeches and next announce, errors in words; add a tracker.
+  - **Peers:** country flag, client, progress, speeds, uTP or TCP, encrypted or not.
   - **Files:** tree with checkboxes, progress and priority, search, rename.
-  - **Speed:** down and up over the last minutes, with the limits drawn in.
+- **Statistics:** what was downloaded and uploaded per day and month.
 - **Right-click menus** for torrents and files, per-torrent options, sequential download,
   **create a torrent** and **export the .torrent**.
 - **Settings**, applied right away:
@@ -44,17 +46,19 @@
   magnet links and `.torrent` files opened from elsewhere, and a handler for both.
 
 <p align="center">
-  <img src="docs/app/readme/settings-general.png" width="70%" alt="Settings, General">
+  <img src="docs/screenshots/settings-general.png" width="70%" alt="Settings, General">
 </p>
 
 ## Status
 
-Pre-release. Milestones M0 to M5 of the [roadmap](docs/ROADMAP.md) are built; packaging for the
-first release (M6) is in progress. Windows and Debian are the targets; Android may follow, macOS is not planned.
+Pre-release: the app, the packages and Membrane's own engine are built, and v0.1 is close.
+What is left is in the [roadmap](docs/ROADMAP.md). Windows and Debian are the targets;
+Android may follow, macOS is not planned.
 
-Built on [librqbit](https://github.com/ikatson/rqbit) (Apache-2.0), whose code is becoming
-Membrane's own engine in `crates/membrane-engine`, and [Slint](https://slint.dev) with its software renderer (`crates/membrane-app`).
-The design for every screen, light and dark, is in [docs/design](docs/design/README.md).
+The engine (`crates/membrane-engine`) grew out of [librqbit](https://github.com/ikatson/rqbit)
+(Apache-2.0); librqbit's DHT, uTP and UPnP crates are used as they are. The UI
+is [Slint](https://slint.dev) with its software renderer (`crates/membrane-app`); the design is
+in [docs/design](docs/design/README.md).
 
 ## Install
 
@@ -99,56 +103,16 @@ Wayland; under Wayland a magnet link dragged from a browser can be dropped too.
 
 ## Development
 
-Environment variables:
-
-| Variable | Effect |
-|---|---|
-| `MEMBRANE_RSS_LOG=1` | Print memory (RSS and PSS on Linux, Working Set and Private Bytes on Windows), peers and speeds to stderr every 5 s. |
-| `MEMBRANE_PEERS=ip:port,...` | Hand these peers to every torrent, for local swarm testing. |
-| `MEMBRANE_DOWN_LIMIT=bytes_per_sec` | Cap the download speed (wins over Settings). |
-| `MEMBRANE_UP_LIMIT=bytes_per_sec` | Cap the upload speed (wins over Settings). |
-| `MEMBRANE_THEME=light\|dark` | Force the light or dark theme instead of the theme setting. |
-| `MEMBRANE_TEST_LOCAL_IS_PUBLIC=1` | Count peers on local addresses as "from the internet" for the port check (local swarm tests). |
-| `RUST_LOG=...` | Log filter (defaults to warnings). |
-
-### Local swarm for testing
-
-`local_swarm` seeds made-up test torrents on localhost, so memory can be measured without internet peers:
-
-```sh
-cargo run --release -p membrane-core --example local_swarm -- /tmp/swarm 10 1000 51413
-MEMBRANE_RSS_LOG=1 MEMBRANE_PEERS=127.0.0.1:51413 MEMBRANE_DOWN_LIMIT=25000000 \
-  cargo run --release -p membrane-app -- --dir /tmp/dl /tmp/swarm/*.torrent
-```
-
-### Many peers, without a window
-
-`crowd` starts many slow peers on localhost (each its own session, TCP and uTP), and `soak`
-runs the engine without a window and prints peers, speeds and memory every 10 s:
-
-```sh
-cargo run --release -p membrane-core --example local_swarm -- /tmp/swarm 2 300 51413
-cargo run --release -p membrane-core --example crowd -- /tmp/crowd 20000 220 127.0.0.1:51413 \
-  /tmp/swarm/0.torrent /tmp/swarm/1.torrent > /tmp/crowd.txt
-MEMBRANE_PEERS="127.0.0.1:51413,$(cat /tmp/crowd.txt)" MEMBRANE_DOWN_LIMIT=1000000 \
-  cargo run --release -p membrane-core --example soak -- /tmp/dl 10 /tmp/swarm/*.torrent
-```
-
-Adding addresses where nothing listens to `MEMBRANE_PEERS` imitates the many unreachable
-peers of a real swarm. `MEMBRANE_PEERS_PER_TORRENT` and `MEMBRANE_PEERS_TOTAL` change the
-connection limits (100 and 500 by default).
-
-For heap profiles, build with `cargo build --profile profiling` (release with line tables)
-and run under `heaptrack`.
-
-Memory measurements: [docs/prototype-ram.md](docs/prototype-ram.md), [docs/ram/m1.md](docs/ram/m1.md), [docs/ram/m2.md](docs/ram/m2.md).
+Environment variables, the local test swarms, the interop tests with other clients and how
+memory is checked: [docs/development.md](docs/development.md).
 
 ## Licences
 
 Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
 option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` with cargo-about.
 
-- librqbit is Apache-2.0. Its code, with Membrane's changes, now lives in `crates/membrane-engine/src/bt` (notice in `bt/LICENSE`), see [vendor/README.md](vendor/README.md).
+- librqbit is Apache-2.0. Its code, with Membrane's changes, lives in `crates/membrane-engine/src/bt`
+  (notice in `bt/LICENSE`); patched crates are listed in [vendor/README.md](vendor/README.md).
 - Slint is used under its royalty-free desktop licence; the app credits it in Settings › About.
 - The Funnel Sans and Roboto Mono fonts are under the SIL Open Font License, see
   [crates/membrane-app/ui/fonts](crates/membrane-app/ui/fonts/README.md).

@@ -1,4 +1,4 @@
-//! The fast extension (BEP 6, roadmap M7.4 part 4b), seen from a plain TCP client that
+//! The fast extension (BEP 6), seen from a plain TCP client that
 //! talks to a Membrane session byte by byte: "have all" or "have none" instead of the
 //! bitfield, and a reject for a request while choked. Without the extension in the
 //! client's handshake, the old messages and silence instead.

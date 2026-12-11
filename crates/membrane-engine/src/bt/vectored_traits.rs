@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::{future::poll_fn, io::IoSliceMut, pin::Pin, task::Poll};
 
 use tokio::io::AsyncRead;
@@ -30,7 +31,7 @@ impl<T: ?Sized + AsyncReadVectored> AsyncReadVectored for Box<T> {
     }
 }
 
-#[allow(async_fn_in_trait)] // Membrane: public for membrane-engine's wire
+#[allow(async_fn_in_trait)] // public for `crate::wire`
 pub trait AsyncReadVectoredExt {
     async fn read_vectored(&mut self, vec: &mut [IoSliceMut<'_>]) -> std::io::Result<usize>;
 }

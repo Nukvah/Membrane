@@ -508,6 +508,18 @@ pub fn slider_rate(pos: f32) -> Rate {
 }
 
 #[cfg(test)]
+impl Rate {
+    /// 1000 KB/s reads as 1 MB/s.
+    fn min_unit(self) -> Rate {
+        if self.unit == RateUnit::Kb && self.value >= 1000.0 {
+            Rate::mb(self.value / 1000.0)
+        } else {
+            self
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -523,17 +535,5 @@ mod tests {
         );
         let back = slider_pos(Rate::mb(25.0));
         assert!((back - 0.85).abs() < 0.01, "{back}");
-    }
-}
-
-#[cfg(test)]
-impl Rate {
-    /// 1000 KB/s reads as 1 MB/s.
-    fn min_unit(self) -> Rate {
-        if self.unit == RateUnit::Kb && self.value >= 1000.0 {
-            Rate::mb(self.value / 1000.0)
-        } else {
-            self
-        }
     }
 }

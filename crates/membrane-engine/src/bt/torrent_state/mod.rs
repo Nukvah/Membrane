@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 pub mod initializing;
 pub mod live;
 pub mod paused;
@@ -112,9 +113,6 @@ pub(crate) struct ManagedTorrentOptions {
     pub peer_read_write_timeout: Option<Duration>,
     pub peer_max_request_window: Option<usize>,
     pub allow_overwrite: bool,
-    // Membrane: kept in `membrane.traffic` instead, so it can change.
-    #[allow(dead_code)]
-    pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
     pub peer_limit: Option<usize>,
 }
@@ -168,14 +166,14 @@ pub struct ManagedTorrentShared {
     pub id: TorrentId,
     pub info_hash: Id20,
     pub(crate) spawner: BlockingSpawner,
-    /// Membrane: a lock, so trackers can be added while the torrent runs.
+    /// A lock, so trackers can be added while the torrent runs.
     pub trackers: RwLock<HashSet<url::Url>>,
     pub peer_id: Id20,
-    /// Membrane: tracker status, peer sources, file priorities.
+    /// Tracker status, peer sources, file priorities.
     pub membrane: Arc<crate::bt::membrane::MembraneTorrentInfo>,
     pub span: tracing::Span,
     pub(crate) options: ManagedTorrentOptions,
-    /// Membrane: where the files are. A lock, so Move can change it in place.
+    /// Where the files are. A lock, so Move can change it in place.
     pub(crate) output_folder: RwLock<PathBuf>,
     pub(crate) connector: Arc<StreamConnector>,
     pub(crate) storage_factory: BoxStorageFactory,
@@ -192,17 +190,17 @@ impl ManagedTorrentShared {
         &self.client_name_and_version
     }
 
-    /// Membrane: the folder the torrent's files go in, for storages outside this crate.
+    /// The folder the torrent's files go in, for storages outside this crate.
     pub fn output_folder(&self) -> PathBuf {
         self.output_folder.read().clone()
     }
 
-    /// Membrane: whether a storage may open files that already exist.
+    /// Whether a storage may open files that already exist.
     pub fn allow_overwrite(&self) -> bool {
         self.options.allow_overwrite
     }
 
-    /// Membrane: files of this torrent the user renamed (file index → path inside
+    /// Files of this torrent the user renamed (file index → path inside
     /// `output_folder`).
     pub fn membrane_renamed_files(&self) -> std::collections::HashMap<usize, PathBuf> {
         self.membrane.renamed.lock().clone()
@@ -277,7 +275,7 @@ impl ManagedTorrent {
         }
     }
 
-    /// Membrane: pieces grid, peers and peer sources of a live torrent.
+    /// Pieces grid, peers and peer sources of a live torrent.
     pub fn membrane_detail(
         &self,
         cells: usize,
@@ -286,22 +284,7 @@ impl ManagedTorrent {
         self.live().map(|l| l.membrane_detail(cells, with_peers))
     }
 
-    /// Membrane: where a file lives inside the torrent's folder from now on (`None`: its
-    /// name in the torrent). Takes effect the next time the files are opened. Saved with
-    /// the torrent by `Session::membrane_save`.
-    pub fn membrane_set_renamed(&self, file: usize, path: Option<PathBuf>) {
-        let mut g = self.shared.membrane.renamed.lock();
-        match path {
-            Some(p) => {
-                g.insert(file, p);
-            }
-            None => {
-                g.remove(&file);
-            }
-        }
-    }
-
-    /// Membrane: download these files before all others (in this order). Saved with the
+    /// Download these files before all others (in this order). Saved with the
     /// torrent by `Session::membrane_save`.
     pub fn membrane_set_high_priority_files(&self, files: Vec<usize>) {
         *self.shared.membrane.high_priority_files.lock() = files.clone();
@@ -310,7 +293,7 @@ impl ManagedTorrent {
         }
     }
 
-    /// Membrane: download pieces in order (each file from its start, files in the
+    /// Download pieces in order (each file from its start, files in the
     /// same order as otherwise), so a video can be watched while it downloads. Saved
     /// with the torrent by `Session::membrane_save`.
     pub fn membrane_set_sequential(&self, on: bool) {
@@ -324,23 +307,23 @@ impl ManagedTorrent {
         self.shared.membrane.sequential()
     }
 
-    /// Membrane: this torrent's own speed caps (bytes per second, `None` for none). The
-    /// session's caps still apply on top. Not saved by librqbit.
+    /// This torrent's own speed caps (bytes per second, `None` for none). The
+    /// session's caps still apply on top. Not saved.
     pub fn membrane_set_ratelimits(&self, config: LimitsConfig) {
         self.shared.membrane.traffic.set_limits(config);
     }
 
-    /// Membrane: ask every tracker for peers now.
+    /// Ask every tracker for peers now.
     pub fn membrane_reannounce(&self) {
         self.shared.membrane.tracker_report.reannounce();
     }
 
-    /// Membrane: turn a paused or failed torrent back into one that checks all its
+    /// Turn a paused or failed torrent back into one that checks all its
     /// files from scratch when started.
     pub(crate) fn membrane_reset_to_checking(&self) -> anyhow::Result<()> {
         let metadata = self.metadata.load_full().context("no file list yet")?;
         let mut g = self.locked.write();
-        // Membrane: always with freshly opened storage, which recreates files another
+        // Always with freshly opened storage, which recreates files another
         // program deleted (a paused torrent's storage only reopens existing ones).
         let files = match g.state.take() {
             prev @ (ManagedTorrentState::Paused(_) | ManagedTorrentState::Error(_)) => match self
@@ -371,7 +354,7 @@ impl ManagedTorrent {
         Ok(())
     }
 
-    /// Membrane: hand peer addresses to a live torrent. Torrents restored from the saved
+    /// Hand peer addresses to a live torrent. Torrents restored from the saved
     /// session start without the `initial_peers` they were added with.
     pub fn add_peers(&self, addrs: &[std::net::SocketAddr]) {
         if let Some(live) = self.live() {
@@ -381,7 +364,7 @@ impl ManagedTorrent {
         }
     }
 
-    /// Membrane: queue a write of the finished-pieces bitfield, so a quit right after
+    /// Queue a write of the finished-pieces bitfield, so a quit right after
     /// doesn't forget recent progress.
     pub fn flush_have_pieces(&self) {
         if let Some(live) = self.live() {
@@ -461,9 +444,8 @@ impl ManagedTorrent {
                     let init = init.clone();
                     init.clear_pause_request();
                     if !init.try_start_check() {
-                        // Membrane: a check is running. It starts or pauses the torrent as
-                        // last asked (`paused`) when it ends, with these peers. This start
-                        // was dropped before: a torrent resumed while checking stayed paused.
+                        // A check is running. It starts or pauses the torrent as
+                        // last asked (`paused`) when it ends, with these peers.
                         if let Some(rx) = peer_rx {
                             *init.pending_peer_rx.lock() = Some(rx);
                         }
@@ -488,7 +470,7 @@ impl ManagedTorrent {
 
                             let check_result = init.check().await;
                             init.finish_check();
-                            // Membrane: don't keep files open while waiting (paused,
+                            // Don't keep files open while waiting (paused,
                             // errored, or queued); they reopen when needed.
                             match &check_result {
                                 Ok(paused) => paused.files.release_file_handles(None),
@@ -508,7 +490,7 @@ impl ManagedTorrent {
 
                                     g.state = ManagedTorrentState::Paused(paused);
                                     t.state_change_notify.notify_waiters();
-                                    // Membrane: as last asked, which may differ from when
+                                    // As last asked, which may differ from when
                                     // the check started.
                                     let start_paused = g.paused;
                                     let peer_rx = match peer_rx
@@ -527,7 +509,7 @@ impl ManagedTorrent {
                                         t.state_change_notify.notify_waiters();
                                         return Ok(());
                                     }
-                                    // Membrane: paused, then resumed before this saw it: check
+                                    // Paused, then resumed before this saw it: check
                                     // again from the start.
                                     if err.downcast_ref::<CheckPaused>().is_some() {
                                         let g = t.locked.write();
@@ -670,7 +652,7 @@ impl ManagedTorrent {
             let g = self.locked.read();
             match &g.state {
                 ManagedTorrentState::Initializing(i) => {
-                    // Membrane: "paused" once a pause has stopped the check; while the
+                    // "paused" once a pause has stopped the check; while the
                     // check still runs (a paused torrent checks as it loads) it is checking.
                     resp.state = S::Initializing {
                         paused: g.paused && !i.is_check_running(),

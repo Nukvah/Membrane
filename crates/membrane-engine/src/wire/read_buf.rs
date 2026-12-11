@@ -1,5 +1,5 @@
 //! Reading messages from a peer: a ring buffer that holds one from the shared pool only
-//! while a message is not whole yet (M7.4 part 1), from librqbit's `read_buf.rs`.
+//! while a message is not whole yet, from librqbit's `read_buf.rs`.
 
 use std::{io::IoSliceMut, time::Duration};
 
@@ -268,7 +268,7 @@ impl ReadBuf {
                 // In this case, 2 &mut references DO exist lexically, but in reality the
                 // latter one is a reborrow that ends with the block.
                 //
-                // Run with `cargo +nightly miri test -p librqbit --features miri test_read_buf_miri -- --nocapture --ignore`
+                // Run with `cargo +nightly miri test -p membrane-engine test_read_buf_miri -- --ignored`
                 let this = unsafe { &mut *(self as *mut Self) };
                 let (first, second) = as_slices!(this);
                 match Message::deserialize(first, second) {
@@ -592,7 +592,7 @@ mod tests {
 
     /// A test to prove that unsafe usage in read_buf is not UB.
     #[test]
-    #[ignore = "run with --features=miri only, doesn't work with tokio"]
+    #[ignore = "run under miri only, doesn't work with tokio"]
     fn test_read_buf_miri() {
         struct BufWrap(std::vec::IntoIter<u8>);
         impl AsyncRead for BufWrap {

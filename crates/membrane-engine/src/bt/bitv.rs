@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::path::PathBuf;
 
 use anyhow::Context;
@@ -172,7 +173,7 @@ impl BitV for Box<dyn BitV> {
     }
 }
 
-/// Membrane: writes the whole bitfield at the start of its file.
+/// Writes the whole bitfield at the start of its file.
 fn write_at_start(file: &std::fs::File, buf: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {

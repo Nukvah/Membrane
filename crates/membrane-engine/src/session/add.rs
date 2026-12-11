@@ -146,12 +146,12 @@ pub struct AddTorrentOptions {
     // Custom trackers
     pub trackers: Option<Vec<String>>,
 
-    /// Membrane: download pieces in order from the start (see
+    /// Download pieces in order from the start (see
     /// `ManagedTorrent::membrane_set_sequential`).
     pub membrane_sequential: bool,
-    /// Membrane: files to fetch before all others, in this order.
+    /// Files to fetch before all others, in this order.
     pub membrane_high_priority: Vec<usize>,
-    /// Membrane: files the user renamed (file index → path inside the folder).
+    /// Files the user renamed (file index → path inside the folder).
     pub membrane_renamed: HashMap<usize, PathBuf>,
 }
 
@@ -223,28 +223,6 @@ pub(super) struct InternalAddResult {
     metadata: Option<TorrentMetadata>,
     trackers: Vec<url::Url>,
     name: Option<String>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_bare_info_hash;
-
-    #[test]
-    fn test_is_bare_info_hash() {
-        assert!(is_bare_info_hash(
-            "08ada5a7a6183aae1e09d831df6748d566095a10"
-        ));
-        assert!(is_bare_info_hash(
-            "08ADA5A7A6183AAE1E09D831DF6748D566095A10"
-        ));
-        // 40 characters, but a URL.
-        assert!(!is_bare_info_hash(
-            "https://example.com/dl/123456780.torrent"
-        ));
-        assert!(!is_bare_info_hash(
-            "08ada5a7a6183aae1e09d831df6748d566095a1"
-        ));
-    }
 }
 
 impl Session {
@@ -411,15 +389,15 @@ impl Session {
         *membrane_info.renamed.lock() = std::mem::take(&mut opts.membrane_renamed);
 
         let make_peer_rx = || {
-            self.make_peer_rx(
+            self.make_peer_rx(super::peers::PeerRxFor {
                 info_hash,
-                trackers.clone(),
-                !opts.paused && !opts.list_only,
-                opts.force_tracker_interval,
-                opts.initial_peers.clone().unwrap_or_default(),
-                private,
-                membrane_info.clone(),
-            )
+                trackers: trackers.clone(),
+                announce: !opts.paused && !opts.list_only,
+                force_tracker_interval: opts.force_tracker_interval,
+                initial_peers: opts.initial_peers.clone().unwrap_or_default(),
+                is_private: private,
+                membrane: membrane_info.clone(),
+            })
         };
 
         let mut seen_peers = Vec::new();
@@ -483,7 +461,6 @@ impl Session {
             .storage_factory
             .take()
             .or_else(|| self.default_storage_factory.as_ref().map(|f| f.clone_box()))
-            // Membrane: the storage is Membrane's own (membrane-engine); librqbit has none.
             .context("no storage: set SessionOptions::default_storage_factory")?;
 
         let id = if let Some(id) = opts.preferred_id {
@@ -527,7 +504,6 @@ impl Session {
                     peer_read_write_timeout: peer_opts.read_write_timeout,
                     peer_max_request_window: peer_opts.max_request_window,
                     allow_overwrite: opts.overwrite,
-                    ratelimits: opts.ratelimits,
                     initial_peers: opts.initial_peers.clone().unwrap_or_default(),
                     peer_limit: opts.peer_limit.or(self.peer_limit),
                 },
@@ -667,5 +643,27 @@ impl Session {
             .context("error adding to session")?;
 
         Ok((torrent, handle))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_bare_info_hash;
+
+    #[test]
+    fn test_is_bare_info_hash() {
+        assert!(is_bare_info_hash(
+            "08ada5a7a6183aae1e09d831df6748d566095a10"
+        ));
+        assert!(is_bare_info_hash(
+            "08ADA5A7A6183AAE1E09D831DF6748D566095A10"
+        ));
+        // 40 characters, but a URL.
+        assert!(!is_bare_info_hash(
+            "https://example.com/dl/123456780.torrent"
+        ));
+        assert!(!is_bare_info_hash(
+            "08ada5a7a6183aae1e09d831df6748d566095a1"
+        ));
     }
 }

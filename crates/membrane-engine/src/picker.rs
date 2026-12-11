@@ -1,6 +1,6 @@
-//! Which piece a peer downloads next (M7.3).
+//! Which piece a peer downloads next.
 //!
-//! librqbit keeps which pieces are had, queued and written; it asks the [`Picker`] which
+//! `bt` keeps which pieces are had, queued and written; it asks the [`Picker`] which
 //! queued piece a peer should take, or which piece in flight to take over from a slower
 //! peer, and the picker keeps which pieces are in flight and with whom.
 //!
@@ -257,7 +257,7 @@ mod tests {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, id)), 6881)
     }
 
-    /// A torrent as librqbit keeps it: files, queued and had pieces.
+    /// A torrent as `bt` keeps it: files, queued and had pieces.
     struct Torrent {
         files: FileInfos,
         order: Vec<usize>,

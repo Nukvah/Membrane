@@ -8,14 +8,14 @@ Engine only (the `soak` example, no window), release build. Three runs:
   speed  one `local_swarm` seeder with 2 made-up 1000 MiB torrents, no cap: seconds until both
          are done and peak memory.
   cap    the same seeder, a fresh download capped at 600 KiB/s for 60 s: first second and the
-         highest 5-second average (M4 measured the rate limiter this way).
-  load   the M1 profile: the seeder, `crowd` with 220 slow peers (16 KB/s each way, TCP and
+         highest 5-second average.
+  load   the seeder, `crowd` with 220 slow peers (16 KB/s each way, TCP and
          uTP) and 1,800 addresses where nothing listens, download capped at 1 MB/s and upload
          at 0.5 MB/s, for --load-minutes (default 10): live peers and memory over time, and how much
          memory still moved in the second half.
 
 Memory is PSS and RSS on Linux. Prints a summary and writes it as JSON with --json.
-Every M7 stage runs this before and after, next to `interop.py`.
+Engine changes run this before and after, next to `interop.py`.
 """
 
 import argparse

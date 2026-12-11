@@ -1,10 +1,9 @@
-//! Membrane: what peers swap besides pieces, done outside the crate (M7.5 part 2): the
-//! torrent's metadata for magnet links (BEP 9) and peer lists (peer exchange, BEP 11).
+//! What peers swap besides pieces, behind traits: the torrent's metadata for magnet links (BEP 9) and peer lists (peer exchange, BEP 11).
 //!
 //! A [`MetadataFetcher`] gets the info dictionary of a magnet link from the peers the DHT
 //! and trackers find. A [`PeerExchange`] reads the peer lists peers send and sends each
-//! peer ours. librqbit keeps when to use them (not for private torrents, not when the user
-//! turned peer exchange off). Membrane's are in `membrane_engine::exchange`.
+//! peer ours. The torrent decides when to use them (not for private torrents, not when the user
+//! turned peer exchange off). The implementations are in `crate::exchange`.
 
 use std::collections::HashSet;
 use std::fmt::Debug;

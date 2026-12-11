@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 macro_rules! stype {
     (atomic u32) => {
         std::sync::atomic::AtomicU32

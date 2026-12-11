@@ -1,7 +1,8 @@
-//! Membrane: tracker announces outside the crate (M7.5 part 1).
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
+//! Tracker announces, behind traits.
 //!
 //! A [`Trackers`] announces a torrent to its trackers and hands out the peers they return,
-//! keeping a [`TrackerReport`] for the Trackers tab. Membrane's is
+//! keeping a [`TrackerReport`] for the Trackers tab. The implementation is
 //! `membrane_engine::tracker`. A [`TrackersFactory`] makes it once per session, with the
 //! session's HTTP client (and its proxy) and cancellation token.
 
@@ -174,7 +175,7 @@ impl TrackerReport {
             t.state = TrackerState::Working;
             t.seeders = Some(seeders);
             t.leechers = Some(leechers);
-            t.peers = peers as u32;
+            t.peers = u32::try_from(peers).unwrap_or(u32::MAX);
             t.next_announce = Some(Instant::now() + next);
         })
     }

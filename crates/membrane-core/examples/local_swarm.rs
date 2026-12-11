@@ -60,7 +60,7 @@ async fn main() -> anyhow::Result<()> {
             membrane_pex: Some(std::sync::Arc::new(membrane_engine::exchange::Pex)),
             disable_local_service_discovery: true,
             ipv4_only: true,
-            // Room for a `crowd` and the app at once (librqbit's default is 128 per torrent).
+            // Room for a `crowd` and the app at once.
             peer_limit: Some(1000),
             listen: Some(ListenerOptions {
                 mode: ListenerMode::TcpOnly,

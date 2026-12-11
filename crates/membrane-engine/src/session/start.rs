@@ -267,8 +267,7 @@ impl Session {
                     let (add_torrent, opts) = match st.into_add_torrent() {
                         Ok(r) => r,
                         Err(e) => {
-                            // One bad entry is skipped; it used to stop the whole session
-                            // (and the app) from starting.
+                            // One bad entry is skipped rather than stopping the session.
                             error!(parent: &span, "error restoring a saved torrent: {e:#}");
                             continue;
                         }

@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 //! Coordinates piece download state: [`ChunkTracker`] (which pieces are had, queued and
 //! written) and the piece picker (which piece a peer takes next, and which are in flight).
 //!
@@ -7,8 +8,8 @@
 //! - IN_FLIGHT (currently being downloaded)
 //! - NOT_NEEDED (not selected for download)
 //!
-//! Membrane: the picking itself moved to membrane-engine behind
-//! [`crate::bt::piece_picker::PiecePicker`] (M7.3). This keeps the queue in step with it.
+//! The picking itself is behind [`crate::bt::piece_picker::PiecePicker`]. This keeps the
+//! queue in step with it.
 
 use std::{collections::HashSet, time::Duration};
 
@@ -49,7 +50,7 @@ where
     pub peer_avg_time: Option<Duration>,
     /// File download priority ordering.
     pub file_priorities: &'a FilePriorities,
-    /// Membrane: how many of `file_priorities` are files to fetch first.
+    /// How many of `file_priorities` are files to fetch first.
     pub first_files: usize,
     /// File metadata for iterating pieces.
     pub file_infos: &'a FileInfos,
@@ -57,7 +58,7 @@ where
     pub peer_has_piece: P,
     /// Returns true if the piece can be stolen (e.g., not locked for writing).
     pub can_steal: S,
-    /// Membrane: download pieces in order.
+    /// Download pieces in order.
     pub sequential: bool,
 }
 
@@ -86,14 +87,14 @@ impl PieceTracker {
         for piece in self.picker.release_all() {
             self.requeue_keep_chunks(piece);
         }
-        // Membrane: and a piece whose hash was being checked, whose result won't arrive.
+        // And a piece whose hash was being checked, whose result won't arrive.
         self.chunks.requeue_all_needed_keep_chunks();
         self.chunks
     }
 
     fn requeue_keep_chunks(&mut self, piece: u32) {
         if let Some(piece) = self.chunks.get_lengths().validate_piece_index(piece) {
-            // Membrane: keep the blocks already written (see requeue_piece_keep_chunks).
+            // Keep the blocks already written (see requeue_piece_keep_chunks).
             self.chunks.requeue_piece_keep_chunks(piece);
         }
     }
@@ -175,7 +176,7 @@ impl PieceTracker {
         released.len()
     }
 
-    /// Membrane: gives one piece back to the queue if `peer` is fetching it (after the peer
+    /// Gives one piece back to the queue if `peer` is fetching it (after the peer
     /// rejected or dropped our requests for it). Blocks already written are kept.
     pub fn release_piece_owned_by(&mut self, piece: ValidPieceIndex, peer: PeerHandle) -> bool {
         if self
@@ -197,7 +198,7 @@ impl PieceTracker {
         self.picker.inflight(piece.get())
     }
 
-    /// Membrane: pieces being downloaded right now and who from.
+    /// Pieces being downloaded right now and who from.
     pub fn for_each_inflight(&self, f: &mut dyn FnMut(u32, &Inflight)) {
         self.picker.for_each_inflight(f)
     }
@@ -219,7 +220,7 @@ impl PieceTracker {
         new_only_files: &HashSet<usize>,
     ) -> anyhow::Result<crate::bt::chunk_tracker::HaveNeededSelected> {
         let hns = self.chunks.update_only_files(file_infos, new_only_files)?;
-        // Membrane: a piece selected again while still in flight stays with its peer.
+        // A piece selected again while still in flight stays with its peer.
         let mut inflight = Vec::new();
         self.picker.for_each_inflight(&mut |p, _| inflight.push(p));
         for p in inflight {
@@ -319,10 +320,8 @@ mod tests {
         l.iter_chunk_infos(piece).nth(n).unwrap()
     }
 
-    // Pausing while a piece's hash is checked: the piece was neither in flight nor
-    // queued, so the paused tracker never queued it again, and with every block marked
-    // written nobody would have asked for it anyway. The torrent stalled just short of
-    // 100 % until the app restarted.
+    // Pausing while a piece's hash is checked: the piece is neither in flight nor queued,
+    // and must still be fetched again, or the torrent stalls just short of 100 %.
     #[test]
     fn a_piece_paused_during_its_hash_check_is_fetched_again() {
         let (mut pt, files, l) = tracker();
@@ -344,9 +343,8 @@ mod tests {
         );
     }
 
-    // Deselecting a file and selecting it again while one of its pieces was in flight
-    // queued the piece a second time and wiped its written blocks: two peers fetched it,
-    // and with its first blocks forgotten the piece never counted as complete.
+    // Deselecting a file and selecting it again while one of its pieces is in flight must
+    // neither queue the piece a second time nor wipe its written blocks.
     #[test]
     fn selecting_a_file_again_leaves_its_piece_in_flight_alone() {
         let (mut pt, files, l) = tracker();
@@ -365,9 +363,8 @@ mod tests {
         assert!(pt.take_inflight(p).is_some());
     }
 
-    // A piece of a file the user deselected went back to the queue when its peer left
-    // (or rejected it, or its hash failed, or the torrent paused), so the file was
-    // downloaded anyway.
+    // A piece of a file the user deselected stays out of the queue when its peer leaves
+    // (or rejects it, or its hash fails, or the torrent pauses).
     #[test]
     fn a_released_piece_of_a_deselected_file_is_not_queued() {
         let (mut pt, files, _) = tracker();

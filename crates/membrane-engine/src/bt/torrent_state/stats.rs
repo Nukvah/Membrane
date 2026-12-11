@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::time::Duration;
 
 use serde::Serialize;
@@ -49,7 +50,7 @@ pub enum TorrentStatsState {
     Initializing {
         // Serialized as a top-level `initializing_paused` (not just `paused`) to
         // avoid confusion with the `paused` state once flattened into the JSON.
-        /// Membrane: true once a pause has stopped the check (not while a paused
+        /// True once a pause has stopped the check (not while a paused
         /// torrent's check still runs).
         #[serde(rename = "initializing_paused")]
         paused: bool,

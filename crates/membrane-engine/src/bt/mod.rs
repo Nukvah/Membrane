@@ -1,12 +1,10 @@
-//! The running torrents (M7.5 part 3): librqbit 9.1.0's main crate with Membrane's changes,
-//! moved here from `vendor/librqbit`. librqbit is Apache-2.0 (`LICENSE` in this folder); what
-//! Membrane changed in it is listed in `vendor/README.md`. The session that holds them is
-//! Membrane's own (`crate::session`, M7.5 part 4).
+//! The running torrents and the download loop. Derived from librqbit 9.1.0's main crate
+//! (Apache-2.0, `LICENSE` in this folder) and changed by Membrane; every file here carries
+//! that notice. The session that holds the torrents is in [`crate::session`].
 //!
-//! The main type is [`ManagedTorrent`]. The parts that already were Membrane's (storage,
-//! traffic, picker, choker, wire, trackers, exchange) plug in through the traits here.
-//! Paths inside still say `librqbit` in a few places, and the client still introduces
-//! itself as "rqbit 9.1.0" to peers and trackers, as before.
+//! The main type is [`ManagedTorrent`]. Membrane's other modules (storage, traffic, picker,
+//! choker, wire, trackers, exchange) plug in through the traits here. The client introduces
+//! itself as "rqbit 9.1.0" to peers and trackers.
 
 #![warn(clippy::cast_possible_truncation)]
 
@@ -72,8 +70,4 @@ pub const fn version() -> &'static str {
 
 pub const fn client_name_and_version() -> &'static str {
     "rqbit 9.1.0"
-}
-
-pub fn try_increase_nofile_limit() -> anyhow::Result<u64> {
-    Ok(rlimit::increase_nofile_limit(1024 * 1024)?)
 }

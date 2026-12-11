@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::{
     sync::{
         Arc,
@@ -30,7 +31,7 @@ pub struct TorrentStateInitializing {
     pause_requested: AtomicBool,
     check_running: AtomicBool,
     previously_errored: bool,
-    /// Membrane: the peers of a start asked for while the check ran, used when it ends.
+    /// The peers of a start asked for while the check ran, used when it ends.
     pub(crate) pending_peer_rx: parking_lot::Mutex<Option<crate::bt::type_aliases::PeerStream>>,
 }
 
@@ -55,11 +56,6 @@ impl TorrentStateInitializing {
         }
     }
 
-    pub fn get_checked_bytes(&self) -> u64 {
-        self.checked_bytes
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-
     pub(crate) fn request_pause(&self) {
         self.pause_requested.store(true, Ordering::Relaxed);
     }
@@ -78,7 +74,7 @@ impl TorrentStateInitializing {
             .is_ok()
     }
 
-    /// Membrane: whether the check is running (or about to).
+    /// Whether the check is running (or about to).
     pub(crate) fn is_check_running(&self) -> bool {
         self.check_running.load(Ordering::Acquire)
     }
@@ -166,7 +162,7 @@ impl TorrentStateInitializing {
                 .context("error loading have_pieces")?
         };
 
-        // Membrane: if the saved state says we have pieces of a file but the file is gone
+        // If the saved state says we have pieces of a file but the file is gone
         // (folder moved, drive unplugged), stop with an error instead of silently
         // rechecking and downloading everything again. Resuming after the error does
         // the full check.

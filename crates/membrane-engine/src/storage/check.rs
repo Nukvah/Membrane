@@ -1,4 +1,4 @@
-//! Checking a torrent's files when it starts, plugged into librqbit through its
+//! Checking a torrent's files when it starts, plugged into `bt` through its
 //! `TorrentChecker` trait (`SessionOptions::membrane_checker`).
 //!
 //! With saved progress, the torrent first makes sure the files it claims pieces of still
