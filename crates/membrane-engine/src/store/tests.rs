@@ -1,0 +1,229 @@
+use std::collections::HashMap;
+
+use super::*;
+
+fn folder(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "membrane-torrent-store-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+/// A tiny valid .torrent file: one 1-byte file, "Starfall.bin".
+fn torrent_bytes() -> bytes::Bytes {
+    let mut b =
+        b"d4:infod6:lengthi1e4:name12:Starfall.bin12:piece lengthi16384e6:pieces20:".to_vec();
+    b.extend_from_slice(&[0u8; 20]);
+    b.extend_from_slice(b"ee");
+    b.into()
+}
+
+fn hash(n: u8) -> Id20 {
+    Id20::new([n; 20])
+}
+
+fn saved(id: usize, n: u8) -> SavedTorrent {
+    SavedTorrent {
+        id,
+        info_hash: hash(n),
+        torrent_bytes: torrent_bytes(),
+        trackers: vec!["udp://tracker.example.org:6969/announce".into()],
+        output_folder: PathBuf::from("downloads").join("Moonforge"),
+        only_files: Some(vec![0, 2]),
+        paused: true,
+        sequential: true,
+        high_priority: vec![2, 0],
+        renamed: HashMap::from([(2, PathBuf::from("extras").join("Mirelle.txt"))]),
+    }
+}
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn what_is_saved_comes_back_after_a_restart() {
+    let dir = folder("round-trip");
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        s.store(saved(0, 1)).await.unwrap();
+        let mut second = saved(1, 2);
+        second.paused = false;
+        second.only_files = None;
+        second.renamed.clear();
+        s.store(second.clone()).await.unwrap();
+        // A change after it was added.
+        second.sequential = false;
+        second.high_priority.clear();
+        s.update(second.clone()).await.unwrap();
+
+        let back = TorrentStore::open(&dir).unwrap().load_all().await.unwrap();
+        assert_eq!(back, vec![saved(0, 1), second]);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_change_to_a_removed_torrent_does_not_bring_it_back() {
+    let dir = folder("removed");
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        s.store(saved(0, 1)).await.unwrap();
+        s.delete(hash(1)).await.unwrap();
+        s.update(saved(0, 1)).await.unwrap();
+        assert!(
+            TorrentStore::open(&dir)
+                .unwrap()
+                .load_all()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !dir.join(format!("{:?}.torrent", hash(1))).exists(),
+            "its .torrent file is gone"
+        );
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn new_ids_follow_the_saved_ones() {
+    let dir = folder("ids");
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        s.store(saved(4, 1)).await.unwrap();
+        let s = TorrentStore::open(&dir).unwrap();
+        assert_eq!(s.next_id().await.unwrap(), 5);
+        assert_eq!(s.next_id().await.unwrap(), 6, "never the same id twice");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_damaged_list_is_put_aside() {
+    let dir = folder("damaged");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(LIST_FILE), b"{\"version\":1,\"torr").unwrap();
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        assert!(s.load_all().await.unwrap().is_empty());
+    });
+    assert_eq!(
+        std::fs::read(dir.join("torrents.json.damaged")).unwrap(),
+        b"{\"version\":1,\"torr"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_damaged_torrent_file_comes_back_from_its_info_hash() {
+    let dir = folder("damaged-torrent");
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        s.store(saved(0, 1)).await.unwrap();
+        std::fs::write(dir.join(format!("{:?}.torrent", hash(1))), b"d4:info").unwrap();
+        let back = TorrentStore::open(&dir).unwrap().load_all().await.unwrap();
+        assert_eq!(back.len(), 1);
+        assert!(back[0].torrent_bytes.is_empty());
+        assert_eq!(back[0].renamed, saved(0, 1).renamed, "the rest is kept");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_older_session_is_moved_over() {
+    let dir = folder("migrate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (hash(0xab).as_string(), hash(0xcd).as_string());
+    std::fs::write(
+        dir.join("session.json"),
+        format!(
+            r#"{{"torrents":{{
+                "3":{{"info_hash":"{a}","trackers":["http://tracker.example.org/announce"],
+                      "output_folder":"downloads/Starfall","only_files":[1],"is_paused":true}},
+                "7":{{"info_hash":"{b}","trackers":[],"output_folder":"downloads","only_files":null,
+                      "is_paused":false}}
+            }}}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("renames.txt"),
+        format!("{a}\t1\tdisc 2/Moonforge.flac\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("priorities.txt"), format!("{a} 1,0\n")).unwrap();
+    std::fs::write(dir.join("sequential.txt"), format!("{b}\n")).unwrap();
+    std::fs::write(dir.join(format!("{}.torrent", a)), torrent_bytes()).unwrap();
+
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        let all = s.load_all().await.unwrap();
+        assert_eq!(
+            all,
+            vec![
+                SavedTorrent {
+                    id: 3,
+                    info_hash: hash(0xab),
+                    torrent_bytes: torrent_bytes(),
+                    trackers: vec!["http://tracker.example.org/announce".into()],
+                    output_folder: "downloads/Starfall".into(),
+                    only_files: Some(vec![1]),
+                    paused: true,
+                    sequential: false,
+                    high_priority: vec![1, 0],
+                    renamed: HashMap::from([(1, PathBuf::from("disc 2").join("Moonforge.flac"))]),
+                },
+                SavedTorrent {
+                    id: 7,
+                    info_hash: hash(0xcd),
+                    // Its .torrent file was never written: back from its info hash.
+                    torrent_bytes: Default::default(),
+                    trackers: vec![],
+                    output_folder: "downloads".into(),
+                    only_files: None,
+                    paused: false,
+                    sequential: true,
+                    high_priority: vec![],
+                    renamed: HashMap::new(),
+                },
+            ]
+        );
+        assert_eq!(s.next_id().await.unwrap(), 8);
+    });
+    for old in [
+        "session.json",
+        "renames.txt",
+        "priorities.txt",
+        "sequential.txt",
+    ] {
+        assert!(!dir.join(old).exists(), "{old} is deleted once moved over");
+    }
+    assert!(dir.join(LIST_FILE).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_damaged_older_session_is_put_aside() {
+    let dir = folder("migrate-damaged");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("session.json"), b"{\"torrents\":{\"0\":{\"info").unwrap();
+    rt().block_on(async {
+        assert!(
+            TorrentStore::open(&dir)
+                .unwrap()
+                .load_all()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    });
+    assert!(dir.join("session.json.damaged").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

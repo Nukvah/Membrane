@@ -12,7 +12,6 @@ use size_format::SizeFormatterBinary as SF;
 use tracing::{info, trace, warn};
 
 use crate::bt::{
-    api::TorrentIdOrHash,
     bitv::BitV,
     bitv_factory::BitVFactory,
     chunk_tracker::{ChunkTracker, compute_selected_pieces},
@@ -135,7 +134,7 @@ impl TorrentStateInitializing {
                 info_hash = ?self.shared.info_hash,
                 "data corrupted, ignoring fastresume data"
             );
-            if let Err(e) = bitv_factory.clear(self.shared.id.into()).await {
+            if let Err(e) = bitv_factory.clear(self.shared.info_hash).await {
                 warn!(id=?self.shared.id, info_hash = ?self.shared.info_hash, "error clearing bitfield: {e:#}");
             }
             self.checked_bytes.store(0, Ordering::Relaxed);
@@ -146,7 +145,7 @@ impl TorrentStateInitializing {
     }
 
     pub async fn check(&self) -> anyhow::Result<TorrentStatePaused> {
-        let id: TorrentIdOrHash = self.shared.info_hash.into();
+        let id = self.shared.info_hash;
         let session = self.shared.session.upgrade().context("session is dead")?;
         let bitv_factory = session.bitv_factory.clone();
         let checker = session.membrane_checker.clone();

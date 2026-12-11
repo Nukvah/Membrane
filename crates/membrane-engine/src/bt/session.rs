@@ -16,7 +16,7 @@ use crate::bt::{
     ApiError, CreateTorrentOptions, FileInfos, ManagedTorrent, ManagedTorrentShared,
     api::TorrentIdOrHash,
     api_error::WithStatus,
-    bitv_factory::{BitVFactory, NonPersistentBitVFactory},
+    bitv_factory::{BitVFactory, FastResumeFolder, NonPersistentBitVFactory},
     create_torrent,
     create_torrent_file::CreateTorrentResult,
     exchange::{MetadataFetch, MetadataFetched},
@@ -25,7 +25,7 @@ use crate::bt::{
     listen::{Accept, ListenerOptions},
     merge_streams::merge_streams,
     peer_connection::PeerConnectionOptions,
-    session_persistence::{SessionPersistenceStore, json::JsonSessionPersistenceStore},
+    session_persistence::{SavedTorrent, SessionPersistenceStore},
     session_stats::SessionStats,
     spawn_utils::BlockingSpawner,
     storage::{BoxStorageFactory, TorrentStorage},
@@ -54,7 +54,6 @@ use http::StatusCode;
 use itertools::Itertools;
 use librqbit_core::{
     crate_version,
-    directories::get_configuration_directory,
     magnet::Magnet,
     peer_id::generate_azereus_style,
     spawn_utils::spawn_with_cancel,
@@ -158,9 +157,6 @@ pub struct Session {
     /// Membrane: handshakes read from incoming connections from public addresses.
     /// Any at all means the listening port is reachable from the internet.
     membrane_incoming_public: AtomicU64,
-    /// Membrane: files the user renamed, per torrent: file index → path inside the
-    /// torrent's folder. Read by the storage when it opens the files.
-    membrane_renames: parking_lot::RwLock<HashMap<Id20, HashMap<usize, PathBuf>>>,
     /// Membrane: checks a torrent's files when it starts.
     pub(crate) membrane_checker: Arc<dyn crate::bt::storage::check::TorrentChecker>,
 }
@@ -315,6 +311,12 @@ pub struct AddTorrentOptions {
     /// `ManagedTorrent::membrane_set_sequential`).
     #[serde(default)]
     pub membrane_sequential: bool,
+    /// Membrane: files to fetch before all others, in this order.
+    #[serde(default)]
+    pub membrane_high_priority: Vec<usize>,
+    /// Membrane: files the user renamed (file index → path inside the folder).
+    #[serde(default)]
+    pub membrane_renamed: HashMap<usize, PathBuf>,
 }
 
 pub struct ListOnlyResponse {
@@ -400,18 +402,6 @@ impl<'a> AddTorrent<'a> {
     }
 }
 
-pub enum SessionPersistenceConfig {
-    /// The filename for persistence. By default uses an OS-specific folder.
-    Json { folder: Option<PathBuf> },
-}
-
-impl SessionPersistenceConfig {
-    pub fn default_json_persistence_folder() -> anyhow::Result<PathBuf> {
-        let dir = get_configuration_directory("session")?;
-        Ok(dir.data_dir().to_owned())
-    }
-}
-
 /// Configuration for the DHT subsystem.
 /// Set to `None` in `SessionOptions::dht` to disable DHT entirely.
 pub struct DhtSessionConfig {
@@ -438,8 +428,14 @@ impl Default for DhtSessionConfig {
 }
 
 pub struct SessionOptions {
-    /// Membrane: files renamed by the user (see `Session::membrane_set_renamed`).
-    pub membrane_renames: HashMap<Id20, HashMap<usize, PathBuf>>,
+    /// Membrane: saves the torrents so they come back on the next start
+    /// (membrane-engine's `store`). `None`: nothing is kept.
+    pub membrane_store: Option<Arc<dyn SessionPersistenceStore>>,
+
+    /// Membrane: the folder for each torrent's finished-pieces file (`<info hash>.bitv`),
+    /// so a restart spot-checks a few pieces instead of hashing everything. `None`: every
+    /// start checks the files.
+    pub fastresume_folder: Option<PathBuf>,
 
     /// Membrane: checks a torrent's files when it starts (membrane-engine). Required.
     pub membrane_checker: Option<Arc<dyn crate::bt::storage::check::TorrentChecker>>,
@@ -474,13 +470,6 @@ pub struct SessionOptions {
 
     /// Disable tracker communication
     pub disable_trackers: bool,
-
-    /// Enable fastresume, to restore state quickly after restart.
-    pub fastresume: bool,
-
-    /// Turn on to dump session contents into a file periodically, so that on next start
-    /// all remembered torrents will continue where they left off.
-    pub persistence: Option<SessionPersistenceConfig>,
 
     /// The peer ID to use. If not specified, a random one will be generated.
     pub peer_id: Option<Id20>,
@@ -536,7 +525,8 @@ pub struct SessionOptions {
 impl Default for SessionOptions {
     fn default() -> Self {
         Self {
-            membrane_renames: HashMap::new(),
+            membrane_store: None,
+            fastresume_folder: None,
             membrane_checker: None,
             membrane_traffic: None,
             membrane_picker: None,
@@ -548,8 +538,6 @@ impl Default for SessionOptions {
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
-            fastresume: false,
-            persistence: None,
             peer_id: None,
             listen: None,
             connect: None,
@@ -692,51 +680,17 @@ impl Session {
                 .and_then(|p| p.peer_opts)
                 .unwrap_or_default();
 
-            async fn persistence_factory(
-                opts: &SessionOptions,
-                spawner: BlockingSpawner,
-            ) -> anyhow::Result<(
-                Option<Arc<dyn SessionPersistenceStore>>,
-                Arc<dyn BitVFactory>,
-            )> {
-                macro_rules! make_result {
-                    ($store:expr) => {
-                        if opts.fastresume {
-                            Ok((Some($store.clone()), $store))
-                        } else {
-                            Ok((Some($store), Arc::new(NonPersistentBitVFactory {})))
-                        }
-                    };
-                }
-
-                match &opts.persistence {
-                    Some(SessionPersistenceConfig::Json { folder }) => {
-                        let folder = match folder.as_ref() {
-                            Some(f) => f.clone(),
-                            None => SessionPersistenceConfig::default_json_persistence_folder()?,
-                        };
-
-                        let s = Arc::new(
-                            JsonSessionPersistenceStore::new(folder, spawner)
-                                .await
-                                .context("error initializing JsonSessionPersistenceStore")?,
-                        );
-
-                        make_result!(s)
-                    }
-                    None => Ok((None, Arc::new(NonPersistentBitVFactory {}))),
-                }
-            }
-
             const DEFAULT_BLOCKING_THREADS_IF_NOT_SET: usize = 8;
             let spawner = BlockingSpawner::new(
                 opts.runtime_worker_threads
                     .unwrap_or(DEFAULT_BLOCKING_THREADS_IF_NOT_SET),
             );
 
-            let (persistence, bitv_factory) = persistence_factory(&opts, spawner.clone())
-                .await
-                .context("error initializing session persistence store")?;
+            let persistence = opts.membrane_store.take();
+            let bitv_factory: Arc<dyn BitVFactory> = match opts.fastresume_folder.take() {
+                Some(folder) => Arc::new(FastResumeFolder::new(folder, spawner.clone())),
+                None => Arc::new(NonPersistentBitVFactory {}),
+            };
 
             let proxy_url = opts.connect.as_ref().and_then(|s| s.proxy_url.as_ref());
             let proxy_config = match proxy_url {
@@ -890,7 +844,6 @@ impl Session {
                 client_name_and_version,
                 membrane_disable_pex: opts.disable_pex,
                 membrane_incoming_public: AtomicU64::new(0),
-                membrane_renames: parking_lot::RwLock::new(opts.membrane_renames),
                 membrane_checker: opts
                     .membrane_checker
                     .context("no checker: set SessionOptions::membrane_checker")?,
@@ -947,61 +900,42 @@ impl Session {
             if let Some(persistence) = session.persistence.as_ref() {
                 info!("will use {persistence:?} for session persistence");
 
-                let mut ps = persistence.stream_all().await?;
-                let mut added_all = false;
                 let mut futs = FuturesUnordered::new();
-
-                while !added_all || !futs.is_empty() {
-                    // NOTE: this closure exists purely to workaround rustfmt screwing up when inlining it.
-                    let add_torrent_span = |info_hash: &Id20| -> tracing::Span {
-                        debug_span!(parent: session.rs(), "add_torrent", info_hash=?info_hash)
-                    };
-                    tokio::select! {
-                        Some(res) = futs.next(), if !futs.is_empty() => {
-                            if let Err(e) = res {
-                                error!("error adding torrent to session: {e:#}");
-                            }
-                        }
-                        st = ps.next(), if !added_all => {
-                            match st {
-                                Some(st) => {
-                                    // Membrane: one bad entry is skipped; it used to stop the
-                                    // whole session (and the app) from starting.
-                                    let (id, st) = match st {
-                                        Ok(st) => st,
-                                        Err(e) => {
-                                            error!("error reading a saved torrent: {e:#}");
-                                            continue;
-                                        }
-                                    };
-                                    let span = add_torrent_span(st.info_hash());
-                                    let (add_torrent, mut opts) = match st.into_add_torrent() {
-                                        Ok(r) => r,
-                                        Err(e) => {
-                                            error!(parent: &span, "error restoring a saved torrent: {e:#}");
-                                            continue;
-                                        }
-                                    };
-                                    opts.preferred_id = Some(id);
-                                    // Membrane: a torrent restored from its info hash (its
-                                    // .torrent file is gone or damaged) waits for its details
-                                    // from peers, which can take forever. The start no longer
-                                    // waits for it.
-                                    if matches!(add_torrent, AddTorrent::Url(_)) {
-                                        let s = session.clone();
-                                        session.spawn(span.clone(), "restore_from_info_hash", async move {
-                                            s.add_torrent(add_torrent, Some(opts)).await.map(|_| ())
-                                        }.instrument(span));
-                                        continue;
-                                    }
-                                    let fut = session.add_torrent(add_torrent, Some(opts));
-                                    let fut = fut.instrument(span);
-                                    futs.push(fut);
-                                },
-                                None => added_all = true
-                            };
+                for st in persistence.load_all().await? {
+                    let span =
+                        debug_span!(parent: session.rs(), "add_torrent", info_hash=?st.info_hash);
+                    let (add_torrent, opts) = match st.into_add_torrent() {
+                        Ok(r) => r,
+                        Err(e) => {
+                            // One bad entry is skipped; it used to stop the whole session
+                            // (and the app) from starting.
+                            error!(parent: &span, "error restoring a saved torrent: {e:#}");
+                            continue;
                         }
                     };
+                    // A torrent restored from its info hash (its .torrent file is gone or
+                    // damaged) waits for its details from peers, which can take forever.
+                    // The start doesn't wait for it.
+                    if matches!(add_torrent, AddTorrent::Url(_)) {
+                        let s = session.clone();
+                        session.spawn(
+                            span.clone(),
+                            "restore_from_info_hash",
+                            async move { s.add_torrent(add_torrent, Some(opts)).await.map(|_| ()) }
+                                .instrument(span),
+                        );
+                        continue;
+                    }
+                    futs.push(
+                        session
+                            .add_torrent(add_torrent, Some(opts))
+                            .instrument(span),
+                    );
+                }
+                while let Some(res) = futs.next().await {
+                    if let Err(e) = res {
+                        error!("error adding torrent to session: {e:#}");
+                    }
                 }
             }
 
@@ -1376,6 +1310,9 @@ impl Session {
             opts.membrane_sequential,
             std::sync::atomic::Ordering::Relaxed,
         );
+        *membrane_info.high_priority_files.lock() =
+            std::mem::take(&mut opts.membrane_high_priority);
+        *membrane_info.renamed.lock() = std::mem::take(&mut opts.membrane_renamed);
 
         let make_peer_rx = || {
             self.make_peer_rx(
@@ -1538,7 +1475,7 @@ impl Session {
         };
 
         if let Some(p) = self.persistence.as_ref()
-            && let Err(e) = p.store(id, &managed_torrent).await
+            && let Err(e) = p.store(SavedTorrent::of(&managed_torrent)).await
         {
             self.db.write().torrents.remove(&id);
             return Err(e);
@@ -1623,8 +1560,11 @@ impl Session {
                     .create(removed.shared(), &metadata)
             });
 
+        if let Err(e) = self.bitv_factory.clear(removed.info_hash()).await {
+            warn!(?id, "error removing the finished-pieces file: {e:#}");
+        }
         if let Some(p) = self.persistence.as_ref() {
-            if let Err(e) = p.delete(id).await {
+            if let Err(e) = p.delete(removed.info_hash()).await {
                 error!(
                     ?id,
                     "error deleting torrent from persistence database: {e:#}"
@@ -1758,39 +1698,13 @@ impl Session {
         )
     }
 
-    async fn try_update_persistence_metadata(&self, handle: &ManagedTorrentHandle) {
+    /// Membrane: save what changed about a torrent (its file priorities, say) so it
+    /// survives a restart. A failure is logged; the torrent carries on.
+    pub async fn membrane_save(&self, handle: &ManagedTorrentHandle) {
         if let Some(p) = self.persistence.as_ref()
-            && let Err(e) = p.update_metadata(handle.id(), handle).await
+            && let Err(e) = p.update(SavedTorrent::of(handle)).await
         {
-            warn!(storage=?p, error=?e, "error updating metadata")
-        }
-    }
-
-    /// Membrane: renamed files of a torrent (file index → path inside its folder).
-    pub fn membrane_renamed_files(&self, info_hash: Id20) -> HashMap<usize, PathBuf> {
-        self.membrane_renames
-            .read()
-            .get(&info_hash)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// Membrane: where a file of a torrent lives inside the torrent's folder from now
-    /// on (`None`: its name in the torrent). Takes effect the next time the torrent's
-    /// files are opened, so the torrent is re-added after a rename.
-    pub fn membrane_set_renamed(&self, info_hash: Id20, file: usize, path: Option<PathBuf>) {
-        let mut g = self.membrane_renames.write();
-        let m = g.entry(info_hash).or_default();
-        match path {
-            Some(p) => {
-                m.insert(file, p);
-            }
-            None => {
-                m.remove(&file);
-            }
-        }
-        if m.is_empty() {
-            g.remove(&info_hash);
+            warn!(storage=?p, error=?e, "error saving the torrent")
         }
     }
 
@@ -1811,20 +1725,20 @@ impl Session {
         } else {
             handle.start(None, true)?;
         }
-        self.try_update_persistence_metadata(handle).await;
+        self.membrane_save(handle).await;
         Ok(())
     }
 
     pub async fn pause(&self, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
         handle.pause()?;
-        self.try_update_persistence_metadata(handle).await;
+        self.membrane_save(handle).await;
         Ok(())
     }
 
     pub async fn unpause(self: &Arc<Self>, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
         let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
         handle.start(peer_rx, false)?;
-        self.try_update_persistence_metadata(handle).await;
+        self.membrane_save(handle).await;
         Ok(())
     }
 
@@ -1841,7 +1755,7 @@ impl Session {
         if !handle.shared().trackers.write().insert(url.clone()) {
             return Ok(false);
         }
-        self.try_update_persistence_metadata(handle).await;
+        self.membrane_save(handle).await;
 
         let is_private = handle
             .with_metadata(|m| m.info.info().private)
@@ -1900,7 +1814,7 @@ impl Session {
         only_files: &HashSet<usize>,
     ) -> anyhow::Result<()> {
         handle.update_only_files(only_files)?;
-        self.try_update_persistence_metadata(handle).await;
+        self.membrane_save(handle).await;
         Ok(())
     }
 

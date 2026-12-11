@@ -15,7 +15,7 @@ mod stat_gen;
 pub mod api;
 mod api_error;
 mod bitv;
-mod bitv_factory;
+pub mod bitv_factory;
 pub mod choke;
 mod chunk_tracker;
 mod create_torrent_file;
@@ -33,7 +33,7 @@ pub mod peer_wire;
 pub mod piece_picker;
 mod piece_tracker;
 mod session;
-mod session_persistence;
+pub mod session_persistence;
 pub mod session_stats;
 pub mod spawn_utils;
 
@@ -54,7 +54,7 @@ pub use listen::{ListenerMode, ListenerOptions};
 pub use peer_connection::PeerConnectionOptions;
 pub use session::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListOnlyResponse,
-    SUPPORTED_SCHEMES, Session, SessionOptions, SessionPersistenceConfig,
+    SUPPORTED_SCHEMES, Session, SessionOptions,
 };
 pub use stream_connect::ConnectionOptions;
 pub use torrent_state::{

@@ -18,7 +18,7 @@ use std::{
 use anyhow::Context;
 use membrane_engine::bt::{
     AddTorrentOptions, AddTorrentResponse, ListenerMode, ListenerOptions, ManagedTorrent, Session,
-    SessionOptions, SessionPersistenceConfig, TorrentStatsState, limits::LimitsConfig,
+    SessionOptions, TorrentStatsState, limits::LimitsConfig,
 };
 use tokio::{runtime::Runtime, task::AbortHandle};
 
@@ -289,10 +289,6 @@ pub struct Engine {
     /// seconds to show up, so a torrent isn't called stalled before `STALL_GRACE`.
     started: Mutex<HashMap<usize, Instant>>,
     peer_speeds: Mutex<detail::PeerSpeeds>,
-    /// High-priority files per torrent (by info hash), saved in the state folder.
-    priorities: Mutex<detail::PriorityStore>,
-    /// Torrents that download their pieces in order (by info hash), saved likewise.
-    sequential: Arc<Mutex<detail::SequentialStore>>,
     listen_port: u16,
     port_moved: bool,
     state_dir: Option<PathBuf>,
@@ -324,7 +320,12 @@ impl Engine {
         let storage = membrane_engine::storage::FileStorageFactory {
             preallocate: opts.preallocate,
         };
-        let renames = detail::RenameStore::load(opts.state_dir.as_deref());
+        let store = opts
+            .state_dir
+            .as_ref()
+            .map(membrane_engine::store::TorrentStore::open)
+            .transpose()
+            .context("opening the saved torrent list")?;
         // librqbit opens IPv6 sockets (listener, trackers) unless told not to, and fails to
         // start on a host without IPv6 (kernel booted with it off, some containers).
         let ipv4_only = !ipv6_available();
@@ -333,7 +334,12 @@ impl Engine {
         }
         let session = rt.block_on(async {
             let mut so = SessionOptions {
-                membrane_renames: renames.for_session(),
+                membrane_store: store.map(|s| {
+                    Arc::new(s) as Arc<dyn membrane_engine::bt::session_persistence::SessionPersistenceStore>
+                }),
+                // Fast resume keeps a bitfield of finished pieces next to the torrent list,
+                // so a restart only spot-checks a few pieces instead of hashing everything.
+                fastresume_folder: opts.state_dir.clone(),
                 membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
                 membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
                 membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
@@ -342,15 +348,6 @@ impl Engine {
                 membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
                 membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
                 membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-                // Fast resume keeps a bitfield of finished pieces next to the session list,
-                // so a restart only spot-checks a few pieces instead of hashing everything.
-                fastresume: opts.state_dir.is_some(),
-                persistence: opts
-                    .state_dir
-                    .clone()
-                    .map(|folder| SessionPersistenceConfig::Json {
-                        folder: Some(folder),
-                    }),
                 runtime_worker_threads: Some(opts.worker_threads.max(1)),
                 peer_limit: Some(opts.peers_per_torrent.max(1)),
                 peer_limit_total: Some(opts.peers_total.max(1)),
@@ -399,26 +396,6 @@ impl Engine {
             });
         }
 
-        // librqbit doesn't keep file priorities; put back the ones Membrane saved.
-        let priorities = detail::PriorityStore::load(opts.state_dir.as_deref());
-        session.with_torrents(|it| {
-            for (_, t) in it {
-                if let Some(files) = priorities.map.get(&t.info_hash().as_string()) {
-                    t.membrane_set_high_priority_files(files.clone());
-                }
-            }
-        });
-
-        // Nor whether a torrent downloads in order.
-        let sequential = detail::SequentialStore::load(opts.state_dir.as_deref());
-        session.with_torrents(|it| {
-            for (_, t) in it {
-                if sequential.set.contains(&t.info_hash().as_string()) {
-                    t.membrane_set_sequential(true);
-                }
-            }
-        });
-
         let announced = session.announce_port();
         Ok(Self {
             rt,
@@ -430,8 +407,6 @@ impl Engine {
             notices: Arc::default(),
             started: Mutex::default(),
             peer_speeds: Mutex::default(),
-            priorities: Mutex::new(priorities),
-            sequential: Arc::new(Mutex::new(sequential)),
             listen_port: announced.unwrap_or(listen_port),
             port_moved,
             state_dir: opts.state_dir,
@@ -483,7 +458,6 @@ impl Engine {
         let label = req.source.label();
         let row_name = label.clone();
         let initial_peers = self.peers();
-        let sequential = self.sequential.clone();
 
         // Hold the lock while spawning so the task can't finish (and remove its
         // entry) before the entry exists.
@@ -516,9 +490,6 @@ impl Engine {
             .await;
             pending.lock().unwrap().retain(|p| p.id != id);
             match result {
-                Ok(AddTorrentResponse::Added(_, t)) if req.sequential => {
-                    sequential.lock().unwrap().set(&t.info_hash().as_string(), true);
-                }
                 Ok(AddTorrentResponse::AlreadyManaged(_, t)) => {
                     let name = t.name().unwrap_or(label);
                     notices
@@ -670,16 +641,6 @@ impl Engine {
                 !hit
             });
         }
-        // Renamed files belong to this copy of the torrent: adding it again later starts
-        // from the torrent's own names.
-        let h = self.renames_handle();
-        for t in self.torrents(ids) {
-            let hash = t.info_hash();
-            for file in self.session.membrane_renamed_files(hash).into_keys() {
-                session_set_renamed(&h, hash, file, None);
-            }
-            self.sequential.lock().unwrap().set(&hash.as_string(), false);
-        }
         for &id in ids.iter().filter(|&&id| id < PENDING_ID_BASE) {
             let session = self.session.clone();
             let notices = self.notices.clone();
@@ -698,14 +659,7 @@ impl Engine {
     /// What the detail bubble shows for one torrent. `None` for unknown or pending ids.
     pub fn detail(&self, id: usize, want: Want) -> Option<Detail> {
         let t = self.torrents(&[id]).pop()?;
-        let high = self
-            .priorities
-            .lock()
-            .unwrap()
-            .map
-            .get(&t.info_hash().as_string())
-            .cloned()
-            .unwrap_or_default();
+        let high = t.shared().membrane.high_priority_files();
         Some(detail::build(&self.session, id, &t, want, &self.peer_speeds, &high))
     }
 
@@ -720,7 +674,7 @@ impl Engine {
     pub fn local_path(&self, id: usize, file: Option<usize>) -> Option<std::path::PathBuf> {
         let t = self.torrents(&[id]).pop()?;
         let folder = t.output_folder().to_owned();
-        let files = file_paths(&self.session, &t).ok()?;
+        let files = file_paths(&t).ok()?;
         match file {
             Some(i) => files.into_iter().find(|(k, _)| *k == i).map(|(_, rel)| folder.join(rel)),
             None if files.len() == 1 => Some(folder.join(&files[0].1)),
@@ -734,22 +688,12 @@ impl Engine {
         let Some(t) = self.torrents(&[id]).pop() else {
             return;
         };
-        let hash = t.info_hash().as_string();
-        let high = {
-            let mut store = self.priorities.lock().unwrap();
-            let high = store.map.entry(hash.clone()).or_default();
-            let set: std::collections::HashSet<usize> = files.iter().copied().collect();
-            high.retain(|i| !set.contains(i));
-            if priority == Priority::High {
-                high.extend_from_slice(files);
-            }
-            let high = high.clone();
-            if high.is_empty() {
-                store.map.remove(&hash);
-            }
-            store.save();
-            high
-        };
+        let mut high = t.shared().membrane.high_priority_files();
+        let set: std::collections::HashSet<usize> = files.iter().copied().collect();
+        high.retain(|i| !set.contains(i));
+        if priority == Priority::High {
+            high.extend_from_slice(files);
+        }
         t.membrane_set_high_priority_files(high);
 
         let all: Vec<usize> = t
@@ -767,12 +711,14 @@ impl Engine {
                 only.insert(f);
             }
         }
-        if only == before {
-            return;
-        }
         let session = self.session.clone();
         let notices = self.notices.clone();
         self.rt.spawn(async move {
+            if only == before {
+                // Only the priorities changed.
+                session.membrane_save(&t).await;
+                return;
+            }
             if let Err(e) = session.update_only_files(&t, &only).await {
                 tracing::warn!("changing files of {} failed: {e:#}", t.id());
                 notices.lock().unwrap().push(format!(
@@ -841,7 +787,8 @@ impl Engine {
     pub fn set_sequential(&self, id: usize, on: bool) {
         if let Some(t) = self.torrents(&[id]).pop() {
             t.membrane_set_sequential(on);
-            self.sequential.lock().unwrap().set(&t.info_hash().as_string(), on);
+            let session = self.session.clone();
+            self.rt.spawn(async move { session.membrane_save(&t).await });
         }
     }
 
@@ -879,7 +826,7 @@ impl Engine {
         let Some(t) = self.torrents(&[id]).pop() else {
             return;
         };
-        let rel = match file_paths(&self.session, &t)
+        let rel = match file_paths(&t)
             .ok()
             .and_then(|f| f.into_iter().find(|(k, _)| *k == file))
         {
@@ -899,7 +846,6 @@ impl Engine {
             done(Err(anyhow::anyhow!("a file named {name} is already there")));
             return;
         }
-        let hash = t.info_hash();
         let original = t
             .with_metadata(|m| m.file_infos.get(file).map(|f| f.relative_filename.clone()))
             .ok()
@@ -907,9 +853,8 @@ impl Engine {
         let session = self.session.clone();
         let state_dir = self.state_dir.clone();
         let initial_peers = self.peers();
-        let store = self.renames_handle();
         self.rt.spawn(async move {
-            let result = cycle(&session, t, id, state_dir, initial_peers, move |from| {
+            let result = cycle(&session, t, id, state_dir, initial_peers, move |from, renamed| {
                 let (src, dst) = (from.join(&rel), from.join(&new_rel));
                 if src.exists()
                     && let Err(e) = std::fs::rename(&src, &dst)
@@ -917,20 +862,16 @@ impl Engine {
                     return (from, Err(e).with_context(|| format!("renaming {}", src.display())));
                 }
                 // Back to the torrent's own name: no entry needed.
-                let entry = (original.as_ref() != Some(&new_rel)).then(|| new_rel.clone());
-                session_set_renamed(&store, hash, file, entry);
+                if original.as_ref() == Some(&new_rel) {
+                    renamed.remove(&file);
+                } else {
+                    renamed.insert(file, new_rel);
+                }
                 (from, Ok(()))
             })
             .await;
             done(result.map(|_| ()));
         });
-    }
-
-    fn renames_handle(&self) -> RenamesHandle {
-        RenamesHandle {
-            session: Arc::downgrade(&self.session),
-            store: self.state_dir.clone(),
-        }
     }
 
     /// Make a .torrent file from a file or folder and save it to `req.save_to`. With
@@ -1100,8 +1041,8 @@ async fn relocate(
     if t.output_folder() == to {
         return Ok(to);
     }
-    let files: Vec<PathBuf> = file_paths(session, &t)?.into_iter().map(|(_, p)| p).collect();
-    cycle(session, t, id, state_dir, initial_peers, move |from| {
+    let files: Vec<PathBuf> = file_paths(&t)?.into_iter().map(|(_, p)| p).collect();
+    cycle(session, t, id, state_dir, initial_peers, move |from, _| {
         let moved = move_files(&from, &to, &files);
         // If moving failed part way, add it back where the files are now (the move puts
         // back what it had moved before it gives up).
@@ -1113,16 +1054,19 @@ async fn relocate(
     .await
 }
 
-/// Take a torrent out of the session, run `work` on its files (it gets the folder and
-/// says which folder to add the torrent back from), then add it back with the same id,
-/// its progress, files, trackers and paused state, without checking every piece.
+/// Take a torrent out of the session, run `work` on its files (it gets the folder and the
+/// renamed files, and says which folder to add the torrent back from), then add it back
+/// with the same id, its progress, files, trackers, paused state, priorities and renamed
+/// files, without checking every piece.
 async fn cycle(
     session: &Arc<Session>,
     t: Arc<ManagedTorrent>,
     id: usize,
     state_dir: Option<PathBuf>,
     initial_peers: Option<Vec<SocketAddr>>,
-    work: impl FnOnce(PathBuf) -> (PathBuf, anyhow::Result<()>) + Send + 'static,
+    work: impl FnOnce(PathBuf, &mut HashMap<usize, PathBuf>) -> (PathBuf, anyhow::Result<()>)
+    + Send
+    + 'static,
 ) -> anyhow::Result<PathBuf> {
     let bytes = t
         .with_metadata(|m| m.torrent_bytes.clone())
@@ -1135,6 +1079,7 @@ async fn cycle(
     let was_paused = t.is_paused();
     let sequential = t.membrane_sequential();
     let high = t.shared().membrane.high_priority_files();
+    let mut renamed = t.shared().membrane_renamed_files();
 
     // Pausing writes the finished-pieces bitfield; keep a copy, since removing the
     // torrent deletes it.
@@ -1149,7 +1094,11 @@ async fn cycle(
     drop(t);
     session.delete(id.into(), false).await?;
 
-    let (folder, result) = tokio::task::spawn_blocking(move || work(from)).await?;
+    let (folder, result, renamed) = tokio::task::spawn_blocking(move || {
+        let (folder, result) = work(from, &mut renamed);
+        (folder, result, renamed)
+    })
+    .await?;
     if let (Some(b), Some(bytes)) = (&bitv, &kept) {
         let _ = tokio::fs::write(b, bytes).await;
     }
@@ -1162,25 +1111,21 @@ async fn cycle(
         preferred_id: Some(id),
         initial_peers,
         membrane_sequential: sequential,
+        membrane_high_priority: high,
+        membrane_renamed: renamed,
         ..Default::default()
     };
-    let added = session
+    session
         .add_torrent(membrane_engine::bt::AddTorrent::from_bytes(bytes), Some(opts))
         .await
         .with_context(|| format!("adding {} back", name.unwrap_or_default()))?;
-    // librqbit keeps file priorities with the torrent, not the session: set them again.
-    if !high.is_empty()
-        && let Some(t) = added.into_handle()
-    {
-        t.membrane_set_high_priority_files(high);
-    }
     result.map(|_| folder)
 }
 
 /// Every file of a torrent as (index, path inside its folder), padding left out and
 /// renamed files under their new names.
-fn file_paths(session: &Session, t: &ManagedTorrent) -> anyhow::Result<Vec<(usize, PathBuf)>> {
-    let renamed = session.membrane_renamed_files(t.info_hash());
+fn file_paths(t: &ManagedTorrent) -> anyhow::Result<Vec<(usize, PathBuf)>> {
+    let renamed = t.shared().membrane_renamed_files();
     t.with_metadata(|m| {
         m.info
             .iter_file_details()
@@ -1204,21 +1149,6 @@ fn check_file_name(name: &str) -> anyhow::Result<()> {
         anyhow::bail!("a file name can't end with a space or a dot");
     }
     Ok(())
-}
-
-/// What the rename task needs to record a rename once the file is moved.
-struct RenamesHandle {
-    session: std::sync::Weak<Session>,
-    store: Option<PathBuf>,
-}
-
-fn session_set_renamed(h: &RenamesHandle, hash: membrane_engine::bt::dht::Id20, file: usize, path: Option<PathBuf>) {
-    if let Some(s) = h.session.upgrade() {
-        s.membrane_set_renamed(hash, file, path.clone());
-    }
-    let mut store = detail::RenameStore::load(h.store.as_deref());
-    store.set(&hash.as_string(), file, path);
-    store.save();
 }
 
 /// A torrent to make from files on disk.

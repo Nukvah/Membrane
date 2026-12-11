@@ -1,5 +1,6 @@
-//! Saving and restoring the session (M7.5 part 3, step 3e): the JSON store in the state
-//! folder (`session.json`, plus a `.torrent` and a `.bitv` per torrent).
+//! Saving and restoring the session: Membrane's torrent store in the state folder
+//! (`torrents.json`, plus a `.torrent` and a `.bitv` per torrent). Bugs found in step 3e of
+//! M7.5 part 3 (then librqbit's `session.json`), kept against the store of part 4.
 
 use std::{
     path::{Path, PathBuf},
@@ -8,7 +9,7 @@ use std::{
 
 use membrane_engine::bt::{
     AddTorrent, AddTorrentOptions, CreateTorrentOptions, Session, SessionOptions,
-    SessionPersistenceConfig, api::TorrentIdOrHash, storage::StorageFactoryExt,
+    api::TorrentIdOrHash, storage::StorageFactoryExt,
 };
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -35,9 +36,10 @@ async fn session_with(base: &Path, trackers: bool) -> anyhow::Result<Arc<Session
         base.join("downloads"),
         SessionOptions {
             dht: None,
-            persistence: Some(SessionPersistenceConfig::Json {
-                folder: Some(base.join("state")),
-            }),
+            membrane_store: Some(Arc::new(
+                membrane_engine::store::TorrentStore::open(base.join("state")).unwrap(),
+            )),
+            fastresume_folder: Some(base.join("state")),
             default_storage_factory: Some(
                 membrane_engine::storage::FileStorageFactory::default().boxed(),
             ),
@@ -99,7 +101,7 @@ async fn add_with(session: &Arc<Session>, base: &Path, trackers: Vec<String>) ->
     (torrent.info_hash().as_string(), h.id())
 }
 
-// session.json is replaced by writing a new copy and renaming it over the old one, but the
+// The list is replaced by writing a new copy and renaming it over the old one, but the
 // new copy was never synced to disk first. After a power cut it could be empty or half
 // written, and then the session refused to load: the app wouldn't start at all.
 #[test]
@@ -107,16 +109,16 @@ fn a_damaged_session_file_does_not_stop_the_app_from_starting() {
     let base = base("damaged-json");
     std::fs::create_dir_all(base.join("state")).unwrap();
     std::fs::write(
-        base.join("state/session.json"),
-        b"{\"torrents\":{\"0\":{\"info",
+        base.join("state/torrents.json"),
+        b"{\"version\":1,\"torrents\":[{\"info",
     )
     .unwrap();
     let rt = runtime();
     let s = rt.block_on(session(&base));
     assert!(s.is_ok(), "the session starts: {:?}", s.err());
     assert_eq!(
-        std::fs::read(base.join("state/session.json.damaged")).unwrap(),
-        b"{\"torrents\":{\"0\":{\"info",
+        std::fs::read(base.join("state/torrents.json.damaged")).unwrap(),
+        b"{\"version\":1,\"torrents\":[{\"info",
         "the damaged file is kept aside, not thrown away"
     );
 
@@ -125,7 +127,7 @@ fn a_damaged_session_file_does_not_stop_the_app_from_starting() {
 }
 
 // Saving a torrent's details after it was removed (adding a tracker as it went, say) put
-// it back in session.json, and it came back on the next start.
+// it back in the saved list, and it came back on the next start.
 #[test]
 fn a_removed_torrent_stays_removed() {
     let base = base("removed");
@@ -144,10 +146,10 @@ fn a_removed_torrent_stays_removed() {
         s.stop().await;
         info_hash
     });
-    let saved = std::fs::read_to_string(base.join("state/session.json")).unwrap();
+    let saved = std::fs::read_to_string(base.join("state/torrents.json")).unwrap();
     assert!(
         !saved.contains(&info_hash),
-        "the removed torrent is back in session.json: {saved}"
+        "the removed torrent is back in torrents.json: {saved}"
     );
 
     std::mem::forget(rt);
@@ -228,7 +230,7 @@ fn restart_after(name: &str, port: u16, spoil: impl FnOnce(&Path)) {
             .any(|r| announced_hash(r).as_deref() == Some(info_hash.as_str())),
         "the torrent asks its tracker for itself: {asked:?}"
     );
-    let saved = std::fs::read_to_string(base.join("state/session.json")).unwrap();
+    let saved = std::fs::read_to_string(base.join("state/torrents.json")).unwrap();
     assert!(saved.contains(&info_hash), "and it is still saved: {saved}");
 
     std::mem::forget(rt);

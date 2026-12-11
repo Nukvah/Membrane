@@ -39,7 +39,6 @@ async fn main() -> anyhow::Result<()> {
             dir,
             SessionOptions {
                 dht: None,
-                persistence: None,
                 default_storage_factory: Some(
                     membrane_engine::storage::FileStorageFactory::default().boxed(),
                 ),
@@ -56,7 +55,6 @@ async fn main() -> anyhow::Result<()> {
                 membrane_trackers: Some(std::sync::Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
                 membrane_metadata: Some(std::sync::Arc::new(membrane_engine::exchange::Metadata)),
                 membrane_pex: Some(std::sync::Arc::new(membrane_engine::exchange::Pex)),
-                fastresume: false,
                 disable_local_service_discovery: true,
                 disable_trackers: true,
                 ipv4_only: true,

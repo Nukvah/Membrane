@@ -204,10 +204,7 @@ impl ManagedTorrentShared {
     /// Membrane: files of this torrent the user renamed (file index → path inside
     /// `output_folder`).
     pub fn membrane_renamed_files(&self) -> std::collections::HashMap<usize, PathBuf> {
-        self.session
-            .upgrade()
-            .map(|s| s.membrane_renamed_files(self.info_hash))
-            .unwrap_or_default()
+        self.membrane.renamed.lock().clone()
     }
 }
 
@@ -288,8 +285,23 @@ impl ManagedTorrent {
         self.live().map(|l| l.membrane_detail(cells, with_peers))
     }
 
-    /// Membrane: download these files before all others (in this order). Not saved by
-    /// librqbit; Membrane keeps it and sets it again after a restart.
+    /// Membrane: where a file lives inside the torrent's folder from now on (`None`: its
+    /// name in the torrent). Takes effect the next time the files are opened. Saved with
+    /// the torrent by `Session::membrane_save`.
+    pub fn membrane_set_renamed(&self, file: usize, path: Option<PathBuf>) {
+        let mut g = self.shared.membrane.renamed.lock();
+        match path {
+            Some(p) => {
+                g.insert(file, p);
+            }
+            None => {
+                g.remove(&file);
+            }
+        }
+    }
+
+    /// Membrane: download these files before all others (in this order). Saved with the
+    /// torrent by `Session::membrane_save`.
     pub fn membrane_set_high_priority_files(&self, files: Vec<usize>) {
         *self.shared.membrane.high_priority_files.lock() = files.clone();
         if let Some(live) = self.live() {
@@ -298,8 +310,8 @@ impl ManagedTorrent {
     }
 
     /// Membrane: download pieces in order (each file from its start, files in the
-    /// same order as otherwise), so a video can be watched while it downloads. Not
-    /// saved by librqbit.
+    /// same order as otherwise), so a video can be watched while it downloads. Saved
+    /// with the torrent by `Session::membrane_save`.
     pub fn membrane_set_sequential(&self, on: bool) {
         self.shared
             .membrane

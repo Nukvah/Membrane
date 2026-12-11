@@ -47,7 +47,6 @@ async fn session(folder: &Path, storage: BoxStorageFactory, port: Option<u16>) -
         folder.to_owned(),
         SessionOptions {
             dht: None,
-            persistence: None,
             default_storage_factory: Some(storage),
             membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
             membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
