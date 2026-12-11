@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::{collections::HashSet, net::SocketAddr, sync::Arc};
 
 use dashmap::DashMap;
@@ -26,7 +27,7 @@ pub(crate) struct PeerStates {
     pub live_outgoing_peers: RwLock<HashSet<PeerHandle>>,
     pub stats: AggregatePeerStatsAtomic,
     pub states: DashMap<PeerHandle, Peer>,
-    /// Membrane: who has which piece, for the piece picker's rarest first. Kept in step
+    /// Who has which piece, for the piece picker's rarest first. Kept in step
     /// with every live peer's bitfield: added when it arrives or grows, removed when the
     /// peer stops being live.
     pub availability: Option<Arc<dyn crate::bt::piece_picker::PieceAvailability>>,
@@ -41,7 +42,7 @@ impl Drop for PeerStates {
 }
 
 impl PeerStates {
-    /// Membrane: a peer leaves `state`; if it was live, its pieces no longer count.
+    /// A peer leaves `state`; if it was live, its pieces no longer count.
     pub(crate) fn membrane_peer_gone(&self, state: &PeerState) {
         if let (PeerState::Live(l), Some(a)) = (state, &self.availability) {
             a.remove(&l.bitfield);
@@ -58,7 +59,7 @@ impl PeerStates {
         source: crate::bt::membrane::PeerSource,
     ) -> Option<PeerHandle> {
         use dashmap::mapref::entry::Entry;
-        // Membrane: most addresses trackers, the DHT and peer exchange name are known
+        // Most addresses trackers, the DHT and peer exchange name are known
         // already. `entry` reserves room before it looks, and on a list where peers come
         // and go (deleted slots) that grew or rebuilt the table again and again: about
         // 0.7 KB of memory per new peer that the allocator never gave back.
@@ -67,10 +68,9 @@ impl PeerStates {
         }
         // Bound the peer list, like libtorrent's max_peerlist_size. Unreachable
         // peers leave it after a few failed tries, which makes room again.
-        // Membrane: so do peers we are done with (NotNeeded: a clean disconnect, or any
-        // end once the torrent is complete). They used to stay for good, so a full list
-        // stopped taking new peers: a finished torrent ran out of peers to upload to while
-        // the DHT and trackers kept naming downloaders.
+        // So do peers we are done with (NotNeeded: a clean disconnect, or any
+        // end once the torrent is complete), or a full list would stop taking new peers
+        // and a finished torrent would run out of peers to upload to.
         if self.states.len() >= MAX_KNOWN_PEERS {
             let done_with = self
                 .states

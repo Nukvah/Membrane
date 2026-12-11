@@ -1,13 +1,13 @@
-//! Peer connections (M7.4): everything between a TCP or uTP stream and the torrent's
+//! Peer connections: everything between a TCP or uTP stream and the torrent's
 //! messages.
 //!
 //! - [`conn`]: one connection from start to end: handshakes, reading and writing messages,
-//!   keep-alives and timeouts (part 4).
-//! - [`read_buf`] and [`bufpool`]: message buffers shared by all connections (part 1).
-//! - [`mse`] and [`crypto`]: encrypted connections (part 3).
-//! - [`client`]: the peer's client name for the Peers tab (part 5).
+//!   keep-alives and timeouts.
+//! - [`read_buf`] and [`bufpool`]: message buffers shared by all connections.
+//! - [`mse`] and [`crypto`]: encrypted connections.
+//! - [`client`]: the peer's client name for the Peers tab.
 //!
-//! It plugs into librqbit as a [`PeerWire`]; librqbit keeps what the messages mean.
+//! It plugs into `bt` as a [`PeerWire`]; `bt` decides what the messages mean.
 
 mod bufpool;
 mod client;

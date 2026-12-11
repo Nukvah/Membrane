@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 //! Where a torrent's finished pieces are kept between runs ("fast resume"): a bitfield
 //! per torrent, by info hash.
 
@@ -38,8 +39,8 @@ impl BitVFactory for NonPersistentBitVFactory {
     }
 }
 
-/// Membrane: `<info hash>.bitv` files in the state folder, next to the torrent store's
-/// `torrents.json` (they were the JSON session store's before M7.5 part 4).
+/// `<info hash>.bitv` files in the state folder, next to the torrent store's
+/// `torrents.json`.
 pub struct FastResumeFolder {
     folder: PathBuf,
     spawner: BlockingSpawner,

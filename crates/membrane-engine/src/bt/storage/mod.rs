@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 //! Storage engine for torrent data.
 //!
 //! This is deliberately sync, not async by design, for several reasons.
@@ -37,7 +38,7 @@ use librqbit_core::lengths::ValidPieceIndex;
 
 use crate::bt::torrent_state::{ManagedTorrentShared, TorrentMetadata};
 
-/// Membrane: what went wrong with a file another program deleted or changed while
+/// What went wrong with a file another program deleted or changed while
 /// the torrent wasn't holding it open. A storage returns it from reads, writes and
 /// `check_files_unchanged`; the torrent then stops with it as its error, and the owner
 /// rechecks or removes it. Membrane never keeps a file from other programs.
@@ -77,7 +78,7 @@ pub trait StorageFactory: Send + Sync + Any {
     }
     fn clone_box(&self) -> BoxStorageFactory;
 
-    /// Membrane: the storage keeps the files on disk under the torrent's output folder,
+    /// The storage keeps the files on disk under the torrent's output folder,
     /// so session persistence can save the torrent and its fast-resume data. A
     /// middleware forwards this to what it wraps.
     fn on_disk(&self) -> bool {
@@ -202,15 +203,15 @@ pub trait TorrentStorage: Send + Sync {
         Ok(())
     }
 
-    /// Membrane: close the OS handles of one file (`Some`) or of all of them (`None`),
+    /// Close the OS handles of one file (`Some`) or of all of them (`None`),
     /// so other programs can use the files freely. A storage reopens a file the next
     /// time it is read or written. Called when a file completes and when pausing.
     fn release_file_handles(&self, _file_id: Option<usize>) {}
 
-    /// Membrane: close the handles of files nobody read or wrote for `idle`.
+    /// Close the handles of files nobody read or wrote for `idle`.
     fn release_idle_file_handles(&self, _idle: std::time::Duration) {}
 
-    /// Membrane: fail if another program deleted or changed a file while its handle
+    /// Fail if another program deleted or changed a file while its handle
     /// was closed. The torrent then stops with that error.
     fn check_files_unchanged(&self) -> anyhow::Result<()> {
         Ok(())

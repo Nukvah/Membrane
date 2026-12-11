@@ -23,7 +23,7 @@ pub struct TorrentMeta {
     pub completed: Option<i64>,
     /// When it was added (Unix seconds). Unknown for torrents added before Membrane kept it.
     pub added: Option<i64>,
-    /// Bytes uploaded over its whole life. librqbit only counts since the torrent last
+    /// Bytes uploaded over its whole life. The engine only counts since the torrent last
     /// started, so the ratio went back to 0 after every pause or restart.
     pub uploaded: u64,
     /// Waiting in the download queue (paused by Membrane, not by the user).
@@ -105,7 +105,7 @@ impl Meta {
                 Some(l) if r.uploaded_bytes >= l => r.uploaded_bytes - l,
                 // Counting started again (paused and resumed).
                 Some(_) => r.uploaded_bytes,
-                // First look since the app started: librqbit counts from zero then too.
+                // First look since the app started: the engine counts from zero then too.
                 None => r.uploaded_bytes,
             };
             let finished = r.total_bytes > 0 && r.done_bytes >= r.total_bytes;
@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(meta.get("h0").unwrap().completed, Some(500));
         r.uploaded_bytes = 80;
         meta.observe(std::slice::from_ref(&r), 1001, |_| None);
-        // Paused and resumed: librqbit starts counting at zero again.
+        // Paused and resumed: the engine starts counting at zero again.
         r.uploaded_bytes = 30;
         meta.observe(std::slice::from_ref(&r), 1002, |_| None);
         assert_eq!(meta.uploaded(&r), 110);

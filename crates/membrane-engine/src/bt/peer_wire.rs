@@ -1,10 +1,10 @@
-//! Membrane: the peer connection itself (M7.4 part 4), done outside the crate.
+//! The peer connection itself, behind a trait.
 //!
 //! A [`PeerWire`] runs a connection to one peer: connecting, the encrypted handshake if
 //! any, the BitTorrent handshake and extension handshake, then reading messages and
 //! handing them to a [`WireHandler`] while writing what the torrent sends through the
-//! [`WriterRequest`] channel, with keep-alives and timeouts. librqbit keeps what the
-//! messages mean (`torrent_state/live`). Membrane's is `membrane_engine::wire::Wire`.
+//! [`WriterRequest`] channel, with keep-alives and timeouts. The torrent decides what the
+//! messages mean (`torrent_state/live`). The implementation is `crate::wire::Wire`.
 
 use std::{fmt::Debug, future::Future, net::SocketAddr, pin::Pin, time::Duration};
 

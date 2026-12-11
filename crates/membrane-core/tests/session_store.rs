@@ -1,6 +1,6 @@
 //! Saving and restoring the session: Membrane's torrent store in the state folder
-//! (`torrents.json`, plus a `.torrent` and a `.bitv` per torrent). Bugs found in step 3e of
-//! M7.5 part 3 (then librqbit's `session.json`), kept against the store of part 4.
+//! (`torrents.json`, plus a `.torrent` and a `.bitv` per torrent): damaged, missing and
+//! removed entries.
 
 use std::{
     path::{Path, PathBuf},
@@ -99,9 +99,7 @@ async fn add_with(session: &Arc<Session>, base: &Path, trackers: Vec<String>) ->
     (torrent.info_hash().as_string(), h.id())
 }
 
-// The list is replaced by writing a new copy and renaming it over the old one, but the
-// new copy was never synced to disk first. After a power cut it could be empty or half
-// written, and then the session refused to load: the app wouldn't start at all.
+// After a power cut the saved list can be empty or half written: the app must still start.
 #[test]
 fn a_damaged_session_file_does_not_stop_the_app_from_starting() {
     let base = base("damaged-json");
@@ -124,8 +122,8 @@ fn a_damaged_session_file_does_not_stop_the_app_from_starting() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-// Saving a torrent's details after it was removed (adding a tracker as it went, say) put
-// it back in the saved list, and it came back on the next start.
+// Saving a torrent's details after it was removed (adding a tracker as it went, say) must
+// not put it back in the saved list.
 #[test]
 fn a_removed_torrent_stays_removed() {
     let base = base("removed");
@@ -245,9 +243,8 @@ fn a_missing_torrent_file_does_not_hold_up_the_start() {
     });
 }
 
-// The .torrent file was written in place, so a crash could leave it cut off. The torrent
-// then failed to load and quietly vanished from the list. Now it comes back like a magnet
-// link, the same as when the file is gone.
+// A cut-off .torrent file (a crash while writing it) must not lose the torrent: it comes
+// back like a magnet link, the same as when the file is gone.
 #[test]
 fn a_damaged_torrent_file_does_not_lose_the_torrent() {
     restart_after("damaged-torrent", 17552, |f| {

@@ -1,5 +1,6 @@
-//! Membrane: speed caps and byte counting, behind an interface. The engine itself lives in
-//! membrane-engine (`traffic`); librqbit only calls it at the points where bytes move.
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
+//! Speed caps and byte counting, behind an interface. The engine itself lives in
+//! membrane-engine (`traffic`); `bt` only calls it at the points where bytes move.
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde::Serialize;

@@ -1,4 +1,4 @@
-//! Membrane's torrent store through the engine (M7.5 part 4): everything set on a torrent
+//! Membrane's torrent store through the engine: everything set on a torrent
 //! comes back after a restart from the one `torrents.json`, removing a torrent forgets it
 //! all, and an older state folder is moved over.
 
@@ -93,8 +93,7 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
     e.set_priority(id, &[mirelle], Priority::High);
     e.set_priority(id, &[cover], Priority::Skip);
     e.set_sequential(id, true);
-    // Right away: a skip made just before a rename used to be lost when the rename took
-    // the torrent out of the list and added it back.
+    // Right away: a skip made just before a rename must survive it.
     let (tx, rx) = mpsc::channel();
     e.rename_file(id, starfall, "01 Starfall (live).flac", move |r| {
         let _ = tx.send(r.map_err(|e| format!("{e:#}")));

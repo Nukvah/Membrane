@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::collections::HashSet;
 
 use anyhow::Context;
@@ -202,7 +203,7 @@ impl ChunkTracker {
         &self.lengths
     }
 
-    /// Membrane: pieces that belong to the files the user picked.
+    /// Pieces that belong to the files the user picked.
     pub fn membrane_selected(&self) -> &BS {
         &self.selected
     }
@@ -238,7 +239,7 @@ impl ChunkTracker {
         hns
     }
 
-    /// Membrane: pieces waiting to be downloaded (selected, not had, not in flight), for
+    /// Pieces waiting to be downloaded (selected, not had, not in flight), for
     /// the piece picker.
     pub fn membrane_queued(&self) -> &BS {
         &self.queue_pieces
@@ -259,7 +260,7 @@ impl ChunkTracker {
             return;
         }
         debug!("marking piece={} as broken", index);
-        // Membrane: queued again only if its file is still wanted.
+        // Queued again only if its file is still wanted.
         let id = index.get() as usize;
         self.queue_pieces.set(id, self.selected[id]);
         if let Some(s) = self.chunk_status.get_mut(self.lengths.chunk_range(index)) {
@@ -267,10 +268,10 @@ impl ChunkTracker {
         }
     }
 
-    /// Membrane: put a piece back in the queue but keep the blocks already written, so
+    /// Put a piece back in the queue but keep the blocks already written, so
     /// only the missing ones are fetched again. Used when its peer drops or the torrent
-    /// is paused: wiping them (as on a hash failure) downloaded the same blocks again,
-    /// which counted towards the data cap. On a real swarm a third of the bytes were.
+    /// is paused, so the same blocks aren't downloaded (and counted towards the data cap)
+    /// twice.
     ///
     /// A piece of a file the user deselected stays out of the queue. A piece with every
     /// block written but no hash result (the torrent paused during its check) loses its
@@ -288,8 +289,8 @@ impl ChunkTracker {
         self.queue_pieces.set(id, true);
     }
 
-    /// Membrane: with no piece in flight (the torrent pausing), queue every piece still
-    /// needed. A piece whose hash was being checked was neither queued nor in flight.
+    /// With no piece in flight (the torrent pausing), queue every piece still
+    /// needed, including a piece whose hash is being checked (neither queued nor in flight).
     pub fn requeue_all_needed_keep_chunks(&mut self) {
         let lost: Vec<usize> = self
             .selected
@@ -304,7 +305,7 @@ impl ChunkTracker {
         }
     }
 
-    /// Membrane: whether this block is already written (and so needn't be requested).
+    /// Whether this block is already written (and so needn't be requested).
     pub fn is_chunk_downloaded(&self, chunk: &ChunkInfo) -> bool {
         let range = self.lengths.chunk_range(chunk.piece_index);
         self.chunk_status
@@ -315,9 +316,9 @@ impl ChunkTracker {
 
     pub fn mark_piece_downloaded(&mut self, idx: ValidPieceIndex) {
         let id = idx.get() as usize;
-        // While its hash was being checked the piece was neither in-flight nor have, and
-        // anything that queues "selected and not have" - update_only_files() re-selecting
-        // its file - queued it. A piece we have is not one a peer should be handed, so
+        // While its hash is checked the piece is neither in flight nor had, and anything
+        // that queues "selected and not had" (update_only_files() re-selecting its file)
+        // may queue it. A piece we have is not one a peer should be handed, so
         // whatever queued it in that window is undone here.
         self.queue_pieces.set(id, false);
         if !self.have.as_slice()[id] {
@@ -394,7 +395,7 @@ impl ChunkTracker {
                 b.set(idx, true);
             }
 
-            // Membrane: blocks already written are kept (they were wiped). A piece still
+            // Blocks already written are kept. A piece still
             // in flight is taken out of the queue again by PieceTracker.
             for idx in b.iter_ones() {
                 #[allow(clippy::cast_possible_truncation)]
@@ -417,7 +418,7 @@ impl ChunkTracker {
         Ok(self.hns)
     }
 
-    /// Membrane: whether a peer with these pieces has one we still need.
+    /// Whether a peer with these pieces has one we still need.
     pub fn membrane_wants_any_of(&self, peer_has: &BS) -> bool {
         let have = self.have.as_slice();
         self.selected

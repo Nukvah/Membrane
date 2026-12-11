@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub fn atomic_inc(c: &AtomicU32) -> u32 {
@@ -8,8 +9,7 @@ pub fn atomic_dec(c: &AtomicU32) -> u32 {
     c.fetch_sub(1, Ordering::Relaxed)
 }
 
-// No-op wrappers. librqbit could time how long locks were held through them (a debugging
-// feature, removed); the call sites still mark where locks are taken.
+// No-op wrappers that mark where locks are taken.
 mod timed_existence {
     use std::ops::{Deref, DerefMut};
 

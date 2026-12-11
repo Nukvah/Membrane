@@ -1,4 +1,5 @@
-//! The seam to Membrane's torrent store (membrane-engine's `store`, M7.5 part 4): what
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
+//! The seam to Membrane's torrent store (`crate::store`): what
 //! the session saves of each torrent, and the calls it makes to save it.
 
 use std::{collections::HashMap, path::PathBuf};

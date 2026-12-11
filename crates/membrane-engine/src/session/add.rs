@@ -146,12 +146,12 @@ pub struct AddTorrentOptions {
     // Custom trackers
     pub trackers: Option<Vec<String>>,
 
-    /// Membrane: download pieces in order from the start (see
+    /// Download pieces in order from the start (see
     /// `ManagedTorrent::membrane_set_sequential`).
     pub membrane_sequential: bool,
-    /// Membrane: files to fetch before all others, in this order.
+    /// Files to fetch before all others, in this order.
     pub membrane_high_priority: Vec<usize>,
-    /// Membrane: files the user renamed (file index → path inside the folder).
+    /// Files the user renamed (file index → path inside the folder).
     pub membrane_renamed: HashMap<usize, PathBuf>,
 }
 
@@ -461,7 +461,6 @@ impl Session {
             .storage_factory
             .take()
             .or_else(|| self.default_storage_factory.as_ref().map(|f| f.clone_box()))
-            // Membrane: the storage is Membrane's own (membrane-engine); librqbit has none.
             .context("no storage: set SessionOptions::default_storage_factory")?;
 
         let id = if let Some(id) = opts.preferred_id {

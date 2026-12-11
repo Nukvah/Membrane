@@ -105,7 +105,7 @@ pub struct FileTree {
 struct Build {
     name: String,
     folders: Vec<Build>,
-    /// Folder name to its place in `folders` (a linear search was quadratic in big folders).
+    /// Folder name to its place in `folders` (a linear search is quadratic in big folders).
     index: std::collections::HashMap<String, usize>,
     files: Vec<(String, usize, u64)>,
 }
@@ -254,7 +254,7 @@ impl FileTree {
 
     /// New progress and priorities, keeping what is expanded.
     pub fn update(&mut self, files: &[File]) {
-        // Where each torrent file index sits in `files` (finding it was quadratic).
+        // Where each torrent file index sits in `files` (searching would be quadratic).
         let max = files.iter().map(|f| f.index + 1).max().unwrap_or(0);
         let mut at = vec![usize::MAX; max];
         for (k, f) in files.iter().enumerate() {

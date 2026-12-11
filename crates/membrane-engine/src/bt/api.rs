@@ -1,5 +1,5 @@
-//! Membrane: what is left of librqbit's `Api` (used by its HTTP API, which Membrane never
-//! built): naming a torrent by its id or its info hash.
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
+//! Naming a torrent by its id or its info hash.
 
 use std::{marker::PhantomData, str::FromStr};
 

@@ -1,9 +1,9 @@
-//! Which peers we upload to (M7.4 part 2).
+//! Which peers we upload to.
 //!
 //! BitTorrent's tit-for-tat: a few upload slots per torrent go to the peers that give us the
 //! most, so peers that share get more back; one more slot rotates among the others
 //! (optimistic unchoke), so newcomers and peers we haven't tried get a chance and we find
-//! faster partners. librqbit unchoked everyone at once and never choked.
+//! faster partners.
 //!
 //! - Every 10 s (a full round): the interested peers we downloaded most from in the last
 //!   round keep the regular slots; when we are seeding, the ones we uploaded most to (they
@@ -253,7 +253,7 @@ impl ChokerFactory for TitForTatFactory {
     }
 }
 
-/// Unchokes every interested peer, as librqbit did. Only for the local test swarms
+/// Unchokes every interested peer. Only for the local test swarms
 /// (`local_swarm`, `crowd`): with one seeder and 220 slow peers that all choke, a newcomer
 /// waits many minutes for a turn, and the load check measures memory with data flowing.
 #[derive(Debug, Default, Clone, Copy)]

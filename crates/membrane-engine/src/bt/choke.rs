@@ -1,8 +1,6 @@
-//! Membrane: which peers we upload to (choking), behind an interface (M7.4). The choker
-//! itself lives in membrane-engine (`choke`); librqbit sends the choke and unchoke messages
+//! Which peers we upload to (choking), behind an interface. The choker
+//! itself lives in membrane-engine (`choke`); the torrent sends the choke and unchoke messages
 //! it decides on, and ignores requests from peers it chokes.
-//!
-//! librqbit unchoked every peer as soon as it connected and never choked anyone.
 
 use std::{net::SocketAddr, time::Instant};
 

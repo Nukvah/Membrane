@@ -1,4 +1,4 @@
-//! Encrypted peer connections (M7.4 part 3): BitTorrent's Message Stream Encryption
+//! Encrypted peer connections: BitTorrent's Message Stream Encryption
 //! (MSE, also called PE), the scheme qBittorrent, Transmission and libtorrent speak.
 //!
 //! The two sides agree on a secret with Diffie-Hellman (768-bit prime, generator 2), and
@@ -425,7 +425,7 @@ mod tests {
             e.map(|e| (e, a_side))
         });
         let responder = tokio::spawn(async move {
-            // As librqbit does: the first 20 bytes are read to tell plain from encrypted.
+            // The first 20 bytes are read to tell plain from encrypted.
             let mut first = [0u8; 20];
             b_side.0.read_exact(&mut first).await?;
             let e = respond(&mut *b_side.0, &mut *b_side.1, first.to_vec(), &hashes, b).await;

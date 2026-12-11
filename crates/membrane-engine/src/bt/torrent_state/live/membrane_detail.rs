@@ -1,4 +1,5 @@
-//! Membrane: the detail-view snapshot of a live torrent (see `crate::bt::membrane`).
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
+//! The detail-view snapshot of a live torrent (see `crate::bt::membrane`).
 //! A child module of `live`, so it can read the peer table directly.
 
 use std::sync::atomic::Ordering;
@@ -68,7 +69,7 @@ impl TorrentStateLive {
         // Our pieces and who is sending what, copied out so the lock is held briefly.
         let mut have = bitvec::vec::BitVec::<u8, bitvec::order::Msb0>::repeat(false, total);
         let mut inflight: Vec<(u32, std::net::SocketAddr)> = Vec::new();
-        // Membrane: the grid shows only pieces of the files being downloaded.
+        // The grid shows only pieces of the files being downloaded.
         let mut selected = bitvec::vec::BitVec::<u8, bitvec::order::Msb0>::repeat(true, total);
         {
             let g = self.lock_read("membrane_detail");

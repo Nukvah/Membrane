@@ -5,8 +5,7 @@
 //!
 //! Each tracker gets "started" on its first announce, "completed" once when the download
 //! finishes, and "stopped" when the torrent stops (paused or removed), so it drops us from
-//! its list right away. librqbit sent "started" on every UDP announce and never sent
-//! "completed" or "stopped".
+//! its list right away.
 
 use std::collections::HashSet;
 use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};

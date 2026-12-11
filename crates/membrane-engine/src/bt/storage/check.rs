@@ -1,5 +1,4 @@
-//! Membrane: checking a torrent's files when it starts, behind a trait so Membrane's own
-//! engine does it (`SessionOptions::membrane_checker`, required).
+//! Checking a torrent's files when it starts, behind a trait (`SessionOptions::membrane_checker`, required).
 
 use std::{
     collections::HashMap,

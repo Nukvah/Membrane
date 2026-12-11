@@ -1,4 +1,4 @@
-//! Tracker announces (M7.5 part 1) against small HTTP and UDP trackers run by the test:
+//! Tracker announces against small HTTP and UDP trackers run by the test:
 //! the peers they hand out, what each announce says (port, left, key, the tracker's own
 //! query), the events ("started" once, "completed" once when the download finishes,
 //! "stopped" when the torrent stops), forced re-announces and the Trackers tab report.
@@ -327,7 +327,7 @@ async fn udp_tracker_announces() {
     assert_eq!(recv(&mut peers).await, SocketAddr::from(PEER));
     working(&report, &url).await;
 
-    // librqbit sent "started" on every UDP announce.
+    // "started" goes only with the first announce.
     let a = reannounce(&report, &mut announces).await;
     assert_eq!(a.event, "none");
 

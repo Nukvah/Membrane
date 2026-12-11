@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::io::{BufWriter, Read};
@@ -18,16 +19,16 @@ pub struct CreateTorrentOptions<'a> {
     pub name: Option<&'a str>,
     pub trackers: Vec<String>,
     pub piece_length: Option<u32>,
-    /// Membrane: only for the trackers listed (no DHT or peer exchange).
+    /// Only for the trackers listed (no DHT or peer exchange).
     pub private: bool,
     pub comment: Option<&'a str>,
-    /// Membrane: bytes hashed so far, for a progress bar.
+    /// Bytes hashed so far, for a progress bar.
     pub progress: Option<&'a std::sync::atomic::AtomicU64>,
 }
 
 fn walk_dir_find_paths(dir: &Path, out: &mut Vec<Cow<'_, Path>>) -> anyhow::Result<()> {
     out.extend(
-        // Membrane: sorted, so the same folder always makes the same torrent.
+        // Sorted, so the same folder always makes the same torrent.
         walkdir::WalkDir::new(dir)
             .sort_by_file_name()
             .into_iter()
@@ -58,7 +59,7 @@ fn choose_piece_length(_input_files: &[Cow<'_, Path>]) -> u32 {
     2 * 1024 * 1024
 }
 
-/// Membrane: a name that isn't valid Unicode is an error, not a crash.
+/// A name that isn't valid Unicode is an error, not a crash.
 fn osstr_to_bytes(o: &OsStr) -> anyhow::Result<Vec<u8>> {
     Ok(o.to_str()
         .with_context(|| format!("{o:?} is not a valid Unicode name"))?
@@ -167,7 +168,7 @@ async fn create_torrent_raw<'a>(
         }
     }
 
-    // Membrane: the last piece, if it is a part piece. This looked at the last file's
+    // The last piece, if it is a part piece. This looked at the last file's
     // length instead, so a torrent of whole pieces got an extra empty hash, and an empty
     // last file dropped the last piece's hash.
     if remaining_piece_length != piece_length {
@@ -231,7 +232,7 @@ pub async fn create_torrent<'a>(
     let (info_hash, bytes) = compute_info_hash(&res.info).context("error computing info hash")?;
     Ok(CreateTorrentResult {
         meta: TorrentMetaV1Owned {
-            // Membrane: old clients read only `announce`; one tracker per tier, like
+            // Old clients read only `announce`; one tracker per tier, like
             // most clients write it.
             announce: trackers.first().cloned(),
             announce_list: trackers.into_iter().map(|t| vec![t]).collect(),
@@ -309,8 +310,8 @@ mod tests {
         assert_eq!(hashes, want);
     }
 
-    // Files are hashed in name order. When the last one was empty, the last part piece
-    // of the files before it lost its hash, and nobody could download that piece.
+    // Files are hashed in name order. An empty last file must not cost the last part
+    // piece of the files before it its hash.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_empty_last_file_keeps_the_last_piece() {
         let dir = tempfile::tempdir().unwrap();

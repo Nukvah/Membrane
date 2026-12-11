@@ -1,9 +1,9 @@
-//! Membrane: which piece a peer downloads next, behind an interface. The picker itself
-//! lives in membrane-engine (`picker`); librqbit keeps which pieces are had, queued and
+//! Which piece a peer downloads next, behind an interface. The picker itself
+//! lives in membrane-engine (`picker`); the torrent keeps which pieces are had, queued and
 //! written ([`crate::bt::chunk_tracker::ChunkTracker`]) and asks the picker which queued
 //! piece to take, and from whom to take one over.
 //!
-//! Pieces are plain indices here; librqbit checks them before use.
+//! Pieces are plain indices here; the torrent checks them before use.
 
 use std::{
     net::SocketAddr,
@@ -23,9 +23,9 @@ pub struct Inflight {
 /// The picker's answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {
-    /// A queued piece, now in flight for the asking peer. librqbit takes it off the queue.
+    /// A queued piece, now in flight for the asking peer. The torrent takes it off the queue.
     Reserved(u32),
-    /// A piece in flight for `from_peer`, now the asking peer's. librqbit cancels
+    /// A piece in flight for `from_peer`, now the asking peer's. The torrent cancels
     /// `from_peer`'s requests for it.
     Stolen {
         piece: u32,
@@ -57,7 +57,7 @@ pub struct PickRequest<'a> {
     pub sequential: bool,
 }
 
-/// How many live peers have each piece. librqbit reports every peer's pieces here as they
+/// How many live peers have each piece. The torrent reports every peer's pieces here as they
 /// change, without holding the torrent's lock; the picker reads the counts.
 pub trait PieceAvailability: Send + Sync {
     /// A peer has these pieces now (its bitfield, as sent).
@@ -70,7 +70,7 @@ pub trait PieceAvailability: Send + Sync {
 
 /// Picks pieces for one torrent while it runs. A new one is made on every resume.
 pub trait PiecePicker: Send + Sync {
-    /// Where librqbit reports who has which piece. Taken once, when the torrent starts.
+    /// Where the torrent reports who has which piece. Taken once, when the torrent starts.
     fn availability(&self) -> Arc<dyn PieceAvailability>;
     fn pick(&mut self, req: PickRequest<'_>) -> Pick;
     fn inflight(&self, piece: u32) -> Option<Inflight>;

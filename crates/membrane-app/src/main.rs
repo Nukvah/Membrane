@@ -1,7 +1,7 @@
 // Release builds on Windows are GUI programs: no console window opens with them.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-//! Membrane desktop app: librqbit behind a Slint window.
+//! Membrane desktop app: the engine behind a Slint window.
 //!
 //! Usage: `membrane [--dir DOWNLOAD_DIR] [--state STATE_DIR | --no-state] [--background] [MAGNET | URL | FILE.torrent]...`
 //! or `membrane [--state STATE_DIR] --quit`.
@@ -907,7 +907,7 @@ impl App {
             return;
         };
         self.engine().set_priority(id, &files, p);
-        // librqbit applies the file list in the background; show it once it has.
+        // The engine applies the file list in the background; show it once it has.
         after(Duration::from_millis(150), |app, ui| app.push_detail(ui));
         let _ = ui;
     }
@@ -3013,8 +3013,8 @@ fn release_free_memory() {
     }
 }
 
-/// librqbit keeps every file of a torrent open. Debian allows 1,024 open files by default
-/// (soft limit), so a torrent with thousands of files failed to start. Raise the soft limit
+/// A busy torrent can hold many files open at once. Debian allows 1,024 open files by
+/// default (soft limit), too few for a torrent with thousands of files. Raise the soft limit
 /// to the hard one, as other clients do. Windows has no such limit.
 fn raise_open_file_limit() {
     #[cfg(unix)]

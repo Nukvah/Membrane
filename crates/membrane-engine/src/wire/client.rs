@@ -1,4 +1,4 @@
-//! The peer's client name for the Peers tab (M7.4 part 5): what the peer calls itself in
+//! The peer's client name for the Peers tab: what the peer calls itself in
 //! the extension handshake, or else what its peer id says.
 
 /// Cleans up the name from the extension handshake ("v"): printable text, at most 64

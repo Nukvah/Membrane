@@ -21,7 +21,7 @@ use super::Session;
 use super::peers::PeerRxTorrentInfo;
 
 impl Session {
-    /// Membrane: save what changed about a torrent (its file priorities, say) so it
+    /// Save what changed about a torrent (its file priorities, say) so it
     /// survives a restart. A failure is logged; the torrent carries on.
     pub async fn membrane_save(&self, handle: &ManagedTorrentHandle) {
         if let Some(p) = self.persistence.as_ref()
@@ -31,7 +31,7 @@ impl Session {
         }
     }
 
-    /// Membrane: change a torrent's files on disk in place (Move, Rename). `work` gets the
+    /// Change a torrent's files on disk in place (Move, Rename). `work` gets the
     /// folder and the renamed files (file index → path inside the folder) while no file of
     /// the torrent is open, changes the files, and says which folder the torrent uses from
     /// then on (the old one if it put everything back). The torrent keeps its place, its
@@ -137,7 +137,7 @@ impl Session {
         Ok((was_running, result))
     }
 
-    /// Membrane: hash every piece on disk again, forgetting the saved progress. A torrent
+    /// Hash every piece on disk again, forgetting the saved progress. A torrent
     /// that was running carries on afterwards; a paused one stays paused.
     pub async fn membrane_recheck(
         self: &Arc<Self>,
@@ -171,7 +171,7 @@ impl Session {
         Ok(())
     }
 
-    /// Membrane: add a tracker to a torrent. It is saved with the torrent and, if the
+    /// Add a tracker to a torrent. It is saved with the torrent and, if the
     /// torrent is running, asked for peers right away. Returns false if it was already there.
     pub async fn add_tracker(
         self: &Arc<Self>,

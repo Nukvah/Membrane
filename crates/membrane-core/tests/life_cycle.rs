@@ -1,4 +1,4 @@
-//! A torrent's life cycle (M7.5 part 3, step 3d): starting, pausing and resuming around
+//! A torrent's life cycle: starting, pausing and resuming around
 //! the file check, and stopping with an error when the disk fails.
 
 use std::{
@@ -93,8 +93,7 @@ fn state_name(t: &ManagedTorrent) -> &'static str {
 }
 
 // A torrent added paused (or rechecked while paused) checks its files first. Resuming it
-// during that check was dropped: the check ended in "paused" while the torrent said it
-// was running, and the app offered no way to resume it again.
+// during that check must end with it running.
 #[test]
 fn resuming_during_the_check_of_a_paused_torrent_starts_it() {
     let base = base("resume-check");
@@ -227,9 +226,9 @@ impl StorageFactory for FlakyFactory {
     }
 }
 
-// Checking a finished piece reads it back from disk. When that read failed, the piece was
-// neither queued nor in flight any more and the error went nowhere: the torrent kept
-// running and never finished. A failed write stops it with an error; so does this now.
+// Checking a finished piece reads it back from disk. A failed read stops the torrent with
+// an error, as a failed write does, instead of leaving the piece lost and the torrent
+// never finishing.
 #[test]
 fn a_disk_that_fails_to_read_stops_the_torrent_with_an_error() {
     let base = base("read-error");

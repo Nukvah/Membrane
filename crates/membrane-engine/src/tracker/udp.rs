@@ -267,7 +267,7 @@ impl Drop for TransactionIdGuard<'_> {
 
 impl UdpTrackerClient {
     pub async fn new(cancel_token: CancellationToken) -> anyhow::Result<Self> {
-        // Membrane: dual-stack where IPv6 exists, IPv4 only where it doesn't (a kernel
+        // Dual-stack where IPv6 exists, IPv4 only where it doesn't (a kernel
         // booted with IPv6 off, some containers), instead of failing the whole session.
         let bind = |addr: SocketAddr| {
             UdpSocket::bind_udp(addr, librqbit_dualstack_sockets::BindOpts::default())

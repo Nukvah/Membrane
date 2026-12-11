@@ -1,7 +1,7 @@
-//! Membrane's torrent session (M7.5 part 4c): the list of torrents, the listeners, DHT,
+//! Membrane's torrent session: the list of torrents, the listeners, DHT,
 //! local discovery and UPnP, and what the app asks of its torrents. It grew out of
 //! librqbit's `Session` (Apache-2.0, see `bt/LICENSE`); the running torrents themselves are
-//! still `bt`'s. Saved torrents come from the store (`crate::store`) through
+//! `bt`'s. Saved torrents come from the store (`crate::store`) through
 //! `SessionOptions::membrane_store`.
 //!
 //! - [`start`]: starting a session and bringing back the saved torrents.
@@ -99,7 +99,7 @@ pub struct Session {
 
     // Limits and throttling
     pub(crate) concurrent_initialize_semaphore: Arc<tokio::sync::Semaphore>,
-    /// Membrane: the session's speed caps and byte counts (membrane-engine).
+    /// The session's speed caps and byte counts (membrane-engine).
     pub traffic: Arc<dyn Traffic>,
     membrane_traffic: Arc<dyn TrafficFactory>,
     membrane_picker: Arc<dyn crate::bt::piece_picker::PiecePickerFactory>,
@@ -117,12 +117,12 @@ pub struct Session {
     /// Shared by all torrents: limits live peer connections across the session.
     pub(crate) global_peer_semaphore: Option<Arc<tokio::sync::Semaphore>>,
     client_name_and_version: String,
-    /// Membrane: peer exchange switched off.
+    /// Peer exchange switched off.
     pub(crate) membrane_disable_pex: bool,
-    /// Membrane: handshakes read from incoming connections from public addresses.
+    /// Handshakes read from incoming connections from public addresses.
     /// Any at all means the listening port is reachable from the internet.
     membrane_incoming_public: AtomicU64,
-    /// Membrane: checks a torrent's files when it starts.
+    /// Checks a torrent's files when it starts.
     pub(crate) membrane_checker: Arc<dyn crate::bt::storage::check::TorrentChecker>,
 }
 
@@ -150,36 +150,36 @@ impl Default for DhtSessionConfig {
 }
 
 pub struct SessionOptions {
-    /// Membrane: saves the torrents so they come back on the next start
+    /// Saves the torrents so they come back on the next start
     /// (membrane-engine's `store`). `None`: nothing is kept.
     pub membrane_store: Option<Arc<dyn SessionPersistenceStore>>,
 
-    /// Membrane: the folder for each torrent's finished-pieces file (`<info hash>.bitv`),
+    /// The folder for each torrent's finished-pieces file (`<info hash>.bitv`),
     /// so a restart spot-checks a few pieces instead of hashing everything. `None`: every
     /// start checks the files.
     pub fastresume_folder: Option<PathBuf>,
 
-    /// Membrane: checks a torrent's files when it starts (membrane-engine). Required.
+    /// Checks a torrent's files when it starts (membrane-engine). Required.
     pub membrane_checker: Option<Arc<dyn crate::bt::storage::check::TorrentChecker>>,
 
-    /// Membrane: paces and counts traffic (membrane-engine). Required.
+    /// Paces and counts traffic (membrane-engine). Required.
     pub membrane_traffic: Option<Arc<dyn TrafficFactory>>,
 
-    /// Membrane: picks the pieces to download (membrane-engine). Required.
+    /// Picks the pieces to download (membrane-engine). Required.
     pub membrane_picker: Option<Arc<dyn crate::bt::piece_picker::PiecePickerFactory>>,
 
-    /// Membrane: decides which peers we upload to (membrane-engine). Required.
+    /// Decides which peers we upload to (membrane-engine). Required.
     pub membrane_choker: Option<Arc<dyn crate::bt::choke::ChokerFactory>>,
-    /// Membrane: the peer connections themselves, with the Encryption setting
+    /// The peer connections themselves, with the Encryption setting
     /// (membrane-engine's `wire`). Required.
     pub membrane_wire: Option<Arc<dyn crate::bt::peer_wire::PeerWire>>,
-    /// Membrane: tracker announces and the Trackers tab report (membrane-engine's
+    /// Tracker announces and the Trackers tab report (membrane-engine's
     /// `tracker`). Required.
     pub membrane_trackers: Option<Arc<dyn crate::bt::trackers::TrackersFactory>>,
-    /// Membrane: fetches a magnet link's metadata from peers (membrane-engine's
+    /// Fetches a magnet link's metadata from peers (membrane-engine's
     /// `exchange`). Required.
     pub membrane_metadata: Option<Arc<dyn crate::bt::exchange::MetadataFetcher>>,
-    /// Membrane: peer exchange (membrane-engine's `exchange`). Required.
+    /// Peer exchange (membrane-engine's `exchange`). Required.
     pub membrane_pex: Option<Arc<dyn crate::bt::exchange::PeerExchange>>,
 
     /// DHT configuration. Set to None to disable DHT entirely.
@@ -197,7 +197,7 @@ pub struct SessionOptions {
     /// Options for connecting to peers (for outgiong connections).
     pub connect: Option<ConnectionOptions>,
 
-    /// Membrane: required, librqbit has no storage of its own any more (membrane-engine).
+    /// Required: the torrents' files on disk.
     pub default_storage_factory: Option<BoxStorageFactory>,
 
     pub cancellation_token: Option<CancellationToken>,
@@ -226,7 +226,7 @@ pub struct SessionOptions {
     /// Disable LSD multicast
     pub disable_local_service_discovery: bool,
 
-    /// Membrane: don't swap peer lists with peers (ut_pex).
+    /// Don't swap peer lists with peers (ut_pex).
     pub disable_pex: bool,
 
     /// Force IPv4 only.
@@ -275,7 +275,7 @@ impl Default for SessionOptions {
 pub(crate) struct CheckedIncomingConnection {
     pub kind: ConnectionKind,
     pub addr: SocketAddr,
-    /// Membrane: the streams, the handshake and what was read past it.
+    /// The streams, the handshake and what was read past it.
     pub accepted: crate::bt::peer_wire::Accepted,
 }
 
@@ -288,12 +288,12 @@ impl Session {
         &self.client_name_and_version
     }
 
-    /// Membrane: how many peers on public addresses have connected to us so far.
+    /// How many peers on public addresses have connected to us so far.
     pub fn membrane_incoming_public(&self) -> u64 {
         self.membrane_incoming_public.load(Ordering::Relaxed)
     }
 
-    /// Membrane: bytes of piece data received and sent by all torrents since the
+    /// Bytes of piece data received and sent by all torrents since the
     /// session started, as counted where caps are applied (blocks not asked for count too:
     /// they cost data all the same).
     pub fn membrane_transferred(&self) -> (u64, u64) {

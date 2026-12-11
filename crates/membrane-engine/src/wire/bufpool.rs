@@ -1,9 +1,8 @@
-//! Message buffers shared by all peer connections (M7.4 part 1).
+//! Message buffers shared by all peer connections.
 //!
-//! librqbit gave every connection its own read and write buffer of about 17 KiB each, held
-//! for as long as the peer was connected: about 7 MB at 200 peers, most of them idle. Now a
-//! connection takes a buffer only while it writes a message, or while a message it is
-//! reading is not whole yet, and gives it back after.
+//! A connection takes a buffer (about 17 KiB) only while it writes a message, or while a
+//! message it is reading is not whole yet, and gives it back after. Buffers held per
+//! connection would cost about 7 MB at 200 peers, most of them idle.
 
 use parking_lot::Mutex;
 

@@ -1,5 +1,5 @@
-//! What peers swap besides pieces (M7.5 part 2): a magnet link's metadata ([`metadata`],
-//! BEP 9) and peer lists ([`pex`], BEP 11). Plugs into librqbit through its
+//! What peers swap besides pieces: a magnet link's metadata ([`metadata`],
+//! BEP 9) and peer lists ([`pex`], BEP 11). Plugs into `bt` through its
 //! `MetadataFetcher` and `PeerExchange`.
 
 pub mod metadata;

@@ -115,7 +115,7 @@ fn saved_progress_changed_files_and_missing_files() {
         r.status == Status::Error
     });
     assert_eq!(row.error.as_deref(), Some("Files missing"), "{row:?}");
-    // (Opening the storage leaves an empty file in its place, as librqbit did.)
+    // (Opening the storage leaves an empty file in its place.)
     assert_eq!(std::fs::metadata(&first).map_or(0, |m| m.len()), 0);
     drop(engine);
 

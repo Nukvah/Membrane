@@ -106,7 +106,7 @@ impl Session {
             is_private,
             membrane,
         } = of;
-        // Membrane: each source stamps its addresses so the peer table knows where they came from.
+        // Each source stamps its addresses so the peer table knows where they came from.
         let stamp = |source: PeerSource| {
             let m = membrane.clone();
             move |addr: SocketAddr| {

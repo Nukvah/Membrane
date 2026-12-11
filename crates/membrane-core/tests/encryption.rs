@@ -1,4 +1,4 @@
-//! Encrypted connections (roadmap M7.4 part 3) between a librqbit seeder and the engine,
+//! Encrypted connections between a seeder session and the engine,
 //! for each pair of Encryption settings: they connect unless one side is off and the other
 //! requires encryption. The seeder answers (incoming), the engine connects (outgoing).
 

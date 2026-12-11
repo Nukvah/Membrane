@@ -1,6 +1,6 @@
-//! Speed caps and byte counts (M7.2).
+//! Speed caps and byte counts.
 //!
-//! One [`Meter`] per scope: the session has one, and each torrent has its own. librqbit asks
+//! One [`Meter`] per scope: the session has one, and each torrent has its own. `bt` asks
 //! the meter before it requests a block, when a block arrives and before it sends one, and
 //! tells it what was sent. Everything that counts traffic (the data cap, Statistics) reads
 //! the session's meter, so the numbers the caps see are the numbers the user sees.
@@ -157,7 +157,7 @@ impl Traffic for Meter {
     }
 }
 
-/// Gives librqbit a [`Meter`] for the session and for each torrent.
+/// Gives `bt` a [`Meter`] for the session and for each torrent.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MeterFactory;
 

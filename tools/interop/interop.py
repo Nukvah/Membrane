@@ -7,7 +7,7 @@ Starts qBittorrent and Transmission in Docker containers (host network, so every
 127.0.0.1), a tiny HTTP tracker in this script, and Membrane's engine through the
 `interop_peer` example. DHT, peer exchange and local discovery are off everywhere, so the
 tracker is the only way the clients find each other. Encryption is left at "allowed" in
-both clients (Membrane has none yet).
+both other clients; Membrane's comes from --encryption.
 
 Four made-up torrents:
   from-membrane  Membrane seeds, qBittorrent and Transmission download

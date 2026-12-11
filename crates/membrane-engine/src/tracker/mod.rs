@@ -1,6 +1,6 @@
-//! Tracker announces (M7.5 part 1): HTTP ([`http`]) and UDP ([`udp`]) trackers, each
+//! Tracker announces: HTTP ([`http`]) and UDP ([`udp`]) trackers, each
 //! announced on its own schedule ([`announce`]), and what each one last answered for the
-//! Trackers tab. Plugs into librqbit through its `TrackersFactory`.
+//! Trackers tab. Plugs into `bt` through its `TrackersFactory`.
 
 mod announce;
 mod http;

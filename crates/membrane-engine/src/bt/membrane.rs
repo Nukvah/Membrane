@@ -1,3 +1,4 @@
+// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 //! Membrane additions: what the detail tabs show (pieces, peers, peer sources,
 //! trackers) and file priorities. Everything here is read on demand, about once a
 //! second and only for the torrent the user is looking at.
