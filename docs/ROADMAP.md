@@ -384,6 +384,11 @@ SOCKS proxy, block and allow lists loaded from a URL, binding to one network dev
 by a regex, a sub-folder option, and adding from a command-line argument or standard input
 (570 lines fewer in all, and the `tokio-socks` and `regex` dependencies gone). No change in behaviour.
 Part 4 is done. Left from it: `make_peer_rx` still takes 8 arguments (clippy).
+Part 5, the full RAM check (`docs/ram/m7.md`): idle 8.9 MB on Windows and 25 MB PSS on Linux, the
+local swarm 18.4 and 34.9 MB, the Windows real swarm 33.2 MB at peak, all inside the budget. The
+real swarm isn't flat over its last 10 minutes (+2.7 MB): freed memory from many short peer
+connections that the allocator keeps (about 0.7 KB per new peer, reproduced on localhost; the live
+heap stays under 8 MB). Open before M7.5 can close: make that flat, then run the real swarm again.
 
 ## Later
 
