@@ -104,10 +104,7 @@ use crate::session::CheckedIncomingConnection;
 use self::{
     peer::{
         PeerRx, PeerState, PeerTx, RemoveInflightRequestResult,
-        stats::{
-            atomic::PeerCountersAtomic as AtomicPeerCounters,
-            snapshot::{PeerStatsFilter, PeerStatsSnapshot},
-        },
+        stats::atomic::PeerCountersAtomic as AtomicPeerCounters,
     },
     peers::PeerStates,
     stats::{atomic::AtomicStats, snapshot::StatsSnapshot},
@@ -939,11 +936,6 @@ impl TorrentStateLive {
     pub fn get_uploaded_bytes(&self) -> u64 {
         self.stats.uploaded_bytes.load(Ordering::Relaxed)
     }
-    pub fn get_downloaded_bytes(&self) -> u64 {
-        self.stats
-            .downloaded_and_checked_bytes
-            .load(Ordering::Acquire)
-    }
 
     pub fn get_approx_have_bytes(&self) -> u64 {
         self.stats.have_bytes.load(Ordering::Relaxed)
@@ -987,18 +979,6 @@ impl TorrentStateLive {
             uploaded_bytes: self.stats.uploaded_bytes.load(Relaxed),
             total_piece_download_ms: self.stats.total_piece_download_ms.load(Relaxed),
             peer_stats: self.peers.stats(),
-        }
-    }
-
-    pub fn per_peer_stats_snapshot(&self, filter: PeerStatsFilter) -> PeerStatsSnapshot {
-        PeerStatsSnapshot {
-            peers: self
-                .peers
-                .states
-                .iter()
-                .filter(|e| filter.state.matches(e.value().get_state()))
-                .map(|e| (e.key().to_string(), e.value().into()))
-                .collect(),
         }
     }
 

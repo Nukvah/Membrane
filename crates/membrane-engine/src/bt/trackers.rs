@@ -174,7 +174,7 @@ impl TrackerReport {
             t.state = TrackerState::Working;
             t.seeders = Some(seeders);
             t.leechers = Some(leechers);
-            t.peers = peers as u32;
+            t.peers = u32::try_from(peers).unwrap_or(u32::MAX);
             t.next_announce = Some(Instant::now() + next);
         })
     }

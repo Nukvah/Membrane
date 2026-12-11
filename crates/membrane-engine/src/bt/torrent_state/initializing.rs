@@ -55,11 +55,6 @@ impl TorrentStateInitializing {
         }
     }
 
-    pub fn get_checked_bytes(&self) -> u64 {
-        self.checked_bytes
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-
     pub(crate) fn request_pause(&self) {
         self.pause_requested.store(true, Ordering::Relaxed);
     }

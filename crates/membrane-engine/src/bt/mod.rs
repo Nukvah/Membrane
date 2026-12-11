@@ -73,7 +73,3 @@ pub const fn version() -> &'static str {
 pub const fn client_name_and_version() -> &'static str {
     "rqbit 9.1.0"
 }
-
-pub fn try_increase_nofile_limit() -> anyhow::Result<u64> {
-    Ok(rlimit::increase_nofile_limit(1024 * 1024)?)
-}

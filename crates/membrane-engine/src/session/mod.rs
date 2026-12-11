@@ -54,8 +54,6 @@ use parking_lot::RwLock;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::debug;
 
-pub const SUPPORTED_SCHEMES: [&str; 3] = ["http:", "https:", "magnet:"];
-
 pub type TorrentId = usize;
 
 #[derive(Default)]

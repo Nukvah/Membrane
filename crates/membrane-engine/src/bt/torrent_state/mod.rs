@@ -112,9 +112,6 @@ pub(crate) struct ManagedTorrentOptions {
     pub peer_read_write_timeout: Option<Duration>,
     pub peer_max_request_window: Option<usize>,
     pub allow_overwrite: bool,
-    // Membrane: kept in `membrane.traffic` instead, so it can change.
-    #[allow(dead_code)]
-    pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
     pub peer_limit: Option<usize>,
 }
@@ -284,21 +281,6 @@ impl ManagedTorrent {
         with_peers: bool,
     ) -> Option<crate::bt::membrane::SwarmDetail> {
         self.live().map(|l| l.membrane_detail(cells, with_peers))
-    }
-
-    /// Membrane: where a file lives inside the torrent's folder from now on (`None`: its
-    /// name in the torrent). Takes effect the next time the files are opened. Saved with
-    /// the torrent by `Session::membrane_save`.
-    pub fn membrane_set_renamed(&self, file: usize, path: Option<PathBuf>) {
-        let mut g = self.shared.membrane.renamed.lock();
-        match path {
-            Some(p) => {
-                g.insert(file, p);
-            }
-            None => {
-                g.remove(&file);
-            }
-        }
     }
 
     /// Membrane: download these files before all others (in this order). Saved with the

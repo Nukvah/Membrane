@@ -135,16 +135,11 @@ where
 
 #[derive(Deserialize, Debug)]
 pub struct TrackerResponse<'a> {
-    #[allow(dead_code)]
-    #[serde(rename = "warning message", borrow)]
-    pub warning_message: Option<ByteBuf<'a>>,
     #[serde(default)]
     pub complete: u64,
     pub interval: u64,
     #[serde(rename = "min interval")]
     pub min_interval: Option<u64>,
-    #[allow(dead_code)]
-    pub tracker_id: Option<ByteBuf<'a>>,
     #[serde(default)]
     pub incomplete: u64,
     #[serde(borrow)]

@@ -709,6 +709,50 @@ impl FileTree {
     }
 }
 
+/// Batches name every file alike ("Starfall S2 - 01 (1080p).mkv", "Starfall S2 - 02 …"): finds
+/// the start the files of each folder share, so the Files tab can say it once on the folder
+/// and show the rest. Only where at least two files share at least a few letters, ending at a
+/// break (a space, dash, dot, underscore or bracket), and each file keeps something of its own.
+fn shared_starts(nodes: &mut [Node]) {
+    const MIN: usize = 6;
+    for i in 0..nodes.len() {
+        if nodes[i].file.is_some() {
+            continue;
+        }
+        let (depth, end) = (nodes[i].depth, nodes[i].end);
+        let kids: Vec<usize> = (i + 1..end)
+            .filter(|&k| nodes[k].depth == depth + 1 && nodes[k].file.is_some())
+            .collect();
+        if kids.len() < 2 {
+            continue;
+        }
+        let first = nodes[kids[0]].name.as_str();
+        let mut common = first.len();
+        for &k in &kids[1..] {
+            let same = first
+                .char_indices()
+                .zip(nodes[k].name.chars())
+                .find(|((_, a), b)| a != b)
+                .map_or(first.len().min(nodes[k].name.len()), |((at, _), _)| at);
+            common = common.min(same);
+        }
+        // Back to the last break, so a word or a number isn't cut in two.
+        let cut = first[..common]
+            .char_indices()
+            .filter(|&(_, c)| matches!(c, ' ' | '-' | '_' | '.' | ']' | ')'))
+            .map(|(at, c)| at + c.len_utf8())
+            .next_back()
+            .unwrap_or(0);
+        let keeps_some = kids.iter().all(|&k| nodes[k].name.len() > cut + 1);
+        if cut >= MIN && keeps_some && first[..cut].chars().count() >= MIN {
+            nodes[i].cut = cut;
+            for k in kids {
+                nodes[k].cut = cut;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -950,49 +994,5 @@ mod tests {
         assert!(t.sort(FileSort::Name, false));
         assert_eq!(names(&t), ["Mirelle Dataset", "previews", "a.png", "b.png", "images-train.tar", "LICENSE.txt"]);
         assert!(!t.sort(FileSort::Name, false));
-    }
-}
-
-/// Batches name every file alike ("Starfall S2 - 01 (1080p).mkv", "Starfall S2 - 02 …"): finds
-/// the start the files of each folder share, so the Files tab can say it once on the folder
-/// and show the rest. Only where at least two files share at least a few letters, ending at a
-/// break (a space, dash, dot, underscore or bracket), and each file keeps something of its own.
-fn shared_starts(nodes: &mut [Node]) {
-    const MIN: usize = 6;
-    for i in 0..nodes.len() {
-        if nodes[i].file.is_some() {
-            continue;
-        }
-        let (depth, end) = (nodes[i].depth, nodes[i].end);
-        let kids: Vec<usize> = (i + 1..end)
-            .filter(|&k| nodes[k].depth == depth + 1 && nodes[k].file.is_some())
-            .collect();
-        if kids.len() < 2 {
-            continue;
-        }
-        let first = nodes[kids[0]].name.as_str();
-        let mut common = first.len();
-        for &k in &kids[1..] {
-            let same = first
-                .char_indices()
-                .zip(nodes[k].name.chars())
-                .find(|((_, a), b)| a != b)
-                .map_or(first.len().min(nodes[k].name.len()), |((at, _), _)| at);
-            common = common.min(same);
-        }
-        // Back to the last break, so a word or a number isn't cut in two.
-        let cut = first[..common]
-            .char_indices()
-            .filter(|&(_, c)| matches!(c, ' ' | '-' | '_' | '.' | ']' | ')'))
-            .map(|(at, c)| at + c.len_utf8())
-            .last()
-            .unwrap_or(0);
-        let keeps_some = kids.iter().all(|&k| nodes[k].name.len() > cut + 1);
-        if cut >= MIN && keeps_some && first[..cut].chars().count() >= MIN {
-            nodes[i].cut = cut;
-            for k in kids {
-                nodes[k].cut = cut;
-            }
-        }
     }
 }

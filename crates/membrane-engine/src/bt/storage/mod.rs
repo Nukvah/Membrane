@@ -343,10 +343,10 @@ mod tests {
 
     #[test]
     fn test_on_disk_survives_boxing_and_wrapping() {
-        assert!(Disk::default().on_disk());
-        assert!(Disk::default().boxed().on_disk());
+        assert!(Disk.on_disk());
+        assert!(Disk.boxed().on_disk());
         let wrapped = Middleware {
-            underlying_factory: Disk::default(),
+            underlying_factory: Disk,
         };
         assert!(wrapped.clone().boxed().on_disk());
         assert!(wrapped.boxed().clone_box().on_disk());
@@ -356,14 +356,14 @@ mod tests {
     fn test_is_type_id_survives_boxing() {
         let fs = TypeId::of::<Disk>();
 
-        assert!(Disk::default().is_type_id(fs));
+        assert!(Disk.is_type_id(fs));
         // Box<U> has to forward, or the answer is the TypeId of the box itself.
-        assert!(Disk::default().boxed().is_type_id(fs));
+        assert!(Disk.boxed().is_type_id(fs));
 
         // And boxed() has to forward too, or every middleware's override is lost and the
         // answer is the middleware's own type.
         let wrapped = Middleware {
-            underlying_factory: Disk::default(),
+            underlying_factory: Disk,
         };
         assert!(wrapped.is_type_id(fs));
         assert!(wrapped.clone().boxed().is_type_id(fs));
@@ -372,7 +372,7 @@ mod tests {
         // A factory that isn't the one asked about still says so.
         assert!(
             !Middleware {
-                underlying_factory: Disk::default(),
+                underlying_factory: Disk,
             }
             .boxed()
             .is_type_id(TypeId::of::<Middleware<Disk>>())

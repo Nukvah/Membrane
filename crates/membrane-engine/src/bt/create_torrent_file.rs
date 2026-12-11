@@ -8,7 +8,6 @@ use bencode::{WithRawBytes, bencode_serialize_to_writer};
 use buffers::ByteBufOwned;
 use bytes::Bytes;
 use librqbit_core::Id20;
-use librqbit_core::magnet::Magnet;
 use librqbit_core::torrent_metainfo::{TorrentMetaV1File, TorrentMetaV1Info, TorrentMetaV1Owned};
 use librqbit_sha1_wrapper::ISha1;
 
@@ -208,15 +207,6 @@ impl CreateTorrentResult {
 
     pub fn info_hash(&self) -> Id20 {
         self.meta.info_hash
-    }
-
-    pub fn as_magnet(&self) -> Magnet {
-        let trackers = self
-            .meta
-            .iter_announce()
-            .map(|i| std::str::from_utf8(i.as_ref()).unwrap().to_owned())
-            .collect();
-        Magnet::from_id20(self.info_hash(), trackers, None)
     }
 
     pub fn as_bytes(&self) -> anyhow::Result<Bytes> {

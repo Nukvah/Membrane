@@ -332,7 +332,7 @@ mod tests {
             peers_seen: 0,
             error: None,
             pending: false,
-            folder: PathBuf::from(format!("/data/{}", if id % 2 == 0 { "Video" } else { "Audio" })),
+            folder: PathBuf::from(format!("/data/{}", if id.is_multiple_of(2) { "Video" } else { "Audio" })),
             shape: Default::default(),
         }
     }
