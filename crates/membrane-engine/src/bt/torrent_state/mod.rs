@@ -6,7 +6,7 @@ pub mod utils;
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Weak;
 use std::sync::atomic::Ordering;
@@ -112,7 +112,6 @@ pub(crate) struct ManagedTorrentOptions {
     pub peer_read_write_timeout: Option<Duration>,
     pub peer_max_request_window: Option<usize>,
     pub allow_overwrite: bool,
-    pub output_folder: PathBuf,
     // Membrane: kept in `membrane.traffic` instead, so it can change.
     #[allow(dead_code)]
     pub ratelimits: LimitsConfig,
@@ -176,6 +175,8 @@ pub struct ManagedTorrentShared {
     pub membrane: Arc<crate::bt::membrane::MembraneTorrentInfo>,
     pub span: tracing::Span,
     pub(crate) options: ManagedTorrentOptions,
+    /// Membrane: where the files are. A lock, so Move can change it in place.
+    pub(crate) output_folder: RwLock<PathBuf>,
     pub(crate) connector: Arc<StreamConnector>,
     pub(crate) storage_factory: BoxStorageFactory,
     pub(crate) session: Weak<Session>,
@@ -192,8 +193,8 @@ impl ManagedTorrentShared {
     }
 
     /// Membrane: the folder the torrent's files go in, for storages outside this crate.
-    pub fn output_folder(&self) -> &std::path::Path {
-        &self.options.output_folder
+    pub fn output_folder(&self) -> PathBuf {
+        self.output_folder.read().clone()
     }
 
     /// Membrane: whether a storage may open files that already exist.
@@ -238,8 +239,8 @@ impl ManagedTorrent {
     }
 
     /// The resolved on-disk folder this torrent's files are written under.
-    pub fn output_folder(&self) -> &Path {
-        &self.shared.options.output_folder
+    pub fn output_folder(&self) -> PathBuf {
+        self.shared.output_folder()
     }
 
     pub fn with_metadata<R>(
@@ -586,6 +587,15 @@ impl ManagedTorrent {
             }
         }
 
+        if !start_paused
+            && self
+                .shared
+                .membrane
+                .changing_files
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            bail!("its files are being moved");
+        }
         let session = self
             .shared
             .session

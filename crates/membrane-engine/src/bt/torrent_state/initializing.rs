@@ -89,12 +89,13 @@ impl TorrentStateInitializing {
 
     fn check_context<'a>(
         &'a self,
+        folder: &'a std::path::Path,
         renamed: &'a std::collections::HashMap<usize, std::path::PathBuf>,
     ) -> CheckContext<'a> {
         CheckContext {
             metadata: &self.metadata,
             files: &*self.files,
-            output_folder: &self.shared.options.output_folder,
+            output_folder: folder,
             renamed,
             checked_bytes: &self.checked_bytes,
             pause_requested: &self.pause_requested,
@@ -104,6 +105,7 @@ impl TorrentStateInitializing {
     async fn validate_fastresume(
         &self,
         checker: &dyn TorrentChecker,
+        folder: &std::path::Path,
         renamed: &std::collections::HashMap<usize, std::path::PathBuf>,
         bitv_factory: &dyn BitVFactory,
         have_pieces: Option<Box<dyn BitV>>,
@@ -124,7 +126,7 @@ impl TorrentStateInitializing {
             .shared
             .spawner
             .block_in_place_with_semaphore(|| {
-                checker.spot_check(&self.check_context(renamed), hp.as_slice())
+                checker.spot_check(&self.check_context(folder, renamed), hp.as_slice())
             })
             .await;
 
@@ -151,6 +153,7 @@ impl TorrentStateInitializing {
         let checker = session.membrane_checker.clone();
         drop(session);
         let renamed = self.shared.membrane_renamed_files();
+        let folder = self.shared.output_folder();
         let have_pieces = if self.previously_errored {
             if let Err(e) = bitv_factory.clear(id).await {
                 warn!(id=?self.shared.id, info_hash = ?self.shared.info_hash, error=?e, "error clearing bitfield");
@@ -168,11 +171,11 @@ impl TorrentStateInitializing {
         // rechecking and downloading everything again. Resuming after the error does
         // the full check.
         if let Some(hp) = have_pieces.as_ref() {
-            checker.ensure_files_present(&self.check_context(&renamed), hp.as_slice())?;
+            checker.ensure_files_present(&self.check_context(&folder, &renamed), hp.as_slice())?;
         }
 
         let have_pieces = self
-            .validate_fastresume(&*checker, &renamed, &*bitv_factory, have_pieces)
+            .validate_fastresume(&*checker, &folder, &renamed, &*bitv_factory, have_pieces)
             .await;
 
         let have_pieces = match have_pieces {
@@ -183,7 +186,7 @@ impl TorrentStateInitializing {
                     .shared
                     .spawner
                     .block_in_place_with_semaphore(|| {
-                        checker.full_check(&self.check_context(&renamed))
+                        checker.full_check(&self.check_context(&folder, &renamed))
                     })
                     .await?;
                 bitv_factory

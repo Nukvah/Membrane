@@ -369,6 +369,13 @@ files beside it as before. It replaces librqbit's `session.json` and the three f
 folder from an older Membrane is moved over on the first start and those files are deleted.
 Fixed on the way: high priorities of a removed torrent were kept and came back when the same
 torrent was added again.
+Step 4b done: Move and Rename change the torrent in place (`Session::membrane_change_files`):
+it is paused while its files move, keeps its place in the list, its progress and everything set
+on it, and a running one carries on. They took it out of the session and added it back, so a
+skip made just before a rename was lost (new test in `tests/torrent_store.rs`), the row briefly
+showed "Checking" and 0 %, and the torrent's upload count started from zero. A torrent still
+checking its files can't be moved; one with an error can (it opens the files in the new place
+when resumed).
 
 ## Later
 

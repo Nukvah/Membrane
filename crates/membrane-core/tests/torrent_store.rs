@@ -93,19 +93,14 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
     e.set_priority(id, &[mirelle], Priority::High);
     e.set_priority(id, &[cover], Priority::Skip);
     e.set_sequential(id, true);
-    // Skipping runs on the engine's threads; a rename takes the torrent out of the list
-    // and back, so let the skip land first (part 4b renames in place).
-    let end = Instant::now() + Duration::from_secs(10);
-    while files(&e, id)[cover].1 != Priority::Skip {
-        assert!(Instant::now() < end, "the skip never landed");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    // Right away: a skip made just before a rename used to be lost when the rename took
+    // the torrent out of the list and added it back.
     let (tx, rx) = mpsc::channel();
     e.rename_file(id, starfall, "01 Starfall (live).flac", move |r| {
         let _ = tx.send(r.map_err(|e| format!("{e:#}")));
     });
     rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
-    let id = the_torrent(&e);
+    assert_eq!(the_torrent(&e), id, "same place in the list");
     let set = files(&e, id);
     assert!(set[starfall].0.ends_with("01 Starfall (live).flac"), "{set:?}");
     assert_eq!(set[mirelle].1, Priority::High, "{set:?}");

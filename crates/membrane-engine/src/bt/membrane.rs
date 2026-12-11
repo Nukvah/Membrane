@@ -66,6 +66,9 @@ pub struct MembraneTorrentInfo {
     /// Files the user renamed: file index → path inside the torrent's folder. Read by the
     /// storage when it opens the files.
     pub(crate) renamed: parking_lot::Mutex<std::collections::HashMap<usize, std::path::PathBuf>>,
+    /// Its files are being moved or renamed (`Session::membrane_change_files`): it can't
+    /// start until that is over.
+    pub(crate) changing_files: AtomicBool,
 }
 
 impl MembraneTorrentInfo {
@@ -85,6 +88,7 @@ impl MembraneTorrentInfo {
             wire,
             sequential: Default::default(),
             renamed: Default::default(),
+            changing_files: Default::default(),
         }
     }
 

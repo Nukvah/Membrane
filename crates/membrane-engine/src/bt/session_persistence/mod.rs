@@ -58,7 +58,7 @@ impl SavedTorrent {
                 t.sort();
                 t
             },
-            output_folder: torrent.shared().options.output_folder.clone(),
+            output_folder: torrent.output_folder(),
             only_files: torrent.only_files(),
             paused: torrent.is_paused(),
             sequential: torrent.membrane_sequential(),

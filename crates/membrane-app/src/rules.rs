@@ -128,8 +128,7 @@ impl Meta {
                 };
                 self.entry(&r.info_hash).completed = Some(when.min(now));
             }
-            // Not while checking: a torrent being moved or renamed is added back and
-            // shows 0 % until its saved progress is read.
+            // Not while checking: a torrent shows 0 % until its saved progress is read.
             if !finished
                 && r.status != Status::Checking
                 && self
