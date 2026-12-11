@@ -46,7 +46,7 @@ DARK = {
 }
 
 FONTS = "".join(
-    f"@font-face{{font-family:Funnel;src:url(../../../../../crates/membrane-app/ui/fonts/FunnelSans-{n}.ttf);font-weight:{w}}}"
+    f"@font-face{{font-family:Funnel;src:url(../../../../crates/membrane-app/ui/fonts/FunnelSans-{n}.ttf);font-weight:{w}}}"
     for n, w in [("Light", 300), ("Regular", 400), ("Medium", 500), ("SemiBold", 600), ("Bold", 700), ("ExtraBold", 800)])
 
 def recolour(html):
