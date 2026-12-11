@@ -312,6 +312,8 @@ pub struct AppOptions {
     pub interface_size: u32,
     /// Files tab: leave out the start every file of a folder shares (its "Short names").
     pub short_file_names: bool,
+    /// Width of the details panel on the right, in logical px (scales with the interface).
+    pub inspector_width: f32,
 }
 
 impl Default for AppOptions {
@@ -323,6 +325,7 @@ impl Default for AppOptions {
             theme: Theme::System,
             interface_size: 0,
             short_file_names: true,
+            inspector_width: 400.0,
         }
     }
 }

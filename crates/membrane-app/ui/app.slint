@@ -173,6 +173,12 @@ export component AppWindow inherits Window {
     // Sidebar 208 + inspector 400 leave the list and its toolbar 572 px.
     min-width: 1180px;
     min-height: 640px;
+    // The inspector's width as last dragged (its left hairline). Never under 400 px; never so
+    // wide that the list's toolbar would have to squeeze its title, buttons or search.
+    in-out property <length> inspector-width: 400px;
+    callback inspector-width-changed(length);
+    property <length> inspector-max: max(400px, root.width - sidebar.width - bar.natural-width);
+    property <length> inspector-shown: clamp(root.inspector-width, 400px, root.inspector-max);
     background: Tokens.surface;
     default-font-family: "Funnel Sans";
     default-font-weight: 300;
@@ -343,7 +349,13 @@ export component AppWindow inherits Window {
             reject
         }
 
+        // Placed, not sized by the window: the inspector's width depends on the window's
+        // (min-width above keeps everything in).
         HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
             sidebar := Sidebar {
                 statuses: root.side-statuses;
                 folders: root.side-folders;
@@ -389,7 +401,7 @@ export component AppWindow inherits Window {
             }
 
             VerticalLayout {
-                Toolbar {
+                bar := Toolbar {
                     title: root.view == 1
                         ? (SettingsData.page == 0 ? "Speed & data" : SettingsData.page == 1 ? "General" : SettingsData.page == 2 ? "Remote" : "About")
                         : root.view == 2 ? "Create torrent" : root.view == 3 ? "Statistics" : root.list-title;
@@ -496,11 +508,39 @@ export component AppWindow inherits Window {
             }
 
             if root.view == 0: Inspector {
+                width: root.inspector-shown;
+                edge-hot: edge-ta.has-hover || edge-ta.pressed;
                 maximized: root.window-maximized;
                 drag => { root.window-drag(); }
                 toggle-maximized => { root.window-toggle-maximized(); }
                 minimize => { root.window-minimize(); }
                 close => { root.window-close(); }
+            }
+        }
+
+        // Drag the inspector's left hairline to make it wider or narrower: a strip a few px
+        // either side of the line.
+        Rectangle {
+            x: root.width - root.inspector-shown - 3px;
+            y: 0;
+            width: 7px;
+            height: root.height;
+            edge-ta := TouchArea {
+                enabled: root.view == 0 && !DetailData.files-wide;
+                mouse-cursor: ew-resize;
+                moved => {
+                    if self.pressed {
+                        // Where the line goes: under the pointer, less where it was grabbed.
+                        root.inspector-width = clamp(
+                            root.width - (parent.x + 3px + self.mouse-x - self.pressed-x),
+                            400px, root.inspector-max);
+                    }
+                }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                        root.inspector-width-changed(root.inspector-width);
+                    }
+                }
             }
         }
 

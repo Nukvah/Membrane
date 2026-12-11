@@ -85,6 +85,12 @@ pages, and its `DARK` table is the light-to-dark colour list the theme will use:
   down and up), key/values (Progress, Peers, Ratio, Save to), then tabs
   **Overview, Trackers, Peers, Files**. The Speed tab is **removed**. Window buttons sit
   at the inspector's top right.
+  Its left hairline can be dragged (it turns accent on hover and while dragging): at least
+  400 px, at most what leaves the list's toolbar its title, buttons and full search with
+  the gap between them at its least. The width is saved (`app.inspector_width`).
+- **Short names** in the Files tab: two separate toggles. The panel's is saved
+  (`app.short_file_names`); the wide view's starts off each time it opens and is never
+  saved. The folder no longer gets an "Every name here starts with …" box.
 - **File-type icons** from the system: Windows `SHGetFileInfoW` by extension (cached per
   extension), Debian freedesktop MIME + icon theme. Single-file torrents show the file's
   icon, multi-file a folder. List icons in wave 2, file-tree icons in wave 4.

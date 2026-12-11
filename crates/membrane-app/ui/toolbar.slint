@@ -60,13 +60,16 @@ export component Toolbar inherits Rectangle {
     callback close();
     height: Chrome.bar-height;
     background: Tokens.surface;
+    // Width with nothing squeezed: the title whole, the gap at its least, search at full
+    // width. The inspector grows only as far as this leaves room for.
+    out property <length> natural-width: bar-row.preferred-width;
 
     DragArea {
         drag => { root.drag(); }
         toggle-maximized => { root.toggle-maximized(); }
     }
 
-    HorizontalLayout {
+    bar-row := HorizontalLayout {
         padding-left: 18px;
         // Room for the caption buttons.
         padding-right: root.captions ? Chrome.caption-width + 8px : 12px;

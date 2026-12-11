@@ -74,9 +74,8 @@ export struct TreeItem {
     priority: int,
     complete: bool,
     // Short names: a file's name without the start every file beside it shares ("" when
-    // nothing is shared); a folder's `shared` is that start, said once.
+    // nothing is shared).
     tail: string,
-    shared: string,
     // While searching: the name (and the short name) with the matches marked.
     searching: bool,
     marked: styled-text,
@@ -155,9 +154,11 @@ export global DetailData {
     in-out property <[TreeItem]> files;
     in-out property <string> file-query;
     in-out property <string> file-matches;
-    // Leave out the start every file of a folder shares (said once on the folder).
+    // Leave out the start every file of a folder shares: in the panel (saved) and in the
+    // wide view (off each time it opens, never saved).
     in-out property <bool> short-names: true;
     callback short-names-changed(bool);
+    in-out property <bool> wide-short-names: false;
     // The Files tab opened wide, over the list.
     in-out property <bool> files-wide;
 
@@ -756,7 +757,8 @@ component PriorityPick inherits Rectangle {
 component FileName inherits VerticalLayout {
     in property <TreeItem> f;
     in property <color> ink;
-    property <bool> short: DetailData.short-names && f.tail != "";
+    in property <bool> wide;
+    property <bool> short: (root.wide ? DetailData.wide-short-names : DetailData.short-names) && f.tail != "";
     if !f.searching: Text {
         text: root.short ? "…" + f.tail : f.shown;
         color: root.ink;
@@ -771,25 +773,6 @@ component FileName inherits VerticalLayout {
     }
 }
 
-// What the files of a folder share, said once under it.
-component SharedStart inherits Rectangle {
-    in property <string> text;
-    border-radius: 7px;
-    background: Tokens.field;
-    VerticalLayout {
-        padding-left: 9px;
-        padding-right: 9px;
-        padding-top: 5px;
-        padding-bottom: 5px;
-        Text {
-            text: "Every name here starts with “" + root.text + "”";
-            color: Tokens.ink-dim;
-            font-size: 12px;
-            wrap: word-wrap;
-        }
-    }
-}
-
 // One line of the Files tab. In the panel the bar and priority sit under the name; `wide`
 // (the wide view) gives them columns of their own.
 component FileLine inherits Rectangle {
@@ -798,7 +781,6 @@ component FileLine inherits Rectangle {
     in property <bool> wide;
     background: f.selected ? Tokens.row-selected : row-ta.has-hover ? Tokens.surface-soft.with-alpha(0.6) : transparent;
     property <color> ink: f.checked == 0 ? Tokens.ink-faint : Tokens.ink;
-    property <bool> show-shared: DetailData.short-names && f.shared != "" && f.expanded;
     row-ta := TouchArea {
         double-clicked => { if !f.folder { DetailData.file-open(root.line); } }
         pointer-event(e) => {
@@ -861,17 +843,11 @@ component FileLine inherits Rectangle {
                 }
                 if f.folder: Rectangle { width: 58px; }
             }
-            if root.show-shared: SharedStart { text: f.shared; }
         }
         // Wide: name, then a column each for size, progress and priority.
         if root.wide: VerticalLayout {
             horizontal-stretch: 1;
-            spacing: 6px;
-            FileName { f: f; ink: root.ink; }
-            if root.show-shared: HorizontalLayout {
-                alignment: start;
-                SharedStart { text: f.shared; }
-            }
+            FileName { f: f; ink: root.ink; wide: true; }
         }
         if root.wide: Rectangle { width: 8px; }
         if root.wide: Text { width: 72px; height: 17px; text: f.size; color: Tokens.ink-dim; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
@@ -967,12 +943,18 @@ component ChipToggle inherits Rectangle {
     chip-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
 }
 
+// The panel's choice is saved; the wide view's starts off each time and is never saved.
 component ShortNamesToggle inherits ChipToggle {
+    in property <bool> wide;
     label: "Short names";
-    on: DetailData.short-names;
+    on: root.wide ? DetailData.wide-short-names : DetailData.short-names;
     toggled => {
-        DetailData.short-names = !DetailData.short-names;
-        DetailData.short-names-changed(DetailData.short-names);
+        if root.wide {
+            DetailData.wide-short-names = !DetailData.wide-short-names;
+        } else {
+            DetailData.short-names = !DetailData.short-names;
+            DetailData.short-names-changed(DetailData.short-names);
+        }
     }
 }
 
@@ -1024,7 +1006,13 @@ component Files inherits VerticalLayout {
             accessible-role: button;
             accessible-label: "Show files wide";
             Icon { d: Icons.expand; size: 13px; weight: 1.9; tint: Tokens.ink-dim; }
-            wide-ta := TouchArea { mouse-cursor: pointer; clicked => { DetailData.files-wide = true; } }
+            wide-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    DetailData.wide-short-names = false;
+                    DetailData.files-wide = true;
+                }
+            }
         }
     }
     FileSearch { }
@@ -1120,7 +1108,7 @@ export component WideFiles inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
-                ShortNamesToggle { }
+                ShortNamesToggle { wide: true; }
             }
             VerticalLayout {
                 alignment: center;
@@ -1148,6 +1136,8 @@ export component WideFiles inherits Rectangle {
 
 export component Inspector inherits Rectangle {
     in property <bool> maximized;
+    // The left hairline turns accent while the pointer is on it or drags it (resizing).
+    in property <bool> edge-hot;
     callback drag();
     callback toggle-maximized();
     callback minimize();
@@ -1239,5 +1229,5 @@ export component Inspector inherits Rectangle {
     }
 
     // Hairline on the left.
-    Rectangle { x: 0; width: 1px; background: Tokens.line; }
+    Rectangle { x: 0; width: 1px; background: root.edge-hot ? Tokens.accent : Tokens.line; }
 }

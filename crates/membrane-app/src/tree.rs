@@ -27,7 +27,8 @@ struct Node {
     /// Files tab: picked with a click, Ctrl+click or Shift+click.
     selected: bool,
     /// Files: bytes at the start of `name` that every file beside it shares too (see
-    /// `shared_starts`); folders: that shared start of their files. 0 when there is none.
+    /// `shared_starts`); folders: how long that shared start of their files is. 0 when there
+    /// is none.
     cut: usize,
 }
 
@@ -48,9 +49,8 @@ pub struct Line {
     pub hits: Vec<(usize, usize)>,
     pub selected: bool,
     /// The start every file beside this one shares: a file's short name is `name[cut..]`.
-    /// For a folder, the start its files share is `shared`. Empty / 0 when there is none.
+    /// 0 when there is none (and always for a folder).
     pub cut: usize,
-    pub shared: String,
 }
 
 /// Order of the Files tab (its sort button).
@@ -366,16 +366,6 @@ impl FileTree {
         if self.words.is_empty() { 0 } else { self.matches }
     }
 
-    /// The start a folder's files share: taken from its first file.
-    fn shared_of(&self, folder: usize) -> String {
-        let n = &self.nodes[folder];
-        self.nodes[folder + 1..n.end]
-            .iter()
-            .find(|c| c.depth == n.depth + 1 && c.file.is_some())
-            .map(|c| c.name[..n.cut.min(c.name.len())].to_owned())
-            .unwrap_or_default()
-    }
-
     fn hits(&self, name: &str) -> Vec<(usize, usize)> {
         if self.words.is_empty() {
             return Vec::new();
@@ -464,10 +454,6 @@ impl FileTree {
             hits: self.hits(&n.name),
             selected: n.selected,
             cut: if n.file.is_some() { n.cut } else { 0 },
-            shared: match n.file {
-                None if n.cut > 0 => self.shared_of(i),
-                _ => String::new(),
-            },
         })
     }
 
@@ -775,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_start_is_said_once() {
+    fn shared_start_is_cut_off() {
         let t = FileTree::new(
             &[
                 file(0, "[Moonforge] Starfall S2 - 01 - Embers (1080p).mkv", 1),
@@ -787,20 +773,17 @@ mod tests {
             Some("Starfall S2"),
         );
         let lines: Vec<_> = t.lines().collect();
-        // The batch folder: the start of its three episodes, cut at a break before "01".
-        assert_eq!(lines[0].shared, "[Moonforge] Starfall S2 - ");
+        // The episodes lose the start they share, cut at a break before the number.
         let ep = lines.iter().find(|l| l.name.contains("02")).unwrap();
         assert_eq!(&ep.name[ep.cut..], "02 - Ashes (1080p).mkv");
         // "notes" is too short to be worth saying apart.
-        let extras = lines.iter().find(|l| l.name == "Extras").unwrap();
-        assert_eq!(extras.shared, "");
         assert!(lines.iter().filter(|l| l.name.starts_with("notes")).all(|l| l.cut == 0));
     }
 
     #[test]
     fn nothing_shared_between_different_names() {
         let t = FileTree::new(&[file(0, "Mirelle.txt", 1), file(1, "Moonforge.txt", 1)], Some("Mix"));
-        assert!(t.lines().all(|l| l.cut == 0 && l.shared.is_empty()));
+        assert!(t.lines().all(|l| l.cut == 0));
     }
 
     #[test]
