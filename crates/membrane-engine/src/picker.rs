@@ -8,11 +8,10 @@
 //! 1. In order mode: the earliest piece in flight, taken over from a peer 3x slower than
 //!    the asking one that has had it at least 2 s (a video player waits on it).
 //! 2. A piece in flight 10x longer than the asking peer takes per piece.
-//! 3. Pieces a stream waits on.
-//! 4. Queued pieces: the files to fetch first, one after the other, then the rest. Within
+//! 3. Queued pieces: the files to fetch first, one after the other, then the rest. Within
 //!    each, rarest first, among pieces fewer than [`PLENTY`] peers have; the rest, and
 //!    ties, in file order. In order mode each file strictly from its start.
-//! 5. A piece in flight 3x longer than the asking peer takes per piece (endgame).
+//! 4. A piece in flight 3x longer than the asking peer takes per piece (endgame).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -188,7 +187,7 @@ impl PiecePicker for Picker {
         self.available.clone()
     }
 
-    fn pick(&mut self, mut req: PickRequest<'_>) -> Pick {
+    fn pick(&mut self, req: PickRequest<'_>) -> Pick {
         if req.sequential
             && let Some(p) = self.steal_earliest(&req)
         {
@@ -197,11 +196,7 @@ impl PiecePicker for Picker {
         if let Some(p) = self.steal_slowest(&req, 10.0) {
             return p;
         }
-        let have = |p: u32| req.have.get(p as usize).is_some_and(|b| *b);
-        let peer_has = req.peer_has;
-        let stream = (&mut req.priority_pieces)
-            .find(|&p| !have(p) && !self.inflight.contains_key(&p) && peer_has(p));
-        if let Some(p) = stream.or_else(|| self.best_queued(&req)) {
+        if let Some(p) = self.best_queued(&req) {
             return self.reserve(p, req.peer);
         }
         self.steal_slowest(&req, 3.0).unwrap_or(Pick::None)
@@ -309,14 +304,11 @@ mod tests {
             who: SocketAddr,
             avg: Option<Duration>,
             sequential: bool,
-            stream: &[u32],
             has: &dyn Fn(u32) -> bool,
         ) -> Pick {
-            let mut stream = stream.iter().copied();
             let p = self.picker.pick(PickRequest {
                 peer: who,
                 peer_avg_time: avg,
-                priority_pieces: &mut stream,
                 queued: &self.queued,
                 have: &self.have,
                 file_priorities: &self.order,
@@ -334,11 +326,11 @@ mod tests {
         }
 
         fn pick(&mut self, who: SocketAddr) -> Pick {
-            self.pick_with(who, None, false, &[], &|_| true)
+            self.pick_with(who, None, false, &|_| true)
         }
 
         fn reserved(&mut self, who: SocketAddr, sequential: bool) -> u32 {
-            match self.pick_with(who, None, sequential, &[], &|_| true) {
+            match self.pick_with(who, None, sequential, &|_| true) {
                 Pick::Reserved(p) => p,
                 p => panic!("expected a new piece, got {p:?}"),
             }
@@ -443,33 +435,13 @@ mod tests {
     #[test]
     fn only_pieces_the_peer_has() {
         let mut t = Torrent::new(&[6]);
-        let p = t.pick_with(peer(1), None, false, &[], &|p| p == 3 || p == 4);
+        let p = t.pick_with(peer(1), None, false, &|p| p == 3 || p == 4);
         assert_eq!(p, Pick::Reserved(3));
         assert_eq!(
-            t.pick_with(peer(1), None, false, &[], &|p| p == 2),
+            t.pick_with(peer(1), None, false, &|p| p == 2),
             Pick::Reserved(2)
         );
-        assert_eq!(
-            t.pick_with(peer(1), None, false, &[], &|p| p == 2),
-            Pick::None
-        );
-    }
-
-    #[test]
-    fn stream_pieces_first() {
-        let mut t = Torrent::new(&[10]);
-        t.have.set(6, true);
-        t.queued.set(6, false);
-        // 6 is had, 7 the peer lacks: 8 is the first a stream waits on that it can get.
-        let has = |p: u32| p != 7;
-        assert_eq!(
-            t.pick_with(peer(1), None, false, &[6, 7, 8], &has),
-            Pick::Reserved(8)
-        );
-        assert_eq!(
-            t.pick_with(peer(1), None, false, &[8], &has),
-            Pick::Reserved(0)
-        );
+        assert_eq!(t.pick_with(peer(1), None, false, &|p| p == 2), Pick::None);
     }
 
     #[test]
@@ -499,9 +471,7 @@ mod tests {
         t.age(0, 30);
         t.age(1, 20);
         // Nothing left in the queue that peer 2 has; of the slow pieces it has only 1.
-        let p = t.pick_with(peer(2), Some(Duration::from_secs(1)), false, &[], &|p| {
-            p == 1
-        });
+        let p = t.pick_with(peer(2), Some(Duration::from_secs(1)), false, &|p| p == 1);
         assert_eq!(
             p,
             Pick::Stolen {
@@ -521,7 +491,7 @@ mod tests {
         let fast = Some(Duration::from_secs(1));
         // 11 s is over 10x a 1 s peer: taken over although the queue has pieces.
         assert_eq!(
-            t.pick_with(peer(2), fast, false, &[], &|_| true),
+            t.pick_with(peer(2), fast, false, &|_| true),
             Pick::Stolen {
                 piece: 0,
                 from_peer: peer(1)
@@ -529,7 +499,7 @@ mod tests {
         );
         // Just taken over, so not slow any more: peer 3 gets a new piece.
         assert_eq!(
-            t.pick_with(peer(3), fast, false, &[], &|_| true),
+            t.pick_with(peer(3), fast, false, &|_| true),
             Pick::Reserved(1)
         );
     }
@@ -550,7 +520,7 @@ mod tests {
         t.age(1, 20);
         // A fast peer (1 s a piece) takes over piece 0, the one a player waits on,
         // although piece 1 has waited longer.
-        let p = t.pick_with(peer(3), Some(Duration::from_secs(1)), true, &[], &|_| true);
+        let p = t.pick_with(peer(3), Some(Duration::from_secs(1)), true, &|_| true);
         assert_eq!(
             p,
             Pick::Stolen {
@@ -560,7 +530,7 @@ mod tests {
         );
         // Peer 3 holds the earliest piece now, and piece 1 is not 10x late for a 3 s
         // peer: the next peer gets a new piece.
-        let p = t.pick_with(peer(4), Some(Duration::from_secs(3)), true, &[], &|_| true);
+        let p = t.pick_with(peer(4), Some(Duration::from_secs(3)), true, &|_| true);
         assert_eq!(p, Pick::Reserved(2));
     }
 
@@ -570,7 +540,7 @@ mod tests {
         t.reserved(peer(1), true);
         t.age(0, 4);
         // 4 s is less than 3x a 2 s peer: it gets the next piece instead.
-        let p = t.pick_with(peer(2), Some(Duration::from_secs(2)), true, &[], &|_| true);
+        let p = t.pick_with(peer(2), Some(Duration::from_secs(2)), true, &|_| true);
         assert_eq!(p, Pick::Reserved(1));
     }
 }

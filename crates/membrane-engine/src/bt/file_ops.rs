@@ -76,7 +76,7 @@ impl<'a> FileOps<'a> {
 
         for (file_idx, fi) in self.file_infos.iter().enumerate() {
             let file_len = fi.len;
-            if absolute_offset > file_len {
+            if absolute_offset >= file_len {
                 absolute_offset -= file_len;
                 continue;
             }
@@ -153,7 +153,7 @@ impl<'a> FileOps<'a> {
 
         for (file_idx, file_info) in self.file_infos.iter().enumerate() {
             let file_len = file_info.len;
-            if absolute_offset > file_len {
+            if absolute_offset >= file_len {
                 absolute_offset -= file_len;
                 continue;
             }
@@ -197,7 +197,7 @@ impl<'a> FileOps<'a> {
 
         for (file_idx, file_info) in self.file_infos.iter().enumerate() {
             let file_len = file_info.len;
-            if absolute_offset > file_len {
+            if absolute_offset >= file_len {
                 absolute_offset -= file_len;
                 continue;
             }
@@ -238,5 +238,122 @@ impl<'a> FileOps<'a> {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{io::IoSlice, path::Path};
+
+    use buffers::{ByteBuf, ByteBufOwned};
+    use librqbit_core::{constants::CHUNK_SIZE, torrent_metainfo::TorrentMetaV1Info};
+    use parking_lot::Mutex;
+    use peer_binary_protocol::Piece;
+
+    use super::FileOps;
+    use crate::bt::{
+        ManagedTorrentShared, TorrentMetadata, storage::TorrentStorage, type_aliases::FileInfos,
+    };
+
+    /// Remembers which files each read and write touched, and how many bytes.
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<(usize, usize)>>);
+
+    impl TorrentStorage for Recorder {
+        fn init(&mut self, _: &ManagedTorrentShared, _: &TorrentMetadata) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn pread_exact(&self, file_id: usize, _: u64, buf: &mut [u8]) -> anyhow::Result<()> {
+            self.0.lock().push((file_id, buf.len()));
+            Ok(())
+        }
+        fn pwrite_all(&self, file_id: usize, _: u64, buf: &[u8]) -> anyhow::Result<()> {
+            self.0.lock().push((file_id, buf.len()));
+            Ok(())
+        }
+        fn pwrite_all_vectored(
+            &self,
+            file_id: usize,
+            _: u64,
+            bufs: [IoSlice<'_>; 2],
+        ) -> anyhow::Result<usize> {
+            let len = bufs[0].len() + bufs[1].len();
+            self.0.lock().push((file_id, len));
+            Ok(len)
+        }
+        fn remove_file(&self, _: usize, _: &Path) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn remove_directory_if_empty(&self, _: &Path) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn ensure_file_length(&self, _: usize, _: u64) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
+            anyhow::bail!("not used")
+        }
+    }
+
+    /// Two files of one piece (two blocks) each: "Starfall/a.bin" ends exactly where the
+    /// second piece and "Starfall/b.bin" start.
+    fn two_files() -> (
+        librqbit_core::torrent_metainfo::ValidatedTorrentMetaV1Info<ByteBufOwned>,
+        FileInfos,
+    ) {
+        let piece = CHUNK_SIZE * 2;
+        let info = [
+            format!(
+                "d5:filesld6:lengthi{piece}e4:pathl5:a.bineed6:lengthi{piece}e4:pathl5:b.bineee\
+                 4:name8:Starfall12:piece lengthi{piece}e6:pieces40:"
+            )
+            .into_bytes(),
+            vec![0u8; 40],
+            b"e".to_vec(),
+        ]
+        .concat();
+        let info = bencode::from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info).unwrap();
+        let info = clone_to_owned::CloneToOwned::clone_to_owned(&info, None)
+            .validate()
+            .unwrap();
+        let file_infos = info
+            .iter_file_details_ext()
+            .map(|fd| crate::bt::file_info::FileInfo {
+                relative_filename: fd.details.filename.to_pathbuf(),
+                offset_in_torrent: fd.offset,
+                piece_range: fd.pieces,
+                len: fd.details.len,
+                attrs: fd.details.attrs(),
+            })
+            .collect();
+        (info, file_infos)
+    }
+
+    // A block that starts where a file ends touched that file for 0 bytes: a finished
+    // file's handle, closed so other programs can use it, was reopened for writing, and a
+    // file that is gone (not selected, deleted by the user) stopped the torrent as
+    // "files missing".
+    #[test]
+    fn a_block_at_a_file_boundary_touches_only_its_own_file() {
+        let (info, file_infos) = two_files();
+        let storage = Recorder::default();
+        let ops = FileOps::new(&info, &storage, &file_infos);
+        let p1 = info.lengths().validate_piece_index(1).unwrap();
+        let chunk = info.lengths().iter_chunk_infos(p1).next().unwrap();
+        let addr = "127.0.0.1:1".parse().unwrap();
+
+        let data = vec![7u8; CHUNK_SIZE as usize];
+        ops.write_chunk(addr, &Piece::from_data(1, 0, &data[..]), &chunk)
+            .unwrap();
+        let mut buf = vec![0u8; CHUNK_SIZE as usize];
+        ops.read_chunk(addr, &chunk, &mut buf).unwrap();
+        ops.check_piece(p1).unwrap();
+
+        let touched = storage.0.lock().clone();
+        assert!(!touched.is_empty());
+        assert!(
+            touched.iter().all(|&(file, _)| file == 1),
+            "only b.bin should be touched: {touched:?}"
+        );
     }
 }
