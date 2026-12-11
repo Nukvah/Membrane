@@ -783,7 +783,6 @@ fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
         },
         complete: l.done >= l.len,
         tail: if skip > 0 { breakable(&l.name[skip..]).into() } else { SharedString::new() },
-        shared: breakable(l.shared.trim_end()).into(),
         searching,
         marked,
         marked_tail,

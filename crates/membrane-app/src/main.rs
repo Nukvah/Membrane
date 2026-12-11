@@ -237,6 +237,7 @@ fn main() -> anyhow::Result<()> {
     app.after_engine_start();
     app.sync_remote();
     app.apply_theme(&ui);
+    ui.set_inspector_width(app.settings.settings.app.inspector_width.max(400.0));
     app.push_settings(&ui);
     app.detail.attach(&ui);
     ui.global::<SettingsData>().set_controllers(ModelRc::from(app.controllers_model.clone()));
@@ -350,6 +351,14 @@ fn after(delay: Duration, f: impl FnOnce(&mut App, &AppWindow) + 'static) {
 }
 
 fn wire(ui: &AppWindow) {
+    ui.on_inspector_width_changed(|w| {
+        with_app(move |app, _ui| {
+            if app.settings.settings.app.inspector_width != w {
+                app.settings.settings.app.inspector_width = w;
+                app.settings.save();
+            }
+        })
+    });
     ui.on_filter_changed(|i| {
         with_app(move |app, ui| {
             let filter = match usize::try_from(i).unwrap_or(0) {
