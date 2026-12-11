@@ -392,6 +392,10 @@ heap stays under 8 MB). Open before M7.5 can close: make that flat, then run the
 
 ## Later
 
+- Engine goal: beat other torrent engines on how fast the rarest pieces arrive and on total
+  finish time under the same speed cap. First a benchmark to compete on: the same made-up swarm
+  and cap for Membrane and other clients in containers (like `tools/interop`), timing the first
+  copy of each rare piece and the finish.
 - Statistics page and RSS/automation (both have a rail button in the design).
 - Dark theme.
 - Android: a separate UI on the same `membrane-core`, with its own memory budget.
