@@ -10,9 +10,10 @@ use std::{
 };
 
 use membrane_engine::bt::{
-    ManagedTorrent, Session,
+    ManagedTorrent,
     membrane::{PeerSource, SwarmDetail, TrackerState},
 };
+use membrane_engine::session::Session;
 
 /// Which parts to build. Each one costs a pass over something, so only ask for what is shown.
 #[derive(Debug, Clone, Copy, Default)]

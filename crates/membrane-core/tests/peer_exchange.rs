@@ -13,10 +13,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use membrane_engine::bt::{
-    AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerMode, ListenerOptions, Session,
-    SessionOptions, limits::LimitsConfig, storage::StorageFactoryExt,
-};
+use membrane_engine::bt::{CreateTorrentOptions, ListenerMode, ListenerOptions, limits::LimitsConfig, storage::StorageFactoryExt};
+use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 use membrane_core::{Engine, EngineOptions, PeerSource, Status, Want};
 
 const SIZE: usize = 4 * 1024 * 1024;

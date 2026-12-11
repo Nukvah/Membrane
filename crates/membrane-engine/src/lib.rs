@@ -12,12 +12,14 @@
 //! - [`tracker`]: announces to HTTP and UDP trackers (M7.5).
 //! - [`exchange`]: magnet links' metadata and peer exchange (M7.5).
 //! - [`store`]: the saved torrent list in the state folder (M7.5).
-//! - [`bt`]: the rest, moved over from librqbit: sessions, torrents and the download loop (M7.5).
+//! - [`session`]: the torrent session: the list, listeners, adding and removing (M7.5).
+//! - [`bt`]: the rest, moved over from librqbit: the running torrents and the download loop (M7.5).
 
 pub mod bt;
 pub mod choke;
 pub mod exchange;
 pub mod picker;
+pub mod session;
 pub mod storage;
 pub mod store;
 pub mod tracker;

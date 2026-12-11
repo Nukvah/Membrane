@@ -10,10 +10,8 @@
 
 use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
 
-use membrane_engine::bt::{
-    AddTorrent, AddTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
-    limits::LimitsConfig, storage::StorageFactoryExt,
-};
+use membrane_engine::bt::{ListenerMode, ListenerOptions, limits::LimitsConfig, storage::StorageFactoryExt};
+use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 
 /// Per peer and direction. 200 peers at this rate move about 3 MB/s in total.
 const PEER_BPS: u32 = 16 * 1024;

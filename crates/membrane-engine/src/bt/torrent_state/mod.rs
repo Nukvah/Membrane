@@ -39,7 +39,6 @@ use tracing::warn;
 use crate::bt::Session;
 use crate::bt::file_info::FileInfo;
 use crate::bt::limits::LimitsConfig;
-use crate::bt::session::TorrentId;
 use crate::bt::spawn_utils::BlockingSpawner;
 use crate::bt::storage::BoxStorageFactory;
 use crate::bt::storage::check::CheckPaused;
@@ -47,6 +46,7 @@ use crate::bt::stream_connect::StreamConnector;
 use crate::bt::torrent_state::stats::LiveStats;
 use crate::bt::type_aliases::FileInfos;
 use crate::bt::type_aliases::PeerStream;
+use crate::session::TorrentId;
 
 use initializing::TorrentStateInitializing;
 

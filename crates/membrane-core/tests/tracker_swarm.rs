@@ -8,10 +8,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use membrane_engine::bt::{
-    CreateTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
-    storage::StorageFactoryExt,
-};
+use membrane_engine::bt::{CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::session::{Session, SessionOptions};
 use membrane_core::{Engine, EngineOptions, Status, TrackerStatus, Want};
 
 const SIZE: usize = 2 * 1024 * 1024;

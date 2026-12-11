@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use membrane_engine::bt::{AddTorrent, Magnet};
+use membrane_engine::bt::Magnet;
+use membrane_engine::session::AddTorrent;
 
 #[derive(Debug, Clone)]
 pub enum Source {

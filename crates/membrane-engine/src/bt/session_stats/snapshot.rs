@@ -51,16 +51,6 @@ impl SessionStatsSnapshot {
         m!(counter, rqbit_fetched_bytes, self.counters.fetched_bytes);
         m!(counter, rqbit_uploaded_bytes, self.counters.uploaded_bytes);
         m!(
-            counter,
-            rqbit_blocked_incoming,
-            self.counters.blocked_incoming
-        );
-        m!(
-            counter,
-            rqbit_blocked_outgoing,
-            self.counters.blocked_outgoing
-        );
-        m!(
             gauge,
             rqbit_download_speed_bytes,
             self.download_speed.as_bytes()
@@ -83,12 +73,6 @@ impl SessionStatsSnapshot {
             &mut out,
             "rqbit_peers_live{{kind=\"utp\"}} {}",
             self.peers.live_utp
-        )
-        .unwrap();
-        writeln!(
-            &mut out,
-            "rqbit_peers_live{{kind=\"socks\"}} {}",
-            self.peers.live_socks
         )
         .unwrap();
         m!(gauge, rqbit_peers_dead, self.peers.dead);

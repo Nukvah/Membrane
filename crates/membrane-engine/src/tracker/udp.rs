@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use librqbit_core::{hash_id::Id20, spawn_utils::spawn_with_cancel};
-use librqbit_dualstack_sockets::{BindDevice, UdpSocket};
+use librqbit_dualstack_sockets::UdpSocket;
 use parking_lot::RwLock;
 use rand::RngExt;
 use tokio_util::sync::CancellationToken;
@@ -266,21 +266,12 @@ impl Drop for TransactionIdGuard<'_> {
 }
 
 impl UdpTrackerClient {
-    pub async fn new(
-        cancel_token: CancellationToken,
-        bind_device: Option<&BindDevice>,
-    ) -> anyhow::Result<Self> {
+    pub async fn new(cancel_token: CancellationToken) -> anyhow::Result<Self> {
         // Membrane: dual-stack where IPv6 exists, IPv4 only where it doesn't (a kernel
         // booted with IPv6 off, some containers), instead of failing the whole session.
         let bind = |addr: SocketAddr| {
-            UdpSocket::bind_udp(
-                addr,
-                librqbit_dualstack_sockets::BindOpts {
-                    device: bind_device,
-                    ..Default::default()
-                },
-            )
-            .with_context(|| format!("error creating UDP socket at {addr}"))
+            UdpSocket::bind_udp(addr, librqbit_dualstack_sockets::BindOpts::default())
+                .with_context(|| format!("error creating UDP socket at {addr}"))
         };
         let sock = bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0))
             .or_else(|e| bind(SocketAddr::from(([0, 0, 0, 0], 0))).map_err(|_| e))?;
