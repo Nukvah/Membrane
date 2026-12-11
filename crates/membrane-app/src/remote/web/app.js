@@ -141,7 +141,7 @@ function render() {
     track.className = "bar-track";
     const fill = document.createElement("div");
     const p = t.size > 0 ? t.done / t.size : 0;
-    fill.className = "bar-fill" + (p >= 1 ? " full" : "");
+    fill.className = "bar-fill" + (p < 1 ? "" : t.status === "seeding" ? " full" : " completed");
     fill.style.width = (p * 100).toFixed(1) + "%";
     track.append(fill);
     const meta = document.createElement("div");

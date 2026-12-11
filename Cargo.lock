@@ -3457,6 +3457,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "libc",
+ "librqbit-core",
  "membrane-engine",
  "tokio",
  "tracing",

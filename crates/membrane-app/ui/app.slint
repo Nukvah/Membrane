@@ -10,6 +10,7 @@ import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
 import { Sidebar, SideItem, SideComputer } from "sidebar.slint";
 import { SettingsView, SettingsData, DayBar, LicenseLine, ControllerRow, AboutOverlay } from "settings.slint";
+import { ImportData, ImportSource, ImportPlace, ImportRow, ImportChip, ImportTile } from "import.slint";
 import { OptionsDialog, OptionsData, PromptDialog } from "torrent_dialogs.slint";
 import { CreatePage, CreateData } from "create.slint";
 import { StatsPage, StatsData, StatBar, TopRow } from "stats.slint";
@@ -21,7 +22,7 @@ import "fonts/FunnelSans-Bold.ttf";
 import "fonts/FunnelSans-ExtraBold.ttf";
 import "fonts/RobotoMono-Regular.ttf";
 
-export { SideItem, SideComputer, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow }
+export { SideItem, SideComputer, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow, ImportData, ImportSource, ImportPlace, ImportRow, ImportChip, ImportTile }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -50,9 +51,10 @@ export struct TorrentItem {
     selected: bool,
 }
 
-// Row tones, shared with Rust `row_tone`: downloading, done, paused, queued, stalled, error.
+// Row tones, shared with Rust `row_tone`: downloading, seeding, paused, queued, stalled, error,
+// completed (finished and stopped).
 global Tone {
-    out property <[color]> colors: [Tokens.accent, Tokens.green, Tokens.row-paused, Tokens.purple, Tokens.warn, Tokens.danger];
+    out property <[color]> colors: [Tokens.accent, Tokens.green, Tokens.row-paused, Tokens.purple, Tokens.warn, Tokens.danger, Tokens.completed];
 }
 
 component Bar inherits Rectangle {
@@ -403,7 +405,7 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 bar := Toolbar {
                     title: root.view == 1
-                        ? (SettingsData.page == 0 ? "Speed & data" : SettingsData.page == 1 ? "General" : SettingsData.page == 2 ? "Remote" : "About")
+                        ? (SettingsData.page == 0 ? "Speed & data" : SettingsData.page == 1 ? "General" : SettingsData.page == 2 ? "Remote" : SettingsData.page == 3 ? "Import" : "About")
                         : root.view == 2 ? "Create torrent" : root.view == 3 ? "Statistics" : root.list-title;
                     list-tools: root.view == 0;
                     settings-search: root.view == 1;

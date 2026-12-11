@@ -9,6 +9,8 @@ description = "Torrent engine for Membrane: a thin wrapper around membrane-engin
 [dependencies]
 anyhow = "1"
 membrane-engine = { path = "../membrane-engine" }
+# Reads .torrent files for imports (already linked through the engine).
+librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tracing = "0.1"
 bytes = "1"

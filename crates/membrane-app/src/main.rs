@@ -30,6 +30,8 @@ mod format;
 mod geo;
 mod handlers;
 mod icon;
+mod import;
+mod import_view;
 mod instance;
 mod list;
 mod menus;
@@ -201,6 +203,8 @@ fn main() -> anyhow::Result<()> {
         drops: Vec::new(),
         remove_ids: Vec::new(),
         detail: DetailView::new(icons),
+        import: Default::default(),
+        imported_done: HashSet::new(),
         prompt: None,
         options_for: None,
         create: Default::default(),
@@ -240,6 +244,7 @@ fn main() -> anyhow::Result<()> {
     ui.set_inspector_width(app.settings.settings.app.inspector_width.max(400.0));
     app.push_settings(&ui);
     app.detail.attach(&ui);
+    app.import.attach(&ui);
     ui.global::<SettingsData>().set_controllers(ModelRc::from(app.controllers_model.clone()));
     ui.global::<SettingsData>().set_remotes(ModelRc::from(app.remotes_model.clone()));
     ui.set_side_computers(ModelRc::from(app.computers_model.clone()));
@@ -763,6 +768,10 @@ struct App {
     drops: Vec<PathBuf>,
     remove_ids: Vec<usize>,
     detail: DetailView,
+    /// Settings › Import.
+    import: import_view::ImportView,
+    /// Torrents brought in complete by Import: not announced as finished.
+    imported_done: HashSet<String>,
     prompt: Option<menus::Prompt>,
     options_for: Option<menus::OptionsFor>,
     create: menus::CreateState,
@@ -1309,8 +1318,7 @@ impl App {
                 save_dir: None,
                 root_folder: p.has_root_folder.then(|| p.name.clone()),
                 only_files: self.files_model.tree.borrow().only_files(),
-                paused: false,
-                sequential: false,
+                ..AddRequest::new(p.source())
             },
             None => AddRequest {
                 root_folder: source.magnet_name(),
@@ -1551,7 +1559,8 @@ fn row_tone(r: &TorrentRow) -> i32 {
     match r.status {
         Status::Downloading => 0,
         Status::Seeding => 1,
-        Status::Paused if finished(r) => 1,
+        // Finished and stopped: darker blue; green only while seeding.
+        Status::Paused if finished(r) => 6,
         Status::Paused => 2,
         Status::Queued | Status::Checking | Status::Fetching => 3,
         Status::Stalled => 4,
@@ -1690,7 +1699,10 @@ impl App {
         if let Some(before) = &self.finished
             && s.app.notify_finished
         {
-            for r in rows.iter().filter(|r| done.contains(&r.id) && !before.contains(&r.id)) {
+            for r in rows
+                .iter()
+                .filter(|r| done.contains(&r.id) && !before.contains(&r.id) && !self.imported_done.contains(&r.info_hash))
+            {
                 notify::send("Download finished", &r.name);
             }
         }
@@ -2631,6 +2643,176 @@ impl App {
     }
 }
 
+// ---- Settings › Import ----
+
+impl App {
+    /// Info hashes of the torrents Membrane has.
+    fn import_hashes(&self) -> HashSet<String> {
+        self.engine().snapshot().into_iter().map(|r| r.info_hash).filter(|h| !h.is_empty()).collect()
+    }
+
+    fn push_import(&mut self, ui: &AppWindow) {
+        let starred = self.favorites.list.clone();
+        self.import.push(ui, &starred);
+    }
+
+    /// The Import page opened (or "Check again"): look for both apps and read the one shown.
+    fn import_opened(&mut self, ui: &AppWindow) {
+        let todo = self.import.detect();
+        self.import_scan(ui, todo);
+    }
+
+    /// Reads the places on a thread: thousands of torrents take a moment.
+    fn import_scan(&mut self, ui: &AppWindow, places: Vec<import::Place>) {
+        if !places.is_empty() {
+            let generation = self.import.generation();
+            std::thread::spawn(move || {
+                let results: Vec<_> = places
+                    .into_iter()
+                    .map(|p| {
+                        let scan = import::scan(&p);
+                        (p.dir, scan)
+                    })
+                    .collect();
+                with_app_later(move |app, ui| {
+                    let have = app.import_hashes();
+                    app.import.scanned(generation, results, &have);
+                    app.push_import(ui);
+                });
+            });
+        }
+        self.push_import(ui);
+    }
+
+    fn import_choose_folder(&mut self, _ui: &AppWindow) {
+        if self.native_dialog_open {
+            return;
+        }
+        self.native_dialog_open = true;
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("Folder with qBittorrent's or Transmission's torrents")
+                .pick_folder();
+            with_app_later(move |app, ui| {
+                app.native_dialog_open = false;
+                let Some(dir) = picked else { return };
+                match import::place_from_folder(&dir) {
+                    Some(place) => {
+                        let todo = app.import.choose(place);
+                        app.import_scan(ui, todo);
+                    }
+                    None => app.notice(
+                        ui,
+                        format!("No qBittorrent or Transmission torrents in {}", dir.display()),
+                    ),
+                }
+            });
+        });
+    }
+
+    /// Adds the picked torrents where the other app keeps their files.
+    fn run_import(&mut self, ui: &AppWindow) {
+        self.import.check_running();
+        if self.import.running.is_some() {
+            self.push_import(ui);
+            return;
+        }
+        let opts = import_view::ImportView::options(ui);
+        let client = self.import.client.unwrap_or(import::Client::Qbit);
+        let (picked, skipped) = self.import.take_picked();
+        let now = chrono::Local::now().timestamp();
+        let then = self.settings.settings.seeding.then;
+        let rate = |b: u32| {
+            if b >= 1_000_000 {
+                settings::Rate::mb(f64::from(b) / 1e6)
+            } else {
+                settings::Rate::kb(f64::from(b) / 1e3)
+            }
+        };
+        let (mut paused, mut checked, mut added, mut magnets) = (0, 0, 0, 0);
+        for it in &picked {
+            let source = match (&it.torrent, &it.magnet) {
+                (Some(b), _) => Source::Bytes(b.clone().into()),
+                (None, Some(m)) => Source::Link(m.clone()),
+                (None, None) => continue,
+            };
+            let magnet = it.torrent.is_none();
+            magnets += usize::from(magnet);
+            // Already complete in the other app: no "Download finished" when it shows up.
+            if it.progress >= 1.0 && !it.missing {
+                self.imported_done.insert(it.info_hash.clone());
+            }
+            // Saved progress only when there is some and the files are there; otherwise
+            // the engine reads the files (and finds what is on disk) itself.
+            let have = it
+                .have
+                .clone()
+                .filter(|h| opts.trust && !it.missing && h.iter().any(|&b| b != 0));
+            if !magnet && have.is_none() {
+                checked += 1;
+            }
+            let keep_paused = opts.keep_paused && it.paused();
+            paused += usize::from(keep_paused);
+            let root_folder = if magnet { source.magnet_name() } else { it.root_folder.clone() };
+            let req = AddRequest {
+                save_dir: Some(it.save_dir.clone()),
+                root_folder,
+                only_files: it.only_files.clone(),
+                paused: keep_paused,
+                sequential: it.sequential,
+                have_pieces: have,
+                renamed: it.renamed.clone(),
+                ..AddRequest::new(source)
+            };
+            self.meta.edit(&it.info_hash, |m| {
+                m.added = m.added.or(it.added).or(Some(now));
+                m.uploaded = m.uploaded.max(it.uploaded);
+                if it.progress >= 1.0 {
+                    m.completed = m.completed.or(it.completed);
+                }
+                if m.name.is_none() {
+                    m.name = it.display_name.clone();
+                }
+                if opts.keep_labels {
+                    m.labels = it.labels.clone();
+                }
+                if opts.keep_limits {
+                    m.down_limit = m.down_limit.or(it.down_limit.map(rate));
+                    m.up_limit = m.up_limit.or(it.up_limit.map(rate));
+                    if m.seeding.is_none() && (it.ratio_limit.is_some() || it.seeding_minutes.is_some()) {
+                        m.seeding = Some(settings::Seeding {
+                            ratio: it.ratio_limit.unwrap_or(0.0),
+                            days: it.seeding_minutes.map_or(0.0, |m| m as f64 / 1440.0),
+                            then,
+                        });
+                    }
+                }
+            });
+            self.engine().add_with(req);
+            added += 1;
+        }
+        self.meta.save();
+        if opts.star_folders {
+            let mut folders: Vec<PathBuf> = Vec::new();
+            for it in &picked {
+                if !folders.contains(&it.save_dir) {
+                    folders.push(it.save_dir.clone());
+                }
+            }
+            for f in folders {
+                if !self.favorites.contains(&f) {
+                    self.favorites.toggle(&f);
+                }
+            }
+        }
+        tracing::info!("imported {added} torrents from {}", client.name());
+        let outcome = import_view::Outcome { client, added, paused, checked, magnets, skipped };
+        self.import.show_outcome(ui, &outcome);
+        self.push_import(ui);
+        after(Duration::from_millis(500), |app, ui| app.refresh(ui));
+    }
+}
+
 // ---- Tray, window and the desktop ----
 
 impl App {
@@ -2903,6 +3085,7 @@ fn wire_settings(ui: &AppWindow) {
         })
     });
     d.on_search_edited(|text| with_app(move |app, ui| app.settings_view.search(ui, &text)));
+    wire_import(ui);
     let st = ui.global::<StatsData>();
     st.on_step(|by| {
         with_app(move |app, ui| {
@@ -2929,6 +3112,9 @@ fn wire_settings(ui: &AppWindow) {
     ui.on_view_changed(|view| {
         with_app(move |app, ui| {
             if view == 1 {
+                if ui.global::<SettingsData>().get_page() == 3 {
+                    app.import_opened(ui);
+                }
                 let down: f64 = app.local().all().iter().map(|r| r.down_speed).sum();
                 let up: f64 = app.local().all().iter().map(|r| r.up_speed).sum();
                 app.push_live(ui, down, up);
@@ -2940,6 +3126,71 @@ fn wire_settings(ui: &AppWindow) {
             }
         })
     });
+}
+
+fn wire_import(ui: &AppWindow) {
+    let d = ui.global::<ImportData>();
+    d.on_opened(|| with_app(|app, ui| app.import_opened(ui)));
+    d.on_check_again(|| with_app(|app, ui| app.import_opened(ui)));
+    d.on_pick_source(|i| {
+        with_app(move |app, ui| {
+            let c = if i == 0 { import::Client::Qbit } else { import::Client::Transmission };
+            let todo = app.import.pick_client(c);
+            app.import_scan(ui, todo);
+        })
+    });
+    d.on_choose_folder(|| with_app(|app, ui| app.import_choose_folder(ui)));
+    d.on_toggle_place(|i| {
+        with_app(move |app, ui| {
+            let have = app.import_hashes();
+            let todo = app.import.toggle_place(i.max(0) as usize, &have);
+            app.import_scan(ui, todo);
+        })
+    });
+    d.on_set_filter(|i| {
+        with_app(move |app, ui| {
+            app.import.set_filter(i.max(0) as usize);
+            app.push_import(ui);
+        })
+    });
+    d.on_query_edited(|q| {
+        with_app(move |app, ui| {
+            app.import.set_query(&q);
+            app.push_import(ui);
+        })
+    });
+    d.on_toggle_all(|| {
+        with_app(|app, ui| {
+            app.import.toggle_all();
+            app.push_import(ui);
+        })
+    });
+    d.on_toggle_row(|i| {
+        with_app(move |app, ui| {
+            app.import.toggle_row(i.max(0) as usize);
+            app.push_import(ui);
+        })
+    });
+    d.on_show_all(|| {
+        with_app(|app, ui| {
+            app.import.show_all();
+            app.push_import(ui);
+        })
+    });
+    d.on_option_changed(|| {
+        with_app(|app, ui| {
+            app.import.set_include_missing(ui.global::<ImportData>().get_include_missing());
+            app.push_import(ui);
+        })
+    });
+    d.on_import(|| with_app(|app, ui| app.run_import(ui)));
+    d.on_go_to_torrents(|| {
+        with_app(|_, ui| {
+            ui.set_view(0);
+            ui.invoke_view_changed(0);
+        })
+    });
+    d.on_again(|| with_app(|app, ui| app.import_opened(ui)));
 }
 
 /// Engine ids of the torrents with these info hashes.

@@ -1,0 +1,728 @@
+// Settings › Import: torrents from qBittorrent or Transmission, with their folders and
+// progress. Rust (import_view.rs) reads the other app's files and fills ImportData; this
+// file shows the page (docs/design/quiet-native: import mockups).
+
+import { Tokens, Icons, Icon, Check } from "theme.slint";
+import { DialogButton } from "dialogs.slint";
+import { Toggle, Segmented, SettingRow, GroupHead, GroupNote } from "controls.slint";
+
+export struct ImportSource {
+    name: string,
+    mono: string,
+    sub: string,
+    path: string,
+    found: bool,
+}
+
+export struct ImportPlace {
+    title: string,
+    path: string,
+    count: string,
+    on: bool,
+}
+
+export struct ImportRow {
+    on: bool,
+    // Can't be picked (already in Membrane).
+    locked: bool,
+    // 0 file, 1 folder, 2 magnet link
+    kind: int,
+    name: string,
+    size: string,
+    folder: string,
+    label1: string,
+    label2: string,
+    extra: string,
+    state: string,
+    // 0 green, 1 blue, 2 grey, 3 orange, 4 faint, 5 dark blue (completed)
+    tone: int,
+    progress: float,
+    // Grey line under the state instead of a bar ("Same torrent, skipped").
+    why: string,
+}
+
+export struct ImportChip {
+    label: string,
+    count: int,
+}
+
+export struct ImportTile {
+    value: string,
+    label: string,
+}
+
+export global ImportData {
+    // The page was opened: look for the apps again.
+    callback opened();
+    in property <[ImportSource]> sources;
+    in-out property <int> source;
+    callback pick-source(int);
+    callback choose-folder();
+    in property <string> source-name: "qBittorrent";
+    // When an app keeps torrents in more than one place (Transmission app and daemon).
+    in property <[ImportPlace]> places;
+    callback toggle-place(int);
+    in property <bool> scanning;
+    // Grey note instead of the list: nothing found, database mode…
+    in property <string> note;
+    // The other app is running: "qBittorrent is still open." and what to do.
+    in property <string> running;
+    in property <string> running-hint;
+    in property <string> running-cmd;
+    callback check-again();
+
+    in property <[ImportRow]> rows;
+    in property <[ImportChip]> chips;
+    in-out property <int> filter;
+    callback set-filter(int);
+    in-out property <string> query;
+    callback query-edited(string);
+    // 0 none, 1 some, 2 all of the rows shown
+    in property <int> all-state;
+    callback toggle-all();
+    callback toggle-row(int);
+    in property <string> more;
+    callback show-all();
+
+    in-out property <int> trust: 0; // 0 trust saved progress, 1 recheck every file
+    in-out property <bool> keep-paused: true;
+    in-out property <bool> keep-labels: true;
+    in-out property <bool> star-folders: false;
+    in-out property <bool> keep-limits: true;
+    in-out property <bool> skip-dupes: true;
+    in-out property <bool> include-missing: false;
+    callback option-changed();
+    in property <string> trust-hint;
+    in property <string> labels-title: "Keep categories and tags";
+    in property <string> star-hint;
+    in property <string> dupes-hint;
+
+    in property <string> summary-bold;
+    in property <string> summary;
+    in property <string> blocked;
+    in property <bool> can-import;
+    in property <string> import-label: "Import";
+    callback import();
+
+    in-out property <bool> where-open;
+
+    // 0 picking, 1 done
+    in property <int> phase;
+    in property <string> done-title;
+    in property <string> done-hint;
+    in property <[ImportTile]> tiles;
+    in property <[ImportRow]> skipped;
+    callback go-to-torrents();
+    callback again();
+}
+
+component Card inherits Rectangle {
+    in property <ImportSource> s;
+    in property <bool> on;
+    callback clicked;
+    height: 76px;
+    border-radius: 12px;
+    background: Tokens.surface;
+    border-width: root.on ? 2px : 1px;
+    border-color: root.on ? Tokens.accent : ta.has-hover ? Tokens.box-line : Tokens.line;
+    accessible-role: button;
+    accessible-label: root.s.name;
+    accessible-item-selected: root.on;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 13px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 10px;
+                background: Tokens.surface-soft;
+                border-width: 1px;
+                border-color: Tokens.line;
+                Text { text: root.s.mono; color: Tokens.ink-dim; font-size: 14px; font-weight: 600; }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            alignment: center;
+            Text { text: root.s.name; color: Tokens.ink; font-size: 14.5px; font-weight: 600; }
+            Text { text: root.s.sub; color: Tokens.ink-dim; font-size: 12.5px; overflow: elide; }
+            HorizontalLayout {
+                spacing: 6px;
+                if root.s.path != "": Icon { d: Icons.folder; size: 13px; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
+                Text { text: root.s.path; color: Tokens.ink-faint; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                border-width: root.on ? 5px : 1.5px;
+                border-color: root.on ? Tokens.accent : Tokens.box-line;
+                background: Tokens.surface;
+            }
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Group inherits Rectangle {
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: Tokens.line;
+    border-radius: 12px;
+    VerticalLayout {
+        @children
+    }
+}
+
+component Warn inherits Rectangle {
+    border-radius: 10px;
+    background: Tokens.dark ? #2A1C12 : #FFF8F1;
+    border-width: 1px;
+    border-color: Tokens.dark ? #5A3A22 : #F5D6B8;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 12px;
+        Icon { d: Icons.alert; size: 17px; tint: Tokens.warn; y: (parent.height - self.height) / 2; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 5px;
+                Text { text: ImportData.running; color: Tokens.notice-ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                Text { text: ImportData.running-hint; color: Tokens.notice-ink; font-size: 13px; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+            }
+            if ImportData.running-cmd != "": HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Rectangle {
+                    height: 24px;
+                    width: cmd.preferred-width + 16px;
+                    border-radius: 6px;
+                    background: Tokens.surface;
+                    border-width: 1px;
+                    border-color: Tokens.dark ? #5A3A22 : #F5D6B8;
+                    cmd := TextInput {
+                        x: 8px;
+                        width: self.preferred-width;
+                        text: ImportData.running-cmd;
+                        read-only: true;
+                        single-line: true;
+                        font-family: Tokens.mono-font;
+                        font-size: 12px;
+                        color: Tokens.ink;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: "Copy";
+                    color: Tokens.accent;
+                    font-size: 12.5px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            cmd.select-all();
+                            cmd.copy();
+                        }
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            DialogButton { height: 30px; text: "Check again"; clicked => { ImportData.check-again(); } }
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <int> count;
+    in property <bool> on;
+    callback clicked;
+    height: 28px;
+    width: row.preferred-width;
+    border-radius: 14px;
+    background: root.on ? Tokens.ink : ta.has-hover ? Tokens.side-hover : Tokens.field;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-item-selected: root.on;
+    row := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 6px;
+        Text { text: root.label; color: root.on ? Tokens.on-ink : Tokens.ink-dim; font-size: 12.5px; vertical-alignment: center; }
+        Text { text: root.count; color: root.on ? Tokens.on-ink : Tokens.ink; font-size: 12.5px; font-weight: 500; vertical-alignment: center; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Label inherits Rectangle {
+    in property <string> text;
+    height: 18px;
+    width: t.preferred-width + 14px;
+    border-radius: 9px;
+    background: Tokens.field;
+    t := Text { text: root.text; color: Tokens.ink-dim; font-size: 11.5px; font-weight: 500; }
+}
+
+export component ImportLine inherits Rectangle {
+    in property <ImportRow> r;
+    in property <bool> checkable: true;
+    callback toggled;
+    height: 52px;
+    property <bool> dim: !root.r.on && root.checkable;
+    property <color> tint: root.r.tone == 0 ? Tokens.green : root.r.tone == 1 ? Tokens.accent : root.r.tone == 2 ? Tokens.row-paused : root.r.tone == 3 ? Tokens.warn : root.r.tone == 5 ? Tokens.completed : Tokens.ink-faint;
+    accessible-role: checkbox;
+    accessible-label: root.r.name;
+    accessible-checked: root.r.on;
+    Rectangle { y: 0; height: 1px; background: Tokens.line; }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 12px;
+        if root.checkable: Check { state: root.r.on ? 2 : 0; opacity: root.r.locked ? 0.4 : 1; y: (parent.height - self.height) / 2; }
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: Tokens.row-icon;
+            opacity: root.dim ? 0.5 : 1;
+            Icon { d: root.r.kind == 0 ? Icons.file : root.r.kind == 1 ? Icons.folder : Icons.link; size: 16px; tint: Tokens.ink-dim; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            opacity: root.dim ? 0.55 : 1;
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: root.r.name; color: Tokens.ink; font-size: 13.5px; font-weight: 500; overflow: elide; horizontal-stretch: 1; }
+                Text { text: root.r.size; color: Tokens.ink-dim; font-size: 12.5px; horizontal-stretch: 0; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Icon { d: Icons.folder; size: 13px; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
+                Text { text: root.r.folder; color: Tokens.ink-dim; font-size: 12px; overflow: elide; horizontal-stretch: 0; max-width: 360px; vertical-alignment: center; }
+                if root.r.label1 != "": Label { text: root.r.label1; y: (parent.height - self.height) / 2; }
+                if root.r.label2 != "": Label { text: root.r.label2; y: (parent.height - self.height) / 2; }
+                if root.r.extra != "": Text { text: "· " + root.r.extra; color: Tokens.ink-dim; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+        VerticalLayout {
+            width: 170px;
+            alignment: center;
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: root.tint; y: (parent.height - self.height) / 2; }
+                Text { text: root.r.state; color: root.r.why != "" ? root.tint : Tokens.ink; font-size: 12.5px; font-weight: 500; overflow: elide; horizontal-stretch: 1; }
+                if root.r.why == "": Text { text: Math.round(root.r.progress * 100) + "%"; color: Tokens.ink-dim; font-size: 12.5px; }
+            }
+            if root.r.why == "": Rectangle {
+                height: 3px;
+                border-radius: 1.5px;
+                background: Tokens.track;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.r.progress, 0, 1);
+                    border-radius: 1.5px;
+                    background: root.tint;
+                }
+            }
+            if root.r.why != "": Text { text: root.r.why; color: Tokens.ink-dim; font-size: 12px; overflow: elide; }
+        }
+    }
+    TouchArea {
+        enabled: root.checkable && !root.r.locked;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.toggled(); }
+    }
+}
+
+component Found inherits Group {
+    GroupHead {
+        title: "Torrents found";
+        hint: "Read from " + ImportData.source-name + ". Each one keeps its save folder, file names and progress.";
+        line: false;
+    }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        for c[i] in ImportData.chips: Chip {
+            label: c.label;
+            count: c.count;
+            on: i == ImportData.filter;
+            clicked => { ImportData.set-filter(i); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Rectangle {
+            width: 200px;
+            height: 28px;
+            border-radius: 8px;
+            background: Tokens.field;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 7px;
+                Icon { d: Icons.search; size: 14px; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
+                Rectangle {
+                    clip: true;
+                    if ImportData.query == "": Text {
+                        x: 0;
+                        width: parent.width;
+                        text: "Filter by name or folder";
+                        color: Tokens.ink-faint;
+                        font-size: 12.5px;
+                        vertical-alignment: center;
+                    }
+                    TextInput {
+                        text <=> ImportData.query;
+                        single-line: true;
+                        color: Tokens.ink;
+                        font-size: 12.5px;
+                        vertical-alignment: center;
+                        accessible-label: "Filter by name or folder";
+                        edited => { ImportData.query-edited(self.text); }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        height: 34px;
+        background: Tokens.surface-soft.with-alpha(0.5);
+        Rectangle { y: 0; height: 1px; background: Tokens.line; }
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 12px;
+            all := Rectangle {
+                width: 16px;
+                Check { state: ImportData.all-state; y: (parent.height - self.height) / 2; }
+                TouchArea { mouse-cursor: pointer; clicked => { ImportData.toggle-all(); } }
+            }
+            Rectangle { width: 30px; }
+            Text { text: "Name · save folder"; color: Tokens.ink-faint; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: "State in " + ImportData.source-name; color: Tokens.ink-faint; font-size: 12px; vertical-alignment: center; width: 170px; }
+        }
+    }
+    for r[i] in ImportData.rows: ImportLine {
+        r: r;
+        toggled => { ImportData.toggle-row(i); }
+    }
+    if ImportData.rows.length == 0: Rectangle {
+        height: 52px;
+        Rectangle { y: 0; height: 1px; background: Tokens.line; }
+        Text { text: "Nothing matches"; color: Tokens.ink-faint; font-size: 12.5px; }
+    }
+    if ImportData.more != "": Rectangle {
+        height: 38px;
+        Rectangle { y: 0; height: 1px; background: Tokens.line; }
+        Text { text: ImportData.more; color: Tokens.accent; font-size: 12.5px; font-weight: 500; }
+        TouchArea { mouse-cursor: pointer; clicked => { ImportData.show-all(); } }
+    }
+}
+
+component Options inherits Group {
+    GroupHead {
+        title: "How to bring them over";
+        hint: "Files stay where they are. Nothing is moved, copied or downloaded again.";
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Saved progress";
+        hint: ImportData.trust-hint;
+        Segmented {
+            options: ["Trust it", "Recheck every file"];
+            current <=> ImportData.trust;
+            picked => { ImportData.option-changed(); }
+        }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Keep paused torrents paused";
+        hint: "Otherwise everything starts, like after a fresh add";
+        Toggle { label: "Keep paused torrents paused"; on <=> ImportData.keep-paused; toggled => { ImportData.option-changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: ImportData.labels-title;
+        hint: "Saved with each torrent, for list filters later";
+        Toggle { label: ImportData.labels-title; on <=> ImportData.keep-labels; toggled => { ImportData.option-changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Star the folders they use";
+        hint: ImportData.star-hint;
+        Toggle { label: "Star the folders they use"; on <=> ImportData.star-folders; toggled => { ImportData.option-changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Keep per-torrent limits";
+        hint: "Speed limits, ratio and seeding time goals";
+        Toggle { label: "Keep per-torrent limits"; on <=> ImportData.keep-limits; toggled => { ImportData.option-changed(); } }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Skip torrents Membrane already has";
+        hint: ImportData.dupes-hint;
+        Toggle { label: "Skip torrents Membrane already has"; on: true; enabled: false; }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Include torrents whose files are missing";
+        hint: "They download again into their old folder";
+        last: true;
+        Toggle { label: "Include torrents whose files are missing"; on <=> ImportData.include-missing; toggled => { ImportData.option-changed(); } }
+    }
+}
+
+component WhereLine inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> value;
+    in property <string> note;
+    spacing: 16px;
+    Text { text: root.key; color: Tokens.ink-dim; font-size: 12.5px; width: 150px; }
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        spacing: 0px;
+        Text { text: root.value; color: Tokens.ink; font-size: 12.5px; horizontal-stretch: 0; }
+        if root.note != "": Text { text: " · " + root.note; color: Tokens.ink-faint; font-size: 12.5px; overflow: elide; horizontal-stretch: 1; }
+    }
+}
+
+component WhereHead inherits Text {
+    color: Tokens.ink-faint;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+}
+
+component Where inherits Group {
+    Rectangle {
+        height: 48px;
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 10px;
+            Icon { d: Icons.list; size: 16px; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
+            Text { text: "Where Membrane looks"; color: Tokens.ink; font-size: 13.5px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+            Icon { d: ImportData.where-open ? Icons.arrow-up : Icons.arrow-down; size: 14px; tint: Tokens.ink-dim; y: (parent.height - self.height) / 2; }
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { ImportData.where-open = !ImportData.where-open; } }
+    }
+    if ImportData.where-open: VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-bottom: 16px;
+        spacing: 6px;
+        WhereHead { text: "QBITTORRENT · one .fastresume and one .torrent per torrent"; }
+        WhereLine { key: "Windows"; value: "%LOCALAPPDATA%\\qBittorrent\\BT_backup"; note: "settings in %APPDATA%\\qBittorrent"; }
+        WhereLine { key: "Windows, portable"; value: "profile\\qBittorrent\\data\\BT_backup"; note: "next to qbittorrent.exe, choose the folder"; }
+        WhereLine { key: "Debian"; value: "~/.local/share/qBittorrent/BT_backup"; note: "older versions: ~/.local/share/data/qBittorrent"; }
+        WhereLine { key: "Database mode"; value: "torrents.db next to BT_backup"; note: "not read yet: switch qBittorrent back to files first"; }
+        Rectangle { height: 6px; }
+        WhereHead { text: "TRANSMISSION · a resume/ folder and a torrents/ folder"; }
+        WhereLine { key: "Windows"; value: "%LOCALAPPDATA%\\transmission"; note: "daemon: %LOCALAPPDATA%\\transmission-daemon"; }
+        WhereLine { key: "Debian, app"; value: "~/.config/transmission"; note: "GTK and Qt versions share it"; }
+        WhereLine { key: "Debian, daemon"; value: "~/.config/transmission-daemon"; note: "run as yourself"; }
+        WhereLine { key: "Debian, service"; value: "/var/lib/transmission-daemon/.config/transmission-daemon"; note: "the packaged service"; }
+        Rectangle { height: 6px; }
+        Text {
+            text: "Membrane only reads these folders. The other app is never changed; remove torrents there yourself once you are happy.";
+            color: Tokens.ink-faint;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component Places inherits Group {
+    GroupHead {
+        title: "Found in " + ImportData.places.length + " places";
+        hint: "Pick which " + ImportData.source-name + " to bring over";
+        line: false;
+    }
+    for p[i] in ImportData.places: Rectangle {
+        height: 52px;
+        Rectangle { y: 0; height: 1px; background: Tokens.line; }
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 12px;
+            Check { state: p.on ? 2 : 0; y: (parent.height - self.height) / 2; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+                Text { text: p.title; color: Tokens.ink; font-size: 13.5px; font-weight: 500; }
+                Text { text: p.path; color: Tokens.ink-dim; font-size: 12px; overflow: elide; }
+            }
+            Text { text: p.count; color: Tokens.ink-dim; font-size: 12.5px; vertical-alignment: center; }
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { ImportData.toggle-place(i); } }
+    }
+}
+
+component Done inherits Group {
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 12px;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            y: (parent.height - self.height) / 2;
+            background: Tokens.mint-strong;
+            Icon { d: Icons.check; size: 18px; weight: 2.4; tint: Tokens.green; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: ImportData.done-title; color: Tokens.ink; font-size: 14px; font-weight: 600; }
+            Text { text: ImportData.done-hint; color: Tokens.ink-dim; font-size: 12.5px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            DialogButton { text: "Go to torrents"; primary: true; clicked => { ImportData.go-to-torrents(); } }
+        }
+    }
+    Rectangle { height: 1px; background: Tokens.line; }
+    HorizontalLayout {
+        for t[i] in ImportData.tiles: Rectangle {
+            horizontal-stretch: 1;
+            height: 74px;
+            if i > 0: Rectangle { x: 0; width: 1px; background: Tokens.line; }
+            VerticalLayout {
+                padding-left: 18px;
+                alignment: center;
+                spacing: 2px;
+                Text { text: t.value; color: Tokens.ink; font-size: 22px; font-weight: 600; }
+                Text { text: t.label; color: Tokens.ink-dim; font-size: 12.5px; }
+            }
+        }
+    }
+}
+
+component Skipped inherits Group {
+    GroupHead {
+        title: "Skipped";
+        hint: "Not imported. Turn on “Include torrents whose files are missing” and import again to add those.";
+        line: false;
+        DialogButton { height: 30px; text: "Back to import"; clicked => { ImportData.again(); } }
+    }
+    for r in ImportData.skipped: ImportLine { r: r; checkable: false; }
+}
+
+// The page body, inside the settings column.
+export component ImportPage inherits VerticalLayout {
+    spacing: 22px;
+    Text {
+        text: "Bring your torrents over from another app. Membrane picks up the same files in the same folders, so finished data is reused, not downloaded again.";
+        color: Tokens.ink-dim;
+        font-size: 13.5px;
+        wrap: word-wrap;
+    }
+    VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 12px;
+            for s[i] in ImportData.sources: Card {
+                horizontal-stretch: 1;
+                s: s;
+                on: i == ImportData.source;
+                clicked => { ImportData.pick-source(i); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            padding-left: 2px;
+            alignment: start;
+            Text { text: "Portable install, a backup or another drive?"; color: Tokens.ink-dim; font-size: 12.5px; }
+            Text {
+                text: "Choose a folder…";
+                color: Tokens.accent;
+                font-size: 12.5px;
+                font-weight: 500;
+                TouchArea { mouse-cursor: pointer; clicked => { ImportData.choose-folder(); } }
+            }
+        }
+    }
+    if ImportData.phase == 1: Done { }
+    if ImportData.phase == 1 && ImportData.skipped.length > 0: Skipped { }
+    if ImportData.phase == 0 && ImportData.places.length > 1: Places { }
+    if ImportData.phase == 0 && ImportData.running != "": Warn { }
+    if ImportData.phase == 0 && (ImportData.note != "" || ImportData.scanning): Group {
+        Text {
+            text: ImportData.scanning ? "Reading " + ImportData.source-name + "'s torrents…" : ImportData.note;
+            color: Tokens.ink-dim;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            height: max(self.preferred-height + 36px, 72px);
+            vertical-alignment: center;
+        }
+    }
+    if ImportData.phase == 0 && !ImportData.scanning && ImportData.note == "": Found { }
+    if ImportData.phase == 0 && !ImportData.scanning && ImportData.note == "": Options { }
+    if ImportData.phase == 0: Where { }
+}
+
+// The bar under the page with the Import button.
+export component ImportFoot inherits Rectangle {
+    height: 62px;
+    background: Tokens.surface;
+    Rectangle { y: 0; height: 1px; background: Tokens.line; }
+    Rectangle {
+        width: min(860px, root.width - 48px);
+        height: root.height;
+        x: (root.width - self.width) / 2;
+        y: 0;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+                HorizontalLayout {
+                    spacing: 5px;
+                    Text { text: ImportData.summary-bold; color: Tokens.ink; font-size: 13px; font-weight: 600; horizontal-stretch: 0; }
+                    Text { text: ImportData.summary; color: Tokens.ink-dim; font-size: 13px; overflow: elide; horizontal-stretch: 1; }
+                }
+                if ImportData.blocked != "": Text { text: ImportData.blocked; color: Tokens.warn; font-size: 12.5px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                DialogButton {
+                    primary: true;
+                    text: ImportData.import-label;
+                    enabled: ImportData.can-import;
+                    clicked => { ImportData.import(); }
+                }
+            }
+        }
+    }
+}

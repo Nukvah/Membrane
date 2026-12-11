@@ -198,6 +198,76 @@ impl TorrentRow {
     }
 }
 
+/// What a .torrent file holds, read without the engine (for importing from other apps).
+#[derive(Debug, Clone)]
+pub struct TorrentSummary {
+    /// Hex v1 info hash, as in [`TorrentRow::info_hash`].
+    pub info_hash: String,
+    pub name: String,
+    pub piece_length: u32,
+    pub piece_count: u32,
+    pub total_bytes: u64,
+    /// Every file in the torrent's order, padding files included (their indexes count).
+    pub files: Vec<SummaryFile>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SummaryFile {
+    /// Path inside the torrent, one entry per folder level (without the torrent's own folder).
+    pub path: Vec<String>,
+    pub len: u64,
+    pub padding: bool,
+    /// The pieces holding this file.
+    pub pieces: std::ops::Range<u32>,
+}
+
+/// Reads a .torrent file's info dict.
+pub fn torrent_summary(bytes: &[u8]) -> anyhow::Result<TorrentSummary> {
+    let t = librqbit_core::torrent_metainfo::torrent_from_bytes(bytes).context("not a torrent file")?;
+    let info_hash = t.info_hash.as_string();
+    let info = t.info.data.validate().context("broken torrent file")?;
+    let lengths = *info.lengths();
+    let files = info
+        .iter_file_details_ext()
+        .map(|f| SummaryFile {
+            path: f.details.filename.to_vec(),
+            len: f.details.len,
+            padding: f.details.attrs().padding,
+            pieces: f.pieces.clone(),
+        })
+        .collect();
+    Ok(TorrentSummary {
+        info_hash,
+        name: info.name().map(|n| n.into_owned()).unwrap_or_else(|| "torrent-content".into()),
+        piece_length: lengths.default_piece_length(),
+        piece_count: lengths.total_pieces(),
+        total_bytes: lengths.total_length(),
+        files,
+    })
+}
+
+/// Writes another app's bitfield as this torrent's fast-resume file, unless the torrent is
+/// already in the list (its own file must not be touched) or the length is wrong.
+fn seed_fast_resume(session: &Session, dir: &std::path::Path, torrent: &[u8], have: &[u8]) {
+    let Ok(t) = librqbit_core::torrent_metainfo::torrent_from_bytes(torrent) else {
+        return;
+    };
+    if session.get(t.info_hash.into()).is_some() {
+        return;
+    }
+    let Ok(info) = t.info.data.validate() else { return };
+    if have.len() != info.lengths().piece_bitfield_bytes() {
+        tracing::warn!("imported bitfield has the wrong length, the files are checked instead");
+        return;
+    }
+    // Same name as the engine's FastResumeFolder.
+    let path = dir.join(format!("{:?}.bitv", t.info_hash));
+    let tmp = path.with_extension("bitv.tmp");
+    if let Err(e) = std::fs::write(&tmp, have).and_then(|()| std::fs::rename(&tmp, &path)) {
+        tracing::warn!("writing {}: {e}", path.display());
+    }
+}
+
 /// What the add dialog shows before a torrent is added.
 #[derive(Debug, Clone)]
 pub struct Preview {
@@ -246,6 +316,13 @@ pub struct AddRequest {
     pub paused: bool,
     /// Download pieces in order, to watch a video while it downloads.
     pub sequential: bool,
+    /// Pieces already on disk, as a BitTorrent bitfield (first piece in the high bit of
+    /// the first byte), from another app's saved state. Only for `Source::Bytes`: the
+    /// engine then spot-checks a few pieces instead of reading every file. A wrong
+    /// length or a failed spot check falls back to the full check.
+    pub have_pieces: Option<Vec<u8>>,
+    /// Files saved under another path inside the torrent's folder (file index → path).
+    pub renamed: HashMap<usize, PathBuf>,
 }
 
 impl AddRequest {
@@ -257,6 +334,8 @@ impl AddRequest {
             only_files: None,
             paused: false,
             sequential: false,
+            have_pieces: None,
+            renamed: HashMap::new(),
         }
     }
 }
@@ -291,6 +370,8 @@ pub struct Engine {
     peer_speeds: Mutex<detail::PeerSpeeds>,
     listen_port: u16,
     port_moved: bool,
+    /// Where fast-resume bitfields are kept (`None`: nothing is kept).
+    state_dir: Option<PathBuf>,
 }
 
 /// How long a freshly started torrent may sit without peers before it counts as stalled.
@@ -418,6 +499,7 @@ impl Engine {
             peer_speeds: Mutex::default(),
             listen_port: announced.unwrap_or(listen_port),
             port_moved,
+            state_dir: opts.state_dir,
         })
     }
 
@@ -470,9 +552,13 @@ impl Engine {
         // Hold the lock while spawning so the task can't finish (and remove its
         // entry) before the entry exists.
         let req_is_magnet = req.source.is_magnet();
+        let state_dir = self.state_dir.clone();
         let mut list = self.pending.lock().unwrap();
         let task = self.rt.spawn(async move {
             let result = async {
+                if let (Some(have), Source::Bytes(b), Some(dir)) = (&req.have_pieces, &req.source, &state_dir) {
+                    seed_fast_resume(&session, dir, b, have);
+                }
                 let add = req.source.to_add_torrent()?;
                 let output_folder = req.save_dir.map(|dir| match &req.root_folder {
                     Some(root) => dir.join(root),
@@ -491,6 +577,7 @@ impl Engine {
                         .transpose()?,
                     initial_peers,
                     membrane_sequential: req.sequential,
+                    membrane_renamed: req.renamed,
                     ..Default::default()
                 };
                 session.add_torrent(add, Some(opts)).await
