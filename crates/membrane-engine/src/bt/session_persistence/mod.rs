@@ -8,8 +8,9 @@ use bytes::Bytes;
 use librqbit_core::Id20;
 use librqbit_core::magnet::Magnet;
 
-use crate::bt::{
-    AddTorrent, AddTorrentOptions, session::TorrentId, torrent_state::ManagedTorrentHandle,
+use crate::{
+    bt::torrent_state::ManagedTorrentHandle,
+    session::{AddTorrent, AddTorrentOptions, TorrentId},
 };
 
 /// Everything kept of one torrent between runs, apart from its finished pieces (those

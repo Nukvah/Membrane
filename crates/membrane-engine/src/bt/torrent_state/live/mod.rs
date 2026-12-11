@@ -93,13 +93,13 @@ use crate::bt::{
     peer_connection::{PeerConnectionOptions, WriterRequest},
     peer_wire::{BoxFuture, WireHandler, WirePeer},
     piece_tracker::{AcquireRequest, AcquireResult, PieceTracker},
-    session::CheckedIncomingConnection,
     session_stats::SessionStats,
     storage::OutsideChange,
     stream_connect::ConnectionKind,
     torrent_state::{peer::Peer, utils::atomic_inc},
     type_aliases::{BF, FilePriorities, FileStorage, PeerHandle},
 };
+use crate::session::CheckedIncomingConnection;
 
 use self::{
     peer::{
@@ -883,30 +883,6 @@ impl TorrentStateLive {
 
             if addr.port() == 0 {
                 debug!(?addr, "skipping peer with port 0");
-                continue;
-            }
-
-            if session.blocklist.has(addr.ip()) {
-                session
-                    .stats
-                    .counters
-                    .blocked_outgoing
-                    .fetch_add(1, Ordering::Relaxed);
-                debug!(?addr, "blocked outgoing connection (by the blacklist)");
-                continue;
-            }
-
-            if session
-                .allowlist
-                .as_ref()
-                .is_some_and(|l| !l.has(addr.ip()))
-            {
-                session
-                    .stats
-                    .counters
-                    .blocked_outgoing
-                    .fetch_add(1, Ordering::Relaxed);
-                debug!(?addr, "blocked outgoing connection (by the allowlist)");
                 continue;
             }
 

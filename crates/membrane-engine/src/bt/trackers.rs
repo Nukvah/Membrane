@@ -77,10 +77,9 @@ pub trait Trackers: Send + Sync + Debug {
 
 /// What a session gives its trackers.
 pub struct TrackerContext {
-    /// The session's HTTP client (with its proxy, if any).
+    /// The session's HTTP client.
     pub http: reqwest::Client,
     pub cancel: tokio_util::sync::CancellationToken,
-    pub bind_device: Option<librqbit_dualstack_sockets::BindDevice>,
 }
 
 pub trait TrackersFactory: Send + Sync + Debug {

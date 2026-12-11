@@ -17,9 +17,9 @@ use std::{
 
 use anyhow::Context;
 use membrane_engine::bt::{
-    AddTorrentOptions, AddTorrentResponse, ListenerMode, ListenerOptions, ManagedTorrent, Session,
-    SessionOptions, TorrentStatsState, limits::LimitsConfig,
+    ListenerMode, ListenerOptions, ManagedTorrent, TorrentStatsState, limits::LimitsConfig,
 };
+use membrane_engine::session::{AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
 use tokio::{runtime::Runtime, task::AbortHandle};
 
 mod detail;
@@ -371,7 +371,7 @@ impl Engine {
             };
             // The DHT routing table goes in the state folder with everything else (librqbit
             // would use an rqbit folder of its own, which an uninstall doesn't know about).
-            so.dht = opts.enable_dht.then(|| membrane_engine::bt::DhtSessionConfig {
+            so.dht = opts.enable_dht.then(|| membrane_engine::session::DhtSessionConfig {
                 persistence: opts.state_dir.as_ref().map(|d| membrane_engine::bt::dht::DhtPersistenceConfig {
                     config_filename: Some(d.join("dht.json")),
                     ..Default::default()
@@ -901,7 +901,7 @@ impl Engine {
                         .to_owned();
                     session
                         .add_torrent(
-                            membrane_engine::bt::AddTorrent::from_bytes(bytes),
+                            membrane_engine::session::AddTorrent::from_bytes(bytes),
                             Some(AddTorrentOptions {
                                 overwrite: true,
                                 output_folder: Some(folder),

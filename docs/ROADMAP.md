@@ -376,6 +376,14 @@ skip made just before a rename was lost (new test in `tests/torrent_store.rs`), 
 showed "Checking" and 0 %, and the torrent's upload count started from zero. A torrent still
 checking its files can't be moved; one with an error can (it opens the files in the new place
 when resumed).
+Step 4c done: the session is Membrane's own module (`membrane-engine`'s `session`), out of `bt`
+and split by job: starting (listeners, DHT, local discovery, UPnP, the saved torrents), adding,
+removing, changing torrents (pause, resume, recheck, trackers, files, Move and Rename), where
+peers come from, and peers that connect to us. Deleted with it, all never used by Membrane: the
+SOCKS proxy, block and allow lists loaded from a URL, binding to one network device, picking files
+by a regex, a sub-folder option, and adding from a command-line argument or standard input
+(570 lines fewer in all, and the `tokio-socks` and `regex` dependencies gone). No change in behaviour.
+Part 4 is done. Left from it: `make_peer_rx` still takes 8 arguments (clippy).
 
 ## Later
 

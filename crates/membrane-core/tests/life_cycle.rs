@@ -13,12 +13,12 @@ use std::{
 };
 
 use membrane_engine::bt::{
-    AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerMode, ListenerOptions,
-    ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, Session, SessionOptions,
-    TorrentMetadata,
+    CreateTorrentOptions, ListenerMode, ListenerOptions, ManagedTorrent, ManagedTorrentShared,
+    ManagedTorrentState, TorrentMetadata,
     limits::LimitsConfig,
     storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
 };
+use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()

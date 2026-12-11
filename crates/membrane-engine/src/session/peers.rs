@@ -1,0 +1,167 @@
+//! Where a torrent finds peers: DHT, trackers, local discovery and given addresses.
+
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use crate::bt::trackers::TrackerStart;
+use crate::bt::{ManagedTorrent, merge_streams::merge_streams, type_aliases::PeerStream};
+use dht::Id20;
+use futures::{Stream, StreamExt, stream::BoxStream};
+use tracing::{trace, warn};
+
+use super::Session;
+
+pub(super) fn merge_two_optional_streams<T>(
+    s1: Option<impl Stream<Item = T> + Unpin + Send + 'static>,
+    s2: Option<impl Stream<Item = T> + Unpin + Send + 'static>,
+) -> Option<BoxStream<'static, T>> {
+    match (s1, s2) {
+        (Some(s1), None) => Some(Box::pin(s1)),
+        (None, Some(s2)) => Some(Box::pin(s2)),
+        (Some(s1), Some(s2)) => Some(Box::pin(merge_streams(s1, s2))),
+        (None, None) => None,
+    }
+}
+
+// Adapter from the torrent's stats to what the trackers announce.
+pub(super) struct PeerRxTorrentInfo {
+    pub(super) info_hash: Id20,
+    pub(super) session: Arc<Session>,
+}
+
+impl crate::bt::trackers::TorrentStatsProvider for PeerRxTorrentInfo {
+    fn get(&self) -> crate::bt::trackers::TrackerStats {
+        let mt = self.session.with_torrents(|torrents| {
+            for (_, mt) in torrents {
+                if mt.info_hash() == self.info_hash {
+                    return Some(mt.clone());
+                }
+            }
+            None
+        });
+        let mt = match mt {
+            Some(mt) => mt,
+            None => {
+                trace!(info_hash=?self.info_hash, "can't find torrent in the session, using default stats");
+                return Default::default();
+            }
+        };
+        let stats = mt.stats();
+
+        use crate::bt::torrent_state::stats::TorrentStatsState as TS;
+        use crate::bt::trackers::TrackerStatsState as S;
+
+        crate::bt::trackers::TrackerStats {
+            downloaded_bytes: stats.progress_bytes,
+            total_bytes: stats.total_bytes,
+            uploaded_bytes: stats.uploaded_bytes,
+            torrent_state: match stats.state {
+                TS::Initializing { .. } => S::Initializing,
+                TS::Live => S::Live,
+                TS::Paused => S::Paused,
+                TS::Error => S::None,
+            },
+        }
+    }
+}
+
+impl Session {
+    pub fn make_peer_rx_managed_torrent(
+        self: &Arc<Self>,
+        t: &Arc<ManagedTorrent>,
+        announce: bool,
+    ) -> Option<PeerStream> {
+        let is_private = t.with_metadata(|m| m.info.info().private).unwrap_or(false);
+        self.make_peer_rx(
+            t.info_hash(),
+            t.shared().trackers.read().iter().cloned().collect(),
+            announce,
+            t.shared().options.force_tracker_interval,
+            t.shared().options.initial_peers.clone(),
+            is_private,
+            t.shared().membrane.clone(),
+        )
+    }
+
+    // Get a peer stream from both DHT and trackers.
+    pub(super) fn make_peer_rx(
+        self: &Arc<Self>,
+        info_hash: Id20,
+        mut trackers: Vec<url::Url>,
+        announce: bool,
+        force_tracker_interval: Option<Duration>,
+        initial_peers: Vec<SocketAddr>,
+        is_private: bool,
+        membrane: Arc<crate::bt::membrane::MembraneTorrentInfo>,
+    ) -> Option<PeerStream> {
+        use crate::bt::membrane::PeerSource;
+        // Membrane: each source stamps its addresses so the peer table knows where they came from.
+        let stamp = |source: PeerSource| {
+            let m = membrane.clone();
+            move |addr: SocketAddr| {
+                m.stamp(source);
+                addr
+            }
+        };
+        let dht_rx = if is_private {
+            None
+        } else {
+            self.dht.as_ref().map(|dht| {
+                dht.get_peers(info_hash, if announce { self.announce_port } else { None })
+                    .map(stamp(PeerSource::Dht))
+            })
+        };
+
+        let lsd_rx = if is_private {
+            None
+        } else {
+            self.lsd.as_ref().map(|lsd| {
+                lsd.announce(info_hash, if announce { self.announce_port } else { None })
+                    .map(stamp(PeerSource::Lsd))
+            })
+        };
+
+        if self.disable_trackers {
+            trackers.clear();
+        }
+
+        if is_private && trackers.len() > 1 {
+            warn!(
+                ?info_hash,
+                "private trackers are not fully implemented, so using only the first tracker"
+            );
+            trackers.truncate(1);
+        } else if !self.disable_trackers {
+            trackers.extend(self.trackers.iter().cloned());
+        }
+
+        let tracker_rx_stats = PeerRxTorrentInfo {
+            info_hash,
+            session: self.clone(),
+        };
+        let tracker_rx = self
+            .membrane_trackers
+            .start(TrackerStart {
+                info_hash,
+                peer_id: self.peer_id,
+                trackers: trackers.into_iter().collect(),
+                stats: Box::new(tracker_rx_stats),
+                force_interval: force_tracker_interval,
+                announce_port: self.announce_port().unwrap_or(4240),
+                report: membrane.tracker_report.clone(),
+            })
+            .map(|s| s.map(stamp(PeerSource::Tracker)));
+
+        let initial_peers_rx = if initial_peers.is_empty() {
+            None
+        } else {
+            Some(futures::stream::iter(initial_peers).map(stamp(PeerSource::Other)))
+        };
+        merge_two_optional_streams(
+            merge_two_optional_streams(
+                merge_two_optional_streams(dht_rx, tracker_rx),
+                initial_peers_rx,
+            ),
+            lsd_rx,
+        )
+    }
+}

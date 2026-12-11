@@ -22,7 +22,7 @@ pub struct SessionTrackersFactory;
 impl TrackersFactory for SessionTrackersFactory {
     fn create(&self, ctx: TrackerContext) -> BoxFuture<'_, anyhow::Result<Arc<dyn Trackers>>> {
         Box::pin(async move {
-            let udp = udp::UdpTrackerClient::new(ctx.cancel, ctx.bind_device.as_ref())
+            let udp = udp::UdpTrackerClient::new(ctx.cancel)
                 .await
                 .context("error creating UDP tracker client")?;
             Ok(Arc::new(SessionTrackers {

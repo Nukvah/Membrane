@@ -174,7 +174,6 @@ async fn trackers() -> Arc<dyn Trackers> {
         .create(TrackerContext {
             http: reqwest::Client::new(),
             cancel: Default::default(),
-            bind_device: None,
         })
         .await
         .unwrap()

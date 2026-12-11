@@ -6,7 +6,7 @@ use std::{marker::PhantomData, str::FromStr};
 use dht::Id20;
 use serde::{Deserialize, Serialize};
 
-use crate::bt::session::TorrentId;
+use crate::session::TorrentId;
 
 #[derive(Debug, Clone, Copy)]
 pub enum TorrentIdOrHash {

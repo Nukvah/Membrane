@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::Context;
 use librqbit_dualstack_sockets::{BindOpts, TcpListener};
-use librqbit_utp::{BindDevice, UtpSocketUdp, UtpSocketUdpOpts};
+use librqbit_utp::{UtpSocketUdp, UtpSocketUdpOpts};
 use tokio::io::AsyncWrite;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
@@ -79,7 +79,6 @@ impl ListenerOptions {
         mut self,
         parent_span: Option<tracing::Id>,
         cancellation_token: CancellationToken,
-        bind_device: Option<&BindDevice>,
     ) -> anyhow::Result<ListenResult> {
         let mut utp_opts = self.utp_opts.take().unwrap_or_default();
         utp_opts.cancellation_token = cancellation_token.clone();
@@ -103,7 +102,7 @@ impl ListenerOptions {
                 BindOpts {
                     request_dualstack: !self.ipv4_only,
                     reuseport: false,
-                    device: bind_device,
+                    device: None,
                 },
             )
             .context("error starting TCP listener")?;
@@ -121,7 +120,7 @@ impl ListenerOptions {
             let bind_result = UtpSocketUdp::new_udp_with_opts(
                 listen_addr,
                 utp_opts,
-                UtpSocketUdpOpts { bind_device },
+                UtpSocketUdpOpts { bind_device: None },
             )
             .await;
             match bind_result {

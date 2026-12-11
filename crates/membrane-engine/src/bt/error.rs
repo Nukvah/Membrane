@@ -3,12 +3,6 @@ use tokio::sync::AcquireError;
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
-    #[error("error connecting through proxy: {0:#}")]
-    SocksConnect(
-        #[from]
-        #[source]
-        tokio_socks::Error,
-    ),
     #[error("error connecting over TCP: {0:#}")]
     TcpConnect(#[source] librqbit_dualstack_sockets::Error),
     #[error("error connecting over uTP: {0:#}")]
