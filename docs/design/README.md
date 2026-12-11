@@ -13,6 +13,7 @@ it first (with `source/`) and get it approved.
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
 | Settings | `settings-speed` (+ `-full`, `-1280x720`), `settings-general` (+ `-full`), `settings-about` |
+| Settings › Import | `settings-import` (+ `-full`, `-1280x720`), `settings-import-transmission`, `settings-import-done` (light only for now) |
 | Statistics | `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720` |
 
 Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
@@ -39,7 +40,8 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.
 - **Settings** replaces the main area: a centred 720 px column of groups, label and hint on
-  the left, control on the right.
+  the left, control on the right. Import's column is 860 px (narrower when the window is),
+  with its Import button in a bar under the page.
 
 ## Colours
 

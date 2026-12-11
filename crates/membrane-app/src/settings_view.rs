@@ -20,19 +20,21 @@ pub struct SettingsView {
     hits: Rc<VecModel<bool>>,
 }
 
-/// The settings page a search group is on: 0 Speed & data, 1 General, 2 Remote, 3 About.
+/// The settings page a search group is on: 0 Speed & data, 1 General, 2 Remote, 3 Import,
+/// 4 About.
 fn page_of(group: usize) -> usize {
     match group {
         0..=4 => 0,
         5..=8 => 1,
         9..=10 => 2,
-        _ => 3,
+        11 => 3,
+        _ => 4,
     }
 }
 
 /// Words each group answers to in the settings search, by number (`Group.index` in
 /// settings.slint; the speed limits group answers to both 1 and 2).
-const TILE_WORDS: [&str; 12] = [
+const TILE_WORDS: [&str; 13] = [
     "monthly data cap usage month limit pause slow notify count uploads warn",
     "download limit speed cap rate",
     "upload limit speed cap rate",
@@ -44,6 +46,7 @@ const TILE_WORDS: [&str; 12] = [
     "app open at login startup autostart close to tray notify notification finished theme dark light appearance interface size scale scaling zoom dpi magnet links torrent files default handler association",
     "remote mode how membrane runs standalone linked web interface webui web ui browser server control another computer",
     "linked pair pairing remote control another computer name code password sign in web interface webui browser server address port network",
+    "import qbittorrent transmission move migrate switch bring over other app client torrents fastresume resume",
     "about version licenses licence slint librqbit funnel sans roboto mono fonts credits files folder settings data usage",
 ];
 
@@ -349,7 +352,7 @@ impl SettingsView {
         let on_page = |p: usize| hits.iter().enumerate().any(|(i, h)| *h && page_of(i) == p);
         if !words.is_empty()
             && !on_page(page)
-            && let Some(p) = (0..4).find(|&p| on_page(p))
+            && let Some(p) = (0..5).find(|&p| on_page(p))
         {
             d.set_page(p as i32);
         }

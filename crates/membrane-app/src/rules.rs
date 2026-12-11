@@ -39,6 +39,9 @@ pub struct TorrentMeta {
     pub up_limit: Option<Rate>,
     /// Own seeding goal instead of the one in Settings.
     pub seeding: Option<Seeding>,
+    /// Categories, tags or labels brought over from another app (Settings › Import).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]

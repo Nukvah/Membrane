@@ -135,7 +135,8 @@ export component Sidebar inherits Rectangle {
             NavItem { icon: Icons.gear; label: "General"; on: SettingsData.page == 1; clicked => { SettingsData.page = 1; } }
             NavItem { icon: Icons.globe; label: "Remote"; on: SettingsData.page == 2; clicked => { SettingsData.page = 2; } }
             // About is always the last page.
-            NavItem { icon: Icons.list; label: "About"; on: SettingsData.page == 3; clicked => { SettingsData.page = 3; } }
+            NavItem { icon: Icons.download; label: "Import"; on: SettingsData.page == 3; clicked => { SettingsData.page = 3; } }
+            NavItem { icon: Icons.list; label: "About"; on: SettingsData.page == 4; clicked => { SettingsData.page = 4; } }
         }
         if !root.settings-open: VerticalLayout {
             vertical-stretch: 0;

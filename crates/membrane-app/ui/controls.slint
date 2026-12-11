@@ -1,0 +1,385 @@
+// Small controls shared by Settings, Torrent options, Create torrent, Statistics and Import.
+
+import { Tokens, Icons, Icon } from "theme.slint";
+
+// Blue switch, 36 × 20.
+export component Toggle inherits Rectangle {
+    in-out property <bool> on;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    background: on ? Tokens.accent : Tokens.toggle-off;
+    opacity: enabled ? 1 : 0.45;
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checked: on;
+    animate background { duration: 120ms; }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #FFFFFF;
+        drop-shadow-blur: 2px;
+        drop-shadow-color: #00000030;
+        animate x { duration: 120ms; }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.on = !root.on;
+            root.toggled(root.on);
+        }
+    }
+}
+
+// A bordered 32 px text box; a grey suffix ("ratio", "days") after a hairline.
+export component NumberBox inherits Rectangle {
+    in-out property <string> text;
+    in property <string> suffix;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <length> font-size: 13.5px;
+    callback edited();
+    callback done();
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: input.has-focus ? Tokens.accent : Tokens.dialog-line;
+    HorizontalLayout {
+        padding-left: 10px;
+        spacing: 0px;
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            input := TextInput {
+                text <=> root.text;
+                single-line: true;
+                font-size: root.font-size;
+                font-weight: 500;
+                color: Tokens.ink;
+                vertical-alignment: center;
+                accessible-label: root.label;
+                edited => { root.edited(); }
+                accepted => { root.done(); }
+                changed has-focus => {
+                    if !self.has-focus {
+                        root.done();
+                    }
+                }
+            }
+            if root.text == "" && root.placeholder != "": Text {
+                x: 0;
+                text: root.placeholder;
+                color: Tokens.ink-faint;
+                font-size: root.font-size;
+                vertical-alignment: center;
+            }
+        }
+        if root.suffix != "": Rectangle { width: 1px; background: Tokens.line; }
+        if root.suffix != "": Text {
+            width: self.preferred-width + 20px;
+            text: root.suffix;
+            color: Tokens.ink-dim;
+            font-size: 12.5px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.suffix == "": Rectangle { width: 8px; }
+    }
+}
+
+// A unit with a small menu ("MB/s ⌄").
+component UnitPicker inherits Rectangle {
+    in property <[string]> units;
+    in-out property <int> current;
+    callback picked(int);
+    width: label.preferred-width + 30px;
+    background: ta.has-hover ? Tokens.field : transparent;
+    accessible-role: combobox;
+    accessible-value: units[current];
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 7px;
+        spacing: 3px;
+        alignment: center;
+        label := Text { text: root.units[root.current]; color: Tokens.ink-dim; font-size: 12.5px; vertical-alignment: center; }
+        Icon { d: Icons.chevron-down; size: 12px; weight: 2; tint: Tokens.ink-faint; y: (parent.height - self.height) / 2; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
+    menu := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: 96px;
+        Rectangle {
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Tokens.dialog-line;
+            background: Tokens.surface;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: Tokens.shadow;
+            VerticalLayout {
+                padding: 4px;
+                for u[i] in root.units: Rectangle {
+                    height: 28px;
+                    border-radius: 6px;
+                    background: ita.has-hover ? Tokens.field : transparent;
+                    Text { x: 10px; text: u; color: Tokens.ink; font-size: 13px; font-weight: i == root.current ? 500 : 300; vertical-alignment: center; }
+                    ita := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.current = i;
+                            root.picked(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Number and unit in one bordered box ("25 | MB/s ⌄").
+export component AmountBox inherits Rectangle {
+    in-out property <string> text;
+    in-out property <int> unit;
+    in property <[string]> units;
+    in property <string> label;
+    callback edited();
+    callback done();
+    width: 104px;
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: input.has-focus ? Tokens.accent : Tokens.dialog-line;
+    clip: true;
+    HorizontalLayout {
+        padding-left: 10px;
+        spacing: 0px;
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            input := TextInput {
+                text <=> root.text;
+                single-line: true;
+                font-size: 13.5px;
+                font-weight: 500;
+                color: Tokens.ink;
+                vertical-alignment: center;
+                accessible-label: root.label;
+                edited => { root.edited(); }
+                accepted => { root.done(); }
+                changed has-focus => {
+                    if !self.has-focus {
+                        root.done();
+                    }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Tokens.line; }
+        UnitPicker {
+            units: root.units;
+            current <=> root.unit;
+            picked => { root.done(); }
+        }
+    }
+}
+
+// Grey track, the chosen option white.
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current;
+    in property <color> track: Tokens.field;
+    callback picked(int);
+    height: 32px;
+    width: row.preferred-width;
+    border-radius: 8px;
+    background: track;
+    row := HorizontalLayout {
+        padding: 2px;
+        spacing: 0px;
+        for o[i] in root.options: Rectangle {
+            width: t.preferred-width + 24px;
+            border-radius: 6px;
+            background: i == root.current ? Tokens.surface : transparent;
+            border-width: i == root.current ? 1px : 0px;
+            border-color: Tokens.line;
+            drop-shadow-blur: i == root.current ? 2px : 0px;
+            drop-shadow-color: Tokens.shadow.with-alpha(0.2);
+            accessible-role: button;
+            accessible-label: o;
+            accessible-item-selected: i == root.current;
+            t := Text { text: o; color: i == root.current ? Tokens.ink : Tokens.ink-dim; font-size: 12.5px; font-weight: i == root.current ? 500 : 300; }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.current = i;
+                    root.picked(i);
+                }
+            }
+        }
+    }
+}
+
+// Thin track in the limit's colour, a white knob.
+export component LimitSlider inherits Rectangle {
+    in property <float> pos;
+    in property <color> tint;
+    in property <bool> enabled: true;
+    callback moved(float);
+    height: 20px;
+    opacity: enabled ? 1 : 0.45;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Tokens.slider-track;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: (parent.width - 18px) * pos.clamp(0, 1) + 9px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: tint;
+    }
+    Rectangle {
+        x: (parent.width - 18px) * pos.clamp(0, 1);
+        width: 18px;
+        height: 18px;
+        y: 1px;
+        border-radius: 9px;
+        background: Tokens.surface;
+        border-width: 1px;
+        border-color: Tokens.dialog-line;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #0000001F;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.moved(((self.mouse-x - 9px) / (self.width - 18px)).clamp(0, 1));
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.moved(((self.mouse-x - 9px) / (self.width - 18px)).clamp(0, 1));
+            }
+        }
+    }
+}
+
+// Small capitals with an icon (the limit boxes in Torrent options).
+export component TileTitle inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> icon;
+    in property <color> tint: Tokens.ink-dim;
+    in property <color> ink: Tokens.tile-title;
+    height: 24px;
+    spacing: 9px;
+    if root.icon != "": Icon { d: root.icon; size: 15px; tint: root.tint; y: (parent.height - self.height) / 2; }
+    Text { text: root.text; color: root.ink; font-size: 11px; font-weight: 600; letter-spacing: 0.9px; vertical-alignment: center; horizontal-stretch: 1; }
+}
+
+// "Label / grey hint" on the left, a control on the right, a hairline below unless last.
+// `inset` pads the row inside a group whose hairlines run edge to edge.
+export component SettingRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> last;
+    in property <length> inset;
+    spacing: 0px;
+    HorizontalLayout {
+        padding-left: root.inset;
+        padding-right: root.inset;
+        padding-top: 11px;
+        padding-bottom: 11px;
+        spacing: 16px;
+        min-height: 56px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.label; color: Tokens.ink; font-size: 13.5px; font-weight: 500; wrap: word-wrap; }
+            if root.hint != "": Text { text: root.hint; color: Tokens.ink-dim; font-size: 12.5px; wrap: word-wrap; }
+        }
+        // Layouts put smaller items at the top: the row of controls is centred as a whole;
+        // put an item that is lower than its neighbours in a `Middle`.
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                @children
+            }
+        }
+    }
+    if !root.last: Rectangle { height: 1px; background: Tokens.line; }
+}
+
+// Centres a lower item (an icon beside 32 px boxes) in a row.
+export component Middle inherits VerticalLayout {
+    alignment: center;
+    @children
+}
+
+// A group's title and hint; a switch or anything else goes in as children, on the right.
+export component GroupHead inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    in property <color> hint-ink: Tokens.ink-dim;
+    in property <bool> line: true;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: Tokens.ink; font-size: 14px; font-weight: 600; }
+            if root.hint != "": Text { text: root.hint; color: root.hint-ink; font-size: 12.5px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                @children
+            }
+        }
+    }
+    if root.line: Rectangle { height: 1px; background: Tokens.line; }
+}
+
+// A grey note at a group's foot.
+export component GroupNote inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: 18px;
+    padding-right: 18px;
+    padding-top: 10px;
+    padding-bottom: 12px;
+    Text { text: root.text; color: Tokens.ink-dim; font-size: 12px; wrap: word-wrap; }
+}
+
+// Small rounded label ("Open", "Default", "Not available").
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Tokens.ink-dim;
+    in property <color> fill: Tokens.field;
+    width: t.preferred-width + 18px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.fill;
+    t := Text { text: root.text; color: root.ink; font-size: 12px; font-weight: 500; }
+}
