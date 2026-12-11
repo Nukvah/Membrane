@@ -343,8 +343,19 @@ wrote an extra hash for whole pieces and dropped the last one when the last file
 done: starting, pausing, resuming and errors read; three bugs fixed, each with a test: a piece that
 couldn't be read back for its hash check was lost and the torrent never finished (it now stops with
 an error, as on a failed write), Resume during a paused torrent's file check was dropped, and Pause
-during a check left the torrent on "Checking" with no way to resume it. Next in step 3: saving and
-restoring the session.
+during a check left the torrent on "Checking" with no way to resume it. Step 3e done: saving and
+restoring the session read, unused error kinds deleted; four bugs fixed, each with a test: a
+damaged `session.json` (a power cut while saving; it wasn't synced before replacing the old one)
+stopped the app from starting, a torrent removed while its details were being saved came back on
+the next start, a torrent whose `.torrent` file was gone held up the start until peers sent its
+details (possibly forever), and one whose `.torrent` file was damaged vanished from the list. Step
+3 is done. Left from it: 9 clippy warnings in `bt` (a cast in `trackers.rs`, `make_peer_rx` in
+`session.rs` with 8 arguments, `Default::default()` for unit structs in the `storage/mod.rs`
+tests); a torrent stopped by an error (disk full, say) does a full check when resumed, which is
+on purpose for "files missing" but slow for a big torrent after a passing write error. Next: part
+4, Membrane's own session and persistence in place of `bt`'s, then part 5, the full RAM check on
+Windows and Debian. Real trackers, magnet links and peer exchange on real swarms get checked with
+the next Windows run.
 
 ## Later
 

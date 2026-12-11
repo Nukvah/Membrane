@@ -57,7 +57,23 @@ impl JsonSessionPersistenceStore {
                 let mut rdr = tokio::io::BufReader::new(f);
                 rdr.read_to_end(&mut buf).await?;
 
-                serde_json::from_reader(&buf[..]).context("error deserializing session database")?
+                // Membrane: a damaged file (a power cut while it was saved) is put aside
+                // and the session starts empty. It used to stop the app from starting.
+                match serde_json::from_reader(&buf[..]) {
+                    Ok(db) => db,
+                    Err(e) => {
+                        let aside = output_folder.join("session.json.damaged");
+                        warn!(
+                            error = %e,
+                            ?aside,
+                            "the session database is damaged; starting with no torrents"
+                        );
+                        tokio::fs::rename(&db_filename, &aside)
+                            .await
+                            .with_context(|| format!("error moving {db_filename:?} aside"))?;
+                        Default::default()
+                    }
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
             Err(e) => {
@@ -108,6 +124,11 @@ impl JsonSessionPersistenceStore {
         tmp.write_all(&buf)
             .await
             .with_context(|| format!("error writing {tmp_filename:?}"))?;
+        // Membrane: on disk before it replaces the old file, or a power cut can leave an
+        // empty or half-written session.json behind the rename.
+        tmp.sync_all()
+            .await
+            .with_context(|| format!("error syncing {tmp_filename:?}"))?;
         trace!(?tmp_filename, "wrote to temp file");
 
         tokio::fs::rename(&tmp_filename, &self.db_filename)
@@ -159,30 +180,42 @@ impl JsonSessionPersistenceStore {
             .unwrap_or_default();
 
         if write_torrent_file && !torrent_bytes.is_empty() {
+            // Membrane: written whole and synced under another name first, like
+            // session.json, so a crash can't leave a cut-off .torrent behind.
             let torrent_bytes_file = self.torrent_bytes_filename(&torrent.info_hash());
-            match tokio::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&torrent_bytes_file)
-                .await
-            {
-                Ok(mut f) => {
-                    if let Err(e) = f.write_all(&torrent_bytes).await {
-                        warn!(error=?e, file=?torrent_bytes_file, "error writing torrent bytes")
-                    }
-                }
-                Err(e) => {
-                    warn!(error=?e, file=?torrent_bytes_file, "error opening torrent bytes file")
-                }
+            if let Err(e) = write_synced(&torrent_bytes_file, &torrent_bytes).await {
+                warn!(error=?e, file=?torrent_bytes_file, "error writing torrent bytes")
             }
         }
 
-        self.db_content.write().await.torrents.insert(id, st);
+        {
+            let mut db = self.db_content.write().await;
+            // Membrane: an update for a torrent removed meanwhile (a tracker added while
+            // it was being removed, say) brought it back on the next start.
+            if !write_torrent_file && !db.torrents.contains_key(&id) {
+                debug!(?id, "not saving a torrent that was removed");
+                return Ok(());
+            }
+            db.torrents.insert(id, st);
+        }
         self.flush().await?;
 
         Ok(())
     }
+}
+
+/// Membrane: writes `bytes` to `path` through a synced temporary file and a rename.
+async fn write_synced(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut f = tokio::fs::File::create(&tmp)
+        .await
+        .with_context(|| format!("error opening {tmp:?}"))?;
+    f.write_all(bytes).await?;
+    f.sync_all().await?;
+    drop(f);
+    tokio::fs::rename(&tmp, path)
+        .await
+        .with_context(|| format!("error renaming {tmp:?} to {path:?}"))
 }
 
 #[async_trait::async_trait]
@@ -315,6 +348,10 @@ impl SessionPersistenceStore for JsonSessionPersistenceStore {
         };
         if let Err(e) = torrent_bytes_file.read_to_end(&mut buf).await {
             warn!(error=?e, filename=?torrent_bytes_filename, "error reading torrent bytes file");
+        } else if let Err(e) = librqbit_core::torrent_metainfo::torrent_from_bytes(&buf) {
+            // Membrane: a damaged file made the torrent fail to load and vanish from the
+            // list. Without it the torrent comes back from its info hash, like a magnet.
+            warn!(error=?e, filename=?torrent_bytes_filename, "the torrent file is damaged");
         } else {
             st.torrent_bytes = buf.into();
         }
