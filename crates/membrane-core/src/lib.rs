@@ -635,12 +635,12 @@ impl Engine {
             let session = self.session.clone();
             let notices = self.notices.clone();
             self.rt.spawn(async move {
-                let can_start = t.with_state(|s| {
-                    matches!(
-                        s,
-                        membrane_engine::bt::ManagedTorrentState::Paused(_)
-                            | membrane_engine::bt::ManagedTorrentState::Error(_)
-                    )
+                // A torrent paused during its check is still "initializing".
+                let can_start = t.with_state(|s| match s {
+                    membrane_engine::bt::ManagedTorrentState::Paused(_)
+                    | membrane_engine::bt::ManagedTorrentState::Error(_) => true,
+                    membrane_engine::bt::ManagedTorrentState::Initializing(_) => t.is_paused(),
+                    _ => false,
                 });
                 if !can_start {
                     return;
@@ -1304,6 +1304,8 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
         (down >= 1.0 && !stats.finished).then(|| Duration::from_secs_f64(remaining as f64 / down));
 
     let status = match stats.state {
+        // Paused during its check: the check stopped, and Resume starts it again.
+        TorrentStatsState::Initializing { paused: true } => Status::Paused,
         TorrentStatsState::Initializing { .. } => Status::Checking,
         TorrentStatsState::Paused => Status::Paused,
         TorrentStatsState::Error => Status::Error,

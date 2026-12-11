@@ -49,6 +49,8 @@ pub enum TorrentStatsState {
     Initializing {
         // Serialized as a top-level `initializing_paused` (not just `paused`) to
         // avoid confusion with the `paused` state once flattened into the JSON.
+        /// Membrane: true once a pause has stopped the check (not while a paused
+        /// torrent's check still runs).
         #[serde(rename = "initializing_paused")]
         paused: bool,
     },
