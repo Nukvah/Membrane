@@ -23,9 +23,14 @@ pub struct CheckContext<'a> {
     pub renamed: &'a HashMap<usize, PathBuf>,
     /// Bytes checked so far, shown as progress while the torrent is checking.
     pub checked_bytes: &'a AtomicU64,
-    /// Set when the torrent is paused: a full check stops with an error.
+    /// Set when the torrent is paused: a full check stops with [`CheckPaused`].
     pub pause_requested: &'a AtomicBool,
 }
+
+/// The error a full check stops with when the torrent is paused during it.
+#[derive(Debug, thiserror::Error)]
+#[error("initial check paused")]
+pub struct CheckPaused;
 
 /// Checks the files of a torrent as it starts. All methods block; they run on a
 /// blocking thread.

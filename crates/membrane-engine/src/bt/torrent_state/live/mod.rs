@@ -2299,11 +2299,26 @@ impl PeerHandler {
                 None => return Ok(()),
             };
 
-            match state
-                .file_ops()
-                .check_piece(chunk_info.piece_index)
-                .with_context(|| format!("error checking piece={index}"))?
-            {
+            // Membrane: a piece that can't be read back for its check goes back to the
+            // queue, and the torrent stops with the error, as on a failed write. It was
+            // lost before: neither queued nor in flight, and the torrent never finished.
+            let hash_ok = match state.file_ops().check_piece(chunk_info.piece_index) {
+                Ok(ok) => ok,
+                Err(e) => {
+                    state
+                        .lock_write("check_piece_failed")
+                        .get_pieces_mut()?
+                        .mark_piece_hash_failed(chunk_info.piece_index);
+                    error!(
+                        id = state.shared.id,
+                        info_hash = ?state.shared.info_hash,
+                        "FATAL: error reading piece={index} back to check it: {e:#}"
+                    );
+                    return state
+                        .on_fatal_error(e.context(format!("error checking piece {index}")));
+                }
+            };
+            match hash_ok {
                 true => {
                     {
                         let mut g = state.lock_write("mark_piece_downloaded");

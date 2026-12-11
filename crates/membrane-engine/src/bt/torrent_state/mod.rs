@@ -42,6 +42,7 @@ use crate::bt::limits::LimitsConfig;
 use crate::bt::session::TorrentId;
 use crate::bt::spawn_utils::BlockingSpawner;
 use crate::bt::storage::BoxStorageFactory;
+use crate::bt::storage::check::CheckPaused;
 use crate::bt::stream_connect::StreamConnector;
 use crate::bt::torrent_state::stats::LiveStats;
 use crate::bt::type_aliases::FileInfos;
@@ -447,6 +448,12 @@ impl ManagedTorrent {
                     let init = init.clone();
                     init.clear_pause_request();
                     if !init.try_start_check() {
+                        // Membrane: a check is running. It starts or pauses the torrent as
+                        // last asked (`paused`) when it ends, with these peers. This start
+                        // was dropped before: a torrent resumed while checking stayed paused.
+                        if let Some(rx) = peer_rx {
+                            *init.pending_peer_rx.lock() = Some(rx);
+                        }
                         return Ok(());
                     }
 
@@ -488,6 +495,17 @@ impl ManagedTorrent {
 
                                     g.state = ManagedTorrentState::Paused(paused);
                                     t.state_change_notify.notify_waiters();
+                                    // Membrane: as last asked, which may differ from when
+                                    // the check started.
+                                    let start_paused = g.paused;
+                                    let peer_rx = match peer_rx
+                                        .or_else(|| init.pending_peer_rx.lock().take())
+                                    {
+                                        None if !start_paused => {
+                                            session.make_peer_rx_managed_torrent(&t, true)
+                                        }
+                                        rx => rx,
+                                    };
                                     _start(&t, peer_rx, start_paused, session, Some(g), token)
                                 }
                                 Err(err) => {
@@ -495,6 +513,18 @@ impl ManagedTorrent {
                                         debug!("initial check paused");
                                         t.state_change_notify.notify_waiters();
                                         return Ok(());
+                                    }
+                                    // Membrane: paused, then resumed before this saw it: check
+                                    // again from the start.
+                                    if err.downcast_ref::<CheckPaused>().is_some() {
+                                        let g = t.locked.write();
+                                        if g.paused {
+                                            t.state_change_notify.notify_waiters();
+                                            return Ok(());
+                                        }
+                                        let peer_rx =
+                                            peer_rx.or_else(|| init.pending_peer_rx.lock().take());
+                                        return _start(&t, peer_rx, false, session, Some(g), token);
                                     }
 
                                     let result = anyhow::anyhow!("{:?}", err);
@@ -618,7 +648,11 @@ impl ManagedTorrent {
             let g = self.locked.read();
             match &g.state {
                 ManagedTorrentState::Initializing(i) => {
-                    resp.state = S::Initializing { paused: g.paused };
+                    // Membrane: "paused" once a pause has stopped the check; while the
+                    // check still runs (a paused torrent checks as it loads) it is checking.
+                    resp.state = S::Initializing {
+                        paused: g.paused && !i.is_check_running(),
+                    };
                     resp.progress_bytes = i.checked_bytes.load(Ordering::Relaxed);
                 }
                 ManagedTorrentState::Paused(p) => {

@@ -339,8 +339,12 @@ taken back from a peer was still requested from it, a pause during a piece's has
 torrent short of 100 % until restart, a file deselected and selected again while downloading lost
 its piece, deselected files were downloaded anyway when their peer left, interest was sent to peers
 with nothing we need, blocks at a file boundary reopened the file before it, and Create torrent
-wrote an extra hash for whole pieces and dropped the last one when the last file was empty. Next in
-step 3: starting, pausing and finishing a torrent, then saving and restoring the session.
+wrote an extra hash for whole pieces and dropped the last one when the last file was empty. Step 3d
+done: starting, pausing, resuming and errors read; three bugs fixed, each with a test: a piece that
+couldn't be read back for its hash check was lost and the torrent never finished (it now stops with
+an error, as on a failed write), Resume during a paused torrent's file check was dropped, and Pause
+during a check left the torrent on "Checking" with no way to resume it. Next in step 3: saving and
+restoring the session.
 
 ## Later
 

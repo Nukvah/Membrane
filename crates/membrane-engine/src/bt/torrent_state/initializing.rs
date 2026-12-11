@@ -31,6 +31,8 @@ pub struct TorrentStateInitializing {
     pause_requested: AtomicBool,
     check_running: AtomicBool,
     previously_errored: bool,
+    /// Membrane: the peers of a start asked for while the check ran, used when it ends.
+    pub(crate) pending_peer_rx: parking_lot::Mutex<Option<crate::bt::type_aliases::PeerStream>>,
 }
 
 impl TorrentStateInitializing {
@@ -50,6 +52,7 @@ impl TorrentStateInitializing {
             pause_requested: AtomicBool::new(false),
             check_running: AtomicBool::new(false),
             previously_errored,
+            pending_peer_rx: Default::default(),
         }
     }
 
@@ -74,6 +77,11 @@ impl TorrentStateInitializing {
         self.check_running
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
+    }
+
+    /// Membrane: whether the check is running (or about to).
+    pub(crate) fn is_check_running(&self) -> bool {
+        self.check_running.load(Ordering::Acquire)
     }
 
     pub(crate) fn finish_check(&self) {

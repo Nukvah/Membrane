@@ -70,7 +70,7 @@ impl TorrentChecker for Checker {
         let mut reader = PieceReader::new(cx);
         for piece in 0..count {
             if cx.pause_requested.load(Ordering::Relaxed) {
-                anyhow::bail!("initial check paused");
+                return Err(crate::bt::storage::check::CheckPaused.into());
             }
             have.set(piece, reader.piece_is_good(piece));
             cx.checked_bytes
