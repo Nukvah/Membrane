@@ -101,7 +101,6 @@ fn peers_come_from_the_tracker() {
             seed_dir.clone(),
             SessionOptions {
                 dht: None,
-                persistence: None,
                 default_storage_factory: Some(
                     membrane_engine::storage::FileStorageFactory::default().boxed(),
                 ),

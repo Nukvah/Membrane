@@ -1,96 +1,114 @@
-pub mod json;
+//! The seam to Membrane's torrent store (membrane-engine's `store`, M7.5 part 4): what
+//! the session saves of each torrent, and the calls it makes to save it.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf};
 
-use anyhow::Context;
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures::stream::BoxStream;
 use librqbit_core::Id20;
 use librqbit_core::magnet::Magnet;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::bt::{
-    AddTorrent, AddTorrentOptions, bitv_factory::BitVFactory, session::TorrentId,
-    torrent_state::ManagedTorrentHandle,
+    AddTorrent, AddTorrentOptions, session::TorrentId, torrent_state::ManagedTorrentHandle,
 };
 
-#[derive(Serialize, Deserialize, Clone)]
-pub struct SerializedTorrent {
-    #[serde(
-        serialize_with = "serialize_info_hash",
-        deserialize_with = "deserialize_info_hash"
-    )]
-    info_hash: Id20,
-    #[serde(skip)]
-    torrent_bytes: Bytes,
-    trackers: HashSet<String>,
-    output_folder: PathBuf,
-    only_files: Option<Vec<usize>>,
-    is_paused: bool,
+/// Everything kept of one torrent between runs, apart from its finished pieces (those
+/// are in its `.bitv` file, see `bitv_factory`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedTorrent {
+    /// Its place in the list.
+    pub id: TorrentId,
+    pub info_hash: Id20,
+    /// The `.torrent` file; empty when it's missing or damaged, and then the torrent
+    /// comes back from its info hash, like a magnet link.
+    pub torrent_bytes: Bytes,
+    pub trackers: Vec<String>,
+    pub output_folder: PathBuf,
+    /// Files to download; `None` for all.
+    pub only_files: Option<Vec<usize>>,
+    pub paused: bool,
+    /// Download pieces in order.
+    pub sequential: bool,
+    /// Files fetched before all others, in this order.
+    pub high_priority: Vec<usize>,
+    /// Files the user renamed: file index → path inside `output_folder`.
+    pub renamed: HashMap<usize, PathBuf>,
 }
 
-impl SerializedTorrent {
-    pub fn info_hash(&self) -> &Id20 {
-        &self.info_hash
+impl SavedTorrent {
+    /// What to save of a torrent in the session now.
+    pub fn of(torrent: &ManagedTorrentHandle) -> Self {
+        Self {
+            id: torrent.id(),
+            info_hash: torrent.info_hash(),
+            torrent_bytes: torrent
+                .metadata
+                .load()
+                .as_ref()
+                .map(|m| m.torrent_bytes.clone())
+                .unwrap_or_default(),
+            trackers: {
+                let mut t: Vec<String> = torrent
+                    .shared()
+                    .trackers
+                    .read()
+                    .iter()
+                    .map(|u| u.to_string())
+                    .collect();
+                t.sort();
+                t
+            },
+            output_folder: torrent.shared().options.output_folder.clone(),
+            only_files: torrent.only_files(),
+            paused: torrent.is_paused(),
+            sequential: torrent.membrane_sequential(),
+            high_priority: torrent.shared().membrane.high_priority_files(),
+            renamed: torrent.shared().membrane_renamed_files(),
+        }
     }
+
+    /// How to add it back to the session.
     pub fn into_add_torrent(self) -> anyhow::Result<(AddTorrent<'static>, AddTorrentOptions)> {
         let add_torrent = if !self.torrent_bytes.is_empty() {
             AddTorrent::TorrentFileBytes(self.torrent_bytes)
         } else {
-            let magnet = Magnet::from_id20(
-                self.info_hash,
-                self.trackers.into_iter().collect(),
-                self.only_files.clone(),
-            )
-            .to_string();
+            let magnet = Magnet::from_id20(self.info_hash, self.trackers, self.only_files.clone())
+                .to_string();
             AddTorrent::from_url(magnet)
         };
-
         let opts = AddTorrentOptions {
-            paused: self.is_paused,
+            paused: self.paused,
             output_folder: Some(
                 self.output_folder
                     .to_str()
-                    .context("broken path")?
+                    .ok_or_else(|| anyhow::anyhow!("folder name is not valid text"))?
                     .to_owned(),
             ),
             only_files: self.only_files,
             overwrite: true,
+            preferred_id: Some(self.id),
+            membrane_sequential: self.sequential,
+            membrane_high_priority: self.high_priority,
+            membrane_renamed: self.renamed,
             ..Default::default()
         };
-
         Ok((add_torrent, opts))
     }
 }
 
-// TODO: make this info_hash first, ID-second.
+/// Saves the session's torrents (membrane-engine's `store::TorrentStore`).
 #[async_trait]
-pub trait SessionPersistenceStore: core::fmt::Debug + Send + Sync + BitVFactory {
+pub trait SessionPersistenceStore: core::fmt::Debug + Send + Sync {
+    /// A list id no saved torrent has, and not handed out before.
     async fn next_id(&self) -> anyhow::Result<TorrentId>;
-    async fn store(&self, id: TorrentId, torrent: &ManagedTorrentHandle) -> anyhow::Result<()>;
-    async fn delete(&self, id: TorrentId) -> anyhow::Result<()>;
-    async fn get(&self, id: TorrentId) -> anyhow::Result<SerializedTorrent>;
-    async fn update_metadata(
-        &self,
-        id: TorrentId,
-        torrent: &ManagedTorrentHandle,
-    ) -> anyhow::Result<()>;
-    async fn stream_all(
-        &self,
-    ) -> anyhow::Result<BoxStream<'_, anyhow::Result<(TorrentId, SerializedTorrent)>>>;
-}
-
-fn serialize_info_hash<S>(id: &Id20, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    id.as_string().serialize(serializer)
-}
-
-fn deserialize_info_hash<'de, D>(deserializer: D) -> Result<Id20, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Id20::deserialize(deserializer)
+    /// Save a torrent, its `.torrent` file included. A new torrent, or one whose
+    /// details just arrived from peers.
+    async fn store(&self, torrent: SavedTorrent) -> anyhow::Result<()>;
+    /// Save a change to a torrent that is already saved. Ignored for one that isn't
+    /// (removed meanwhile).
+    async fn update(&self, torrent: SavedTorrent) -> anyhow::Result<()>;
+    async fn delete(&self, info_hash: Id20) -> anyhow::Result<()>;
+    /// Every saved torrent, in list order. Ones that can't be read are left out (and
+    /// logged), never the reason the session doesn't start.
+    async fn load_all(&self) -> anyhow::Result<Vec<SavedTorrent>>;
 }

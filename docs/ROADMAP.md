@@ -352,10 +352,23 @@ details (possibly forever), and one whose `.torrent` file was damaged vanished f
 3 is done. Left from it: 9 clippy warnings in `bt` (a cast in `trackers.rs`, `make_peer_rx` in
 `session.rs` with 8 arguments, `Default::default()` for unit structs in the `storage/mod.rs`
 tests); a torrent stopped by an error (disk full, say) does a full check when resumed, which is
-on purpose for "files missing" but slow for a big torrent after a passing write error. Next: part
-4, Membrane's own session and persistence in place of `bt`'s, then part 5, the full RAM check on
-Windows and Debian. Real trackers, magnet links and peer exchange on real swarms get checked with
-the next Windows run.
+on purpose for "files missing" but slow for a big torrent after a passing write error.
+Part 4: Membrane's own session and persistence in place of `bt`'s, in three steps. 4a, the torrent
+store: done, below. 4b: Move and Rename change the torrent in place instead of taking it out of
+the session and adding it back (a skip or tracker change made just before then can be lost, and
+the row briefly shows 0 %). 4c: the session itself (`bt/session.rs`) becomes Membrane's own module
+outside `bt`, split by job (start-up and listening, adding, removing), with what Membrane never
+uses deleted (SOCKS proxy, block and allow lists from a URL, binding to a network device). Then
+part 5, the full RAM check on Windows and Debian. Real trackers, magnet links and peer exchange on
+real swarms get checked with the next Windows run.
+Step 4a done: Membrane's torrent store (`membrane-engine`'s `store`) keeps the list in one
+`torrents.json` in the state folder: each torrent's folder, files to download, paused or not,
+trackers, download order, high-priority files and renamed files, with its `.torrent` and `.bitv`
+files beside it as before. It replaces librqbit's `session.json` and the three files
+`membrane-core` kept next to it (`renames.txt`, `priorities.txt`, `sequential.txt`); a state
+folder from an older Membrane is moved over on the first start and those files are deleted.
+Fixed on the way: high priorities of a removed torrent were kept and came back when the same
+torrent was added again.
 
 ## Later
 

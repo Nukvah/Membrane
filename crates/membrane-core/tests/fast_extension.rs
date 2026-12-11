@@ -57,7 +57,6 @@ fn session_and_torrent(
             folder.clone(),
             SessionOptions {
                 dht: None,
-                persistence: None,
                 default_storage_factory: Some(
                     membrane_engine::storage::FileStorageFactory::default().boxed(),
                 ),

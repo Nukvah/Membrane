@@ -4,7 +4,7 @@
 use std::{
     collections::{HashMap, HashSet},
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -327,7 +327,7 @@ pub(crate) fn build(
 
     if want.files {
         let renamed = if want.file_paths {
-            session.membrane_renamed_files(t.info_hash())
+            t.shared().membrane_renamed_files()
         } else {
             HashMap::new()
         };
@@ -549,158 +549,6 @@ fn files(
     .unwrap_or_default()
 }
 
-/// Saved high-priority files, one line per torrent: `<info hash> <index>,<index>…`.
-/// librqbit doesn't keep priorities in its session, so Membrane does.
-pub(crate) struct PriorityStore {
-    path: Option<PathBuf>,
-    pub map: HashMap<String, Vec<usize>>,
-}
-
-impl PriorityStore {
-    pub fn load(dir: Option<&Path>) -> Self {
-        let path = dir.map(|d| d.join("priorities.txt"));
-        let mut map = HashMap::new();
-        if let Some(text) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
-            for line in text.lines() {
-                let Some((hash, list)) = line.split_once(' ') else {
-                    continue;
-                };
-                let files: Vec<usize> = list.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-                if !files.is_empty() {
-                    map.insert(hash.to_owned(), files);
-                }
-            }
-        }
-        Self { path, map }
-    }
-
-    pub fn save(&self) {
-        let Some(path) = &self.path else { return };
-        let mut lines: Vec<String> = self
-            .map
-            .iter()
-            .filter(|(_, v)| !v.is_empty())
-            .map(|(k, v)| {
-                let list: Vec<String> = v.iter().map(|i| i.to_string()).collect();
-                format!("{k} {}", list.join(","))
-            })
-            .collect();
-        lines.sort();
-        let tmp = path.with_extension("tmp");
-        let text = lines.join("\n") + "\n";
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
-    }
-}
-
-/// Torrents that download their pieces in order: one info hash per line
-/// (`sequential.txt`). librqbit only keeps it in memory.
-pub(crate) struct SequentialStore {
-    path: Option<PathBuf>,
-    pub set: std::collections::BTreeSet<String>,
-}
-
-impl SequentialStore {
-    pub fn load(dir: Option<&Path>) -> Self {
-        let path = dir.map(|d| d.join("sequential.txt"));
-        let set = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
-            .unwrap_or_default();
-        Self { path, set }
-    }
-
-    /// Turn it on or off for a torrent; saved at once when it changes.
-    pub fn set(&mut self, hash: &str, on: bool) {
-        let changed = if on { self.set.insert(hash.to_owned()) } else { self.set.remove(hash) };
-        if changed {
-            self.save();
-        }
-    }
-
-    fn save(&self) {
-        let Some(path) = &self.path else { return };
-        let tmp = path.with_extension("tmp");
-        let text: String = self.set.iter().map(|h| format!("{h}\n")).collect();
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
-    }
-}
-
-/// Renamed files, one line per file: `<info hash>\t<index>\t<path inside the torrent>`
-/// with `/` between folders. librqbit only keeps renames in memory.
-pub(crate) struct RenameStore {
-    path: Option<PathBuf>,
-    pub map: HashMap<String, HashMap<usize, PathBuf>>,
-}
-
-impl RenameStore {
-    pub fn load(dir: Option<&Path>) -> Self {
-        let path = dir.map(|d| d.join("renames.txt"));
-        let mut map: HashMap<String, HashMap<usize, PathBuf>> = HashMap::new();
-        if let Some(text) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
-            for line in text.lines() {
-                let mut parts = line.splitn(3, '\t');
-                let (Some(hash), Some(index), Some(rel)) = (parts.next(), parts.next(), parts.next()) else {
-                    continue;
-                };
-                let Ok(index) = index.parse::<usize>() else { continue };
-                if rel.is_empty() {
-                    continue;
-                }
-                let rel: PathBuf = rel.split('/').collect();
-                map.entry(hash.to_owned()).or_default().insert(index, rel);
-            }
-        }
-        Self { path, map }
-    }
-
-    pub fn set(&mut self, hash: &str, file: usize, rel: Option<PathBuf>) {
-        let m = self.map.entry(hash.to_owned()).or_default();
-        match rel {
-            Some(p) => {
-                m.insert(file, p);
-            }
-            None => {
-                m.remove(&file);
-            }
-        }
-        if m.is_empty() {
-            self.map.remove(hash);
-        }
-    }
-
-    /// The same table keyed the way librqbit wants it.
-    pub fn for_session(&self) -> HashMap<membrane_engine::bt::dht::Id20, HashMap<usize, PathBuf>> {
-        self.map
-            .iter()
-            .filter_map(|(h, m)| Some((h.parse().ok()?, m.clone())))
-            .collect()
-    }
-
-    pub fn save(&self) {
-        let Some(path) = &self.path else { return };
-        let mut lines: Vec<String> = Vec::new();
-        for (hash, files) in &self.map {
-            for (i, rel) in files {
-                let parts: Vec<String> = rel
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                    .collect();
-                lines.push(format!("{hash}\t{i}\t{}", parts.join("/")));
-            }
-        }
-        lines.sort();
-        let tmp = path.with_extension("tmp");
-        let text = lines.join("\n") + "\n";
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -718,49 +566,6 @@ mod tests {
             "Unregistered torrent"
         );
         assert_eq!(tracker_error("tracker responded with 404 Not Found"), "HTTP 404");
-    }
-
-    #[test]
-    fn renames_round_trip() {
-        let dir = std::env::temp_dir().join(format!("membrane-ren-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let hash = "0123456789abcdef0123456789abcdef01234567";
-        let mut s = RenameStore::load(Some(&dir));
-        s.set(hash, 2, Some(["Starfall", "chapter one.cbz"].iter().collect()));
-        s.save();
-        let s = RenameStore::load(Some(&dir));
-        let want: PathBuf = ["Starfall", "chapter one.cbz"].iter().collect();
-        assert_eq!(s.map[hash].get(&2), Some(&want));
-        assert_eq!(s.for_session().len(), 1);
-        let mut s = s;
-        s.set(hash, 2, None);
-        assert!(s.map.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn priorities_round_trip() {
-        let dir = std::env::temp_dir().join(format!("membrane-prio-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut s = PriorityStore::load(Some(&dir));
-        s.map.insert("ab12".into(), vec![3, 1]);
-        s.save();
-        let s = PriorityStore::load(Some(&dir));
-        assert_eq!(s.map.get("ab12"), Some(&vec![3, 1]));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn sequential_store_round_trip() {
-        let dir = std::env::temp_dir().join(format!("membrane-seq-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut s = SequentialStore::load(Some(&dir));
-        s.set("ab12", true);
-        s.set("cd34", true);
-        s.set("ab12", false);
-        let s = SequentialStore::load(Some(&dir));
-        assert_eq!(s.set.iter().collect::<Vec<_>>(), vec!["cd34"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

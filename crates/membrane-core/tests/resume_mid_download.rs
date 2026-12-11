@@ -39,7 +39,6 @@ fn seeder(rt: &tokio::runtime::Runtime, folder: &Path, file: &Path) -> (Arc<Sess
             folder.to_owned(),
             SessionOptions {
                 dht: None,
-                persistence: None,
                 default_storage_factory: Some(
                     membrane_engine::storage::FileStorageFactory::default().boxed(),
                 ),

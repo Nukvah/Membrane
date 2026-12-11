@@ -63,6 +63,9 @@ pub struct MembraneTorrentInfo {
     pub(crate) wire: Arc<dyn crate::bt::peer_wire::PeerWire>,
     /// Download pieces in order (for watching a video while it downloads).
     pub(crate) sequential: AtomicBool,
+    /// Files the user renamed: file index → path inside the torrent's folder. Read by the
+    /// storage when it opens the files.
+    pub(crate) renamed: parking_lot::Mutex<std::collections::HashMap<usize, std::path::PathBuf>>,
 }
 
 impl MembraneTorrentInfo {
@@ -81,6 +84,7 @@ impl MembraneTorrentInfo {
             choker,
             wire,
             sequential: Default::default(),
+            renamed: Default::default(),
         }
     }
 

@@ -1,0 +1,316 @@
+//! Membrane's torrent store (M7.5 part 4): what the session keeps of each torrent between
+//! runs, in the state folder.
+//!
+//! - `torrents.json`: the list, in list order. Each torrent's folder, the files to
+//!   download, paused or not, trackers, download order, high-priority files and renamed
+//!   files.
+//! - `<info hash>.torrent`: each torrent's `.torrent` file.
+//! - `<info hash>.bitv`: its finished pieces (written by the session's fast resume,
+//!   `bt::bitv_factory`, not here).
+//!
+//! It replaces librqbit's JSON session store (`session.json`) and the three files
+//! Membrane kept beside it because librqbit had no place for them (`renames.txt`,
+//! `priorities.txt`, `sequential.txt`). Those are read once, moved into `torrents.json`
+//! and deleted ([`migrate`]).
+//!
+//! Every write goes to a temporary file that is synced before it replaces the old one,
+//! so a power cut leaves either the old or the new copy, never a cut-off one.
+
+mod migrate;
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use anyhow::Context;
+use async_trait::async_trait;
+use dht::Id20;
+use serde::{Deserialize, Serialize};
+use tracing::{debug, warn};
+
+use crate::bt::session_persistence::{SavedTorrent, SessionPersistenceStore};
+
+/// The list file's name in the state folder.
+pub const LIST_FILE: &str = "torrents.json";
+/// The format of `torrents.json` this code writes.
+const VERSION: u32 = 1;
+
+/// `torrents.json`.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+struct ListFile {
+    version: u32,
+    torrents: Vec<Entry>,
+}
+
+/// One torrent in `torrents.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct Entry {
+    id: usize,
+    info_hash: String,
+    folder: PathBuf,
+    /// Files to download (by index); absent for all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<usize>>,
+    #[serde(default)]
+    paused: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trackers: Vec<String>,
+    /// Download pieces in order.
+    #[serde(default, skip_serializing_if = "is_false")]
+    sequential: bool,
+    /// Files fetched before all others, in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    high_priority: Vec<usize>,
+    /// Renamed files: file index → path inside `folder`, `/` between folders on every
+    /// system.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    renamed: BTreeMap<usize, String>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl Entry {
+    fn of(t: &SavedTorrent) -> Self {
+        Self {
+            id: t.id,
+            info_hash: t.info_hash.as_string(),
+            folder: t.output_folder.clone(),
+            files: t.only_files.clone(),
+            paused: t.paused,
+            trackers: t.trackers.clone(),
+            sequential: t.sequential,
+            high_priority: t.high_priority.clone(),
+            renamed: t.renamed.iter().map(|(&i, p)| (i, slash_path(p))).collect(),
+        }
+    }
+
+    fn into_saved(self, info_hash: Id20, torrent_bytes: bytes::Bytes) -> SavedTorrent {
+        SavedTorrent {
+            id: self.id,
+            info_hash,
+            torrent_bytes,
+            trackers: self.trackers,
+            output_folder: self.folder,
+            only_files: self.files,
+            paused: self.paused,
+            sequential: self.sequential,
+            high_priority: self.high_priority,
+            renamed: self
+                .renamed
+                .into_iter()
+                .filter(|(_, p)| !p.is_empty())
+                .map(|(i, p)| (i, p.split('/').collect()))
+                .collect(),
+        }
+    }
+}
+
+/// A path inside a torrent with `/` between its parts, whatever the system.
+fn slash_path(p: &Path) -> String {
+    p.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Membrane's torrent store. Give it to the session as `SessionOptions::membrane_store`.
+pub struct TorrentStore {
+    folder: PathBuf,
+    /// The list, by info hash. Held while it is written, so writes land in order.
+    list: tokio::sync::Mutex<HashMap<Id20, Entry>>,
+    next_id: AtomicUsize,
+}
+
+impl std::fmt::Debug for TorrentStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "torrent store in {:?}", self.folder)
+    }
+}
+
+impl TorrentStore {
+    /// Open the store in `folder`, creating the folder if needed. Moves an older
+    /// `session.json` (and the files beside it) over on the first start. A damaged
+    /// `torrents.json` is put aside as `torrents.json.damaged` and the list starts empty.
+    pub fn open(folder: impl Into<PathBuf>) -> anyhow::Result<Self> {
+        let folder = folder.into();
+        std::fs::create_dir_all(&folder)
+            .with_context(|| format!("couldn't create the state folder {folder:?}"))?;
+        let file = folder.join(LIST_FILE);
+
+        let entries = match std::fs::read(&file) {
+            Ok(bytes) => match serde_json::from_slice::<ListFile>(&bytes) {
+                Ok(list) => list.torrents,
+                Err(e) => {
+                    let aside = folder.join(format!("{LIST_FILE}.damaged"));
+                    warn!(error = %e, ?aside, "the torrent list is damaged; starting with no torrents");
+                    std::fs::rename(&file, &aside)
+                        .with_context(|| format!("error moving {file:?} aside"))?;
+                    Vec::new()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let old = migrate::read_old(&folder);
+                if let Some(entries) = &old {
+                    write_synced(&file, &list_bytes(entries.iter())?)?;
+                    migrate::delete_old(&folder);
+                }
+                old.unwrap_or_default()
+            }
+            Err(e) => return Err(e).with_context(|| format!("error reading {file:?}")),
+        };
+
+        let mut list = HashMap::new();
+        for e in entries {
+            match e.info_hash.parse::<Id20>() {
+                Ok(h) => {
+                    list.insert(h, e);
+                }
+                Err(_) => warn!(
+                    info_hash = e.info_hash,
+                    "skipping a saved torrent with a bad info hash"
+                ),
+            }
+        }
+        let next_id = list.values().map(|e| e.id + 1).max().unwrap_or(0);
+        Ok(Self {
+            folder,
+            list: tokio::sync::Mutex::new(list),
+            next_id: AtomicUsize::new(next_id),
+        })
+    }
+
+    fn torrent_file(&self, info_hash: &Id20) -> PathBuf {
+        self.folder.join(format!("{info_hash:?}.torrent"))
+    }
+
+    /// Write the list. Called with the lock held.
+    async fn flush(&self, list: &HashMap<Id20, Entry>) -> anyhow::Result<()> {
+        let bytes = list_bytes(list.values())?;
+        let file = self.folder.join(LIST_FILE);
+        tokio::task::spawn_blocking(move || write_synced(&file, &bytes)).await?
+    }
+
+    /// The `.torrent` file of a saved torrent, if it is there and reads as one.
+    async fn read_torrent_file(&self, info_hash: &Id20) -> bytes::Bytes {
+        let file = self.torrent_file(info_hash);
+        match tokio::fs::read(&file).await {
+            Ok(buf) => match librqbit_core::torrent_metainfo::torrent_from_bytes(&buf) {
+                Ok(_) => buf.into(),
+                Err(e) => {
+                    // Without it the torrent comes back from its info hash, like a magnet.
+                    warn!(error = ?e, ?file, "the torrent file is damaged");
+                    Default::default()
+                }
+            },
+            Err(e) => {
+                warn!(error = ?e, ?file, "error reading the torrent file");
+                Default::default()
+            }
+        }
+    }
+}
+
+/// The list as `torrents.json` holds it, in list order.
+fn list_bytes<'a>(entries: impl Iterator<Item = &'a Entry>) -> anyhow::Result<Vec<u8>> {
+    let mut torrents: Vec<Entry> = entries.cloned().collect();
+    torrents.sort_by_key(|e| e.id);
+    let mut bytes = serde_json::to_vec_pretty(&ListFile {
+        version: VERSION,
+        torrents,
+    })?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+/// Write `bytes` to `path` through a synced temporary file and a rename.
+fn write_synced(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut tmp_name = path.as_os_str().to_owned();
+    tmp_name.push(".tmp");
+    let tmp = PathBuf::from(tmp_name);
+    let mut f = std::fs::File::create(&tmp).with_context(|| format!("error opening {tmp:?}"))?;
+    f.write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .with_context(|| format!("error writing {tmp:?}"))?;
+    drop(f);
+    std::fs::rename(&tmp, path).with_context(|| format!("error renaming {tmp:?} to {path:?}"))
+}
+
+#[async_trait]
+impl SessionPersistenceStore for TorrentStore {
+    async fn next_id(&self) -> anyhow::Result<usize> {
+        Ok(self.next_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    async fn store(&self, torrent: SavedTorrent) -> anyhow::Result<()> {
+        if !torrent.torrent_bytes.is_empty() {
+            let file = self.torrent_file(&torrent.info_hash);
+            let bytes = torrent.torrent_bytes.clone();
+            if let Err(e) = tokio::task::spawn_blocking(move || write_synced(&file, &bytes)).await?
+            {
+                warn!(error = ?e, "error writing the torrent file");
+            }
+        }
+        // An id handed in from outside (a restored torrent) is never handed out again.
+        self.next_id.fetch_max(torrent.id + 1, Ordering::Relaxed);
+        let mut list = self.list.lock().await;
+        list.insert(torrent.info_hash, Entry::of(&torrent));
+        self.flush(&list).await
+    }
+
+    async fn update(&self, torrent: SavedTorrent) -> anyhow::Result<()> {
+        let mut list = self.list.lock().await;
+        let entry = Entry::of(&torrent);
+        match list.get_mut(&torrent.info_hash) {
+            // A change to a torrent removed meanwhile (a tracker added as it went, say)
+            // must not bring it back.
+            None => {
+                debug!(info_hash = ?torrent.info_hash, "not saving a torrent that was removed");
+                return Ok(());
+            }
+            Some(e) if *e == entry => return Ok(()),
+            Some(e) => *e = entry,
+        }
+        self.flush(&list).await
+    }
+
+    async fn delete(&self, info_hash: Id20) -> anyhow::Result<()> {
+        let mut list = self.list.lock().await;
+        if list.remove(&info_hash).is_none() {
+            anyhow::bail!("no saved torrent {info_hash:?}");
+        }
+        self.flush(&list).await?;
+        drop(list);
+        let file = self.torrent_file(&info_hash);
+        if let Err(e) = tokio::fs::remove_file(&file).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            warn!(error = ?e, ?file, "error removing the torrent file");
+        }
+        Ok(())
+    }
+
+    async fn load_all(&self) -> anyhow::Result<Vec<SavedTorrent>> {
+        let mut entries: Vec<(Id20, Entry)> = self
+            .list
+            .lock()
+            .await
+            .iter()
+            .map(|(h, e)| (*h, e.clone()))
+            .collect();
+        entries.sort_by_key(|(_, e)| e.id);
+        let mut out = Vec::with_capacity(entries.len());
+        for (h, e) in entries {
+            let bytes = self.read_torrent_file(&h).await;
+            out.push(e.into_saved(h, bytes));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests;
