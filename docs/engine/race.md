@@ -37,6 +37,11 @@ Scenarios (`swarmbench list`):
 | `mixed` | 256 MiB, 512 KiB pieces, 6 MiB/s line. 3 seeds, 30 partial peers at 30 KiB/s to 1.5 MiB/s, 10 to 400 ms; 6 leave, 3 join. |
 | `slowtail` | 64 MiB, 1 MiB pieces, 8 MiB/s line. 2 fast seeds (2.5 MiB/s) and 30 seeds at 12 KiB/s, 300 ms. |
 | `fast` | 512 MiB, 4 seeds, no cap. Every client but Transmission takes under a second; not in the default set. |
+| `tft` | 128 MiB, 6 MiB/s down, 1 MiB/s up. 2 slow seeds and 20 peers that want pieces too and keep the client unchoked only while it sends them at least 20 KiB/s (checked every 10 s, after 10 s free). |
+| `start` | 128 MiB in 32 KiB pieces, from a magnet link (80 KB of metadata in 5 parts). 8 seeds, 20-300 ms, handed out by the tracker. 4 MiB/s line. Times count from the client's launch. |
+| `rough` | 128 MiB, 3 MiB/s line. 4 seeds and 9 partial peers with up to 300 ms of jitter and 1-4 s stalls a few times a minute; the partial peers leave and come back every 25-55 s; one fast peer sends half its pieces wrong. |
+| `many` | 40 torrents of 16 MiB at once (bench.py runs 40 `small` swarms), each with its own tracker, 4 seeds and a 1 MiB/s line. |
+| `seeder` | 32 MiB new torrent: the client is the only seed (1 MiB/s up), 20 peers with nothing that trade among themselves at 100-400 KiB/s. "Copy" is when the peers together first have every piece (best: 32 s). |
 
 ## Baseline, 2026-12-12
 
@@ -121,3 +126,45 @@ the `interop_peer` example with `MEMBRANE_PUBLIC=1` (DHT, peer exchange, local d
 On a well-seeded Linux ISO every good engine just runs at the cap: Membrane 208.1 s and
 anacrolix 208.6 s for the same 409 MB at 2 MB/s. Real swarms check that nothing is broken and
 what memory costs; the local scenarios are where engines differ.
+
+## More aspects, 2026-12-12
+
+Upload, start-up, waste and bad conditions, and the client as the first seed. Medians of seeds
+1-3. Membrane is main after wave 2 ("fixed": with the two
+fixes below).
+
+| scenario | | Membrane | fixed | qBittorrent | libtorrent | anacrolix | rtorrent | aria2 |
+|---|---|---|---|---|---|---|---|---|
+| tft (best 21.3) | finish | 74.3 | | **51.3** | 212.4 | 69.4 | 126.8 | 54.6 |
+| | peers keeping it unchoked | 51 % | | 20 % | 100 % | 100 % | 100 % | 47 % |
+| start (best 32) | finish | 47.8 | 37.2 | 37.3 | **36.3** | 36.6 | 37.7 | 40.3 |
+| | first piece after launch | **0.14** | 0.12 | 1.61 | 0.65 | 0.38 | 1.40 | 6.14 |
+| | waste | 22 % | 0.4 % | 0.3 % | 0.1 % | 0.0 % | 0.8 % | 0.6 % |
+| rough (best 42.7) | finish | 48.9 | **46.6** | 47.9 | 47.6 | 48.5 | 47.1 | 48.5 |
+| | wrong data taken after the first wrong piece | 1.64 MiB | 0.25 MiB | 0 | 0 | 0.25 MiB | 0.77 MiB | 1.75 MiB |
+| many (best 16) | finish | **16.3** | | 17.6 | 34.8 | 16.7 | 26.8 | 7 of 40 done |
+| | PSS | **14 MiB** | | 642 MiB | 50 MiB | 653 MiB | 643 MiB | 24 MiB |
+| seeder (best 32) | first copy | 43.2 | | **39.0** | 61.0 | 64.9 | 59.9 | 40.2 |
+
+What it shows:
+
+- **Start-up**: Membrane is the quickest to its first piece by far. With small pieces it took
+  pieces over as "stuck" while they were only waiting behind the holder's request queue, and
+  fetched a fifth of the torrent twice; fixed (a piece counts as stuck only after 3 s).
+- **Bad data**: a peer that sends wrong pieces is disconnected, but it came straight back.
+  Fixed: after 2 pieces that fail their hash check, Membrane takes no more connections from
+  that address (one would wrongly blame a peer whose piece was taken over half done).
+- **Tit for tat**: every client fills its 1 MiB/s upload; what differs is how it spreads it.
+  qBittorrent uploads to 4 peers at a time and gets their pieces back; libtorrent and rtorrent
+  feed all 20, keep them all reciprocating, and still lose, because their own requests wait
+  behind a full upload pipe. Membrane spreads unevenly and half the peers choke it. Next wave.
+- **First seed**: no client sends each piece once (super-seeding): Membrane's first full copy
+  costs 43 MiB of upload for 32 MiB; qBittorrent and aria2 about 39-40. (Everyone finishes at about 136 s: after the first copy,
+  the peers' trading speed decides.) Next wave.
+- **Many torrents**: aria2 started only 7 of 40, even with `-j 100`.
+- From a magnet link Membrane takes no incoming peers before it has the metadata (libtorrent
+  does), so in `start` the tracker hands peers out and the client connects. To fix.
+
+`tft` caveat: the client's upload cap is enforced by reading its data slower, so its
+requests queue behind its uploads in the socket; on a real line they queue in the modem, for
+less time. It punishes a full upload pipe more than most real lines would.

@@ -33,6 +33,10 @@ use bitvec::{order::Msb0, slice::BitSlice};
 /// least this long (and 3x the asking peer's time per piece).
 const IN_ORDER_TAKE_OVER_MIN: Duration = Duration::from_secs(2);
 
+/// While pieces are still queued, one is taken over as stuck only once held this long: past
+/// the wait behind a full request queue (2 s of the peer's speed) and a round trip.
+const STUCK_MIN: Duration = Duration::from_secs(3);
+
 /// A piece this many of our peers have is plentiful: rarer pieces go first, plentiful ones
 /// in file order. Rarest first is there so a piece few peers have is fetched while they are
 /// still around; between 150 and 151 copies there is nothing to save, and file order lets
@@ -120,11 +124,17 @@ impl Picker {
 
     /// A piece another peer holds that the asking peer has and would get sooner: held for
     /// `factor` times the asking peer's time per piece, by a peer at least twice as slow
-    /// (or of unknown speed), and, if `stuck`, for twice the holder's own time per piece.
+    /// (or of unknown speed), and, if `stuck`, for twice the holder's own time per piece and
+    /// at least [`STUCK_MIN`].
     /// Of those, the one its holder would finish last.
     fn steal_slowest(&mut self, req: &PickRequest<'_>, factor: f64, stuck: bool) -> Option<Pick> {
         let mine = req.peer_avg_time?;
-        let least = mine.mul_f64(factor);
+        let mut least = mine.mul_f64(factor);
+        if stuck {
+            // A piece's time leaves out the wait behind the holder's queue of requests, which
+            // a small piece's time doesn't outweigh: not stuck before that wait is over.
+            least = least.max(STUCK_MIN);
+        }
         let (piece, _) = self
             .inflight
             .iter()
