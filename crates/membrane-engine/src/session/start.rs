@@ -207,6 +207,7 @@ impl Session {
                 client_name_and_version,
                 membrane_disable_pex: opts.disable_pex,
                 membrane_incoming_public: AtomicU64::new(0),
+                membrane_restoring: Default::default(),
                 membrane_checker: opts
                     .membrane_checker
                     .context("no checker: set SessionOptions::membrane_checker")?,
@@ -257,45 +258,32 @@ impl Session {
                 }
             }
 
-            if let Some(persistence) = session.persistence.as_ref() {
+            if let Some(persistence) = session.persistence.clone() {
                 info!("will use {persistence:?} for session persistence");
-
-                let mut futs = FuturesUnordered::new();
-                for st in persistence.load_all().await? {
-                    let span =
-                        debug_span!(parent: session.rs(), "add_torrent", info_hash=?st.info_hash);
-                    let (add_torrent, opts) = match st.into_add_torrent() {
-                        Ok(r) => r,
-                        Err(e) => {
-                            // One bad entry is skipped rather than stopping the session.
-                            error!(parent: &span, "error restoring a saved torrent: {e:#}");
-                            continue;
-                        }
-                    };
-                    // A torrent restored from its info hash (its .torrent file is gone or
-                    // damaged) waits for its details from peers, which can take forever.
-                    // The start doesn't wait for it.
-                    if matches!(add_torrent, AddTorrent::Url(_)) {
-                        let s = session.clone();
-                        session.spawn(
-                            span.clone(),
-                            "restore_from_info_hash",
-                            async move { s.add_torrent(add_torrent, Some(opts)).await.map(|_| ()) }
-                                .instrument(span),
+                // Torrents come back in the background: making the files of a torrent with
+                // tens of thousands of them, or a few hundred torrents, takes seconds, and
+                // the window shouldn't wait for that. They show up as they are added.
+                let saved = persistence.load_all().await?;
+                session
+                    .membrane_restoring
+                    .store(true, std::sync::atomic::Ordering::Release);
+                let s = session.clone();
+                session.spawn(
+                    debug_span!(parent: session.rs(), "restore"),
+                    "restore",
+                    async move {
+                        let started = std::time::Instant::now();
+                        let count = saved.len();
+                        s.restore(saved).await;
+                        s.membrane_restoring
+                            .store(false, std::sync::atomic::Ordering::Release);
+                        info!(
+                            "restored {count} saved torrents in {} ms",
+                            started.elapsed().as_millis()
                         );
-                        continue;
-                    }
-                    futs.push(
-                        session
-                            .add_torrent(add_torrent, Some(opts))
-                            .instrument(span),
-                    );
-                }
-                while let Some(res) = futs.next().await {
-                    if let Err(e) = res {
-                        error!("error adding torrent to session: {e:#}");
-                    }
-                }
+                        Ok(())
+                    },
+                );
             }
 
             session.start_speed_estimator_updater();
@@ -303,5 +291,40 @@ impl Session {
             Ok(session)
         }
         .boxed()
+    }
+
+    /// Add the saved torrents back. A failed one is skipped, the rest still come back.
+    async fn restore(self: &Arc<Self>, saved: Vec<crate::bt::session_persistence::SavedTorrent>) {
+        let mut futs = FuturesUnordered::new();
+        for st in saved {
+            let span = debug_span!(parent: self.rs(), "add_torrent", info_hash=?st.info_hash);
+            let (add_torrent, opts) = match st.into_add_torrent() {
+                Ok(r) => r,
+                Err(e) => {
+                    // One bad entry is skipped rather than stopping the session.
+                    error!(parent: &span, "error restoring a saved torrent: {e:#}");
+                    continue;
+                }
+            };
+            // A torrent restored from its info hash (its .torrent file is gone or
+            // damaged) waits for its details from peers, which can take forever.
+            // The restore doesn't wait for it.
+            if matches!(add_torrent, AddTorrent::Url(_)) {
+                let s = self.clone();
+                self.spawn(
+                    span.clone(),
+                    "restore_from_info_hash",
+                    async move { s.add_torrent(add_torrent, Some(opts)).await.map(|_| ()) }
+                        .instrument(span),
+                );
+                continue;
+            }
+            futs.push(self.add_torrent(add_torrent, Some(opts)).instrument(span));
+        }
+        while let Some(res) = futs.next().await {
+            if let Err(e) = res {
+                error!("error adding torrent to session: {e:#}");
+            }
+        }
     }
 }

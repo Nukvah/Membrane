@@ -245,6 +245,19 @@ impl SessionPersistenceStore for TorrentStore {
     }
 
     async fn store(&self, torrent: SavedTorrent) -> anyhow::Result<()> {
+        // A torrent restored at start is already saved just like this: writing its
+        // .torrent file and the whole list again (each synced to disk) once per torrent
+        // made a start with a few hundred torrents take seconds on Windows.
+        let entry = Entry::of(&torrent);
+        if self.list.lock().await.get(&torrent.info_hash) == Some(&entry)
+            && (torrent.torrent_bytes.is_empty()
+                || tokio::fs::read(self.torrent_file(&torrent.info_hash))
+                    .await
+                    .is_ok_and(|b| b == torrent.torrent_bytes))
+        {
+            self.next_id.fetch_max(torrent.id + 1, Ordering::Relaxed);
+            return Ok(());
+        }
         if !torrent.torrent_bytes.is_empty() {
             let file = self.torrent_file(&torrent.info_hash);
             let bytes = torrent.torrent_bytes.clone();
@@ -256,7 +269,7 @@ impl SessionPersistenceStore for TorrentStore {
         // An id handed in from outside (a restored torrent) is never handed out again.
         self.next_id.fetch_max(torrent.id + 1, Ordering::Relaxed);
         let mut list = self.list.lock().await;
-        list.insert(torrent.info_hash, Entry::of(&torrent));
+        list.insert(torrent.info_hash, entry);
         self.flush(&list).await
     }
 

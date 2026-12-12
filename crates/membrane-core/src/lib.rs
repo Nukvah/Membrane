@@ -516,6 +516,12 @@ impl Engine {
         self.session.traffic.set_limits(LimitsConfig { download_bps: down, upload_bps: up });
     }
 
+    /// Saved torrents are still coming back after the start (in the background, so the
+    /// window doesn't wait): the list isn't complete yet.
+    pub fn restoring(&self) -> bool {
+        self.session.membrane_restoring()
+    }
+
     /// Bytes of piece data received and sent since the engine started, all torrents.
     pub fn transferred(&self) -> (u64, u64) {
         self.session.membrane_transferred()
