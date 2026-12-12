@@ -62,12 +62,14 @@ fn row(e: &Engine) -> TorrentRow {
         .expect("a torrent")
 }
 
+/// Waits until the torrent is in the list and `ok`. Saved torrents are restored in the
+/// background, so right after a start the list can still be empty.
 fn wait_for(e: &Engine, what: &str, ok: impl Fn(&TorrentRow) -> bool) -> TorrentRow {
     let end = Instant::now() + Duration::from_secs(30);
     loop {
-        let r = row(e);
-        if ok(&r) {
-            return r;
+        let r = e.snapshot().into_iter().find(|r| !r.pending);
+        if let Some(r) = r.as_ref().filter(|r| ok(r)) {
+            return r.clone();
         }
         assert!(Instant::now() < end, "never {what}: {r:?}");
         std::thread::sleep(Duration::from_millis(20));
