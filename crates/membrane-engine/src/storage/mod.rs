@@ -124,7 +124,12 @@ impl TorrentStorage for FileStorage {
                     .open(&path)
             }
             .with_context(|| format!("error opening {path:?}"))?;
-            files.push(TorrentFile::new(path, f));
+            // Closed again right away, like any file not in use: a torrent with tens of
+            // thousands of files would otherwise hold that many handles (past the open
+            // file limit on Linux) until they go idle.
+            let file = TorrentFile::new(path, f);
+            file.release();
+            files.push(file);
         }
         self.files = files;
         Ok(())

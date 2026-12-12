@@ -10,7 +10,7 @@ import { ResizeEdges, Chrome, DragArea, CaptionButtons } from "chrome.slint";
 import { Toolbar } from "toolbar.slint";
 import { Sidebar, SideItem, SideComputer } from "sidebar.slint";
 import { SettingsView, SettingsData, DayBar, LicenseLine, ControllerRow, AboutOverlay } from "settings.slint";
-import { ImportData, ImportSource, ImportPlace, ImportRow, ImportChip, ImportTile } from "import.slint";
+import { ImportData, ImportBusy, ImportSource, ImportPlace, ImportRow, ImportChip, ImportTile } from "import.slint";
 import { OptionsDialog, OptionsData, PromptDialog } from "torrent_dialogs.slint";
 import { CreatePage, CreateData } from "create.slint";
 import { StatsPage, StatsData, StatBar, TopRow } from "stats.slint";
@@ -310,7 +310,7 @@ export component AppWindow inherits Window {
 
     // A dialog or overlay is open over the window.
     property <bool> modal-open: root.add-open || root.remove-open || root.options-open
-        || root.prompt-open || root.about-slint-open || root.licenses-open;
+        || root.prompt-open || root.about-slint-open || root.licenses-open || ImportData.busy;
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -658,6 +658,13 @@ export component AppWindow inherits Window {
         delete-files <=> root.remove-delete-files;
         confirm => { root.remove-confirm(self.delete-files); }
         cancel => { root.remove-cancel(); }
+    }
+
+    if ImportData.busy: ImportBusy {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
     }
 
     // Scrollbars and other std widgets follow the app's theme, not only the system's:

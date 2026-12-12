@@ -3,7 +3,7 @@
 // file shows the page (docs/design/quiet-native: import mockups).
 
 import { Tokens, Icons, Icon, Check } from "theme.slint";
-import { DialogButton } from "dialogs.slint";
+import { DialogButton, Scrim, Panel } from "dialogs.slint";
 import { Toggle, Segmented, SettingRow, GroupHead, GroupNote } from "controls.slint";
 
 export struct ImportSource {
@@ -114,6 +114,18 @@ export global ImportData {
     in property <[ImportRow]> skipped;
     callback go-to-torrents();
     callback again();
+
+    // Adding the picked torrents: a card over the whole window until the engine has
+    // them all (a torrent with tens of thousands of files takes a while to set up).
+    in property <bool> busy;
+    in property <string> busy-title;
+    // "2 of 6 torrents added"
+    in property <string> busy-count;
+    // What takes the time, in words.
+    in property <string> busy-detail;
+    in property <float> busy-progress;
+    // Hide the card; adding goes on and the page shows the outcome when it is done.
+    callback hide-busy();
 }
 
 component Card inherits Rectangle {
@@ -722,6 +734,88 @@ export component ImportFoot inherits Rectangle {
                     enabled: ImportData.can-import;
                     clicked => { ImportData.import(); }
                 }
+            }
+        }
+    }
+}
+
+// Over the whole window while an import is being added. The caption buttons stay usable
+// (app.slint draws them over every overlay).
+export component ImportBusy inherits Rectangle {
+    Scrim { }
+    // Keys don't reach the list underneath; Escape hides the card.
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                ImportData.hide-busy();
+            }
+            accept
+        }
+    }
+    init => { fs.focus(); }
+    Panel {
+        width: 440px;
+        height: col.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        col := VerticalLayout {
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 20px;
+            padding-bottom: 18px;
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 8px;
+                    background: Tokens.row-selected;
+                    Icon { d: Icons.download; size: 18px; weight: 2; tint: Tokens.accent; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: ImportData.busy-title; color: Tokens.ink; font-size: 15px; font-weight: 600; overflow: elide; }
+                    Text { text: ImportData.busy-count; color: Tokens.ink-dim; font-size: 12.5px; }
+                }
+            }
+            Rectangle { height: 18px; }
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Tokens.track;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: max(parent.height, parent.width * clamp(ImportData.busy-progress, 0, 1));
+                    border-radius: 3px;
+                    background: Tokens.accent;
+                    animate width { duration: 300ms; easing: ease-out; }
+                }
+                // A soft light that keeps moving, so a long wait on one big torrent still
+                // looks alive.
+                Rectangle {
+                    property <float> t: Math.mod(animation-tick() / 1600ms, 1);
+                    width: 120px;
+                    x: -self.width + (parent.width + self.width) * self.t;
+                    background: @linear-gradient(90deg, Tokens.accent.with-alpha(0) 0%, Tokens.accent.with-alpha(0.35) 50%, Tokens.accent.with-alpha(0) 100%);
+                }
+            }
+            Rectangle { height: 12px; }
+            Text { text: ImportData.busy-detail; color: Tokens.ink-dim; font-size: 12.5px; wrap: word-wrap; }
+            Rectangle { height: 16px; }
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: "Hide this and Membrane keeps adding them.";
+                    color: Tokens.ink-faint;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+                DialogButton { text: "Hide"; clicked => { ImportData.hide-busy(); } }
             }
         }
     }
