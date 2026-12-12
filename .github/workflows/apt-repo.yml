@@ -1,0 +1,69 @@
+# Membrane's Debian package source on GitHub Pages: https://nukvah.github.io/membrane/apt/
+# The .deb adds it (/etc/apt/sources.list.d/membrane.sources), so updates arrive with the
+# system's updates and the app's "Update now" can install them.
+#
+# Runs when a release is published (drafts are not) and by hand. Holds the .deb of the newest
+# published release, signed with the repository secret APT_SIGNING_KEY (an armored OpenPGP
+# private key; its public half is packaging/linux/membrane-archive-keyring.gpg).
+# Needs Settings > Pages > Source: GitHub Actions. See packaging/update/README.md.
+name: Package source
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: The newest published .deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p site/apt
+          # "latest" is the newest published, non-prerelease one; none yet gives an empty source.
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'membrane_*_amd64.deb' --dir site/apt \
+            || echo "no published release yet"
+          ls -la site/apt
+      - name: Index and sign
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          test -n "$APT_SIGNING_KEY" || { echo "::error::secret APT_SIGNING_KEY is not set"; exit 1; }
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          cd site/apt
+          apt-ftparchive packages . > Packages
+          gzip -9 -k Packages
+          apt-ftparchive -o APT::FTPArchive::Release::Origin=Membrane \
+            -o APT::FTPArchive::Release::Label=Membrane release . > Release
+          gpg --batch --yes --clearsign -o InRelease Release
+          gpg --batch --yes -abs -o Release.gpg Release
+          cp ../../packaging/linux/membrane-archive-keyring.gpg .
+          cp ../../packaging/linux/membrane.sources .
+          cat Release
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

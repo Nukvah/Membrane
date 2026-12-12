@@ -40,6 +40,9 @@ http-body-util = "0.1"
 serde_json = "1"
 bytes = "1"
 aws-lc-rs = "1"
+# Update check and download (src/update.rs); reqwest and base64 are already linked through librqbit.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+base64 = "0.23"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -76,13 +79,16 @@ files, has a monthly data cap, speed limits, a tray icon and a download queue.""
 # $auto finds what is linked; the window system libraries are loaded at run time (winit), so
 # they are listed here.
 depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libwayland-client0, libdbus-1-3"
-recommends = "xdg-desktop-portal, xdg-utils"
+recommends = "xdg-desktop-portal, xdg-utils, pkexec"
 assets = [
     ["target/release/membrane", "usr/bin/", "755"],
     ["../../packaging/linux/membrane.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/io.github.nukvah.membrane.metainfo.xml", "usr/share/metainfo/", "644"],
     ["../../target/package/THIRD-PARTY-LICENSES.txt", "usr/share/doc/membrane/", "644"],
     ["../../packaging/linux/membrane.1", "usr/share/man/man1/", "644"],
+    # Membrane's package source (apt-repo.yml), so updates come with the system's updates.
+    ["../../packaging/linux/membrane.sources", "etc/apt/sources.list.d/", "644"],
+    ["../../packaging/linux/membrane-archive-keyring.gpg", "usr/share/keyrings/", "644"],
     ["../../LICENSE-MIT", "usr/share/doc/membrane/", "644"],
     ["../../LICENSE-APACHE", "usr/share/doc/membrane/", "644"],
     ["data/icon/app-16.png", "usr/share/icons/hicolor/16x16/apps/membrane.png", "644"],

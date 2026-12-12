@@ -3,6 +3,7 @@
 // through SettingsData. The sidebar (sidebar.slint) holds the page list while Settings is open.
 
 import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { UpdateData } from "update.slint";
 import { Tokens, Icons, Icon } from "theme.slint";
 import { Scrim, Panel, DialogHead, DialogFoot, DialogButton } from "dialogs.slint";
 import { Toggle, NumberBox, AmountBox, Segmented, LimitSlider, TileTitle, SettingRow, Middle, GroupHead, GroupNote, Pill } from "controls.slint";
@@ -1111,6 +1112,69 @@ component SlintBadge inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// Updates: state and Check now, the daily check, what happens when a version is ready, and on
+// Debian the package source (docs/design/updater).
+component UpdatesGroup inherits Group {
+    index: 12;
+    GroupHead { title: "Updates"; }
+    SettingRow {
+        inset: 18px;
+        label: UpdateData.status-title;
+        hint: UpdateData.status-text;
+        if (UpdateData.phase >= 1 && UpdateData.phase <= 3) || UpdateData.phase == 6: DialogButton {
+            height: 32px;
+            primary: true;
+            enabled: UpdateData.phase != 2;
+            text: UpdateData.card-button != "" ? UpdateData.card-button : "Downloading…";
+            clicked => { UpdateData.go(); }
+        }
+        if UpdateData.phase == 0 || UpdateData.phase == 5: DialogButton {
+            height: 32px;
+            enabled: !UpdateData.checking;
+            text: UpdateData.checking ? "Checking…" : "Check now";
+            clicked => { UpdateData.check-now(); }
+        }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Check for updates";
+        hint: "Once a day Membrane asks GitHub which version is newest. Nothing about you or your torrents is sent.";
+        Toggle { label: "Check for updates"; on <=> UpdateData.check-on; toggled => { UpdateData.settings-changed(); } }
+    }
+    if UpdateData.kind == 0: SettingRow {
+        inset: 18px;
+        label: "When an update is ready";
+        hint: "Downloads are about 10 MB, checked against Membrane's signature before use";
+        Segmented {
+            options: ["Download, then ask", "Install when I quit", "Only tell me"];
+            current <=> UpdateData.when;
+            picked => { UpdateData.settings-changed(); }
+        }
+    }
+    if UpdateData.apt-source >= 0: SettingRow {
+        inset: 18px;
+        label: "Use Membrane's package source";
+        hint: "Added with the .deb, so updates also arrive with Software updates and apt upgrade. Signed with Membrane's key. Changing it asks for your password.";
+        Toggle {
+            label: "Use Membrane's package source";
+            on: UpdateData.apt-source == 1;
+            enabled: !UpdateData.apt-busy;
+            toggled(on) => { UpdateData.set-apt-source(on); }
+        }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Release notes and older versions";
+        hint: "github.com/Nukvah/membrane/releases";
+        last: true;
+        DialogButton {
+            height: 32px;
+            text: "Open";
+            clicked => { UpdateData.open-page(); }
+        }
+    }
+}
+
 component AboutPage inherits VerticalLayout {
     callback show-slint();
     callback show-licenses();
@@ -1131,6 +1195,7 @@ component AboutPage inherits VerticalLayout {
             Text { text: "MIT or Apache-2.0"; color: Tokens.ink-faint; font-size: 12px; horizontal-alignment: center; }
         }
     }
+    UpdatesGroup { }
     Group {
         index: 12;
         GroupHead { title: "Built with"; }

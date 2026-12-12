@@ -23,6 +23,7 @@ pub struct Settings {
     pub seeding: Seeding,
     pub app: AppOptions,
     pub remote: Remote,
+    pub updates: Updates,
 }
 
 /// KB/s or MB/s, decimal like the rest of the app.
@@ -327,6 +328,33 @@ impl Default for AppOptions {
             short_file_names: true,
             inspector_width: 400.0,
         }
+    }
+}
+
+/// What happens once a new version is downloaded (Windows; apt always asks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateWhen {
+    /// Download it, then offer to restart.
+    #[default]
+    Ask,
+    /// Download it and install it when Membrane quits.
+    Quit,
+    /// Only say a new version is out; download when asked.
+    Tell,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Updates {
+    /// Once a day, fetch the newest release's manifest from GitHub (src/update.rs).
+    pub check: bool,
+    pub when: UpdateWhen,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self { check: true, when: UpdateWhen::Ask }
     }
 }
 

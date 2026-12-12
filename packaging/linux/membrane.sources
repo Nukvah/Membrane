@@ -1,0 +1,8 @@
+# Membrane's package source: new versions of Membrane arrive with the system's updates.
+# Added by the membrane package. To stop it, set "Enabled: no" (or use Settings > About >
+# Updates in Membrane); it is removed with the package.
+Types: deb
+URIs: https://nukvah.github.io/membrane/apt/
+Suites: ./
+Signed-By: /usr/share/keyrings/membrane-archive-keyring.gpg
+Enabled: yes

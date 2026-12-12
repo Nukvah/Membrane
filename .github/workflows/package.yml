@@ -1,6 +1,8 @@
 # The release packages: a Windows installer and a Debian .deb.
 # Runs by hand (Actions > Packages > Run workflow), on pull requests that touch packaging,
-# and on a pushed version tag (v0.1.0), which also drafts a GitHub release with both files.
+# and on a pushed version tag (v0.1.0), which also drafts a GitHub release with both files and
+# the update manifest. Publishing that draft is what makes the update reach users: the app only
+# sees published releases, and apt-repo.yml then adds the .deb to the package source.
 name: Packages
 
 on:
@@ -75,6 +77,8 @@ jobs:
           apt-get install -y ./target/package/membrane_*_amd64.deb
           test -x /usr/bin/membrane
           grep -q 'x-scheme-handler/magnet=membrane.desktop' /usr/share/applications/mimeinfo.cache
+          test -f /etc/apt/sources.list.d/membrane.sources
+          test -f /usr/share/keyrings/membrane-archive-keyring.gpg
           apt-get remove -y membrane
           test ! -e /usr/bin/membrane
       - uses: actions/upload-artifact@v4
@@ -90,14 +94,27 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # latest.json + signature: what the app's update check reads (src/update.rs). The key is
+      # the repository secret UPDATE_SIGNING_KEY (packaging/update/README.md).
+      - name: Update manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          test -n "$UPDATE_SIGNING_KEY" || { echo "::error::secret UPDATE_SIGNING_KEY is not set"; exit 1; }
+          umask 077
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update-key.pem"
+          packaging/update/latest.sh "${GITHUB_REF_NAME#v}" dist "$RUNNER_TEMP/update-key.pem"
+          rm "$RUNNER_TEMP/update-key.pem"
+          cat dist/latest.json
       - name: Draft a release with both packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
             --title "Membrane ${GITHUB_REF_NAME#v}" --generate-notes \
-            dist/Membrane-*-setup-x64.exe dist/membrane_*_amd64.deb
+            dist/Membrane-*-setup-x64.exe dist/membrane_*_amd64.deb dist/latest.json dist/latest.json.sig

@@ -6,6 +6,7 @@
 import { Tokens, Icon, Icons } from "theme.slint";
 import { DragArea } from "chrome.slint";
 import { SettingsData } from "settings.slint";
+import { UpdateCard, UpdateData } from "update.slint";
 
 export struct SideItem {
     label: string,
@@ -205,6 +206,11 @@ export component Sidebar inherits Rectangle {
             }
         }
         Rectangle { vertical-stretch: 1; }
+        // A new version, or "Updated to …" once after an update.
+        if !root.settings-open && !UpdateData.card-hidden && UpdateData.phase != 0 && UpdateData.phase != 4: VerticalLayout {
+            padding-bottom: 8px;
+            UpdateCard { }
+        }
         Rectangle { height: 1px; background: Tokens.line; }
         if root.settings-open: HorizontalLayout {
             padding-left: 10px;
