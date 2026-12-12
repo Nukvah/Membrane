@@ -71,6 +71,7 @@ jobs:
         run: |
           desktop-file-validate packaging/linux/io.github.nukvah.membrane.desktop
           appstreamcli validate --no-net packaging/linux/io.github.nukvah.membrane.metainfo.xml
+          appstreamcli validate --no-net target/package/membrane-swcatalog.xml
           lintian --suppress-tags initial-upload-closes-no-bugs target/package/*.deb
           apt-get install -y ./target/package/membrane_*_amd64.deb
           test -x /usr/bin/membrane
