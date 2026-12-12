@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Race torrent clients through swarmbench's made-up swarms, on localhost only.
 
-    python3 tools/swarmbench/bench.py [--clients membrane,rqbit,libtorrent,qbittorrent,transmission]
+    python3 tools/swarmbench/bench.py [--clients membrane,qbittorrent,libtorrent,rtorrent,aria2,anacrolix]
                                       [--scenarios rare,mixed,slowtail] [--seeds 1,2,3]
-                                      [--out DIR] [--membrane-target DIR]
+                                      [--out DIR] [--membrane-target DIR] [--membrane-label NAME]
 
 Every client downloads the same torrent from the same made-up peers, under the same line cap
 (enforced by the swarm, not by the client), with its own default settings except: DHT, peer
@@ -17,6 +17,9 @@ Clients:
   libtorrent    libtorrent 2.x through its Python binding (`pip install libtorrent`), defaults
   qbittorrent   qbittorrent-nox (libtorrent with qBittorrent's settings)
   transmission  transmission-daemon
+  aria2         aria2c, an engine of its own (apt install aria2)
+  rtorrent      rTorrent, libtorrent-rakshasa, unrelated to libtorrent (apt install rtorrent)
+  anacrolix     anacrolix/torrent's CLI, in Go (go install github.com/anacrolix/torrent/cmd/torrent@latest)
 
 Writes OUT/<scenario>/<client>-<seed>.json and OUT/summary.json, and prints a table of medians.
 """
@@ -260,7 +263,51 @@ class Transmission(Client):
         raise RuntimeError("transmission RPC never answered")
 
 
-CLIENTS = {c.name: c for c in (Membrane, Rqbit, Libtorrent, Qbittorrent, Transmission)}
+class Aria2(Client):
+    name = "aria2"
+
+    def start(self, torrent):
+        (self.work / "dl").mkdir()
+        self.spawn(["aria2c", "--enable-dht=false", "--enable-dht6=false", "--enable-peer-exchange=false",
+                    "--bt-enable-lpd=false", "--enable-color=false", "--summary-interval=0",
+                    f"--listen-port={CLIENT_PORT}", f"--dir={self.work / 'dl'}", "--seed-ratio=0.0",
+                    "--seed-time=60", str(torrent)])
+
+
+class Rtorrent(Client):
+    name = "rtorrent"
+
+    def start(self, torrent):
+        (self.work / "dl").mkdir()
+        (self.work / "session").mkdir()
+        rc = self.work / "rtorrent.rc"
+        rc.write_text(textwrap.dedent(f"""
+            directory.default.set = {self.work / 'dl'}
+            session.path.set = {self.work / 'session'}
+            network.port_range.set = {CLIENT_PORT}-{CLIENT_PORT}
+            network.port_random.set = no
+            dht.mode.set = disable
+            protocol.pex.set = no
+            trackers.use_udp.set = no
+            protocol.encryption.set = allow_incoming,try_outgoing,enable_retry
+            system.daemon.set = true
+            load.start = {torrent}
+        """))
+        self.spawn(["rtorrent", "-n", "-o", f"import={rc}"])
+
+
+class Anacrolix(Client):
+    name = "anacrolix"
+
+    def start(self, torrent):
+        exe = shutil.which("torrent") or str(Path.home() / "go/bin/torrent")
+        (self.work / "dl").mkdir()
+        self.spawn([exe, "download", f"--addr=:{CLIENT_PORT}", "--dht=false", "--pex=false",
+                    "--no-utp-peers", "--no-ipv6", "--no-port-forward", "--no-webtorrent", "--seed", str(torrent)],
+                   cwd=self.work / "dl")
+
+
+CLIENTS = {c.name: c for c in (Membrane, Rqbit, Libtorrent, Qbittorrent, Transmission, Aria2, Rtorrent, Anacrolix)}
 
 
 # ---------------------------------------------------------------- one run
@@ -308,7 +355,7 @@ def med(rows, key):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--clients", default=",".join(CLIENTS))
+    ap.add_argument("--clients", default="membrane,qbittorrent,libtorrent,rtorrent,aria2,anacrolix")
     ap.add_argument("--scenarios", default="rare,mixed,slowtail")
     ap.add_argument("--seeds", default="1,2,3")
     ap.add_argument("--out", type=Path, default=Path("/tmp/swarmbench-out"))

@@ -75,6 +75,10 @@ struct Stats {
     sent_blocks: Vec<Vec<bool>>,
     missing: Vec<u32>,
     complete_at: Vec<Option<f64>>,
+    /// The peer that sent each piece's last missing block.
+    last_peer: Vec<Option<usize>>,
+    /// Per piece: each peer that sent a block of it, with the time of its first one.
+    senders: Vec<Vec<(usize, f64)>>,
     have_at: Vec<Option<f64>>,
     completed: usize,
     haves: usize,
@@ -120,6 +124,11 @@ impl Swarm {
         s.per_peer[peer] += u64::from(len);
         s.first_block.get_or_insert(now);
         let p = piece as usize;
+        if let Some(v) = s.senders.get_mut(p)
+            && !v.iter().any(|(q, _)| *q == peer)
+        {
+            v.push((peer, now));
+        }
         let mut newly = 0;
         for b in begin / BLOCK..(begin + len).div_ceil(BLOCK) {
             if let Some(x) = s.sent_blocks[p].get_mut(b as usize)
@@ -133,6 +142,7 @@ impl Swarm {
             s.missing[p] -= newly;
             if s.missing[p] == 0 {
                 s.complete_at[p] = Some(now);
+                s.last_peer[p] = Some(peer);
                 s.completed += 1;
                 s.last_complete = Some(Instant::now());
             }
@@ -471,6 +481,8 @@ async fn run(
     let mut stats = Stats {
         missing: Vec::with_capacity(n),
         complete_at: vec![None; n],
+        last_peer: vec![None; n],
+        senders: vec![Vec::new(); n],
         have_at: vec![None; n],
         per_peer: vec![0; sc.peers.len()],
         connections: vec![0; sc.peers.len()],
@@ -591,6 +603,8 @@ async fn run(
             "sent": s.per_peer[i], "connections": s.connections[i],
         })).collect::<Vec<_>>(),
         "piece_done_s": done.iter().map(|d| d.map(r2)).collect::<Vec<_>>(),
+        "piece_last_peer": s.last_peer,
+        "piece_senders": s.senders,
     });
     std::fs::write(dir.join("result.json"), serde_json::to_vec_pretty(&result)?)?;
     println!("done {reason}");

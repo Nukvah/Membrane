@@ -1154,6 +1154,9 @@ enum AddRequest {
     AlreadyRequested,
 }
 
+/// How long a peer with nothing to fetch waits before looking for a slow piece to take over.
+const RETRY_TAKE_OVER: Duration = Duration::from_millis(250);
+
 /// How many seconds of a peer's speed we keep asked for: enough to cover the round trip
 /// and keep the line full, little enough that a slow peer doesn't sit on pieces that faster
 /// peers could have fetched (libtorrent keeps 3 s).
@@ -1644,7 +1647,7 @@ impl PeerHandler {
         Ok(())
     }
 
-    /// Acquire a piece for this peer: try steal (10x) → reserve → steal (3x).
+    /// Acquire a piece for this peer: try steal (10x) → reserve → steal (2x).
     ///
     /// Returns the piece index to download, or None if no pieces are available.
     fn acquire_next_piece(&self) -> crate::bt::Result<Option<ValidPieceIndex>> {
@@ -1655,6 +1658,16 @@ impl PeerHandler {
 
         // Steal info to process after releasing the peer lock
         let mut steal_info: Option<(SocketAddr, ValidPieceIndex)> = None;
+        // How long this peer takes for a piece at the speed it sends now. The time from
+        // reserving a piece to finishing it would also count the wait behind its queue.
+        let rate = self.lock_flow_control("piece time").rate;
+        let peer_avg_time = if rate > 0.0 {
+            Some(Duration::from_secs_f64(
+                f64::from(self.state.lengths.default_piece_length()) / rate,
+            ))
+        } else {
+            self.counters.average_piece_download_time()
+        };
 
         let result = self
             .state
@@ -1673,7 +1686,7 @@ impl PeerHandler {
                 let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
                 let result = pieces.acquire_piece(AcquireRequest {
                     peer: self.addr,
-                    peer_avg_time: self.counters.average_piece_download_time(),
+                    peer_avg_time,
                     file_priorities,
                     first_files: *membrane_first_files,
                     file_infos: &self.state.metadata.file_infos,
@@ -2013,7 +2026,7 @@ impl PeerHandler {
             update_interest(self, true, &mut interested)?;
             self.wait_for_request_slot().await;
 
-            // Acquire a piece using the strategy: try steal (10x) → reserve → steal (3x).
+            // Acquire a piece using the strategy: try steal (10x) → reserve → steal (2x).
             let new_piece_notify = self.state.new_pieces_notify.notified();
             let next = match self.acquire_next_piece()? {
                 Some(next) => next,
@@ -2023,13 +2036,9 @@ impl PeerHandler {
                         update_interest(self, false, &mut interested)?;
                         continue;
                     }
-                    match tokio::time::timeout(
-                        // Half of default rw timeout not to race with it.
-                        Duration::from_secs(5),
-                        new_piece_notify,
-                    )
-                    .await
-                    {
+                    // Everything it has that we want is being fetched from others: one of
+                    // those pieces may soon be slow enough to take over, so look again soon.
+                    match tokio::time::timeout(RETRY_TAKE_OVER, new_piece_notify).await {
                         Ok(()) => debug!("woken up, new pieces might be available"),
                         Err(_) => debug!("woken up by sleep timer"),
                     }

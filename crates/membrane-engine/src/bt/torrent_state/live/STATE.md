@@ -225,6 +225,6 @@ Care must be taken when modifying state transition logic to maintain this orderi
 
 1. **Try steal (10x threshold)** - Very slow peers get pieces stolen first
 2. **Try reserve** - Check priority pieces, then queue_pieces
-3. **Try steal (3x threshold)** - Moderately slow peers as fallback
+3. **Try steal (2x threshold)** - Moderately slow peers as fallback; a peer left with nothing to fetch looks again every 250 ms
 
 This balances fairness with efficiency - we prefer reserving new pieces but will steal from slow peers to avoid bottlenecks.
