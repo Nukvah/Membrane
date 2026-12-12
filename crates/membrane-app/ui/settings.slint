@@ -1144,7 +1144,7 @@ component UpdatesGroup inherits Group {
     if UpdateData.kind == 0: SettingRow {
         inset: 18px;
         label: "When an update is ready";
-        hint: "Downloads are about 10 MB, checked against Membrane's signature before use";
+        hint: "Signed downloads of about 10 MB";
         Segmented {
             options: ["Download, then ask", "Install when I quit", "Only tell me"];
             current <=> UpdateData.when;
