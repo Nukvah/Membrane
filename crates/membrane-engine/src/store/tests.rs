@@ -227,3 +227,43 @@ fn a_damaged_older_session_is_put_aside() {
     assert!(dir.join("session.json.damaged").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_restored_torrent_is_not_written_again() {
+    let dir = folder("restore-no-write");
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        s.store(saved(0, 1)).await.unwrap();
+        drop(s);
+        let list = dir.join(LIST_FILE);
+        let file = dir.join(format!("{:?}.torrent", hash(1)));
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        for f in [&list, &file] {
+            std::fs::File::options()
+                .write(true)
+                .open(f)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+
+        let s = TorrentStore::open(&dir).unwrap();
+        for t in s.load_all().await.unwrap() {
+            s.store(t).await.unwrap();
+        }
+        for f in [&list, &file] {
+            assert_eq!(
+                std::fs::metadata(f).unwrap().modified().unwrap(),
+                old,
+                "{f:?} was written"
+            );
+        }
+
+        // A real change is still saved.
+        let mut changed = saved(0, 1);
+        changed.paused = false;
+        s.store(changed).await.unwrap();
+        assert_ne!(std::fs::metadata(&list).unwrap().modified().unwrap(), old);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -81,6 +81,7 @@ slint::include_modules!();
 const NOTICE_TIME: Duration = Duration::from_secs(8);
 
 fn main() -> anyhow::Result<()> {
+    let launched = Instant::now();
     // A hidden window (closed to the tray) gives back its pixel buffer: Slint drops the
     // native window and its software-rendering surface, and makes a new one when shown.
     // SAFETY: set before any other thread is started.
@@ -98,6 +99,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     raise_open_file_limit();
+    // How long each part of the start takes, in the log (RUST_LOG=membrane=info, the default).
+    let step = |what: &str| tracing::info!("start: {what} at {} ms", launched.elapsed().as_millis());
 
     let mut dir: Option<PathBuf> = None;
     let mut state: Option<PathBuf> = paths::state_dir();
@@ -165,9 +168,11 @@ fn main() -> anyhow::Result<()> {
         },
         None => instance::Guard::none(),
     };
+    step("single instance checked");
     let store = settings::Store::load(settings_path);
     scale::apply(store.settings.app.interface_size);
     chrome::select_backend();
+    step("settings read");
     let env_limit = |k: &str| {
         std::env::var(k)
             .ok()
@@ -187,16 +192,13 @@ fn main() -> anyhow::Result<()> {
             .unwrap_or_default(),
         env_limits: (env_limit("MEMBRANE_DOWN_LIMIT"), env_limit("MEMBRANE_UP_LIMIT")),
     };
-    let started = Instant::now();
     let engine = Rc::new(Engine::start(base.options(&store.settings))?);
-    tracing::info!(
-        "engine up with {} saved torrents in {} ms",
-        engine.snapshot().len(),
-        started.elapsed().as_millis()
-    );
+    // Saved torrents come back in the background; the log says when they're all in.
+    step("engine up");
     let today = chrono::Local::now().date_naive();
 
     let ui = AppWindow::new()?;
+    step("window made");
     ui.set_app_icon(app_icon());
     let icons: file_icons::SharedIcons = Default::default();
     let mut app = App {
@@ -208,7 +210,7 @@ fn main() -> anyhow::Result<()> {
         usage: usage::Usage::load(state.as_deref(), today),
         meta: rules::Meta::load(state.as_deref()),
         queue: rules::Queue::default(),
-        finished: None,
+        downloading: HashSet::new(),
         moving: HashSet::new(),
         restart_at: None,
         last_save: Instant::now(),
@@ -269,6 +271,7 @@ fn main() -> anyhow::Result<()> {
         relaunch: None,
     };
     drop(engine);
+    step("app state loaded");
     app.after_engine_start();
     app.sync_remote();
     app.apply_theme(&ui);
@@ -305,11 +308,13 @@ fn main() -> anyhow::Result<()> {
         app.check_handler(ui);
         update_view::Updater::start(app, ui);
     });
+    step("first look at the list");
     if start_hidden {
         with_app(|app, _| app.hidden = true);
     } else {
         ui.show()?;
         chrome::fit_to_screen();
+        step("window shown");
     }
     if let Some(client) = open_import {
         with_app(move |app, ui| app.open_import(ui, Some(client)));
@@ -324,6 +329,10 @@ fn main() -> anyhow::Result<()> {
     });
 
     let _rss_timer = rss_logger(ui.as_weak());
+    // Runs once the event loop is going: the window has had its first paint by then.
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        tracing::info!("start: ready at {} ms", launched.elapsed().as_millis())
+    });
 
     slint::run_event_loop_until_quit()?;
     drop(timer);
@@ -807,8 +816,8 @@ struct App {
     usage: usage::Usage,
     meta: rules::Meta,
     queue: rules::Queue,
-    /// Torrents seen finished, to notice the moment one finishes. `None` until the first look.
-    finished: Option<HashSet<usize>>,
+    /// Torrents seen downloading in this run, to notice the moment one finishes.
+    downloading: HashSet<usize>,
     /// Torrents being moved out of the unfinished folder.
     moving: HashSet<usize>,
     restart_at: Option<Instant>,
@@ -1762,17 +1771,22 @@ impl App {
             .filter(|r| !r.pending && r.total_bytes > 0 && r.done_bytes >= r.total_bytes)
             .map(|r| r.id)
             .collect();
-        if let Some(before) = &self.finished
-            && s.app.notify_finished
-        {
-            for r in rows
-                .iter()
-                .filter(|r| done.contains(&r.id) && !before.contains(&r.id) && !self.imported_done.contains(&r.info_hash))
-            {
-                notify::send("Download finished", &r.name);
+        // Only a torrent seen downloading in this run can finish now. One restored at
+        // start shows 0 % while its saved progress is read (and comes into the list a
+        // moment after the window opens), so "wasn't done a second ago" isn't enough.
+        for r in &rows {
+            if done.contains(&r.id) {
+                if self.downloading.remove(&r.id)
+                    && s.app.notify_finished
+                    && !self.imported_done.contains(&r.info_hash)
+                {
+                    notify::send("Download finished", &r.name);
+                }
+            } else if matches!(r.status, Status::Downloading | Status::Stalled | Status::Fetching) {
+                self.downloading.insert(r.id);
             }
         }
-        self.finished = Some(done.clone());
+        self.downloading.retain(|id| rows.iter().any(|r| r.id == *id));
         if !self.meta.staged.is_empty() {
             let candidates: Vec<usize> = done.iter().copied().filter(|id| !self.moving.contains(id)).collect();
             for id in candidates {
@@ -1814,15 +1828,21 @@ impl App {
         let over = s.cap.on && cap > 0 && used >= cap;
         self.check_cap(ui, &rows, used, cap, over);
 
-        // Download queue (held while the cap has paused everything).
+        // Download queue (held while the cap has paused everything). It waits until every
+        // saved torrent is back: with half the list it would start one too many, then
+        // pause the newest a moment later.
         let hold = over && s.cap.action == CapAction::Pause;
-        let step = self.queue.step(
+        let step = if engine.restoring() {
+            Default::default()
+        } else {
+            self.queue.step(
             &rows,
             &mut self.meta,
             s.connections.active_downloads,
             hold,
             Instant::now(),
-        );
+            )
+        };
         if !step.pause.is_empty() {
             engine.pause(&step.pause);
         }

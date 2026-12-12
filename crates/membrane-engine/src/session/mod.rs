@@ -122,6 +122,8 @@ pub struct Session {
     /// Handshakes read from incoming connections from public addresses.
     /// Any at all means the listening port is reachable from the internet.
     membrane_incoming_public: AtomicU64,
+    /// Saved torrents are still being added back after the start.
+    pub(crate) membrane_restoring: std::sync::atomic::AtomicBool,
     /// Checks a torrent's files when it starts.
     pub(crate) membrane_checker: Arc<dyn crate::bt::storage::check::TorrentChecker>,
 }
@@ -332,6 +334,11 @@ impl Session {
         fut: impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
     ) {
         spawn_with_cancel(span, name, self.cancellation_token.clone(), fut);
+    }
+
+    /// Saved torrents are still coming back after the start: the list isn't complete yet.
+    pub fn membrane_restoring(&self) -> bool {
+        self.membrane_restoring.load(Ordering::Acquire)
     }
 
     pub(crate) fn rs(&self) -> Option<tracing::Id> {
