@@ -1,0 +1,3 @@
+# Membrane is not in Debian's archive: like other apps shipped outside it, its .deb brings its own
+# package source so that updates arrive (packaging/update/README.md).
+membrane: package-installs-apt-sources [etc/apt/sources.list.d/membrane.sources]

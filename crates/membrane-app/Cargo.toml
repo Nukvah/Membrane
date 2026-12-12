@@ -89,6 +89,7 @@ assets = [
     # Membrane's package source (apt-repo.yml), so updates come with the system's updates.
     ["../../packaging/linux/membrane.sources", "etc/apt/sources.list.d/", "644"],
     ["../../packaging/linux/membrane-archive-keyring.gpg", "usr/share/keyrings/", "644"],
+    ["../../packaging/linux/membrane.lintian-overrides", "usr/share/lintian/overrides/membrane", "644"],
     ["../../LICENSE-MIT", "usr/share/doc/membrane/", "644"],
     ["../../LICENSE-APACHE", "usr/share/doc/membrane/", "644"],
     ["data/icon/app-16.png", "usr/share/icons/hicolor/16x16/apps/membrane.png", "644"],
