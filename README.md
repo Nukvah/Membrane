@@ -42,11 +42,14 @@
     Or Linked: pair two Membranes with a one-time code, then pick the other computer in the
     sidebar to see its list here and add, pause, resume and remove there, over an encrypted
     connection.
+  - **Import:** bring torrents over from qBittorrent or Transmission with their folders,
+    file names, progress and labels, so finished data is reused instead of downloaded again.
 - **Desktop:** tray icon with speeds and Pause all, close to tray, one window that takes over
   magnet links and `.torrent` files opened from elsewhere, and a handler for both.
 
 <p align="center">
-  <img src="docs/screenshots/settings-general.png" width="70%" alt="Settings, General">
+  <img src="docs/screenshots/settings-general.png" width="49%" alt="Settings, General">
+  <img src="docs/screenshots/settings-import.png" width="49%" alt="Settings, Import from qBittorrent">
 </p>
 
 ## Status
