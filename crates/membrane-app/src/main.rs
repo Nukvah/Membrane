@@ -50,6 +50,7 @@ mod tree_model;
 mod update;
 mod update_view;
 mod usage;
+mod welcome;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland_drop;
 mod window_state;
@@ -105,12 +106,23 @@ fn main() -> anyhow::Result<()> {
     let mut background = false;
     let mut quit = false;
     let mut after_update = false;
+    // Kept for a restart: where this run keeps its things.
+    let mut relaunch_args: Vec<String> = Vec::new();
+    let mut open_import: Option<import::Client> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--dir" => dir = args.next().map(PathBuf::from),
+            "--dir" => {
+                dir = args.next().map(PathBuf::from);
+                if let Some(d) = &dir {
+                    relaunch_args.extend(["--dir".into(), d.display().to_string()]);
+                }
+            }
             "--state" => {
                 state = args.next().map(PathBuf::from);
+                if let Some(d) = &state {
+                    relaunch_args.extend(["--state".into(), d.display().to_string()]);
+                }
                 settings_path = state.as_ref().map(|s| s.join("settings.toml"));
             }
             "--no-state" => {
@@ -121,6 +133,14 @@ fn main() -> anyhow::Result<()> {
             "--quit" => quit = true,
             // The updater started this one: wait for the old one to be gone.
             "--after-update" => after_update = true,
+            // Restarted from the welcome page, which was asked to bring torrents over.
+            "--open-import" => {
+                open_import = match args.next().as_deref() {
+                    Some("qbittorrent") => Some(import::Client::Qbit),
+                    Some("transmission") => Some(import::Client::Transmission),
+                    _ => None,
+                }
+            }
             _ => sources.push(a),
         }
     }
@@ -245,6 +265,8 @@ fn main() -> anyhow::Result<()> {
         remotes_model: Rc::new(VecModel::default()),
         computers_model: Rc::new(VecModel::default()),
         updater: update_view::Updater::new(state.clone()),
+        welcome: None,
+        relaunch: None,
     };
     drop(engine);
     app.after_engine_start();
@@ -266,6 +288,9 @@ fn main() -> anyhow::Result<()> {
     app.push_computers(&ui);
     app.window.apply(&ui);
     app.sync_tray();
+    if welcome::wanted(&app) {
+        app.open_welcome(&ui);
+    }
     if app.settings.settings.app.open_at_login {
         // Keep the entry pointing at this program, with --background.
         let _ = autostart::set(true);
@@ -273,6 +298,7 @@ fn main() -> anyhow::Result<()> {
     let start_hidden = background && sources.is_empty() && app.tray.is_some();
     APP.with(|a| *a.borrow_mut() = Some((app, ui.as_weak())));
     wire(&ui);
+    welcome::wire(&ui);
     instance.listen(|args| with_app_later(move |app, ui| app.incoming(ui, args)));
     with_app(|app, ui| {
         app.refresh(ui);
@@ -284,6 +310,9 @@ fn main() -> anyhow::Result<()> {
     } else {
         ui.show()?;
         chrome::fit_to_screen();
+    }
+    if let Some(client) = open_import {
+        with_app(move |app, ui| app.open_import(ui, Some(client)));
     }
     if !sources.is_empty() {
         with_app(move |app, ui| app.open_sources(ui, sources, false));
@@ -300,8 +329,10 @@ fn main() -> anyhow::Result<()> {
     drop(timer);
     // Save what was counted, then drop the UI state and the engine.
     let mut on_exit = update_view::OnExit::Nothing;
+    let mut relaunch = None;
     APP.with(|a| {
         if let Some((app, _)) = a.borrow_mut().as_mut() {
+            relaunch = app.relaunch.take();
             app.usage.save();
             app.meta.save();
             app.tray = None;
@@ -318,6 +349,11 @@ fn main() -> anyhow::Result<()> {
     };
     if let Err(e) = started {
         tracing::warn!("update: {e:#}");
+    }
+    if let Some(more) = relaunch
+        && let Err(e) = welcome::relaunch(&relaunch_args, &more)
+    {
+        tracing::warn!("restarting: {e:#}");
     }
     Ok(())
 }
@@ -848,6 +884,10 @@ struct App {
     remotes_model: Rc<VecModel<ControllerRow>>,
     computers_model: Rc<VecModel<SideComputer>>,
     updater: update_view::Updater,
+    /// The welcome page is open (first start): what it opened with.
+    welcome: Option<welcome::Opened>,
+    /// Start Membrane again once this one has quit (a new Interface size on the welcome page).
+    relaunch: Option<Vec<String>>,
 }
 
 impl App {
@@ -2552,6 +2592,7 @@ impl App {
             self.state.as_ref().map_or(String::new(), |p| p.display().to_string()).into(),
         );
         self.push_remote(ui);
+        self.push_skip_note(ui);
     }
 
     /// The parts of the settings pages that change by themselves.

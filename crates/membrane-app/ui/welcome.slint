@@ -1,0 +1,375 @@
+// The first start: a few quick settings, an offer to bring torrents over from another app,
+// and Skip (docs/design/welcome). Most rows are the same settings as Settings › General and
+// Speed & data, bound to `SettingsData`, so a change applies right away; Skip puts back what
+// was there when the page opened. Rust: src/welcome.rs.
+
+import { ScrollView } from "std-widgets.slint";
+import { Tokens, Icons, Icon } from "theme.slint";
+import { DialogButton } from "dialogs.slint";
+import { Toggle, Segmented, SettingRow, NumberBox, AmountBox, Middle } from "controls.slint";
+import { Chrome, DragArea, CaptionButtons } from "chrome.slint";
+import { SettingsData } from "settings.slint";
+import { UpdateData } from "update.slint";
+
+export global WelcomeData {
+    in-out property <bool> open;
+    // The save folder, shortened (~/Downloads/Membrane); also under the empty list.
+    in property <string> folder;
+    // Another app with torrents was found: its name, "qB" / "Tr" and how many it has.
+    in property <bool> found;
+    in property <int> client; // 0 qBittorrent, 1 Transmission
+    in property <string> found-title;
+    in property <string> found-hint;
+    in-out property <int> bring: 1; // 0 not now, 1 bring them over
+    // Make Membrane the app for magnet links and .torrent files (when Start is clicked).
+    in-out property <bool> handler-on: true;
+    in property <string> handler-hint;
+    // Speed limits as typed; empty: none.
+    in-out property <string> down;
+    in-out property <string> up;
+    callback limits-edited();
+    in property <string> scale-hint;
+    // The Interface size this run started with (a change restarts Membrane on Start).
+    in property <int> size-at-start;
+    in property <string> skip-note;
+    callback start();
+    callback skip();
+}
+
+component Section inherits Text {
+    color: Tokens.ink-faint;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+component Card inherits Rectangle {
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: Tokens.line;
+    border-radius: 12px;
+    VerticalLayout {
+        @children
+    }
+}
+
+// The other app's monogram, its torrents and Not now / Bring them over.
+component ImportOffer inherits Rectangle {
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: Tokens.row-selected-line;
+    border-radius: 12px;
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        Middle {
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 9px;
+                background: WelcomeData.client == 0 ? Tokens.row-selected : Tokens.peach-strong;
+                Text {
+                    text: WelcomeData.client == 0 ? "qB" : "Tr";
+                    color: WelcomeData.client == 0 ? Tokens.accent : Tokens.warn;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: WelcomeData.found-title; color: Tokens.ink; font-size: 13.5px; font-weight: 500; wrap: word-wrap; }
+            Text { text: WelcomeData.found-hint; color: Tokens.ink-dim; font-size: 12.5px; wrap: word-wrap; }
+        }
+        Middle {
+            Segmented {
+                options: ["Not now", "Bring them over"];
+                current <=> WelcomeData.bring;
+            }
+        }
+    }
+}
+
+export component WelcomePage inherits Rectangle {
+    in property <bool> maximized;
+    callback drag();
+    callback toggle-maximized();
+    callback minimize();
+    callback close();
+    background: Tokens.insp;
+    // Nothing underneath takes clicks.
+    TouchArea { }
+    VerticalLayout {
+        // Title bar: the name on the left, the window's buttons on the right.
+        Rectangle {
+            height: Chrome.bar-height;
+            background: Tokens.surface;
+            DragArea {
+                drag => { root.drag(); }
+                toggle-maximized => { root.toggle-maximized(); }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                spacing: 9px;
+                Middle {
+                    Image { width: 22px; height: 22px; source: Tokens.dark ? Tokens.mark-white : Tokens.mark; }
+                }
+                Text { text: "Membrane"; color: Tokens.ink; font-size: 14.5px; font-weight: 600; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                CaptionButtons {
+                    maximized: root.maximized;
+                    toggle-maximized => { root.toggle-maximized(); }
+                    minimize => { root.minimize(); }
+                    close => { root.close(); }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.line; }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 26px;
+                padding-bottom: 24px;
+                padding-left: 24px;
+                padding-right: 24px;
+                VerticalLayout {
+                    width: min(640px, root.width - 48px);
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 16px;
+                        padding-bottom: 6px;
+                        Image { width: 52px; height: 52px; source: Tokens.dark ? Tokens.mark-large-white : Tokens.mark-large; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text { text: "Welcome to Membrane"; color: Tokens.ink; font-size: 23px; font-weight: 600; }
+                            Text {
+                                text: "A few quick choices to start. You can change all of them later in Settings.";
+                                color: Tokens.ink-dim;
+                                font-size: 13.5px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if WelcomeData.found: ImportOffer { }
+
+                    Section { text: "Downloads"; }
+                    Card {
+                        SettingRow {
+                            inset: 16px;
+                            label: "Save torrents to";
+                            hint: "You can star more folders later";
+                            Rectangle {
+                                height: 32px;
+                                width: min(folder-row.preferred-width, 240px);
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Tokens.dialog-line;
+                                background: Tokens.surface;
+                                clip: true;
+                                folder-row := HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 7px;
+                                    Middle { Icon { d: Icons.folder; size: 15px; tint: Tokens.ink-faint; } }
+                                    Text { text: WelcomeData.folder; color: Tokens.ink; font-size: 13.5px; vertical-alignment: center; overflow: elide; }
+                                }
+                            }
+                            DialogButton { height: 32px; text: "Change…"; clicked => { SettingsData.change-folder(); } }
+                        }
+                        SettingRow {
+                            inset: 16px;
+                            last: true;
+                            label: "Open magnet links and .torrent files";
+                            hint: SettingsData.handler-is-membrane ? "Membrane opens them already" : WelcomeData.handler-hint;
+                            if SettingsData.handler-is-membrane: Toggle { label: "Open magnet links and .torrent files"; on: true; enabled: false; }
+                            if !SettingsData.handler-is-membrane: Toggle { label: "Open magnet links and .torrent files"; on <=> WelcomeData.handler-on; }
+                        }
+                    }
+
+                    Section { text: "Speed and data"; }
+                    Card {
+                        SettingRow {
+                            inset: 16px;
+                            label: "Limit speed";
+                            hint: "Leave empty for no limit. Scheduled limits are in Settings.";
+                            Middle { Icon { d: Icons.arrow-down-long; size: 14px; weight: 2; tint: Tokens.down; } }
+                            NumberBox {
+                                width: 104px;
+                                label: "Download limit";
+                                placeholder: "None";
+                                suffix: "MB/s";
+                                text <=> WelcomeData.down;
+                                done => { WelcomeData.limits-edited(); }
+                            }
+                            Middle { Icon { d: Icons.arrow-up-long; size: 14px; weight: 2; tint: Tokens.up; } }
+                            NumberBox {
+                                width: 104px;
+                                label: "Upload limit";
+                                placeholder: "None";
+                                suffix: "MB/s";
+                                text <=> WelcomeData.up;
+                                done => { WelcomeData.limits-edited(); }
+                            }
+                        }
+                        SettingRow {
+                            inset: 16px;
+                            last: true;
+                            label: "Monthly data cap";
+                            hint: "For capped or metered internet: pauses torrents before you go over";
+                            AmountBox {
+                                width: 88px;
+                                label: "Monthly cap";
+                                opacity: SettingsData.cap-on ? 1 : 0.45;
+                                text <=> SettingsData.cap-value;
+                                unit <=> SettingsData.cap-unit;
+                                units: ["GB", "TB"];
+                                edited => { SettingsData.changed(); }
+                                done => { SettingsData.commit(); }
+                            }
+                            Middle {
+                                Toggle {
+                                    label: "Monthly data cap";
+                                    on <=> SettingsData.cap-on;
+                                    toggled => { SettingsData.changed(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Section { text: "App"; }
+                    Card {
+                        SettingRow {
+                            inset: 16px;
+                            label: "Keep downloading when the window is closed";
+                            hint: "Membrane stays in the tray. Quit from the tray icon.";
+                            Toggle { label: "Keep downloading when the window is closed"; on <=> SettingsData.close-to-tray; toggled => { SettingsData.changed(); } }
+                        }
+                        SettingRow {
+                            inset: 16px;
+                            label: "Open at login";
+                            hint: "Starts quietly in the tray";
+                            Toggle { label: "Open at login"; on <=> SettingsData.open-at-login; toggled => { SettingsData.changed(); } }
+                        }
+                        SettingRow {
+                            inset: 16px;
+                            label: "Theme";
+                            hint: "Follow system switches with your desktop's light or dark setting";
+                            Segmented {
+                                options: ["Light", "Dark", "Follow system"];
+                                current <=> SettingsData.theme;
+                                picked => { SettingsData.changed(); }
+                            }
+                        }
+                        SettingRow {
+                            inset: 16px;
+                            label: "Interface size";
+                            hint: SettingsData.interface-size == WelcomeData.size-at-start
+                                ? WelcomeData.scale-hint
+                                : "Membrane restarts at this size when you click Start.";
+                            Segmented {
+                                options: ["Auto", "100%", "150%", "200%", "300%"];
+                                current <=> SettingsData.interface-size;
+                                picked => { SettingsData.changed(); }
+                            }
+                        }
+                        SettingRow {
+                            inset: 16px;
+                            last: true;
+                            label: "Check for updates";
+                            hint: "Once a day Membrane asks GitHub for the newest version. Nothing about you is sent.";
+                            Toggle { label: "Check for updates"; on <=> UpdateData.check-on; toggled => { UpdateData.settings-changed(); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Skip and Start, with what Skip leaves.
+        Rectangle {
+            height: 60px;
+            background: Tokens.surface;
+            Rectangle { y: 0; height: 1px; background: Tokens.line; }
+            HorizontalLayout {
+                alignment: center;
+                padding-left: 24px;
+                padding-right: 24px;
+                HorizontalLayout {
+                    width: min(640px, root.width - 48px);
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: WelcomeData.skip-note;
+                        color: Tokens.ink-faint;
+                        font-size: 12.5px;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Middle { DialogButton { text: "Skip"; clicked => { WelcomeData.skip(); } } }
+                    Middle { DialogButton { primary: true; text: "Start using Membrane"; clicked => { WelcomeData.start(); } } }
+                }
+            }
+        }
+    }
+}
+
+// The list with no torrents yet: how to add one, and an offer to import.
+export component EmptyList inherits Rectangle {
+    callback add();
+    callback import();
+    VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 420px;
+                border-radius: 14px;
+                border-width: 1.5px;
+                border-color: Tokens.box-line;
+                VerticalLayout {
+                    padding: 26px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: 12px;
+                            background: Tokens.row-selected;
+                            Icon { d: Icons.arrow-down-long; size: 22px; weight: 2; tint: Tokens.accent; }
+                        }
+                    }
+                    Text { text: "No torrents yet"; color: Tokens.ink; font-size: 17px; font-weight: 600; horizontal-alignment: center; }
+                    Text {
+                        text: "Drop a .torrent file here, paste a magnet link with Ctrl+V, or click a magnet link in your browser.";
+                        color: Tokens.ink-dim;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        padding-top: 6px;
+                        DialogButton { height: 32px; primary: true; text: "Add torrent"; clicked => { root.add(); } }
+                        DialogButton { height: 32px; text: "Import from another app"; clicked => { root.import(); } }
+                    }
+                }
+            }
+        }
+        Text {
+            text: "Saving to " + WelcomeData.folder;
+            color: Tokens.ink-faint;
+            font-size: 12.5px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}

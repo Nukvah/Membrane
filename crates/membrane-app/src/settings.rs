@@ -447,10 +447,13 @@ pub fn default_path() -> Option<PathBuf> {
 pub struct Store {
     pub path: Option<PathBuf>,
     pub settings: Settings,
+    /// There was no settings file yet: Membrane's first start (the welcome page shows).
+    pub fresh: bool,
 }
 
 impl Store {
     pub fn load(path: Option<PathBuf>) -> Self {
+        let fresh = path.as_ref().is_some_and(|p| !p.exists());
         let settings = path
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
@@ -462,7 +465,7 @@ impl Store {
                 }
             })
             .unwrap_or_default();
-        Self { path, settings }
+        Self { path, settings, fresh }
     }
 
     /// Write the file if anything changed. Written to a temporary file first, so a crash
