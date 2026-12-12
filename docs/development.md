@@ -48,6 +48,10 @@ of a real swarm.
 
 - `tools/interop/interop.py`: qBittorrent and Transmission in Docker against Membrane's engine,
   every transfer checked byte for byte (`--encryption off|allowed|required`). About a minute.
+- `tools/swarmbench`: a made-up swarm on localhost (slow peers, rare pieces, peers leaving,
+  one line cap for all) that races Membrane against stock librqbit, libtorrent, qBittorrent
+  and Transmission on finish time and rare pieces. Results and how to run it:
+  [engine/race.md](engine/race.md).
 - `tools/interop/baseline.py`: speed, the 600 KiB/s cap and memory under load (220 slow peers
   plus 1,800 dead addresses). Engine changes compare it against `main`, run from a second clone
   with its own `CARGO_TARGET_DIR`, alternating runs.
