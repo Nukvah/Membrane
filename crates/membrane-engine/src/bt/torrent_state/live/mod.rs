@@ -1141,7 +1141,7 @@ impl crate::bt::exchange::LivePeers for TorrentStateLive {
     }
 }
 
-const DEFAULT_PEER_REQUEST_WINDOW: usize = 128;
+const DEFAULT_PEER_REQUEST_WINDOW: usize = 500;
 
 /// What the chunk requester found when it went to ask for a block.
 enum AddRequest {
@@ -1154,17 +1154,66 @@ enum AddRequest {
     AlreadyRequested,
 }
 
+/// How many seconds of a peer's speed we keep asked for: enough to cover the round trip
+/// and keep the line full, little enough that a slow peer doesn't sit on pieces that faster
+/// peers could have fetched (libtorrent keeps 3 s).
+const REQUEST_QUEUE_SECS: f64 = 2.0;
+/// Requests a peer gets before we know its speed, and at least after.
+const START_REQUEST_WINDOW: usize = 16;
+const MIN_REQUEST_WINDOW: usize = 4;
+
 struct PeerFlowControl {
     i_am_choked: bool,
+    /// The most requests we keep asked for: ours, or the peer's (reqq) if lower.
+    max_window: usize,
     request_window: usize,
+    /// Bytes a second this peer sends us, measured while it had requests.
+    rate: f64,
+    measure_start: Instant,
+    measure_bytes: u64,
+    last_block: Instant,
 }
 
 impl PeerFlowControl {
     fn new(max_request_window: usize) -> Self {
+        let now = Instant::now();
         Self {
             i_am_choked: true,
-            request_window: max_request_window,
+            max_window: max_request_window,
+            request_window: START_REQUEST_WINDOW.min(max_request_window),
+            rate: 0.0,
+            measure_start: now,
+            measure_bytes: 0,
+            last_block: now,
         }
+    }
+
+    /// A block came: updates the speed and the window. True if the window grew.
+    fn on_block(&mut self, len: u32) -> bool {
+        let now = Instant::now();
+        // A pause with nothing asked for isn't the peer being slow.
+        if now.duration_since(self.last_block) > Duration::from_secs(2) {
+            self.measure_start = now;
+            self.measure_bytes = 0;
+        }
+        self.last_block = now;
+        self.measure_bytes += u64::from(len);
+        let secs = now.duration_since(self.measure_start).as_secs_f64();
+        if secs < 0.5 {
+            return false;
+        }
+        let rate = self.measure_bytes as f64 / secs;
+        self.rate = if self.rate == 0.0 {
+            rate
+        } else {
+            0.6 * self.rate + 0.4 * rate
+        };
+        self.measure_start = now;
+        self.measure_bytes = 0;
+        let old = self.request_window;
+        self.request_window = ((self.rate * REQUEST_QUEUE_SECS / 16384.0).ceil() as usize)
+            .clamp(MIN_REQUEST_WINDOW, self.max_window.max(MIN_REQUEST_WINDOW));
+        self.request_window > old
     }
 }
 
@@ -1367,14 +1416,15 @@ impl WireHandler for &'_ PeerHandler {
         if let Some(reqq) = hs.reqq.and_then(|reqq| usize::try_from(reqq).ok())
             && reqq > 0
         {
-            let request_window = reqq.min(self.state.max_request_window());
+            let max_window = reqq.min(self.state.max_request_window());
             let mut flow = self.lock_flow_control("update request window");
-            if flow.request_window != request_window {
+            if flow.max_window != max_window {
                 debug!(
                     reqq,
-                    request_window, "updated peer request window from extended handshake"
+                    max_window, "updated peer request window from extended handshake"
                 );
-                flow.request_window = request_window;
+                flow.max_window = max_window;
+                flow.request_window = flow.request_window.min(max_window);
                 self.notify_request_slots_changed();
             }
         }
@@ -1449,11 +1499,13 @@ impl WireHandler for &'_ PeerHandler {
     }
 
     fn should_transmit_have(&self, id: ValidPieceIndex) -> bool {
+        // A peer with nothing may send no bitfield at all (BEP 3): its bitfield is still
+        // empty then, and it has none of our pieces, so it does get our haves.
         let have = self
             .state
             .peers
             .with_live(self.addr, |l| {
-                l.bitfield.get(id.get_usize()).map(|p| *p).unwrap_or(true)
+                l.bitfield.get(id.get_usize()).map(|p| *p).unwrap_or(false)
             })
             .unwrap_or(true);
         !have
@@ -2126,6 +2178,12 @@ impl PeerHandler {
             .fetched_bytes
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
         self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
+        if self
+            .lock_flow_control("measure peer speed")
+            .on_block(piece.len() as u32)
+        {
+            self.notify_request_slots_changed();
+        }
 
         let should_process = self
             .state
