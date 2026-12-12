@@ -82,8 +82,9 @@ depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libx
 recommends = "xdg-desktop-portal, xdg-utils, pkexec"
 assets = [
     ["target/release/membrane", "usr/bin/", "755"],
-    ["../../packaging/linux/membrane.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/io.github.nukvah.membrane.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/io.github.nukvah.membrane.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../target/package/membrane-swcatalog.xml", "usr/share/swcatalog/xml/membrane.xml", "644"],
     ["../../target/package/THIRD-PARTY-LICENSES.txt", "usr/share/doc/membrane/", "644"],
     ["../../packaging/linux/membrane.1", "usr/share/man/man1/", "644"],
     # Membrane's package source (apt-repo.yml), so updates come with the system's updates.
