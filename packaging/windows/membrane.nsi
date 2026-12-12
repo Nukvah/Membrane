@@ -2,6 +2,9 @@
 ;   /DVERSION=0.1.0  /DEXE=path\to\membrane.exe  /DLICENSES=path\to\THIRD-PARTY-LICENSES.txt
 ;   /DOUTFILE=path\to\Membrane-0.1.0-setup-x64.exe
 ;
+; The app's updater runs it as `setup.exe /S /RELAUNCH`: silent, and Membrane is started again
+; (with --after-update) once the files are in place.
+;
 ; Per user, no administrator rights: the program goes in %LOCALAPPDATA%\Programs\Membrane and
 ; everything else under HKCU. Magnet links and .torrent files are registered with the same
 ; keys the app writes for Settings > General > Use Membrane (src/handlers.rs), so either one
@@ -70,6 +73,26 @@ VIAddVersionKey "LegalCopyright" "Membrane contributors"
   Pop $0
 !macroend
 
+; The program file may still be held for a moment after the old Membrane let go of its lock:
+; wait until it can be written, up to 15 s.
+!macro WaitWritable FILE
+  StrCpy $1 0
+  ${Do}
+    ClearErrors
+    IfFileExists "${FILE}" 0 +2
+    FileOpen $0 "${FILE}" a
+    ${IfNot} ${Errors}
+      FileClose $0
+      ${Break}
+    ${EndIf}
+    IntOp $1 $1 + 1
+    ${If} $1 > 30
+      ${Break}
+    ${EndIf}
+    Sleep 500
+  ${Loop}
+!macroend
+
 !macro NotifyShell
   ; SHCNE_ASSOCCHANGED: Explorer re-reads file and link associations.
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
@@ -82,6 +105,7 @@ Section "Membrane" SecApp
   InitPluginsDir
   File "/oname=$PLUGINSDIR\${EXE_NAME}" "${EXE}"
   !insertmacro QuitRunning "$PLUGINSDIR\${EXE_NAME}"
+  !insertmacro WaitWritable "$INSTDIR\${EXE_NAME}"
 
   SetOutPath "$INSTDIR"
   File "/oname=${EXE_NAME}" "${EXE}"
@@ -152,6 +176,13 @@ SectionEnd
 
 Section "-Done"
   !insertmacro NotifyShell
+  ; An update from inside the app: open Membrane again.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RELAUNCH" $1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\${EXE_NAME}" --after-update'
+  ${EndIf}
 SectionEnd
 
 ; ---- Uninstall ----

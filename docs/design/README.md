@@ -15,6 +15,7 @@ it first (with `source/`) and get it approved.
 | Settings | `settings-speed` (+ `-full`, `-1280x720`), `settings-general` (+ `-full`), `settings-about` |
 | Settings › Import | `settings-import` (+ `-full`, `-1280x720`), `settings-import-transmission`, `settings-import-done` (light only for now) |
 | Statistics | `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720` |
+| Updater | [`updater/`](updater/README.md): sidebar card, What's new, updating, Settings › About › Updates (light only for now) |
 
 Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 `source/render.sh` runs the Python generators (HTML) and renders them with headless Chrome at 2x.

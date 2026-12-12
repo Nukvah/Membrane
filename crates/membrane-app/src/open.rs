@@ -61,3 +61,13 @@ fn spawn(mut c: Command) {
 fn existing_ancestor(path: &Path) -> Option<PathBuf> {
     path.ancestors().find(|p| p.is_dir()).map(Path::to_owned)
 }
+
+/// Open a web page in the default browser.
+pub fn url(url: &str) {
+    #[cfg(windows)]
+    let mut c = Command::new("explorer.exe");
+    #[cfg(not(windows))]
+    let mut c = Command::new("xdg-open");
+    c.arg(url);
+    spawn(c);
+}
