@@ -46,6 +46,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 
 const BLOCK: u32 = 16384;
+/// Receive buffer of a peer's connection when the client's upload is capped (the kernel
+/// doubles it). With 20 or so peers that is about 0.2 s of a 1 MiB/s upload in flight, like
+/// a home router's queue.
+const UP_BUFFER: u32 = 8 * 1024;
 
 /// A token bucket; a sender books its bytes and waits until they are paid for, so senders
 /// are served in the order they asked.
@@ -164,6 +168,15 @@ impl Swarm {
             (a, g) => a.or(g),
         };
         d.map(|d| Duration::from_secs_f64(d.max(0.0)))
+    }
+
+    /// With the client's upload capped, a peer's receive buffer is how much of the client's
+    /// upload can be on its way to it: loopback's default held the client's requests behind
+    /// more than a second of its own data, far more than a real line's queue.
+    fn small_buffers(&self, sock: &tokio::net::TcpSocket) {
+        if self.sc.up_cap.is_some() {
+            let _ = sock.set_recv_buffer_size(UP_BUFFER);
+        }
     }
 
     fn record_upload(&self, peer: usize, len: u32) {
@@ -424,6 +437,7 @@ async fn dialer(sw: Arc<Swarm>, idx: usize) {
         let wait = match (sw.client_port.get(), sw.elapsed()) {
             (Some(port), t) if sw.present(spec) => {
                 let sock = tokio::net::TcpSocket::new_v4().unwrap();
+                sw.small_buffers(&sock);
                 let ok = async {
                     sock.bind(SocketAddr::new(sw.addr(idx).ip(), 0))?;
                     let s = sock
@@ -1087,9 +1101,14 @@ async fn run(
         stats: Mutex::new(stats),
     });
     for i in 0..sw.sc.peers.len() {
-        let l = TcpListener::bind(sw.addr(i))
-            .await
-            .with_context(|| format!("peer {}", sw.addr(i)))?;
+        let l = {
+            let sock = tokio::net::TcpSocket::new_v4()?;
+            sock.set_reuseaddr(true)?;
+            sw.small_buffers(&sock);
+            sock.bind(sw.addr(i))
+                .with_context(|| format!("peer {}", sw.addr(i)))?;
+            sock.listen(128)?
+        };
         tokio::spawn(peer_listener(sw.clone(), i, l));
         if dial {
             tokio::spawn(dialer(sw.clone(), i));

@@ -5,6 +5,7 @@
 //! keep-alives and timeouts. Buffers come from the shared pool (see [`super::bufpool`]).
 
 use std::{
+    collections::VecDeque,
     net::SocketAddr,
     time::{Duration, Instant},
 };
@@ -16,7 +17,11 @@ use crate::bt::peer_wire::{
 use crate::bt::{Error, Result};
 use buffers::ByteBuf;
 use futures::TryFutureExt;
-use librqbit_core::{hash_id::Id20, lengths::ValidPieceIndex, peer_id::try_decode_peer_id};
+use librqbit_core::{
+    hash_id::Id20,
+    lengths::{ChunkInfo, ValidPieceIndex},
+    peer_id::try_decode_peer_id,
+};
 use parking_lot::RwLock;
 use peer_binary_protocol::{
     Handshake, Message,
@@ -340,33 +345,72 @@ impl PeerConnection<'_> {
             // No unchoke here: the choker sends it (see crate::choke).
 
             let mut broadcast_closed = false;
+            // Messages wait here so that small ones ("request", "have", "choke"...) go out
+            // before queued piece data: a request stuck behind uploads costs download time.
+            let mut small: VecDeque<WriterRequest> = VecDeque::new();
+            let mut chunks: VecDeque<ChunkInfo> = VecDeque::new();
 
             loop {
-                let req = loop {
-                    break tokio::select! {
-                        r = have_broadcast.recv(), if !broadcast_closed => match r {
-                            Ok(id) => {
-                                if self.handler.should_transmit_have(id) {
-                                     WriterRequest::Message(Message::Have(id.get()))
-                                } else {
-                                    continue
-                                }
-                            },
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                broadcast_closed = true;
-                                debug!("broadcast channel closed, will not poll it anymore");
-                                continue
-                            },
-                            _ => continue
-                        },
-                        r = timeout(keep_alive_interval, outgoing_chan.recv()) => match r {
-                            Ok(Some(msg)) => msg,
-                            Ok(None) => {
-                                return Err(Error::TorrentIsNotLive);
+                while let Ok(msg) = outgoing_chan.try_recv() {
+                    match msg {
+                        WriterRequest::ReadChunkRequest(c) => chunks.push_back(c),
+                        other => small.push_back(other),
+                    }
+                }
+                // New pieces too, so a busy upload doesn't hold them back (or let the
+                // broadcast run over and lose some).
+                while !broadcast_closed {
+                    match have_broadcast.try_recv() {
+                        Ok(id) => {
+                            if self.handler.should_transmit_have(id) {
+                                small.push_back(WriterRequest::Message(Message::Have(id.get())));
                             }
-                            Err(_) => WriterRequest::Message(Message::KeepAlive),
                         }
-                    };
+                        Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                            broadcast_closed = true;
+                        }
+                        Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                    }
+                }
+                // "choke" and "unchoke" wait for the blocks asked for before them, as they
+                // would in one queue: a peer keeps the blocks of a piece it was getting.
+                let queued = match small.iter().position(|m| !is_choke_or_unchoke(m)) {
+                    Some(i) => small.remove(i),
+                    None if !chunks.is_empty() => {
+                        chunks.pop_front().map(WriterRequest::ReadChunkRequest)
+                    }
+                    None => small.pop_front(),
+                };
+                let req = if let Some(req) = queued {
+                    req
+                } else {
+                    loop {
+                        break tokio::select! {
+                            r = have_broadcast.recv(), if !broadcast_closed => match r {
+                                Ok(id) => {
+                                    if self.handler.should_transmit_have(id) {
+                                         WriterRequest::Message(Message::Have(id.get()))
+                                    } else {
+                                        continue
+                                    }
+                                },
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                    broadcast_closed = true;
+                                    debug!("broadcast channel closed, will not poll it anymore");
+                                    continue
+                                },
+                                _ => continue
+                            },
+                            r = timeout(keep_alive_interval, outgoing_chan.recv()) => match r {
+                                Ok(Some(msg)) => msg,
+                                Ok(None) => {
+                                    return Err(Error::TorrentIsNotLive);
+                                }
+                                Err(_) => WriterRequest::Message(Message::KeepAlive),
+                            }
+                        };
+                    }
                 };
 
                 tokio::task::yield_now().await;
@@ -489,4 +533,8 @@ impl PeerConnection<'_> {
             }
         }
     }
+}
+
+fn is_choke_or_unchoke(m: &WriterRequest) -> bool {
+    matches!(m, WriterRequest::Message(Message::Choke | Message::Unchoke))
 }
