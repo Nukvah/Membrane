@@ -541,6 +541,12 @@ impl Engine {
     /// Add a torrent. Returns immediately. A magnet link shows up as a pending row
     /// until its file list arrives; errors end up in [`Engine::take_notices`].
     pub fn add_with(&self, req: AddRequest) {
+        self.add_then(req, |_| {});
+    }
+
+    /// [`add_with`](Self::add_with), then `done` on an engine thread with whether the
+    /// torrent is in the list now (already there counts too).
+    pub fn add_then(&self, req: AddRequest, done: impl FnOnce(bool) + Send + 'static) {
         let session = self.session.clone();
         let notices = self.notices.clone();
         let pending = self.pending.clone();
@@ -584,6 +590,7 @@ impl Engine {
             }
             .await;
             pending.lock().unwrap().retain(|p| p.id != id);
+            done(result.is_ok());
             match result {
                 Ok(AddTorrentResponse::AlreadyManaged(_, t)) => {
                     let name = t.name().unwrap_or(label);

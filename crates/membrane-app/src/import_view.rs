@@ -56,6 +56,73 @@ pub struct Outcome {
     pub skipped: Vec<(Item, &'static str)>,
 }
 
+/// An import the engine is still adding. A torrent with tens of thousands of files takes
+/// seconds to set up, so the window shows a card over everything until all are in.
+pub struct Job {
+    pub outcome: Outcome,
+    pub total: usize,
+    pub done: usize,
+    /// Still being added: info hash → (name, files, kept paused, checked).
+    pub waiting: HashMap<String, (Item, bool, bool)>,
+    /// The card shows once adding takes longer than a blink, so a quick import doesn't flash it.
+    pub shown: bool,
+    /// The user hid the card; the page shows the outcome when it is done.
+    pub hidden: bool,
+}
+
+impl Job {
+    /// One torrent is in the list now (`ok`) or could not be added.
+    pub fn added(&mut self, hash: &str, ok: bool) {
+        let Some((item, paused, checked)) = self.waiting.remove(hash) else { return };
+        self.done += 1;
+        if !ok {
+            let o = &mut self.outcome;
+            o.added -= 1;
+            o.paused -= usize::from(paused);
+            o.checked -= usize::from(checked);
+            o.skipped.insert(0, (item, "Could not add"));
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    pub fn push(&self, ui: &AppWindow) {
+        let d = ui.global::<ImportData>();
+        d.set_busy(self.shown && !self.hidden);
+        d.set_busy_title(format!("Importing from {}", self.outcome.client.name()).into());
+        d.set_busy_count(format!("{} of {} added", self.done, plural(self.total, "torrent")).into());
+        d.set_busy_progress(if self.total == 0 { 1.0 } else { self.done as f32 / self.total as f32 });
+        // The biggest one still being set up is what takes the time.
+        let big = self.waiting.values().map(|(it, ..)| it).max_by_key(|it| it.files);
+        d.set_busy_detail(
+            match big {
+                Some(it) if it.files >= 1000 => format!(
+                    "Setting up {} files of {}. This takes a moment.",
+                    thousands(it.files),
+                    it.display_name.as_ref().unwrap_or(&it.name)
+                ),
+                _ => "Adding them to your list, in the same folders as before.".to_owned(),
+            }
+            .into(),
+        );
+    }
+}
+
+/// 60000 → "60,000".
+fn thousands(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[derive(Default)]
 pub struct ImportView {
     places: Vec<Place>,
@@ -78,6 +145,8 @@ pub struct ImportView {
     skipped_rows: Rc<VecModel<ImportRow>>,
     done: bool,
     include_missing: bool,
+    /// Torrents of the last import the engine is still adding.
+    pub job: Option<Job>,
 }
 
 impl ImportView {
@@ -497,7 +566,7 @@ impl ImportView {
                 .unwrap_or_default()
                 .into(),
         );
-        d.set_can_import(!picked.is_empty() && self.running.is_none() && !self.scanning);
+        d.set_can_import(!picked.is_empty() && self.running.is_none() && !self.scanning && self.job.is_none());
         d.set_import_label(format!("Import {}", plural(picked.len(), "torrent")).into());
 
         let label_word = if client == Client::Qbit {
@@ -592,9 +661,10 @@ impl ImportView {
                     o.client,
                 );
                 r.state = (*why).into();
-                r.tone = if *why == "Files missing" { 3 } else { 4 };
+                r.tone = if matches!(*why, "Files missing" | "Could not add") { 3 } else { 4 };
                 r.why = match *why {
                     "Files missing" => "Would download again",
+                    "Could not add" => "See the message in your list",
                     "Already in Membrane" => "Same torrent",
                     _ => "Left out",
                 }
@@ -606,7 +676,7 @@ impl ImportView {
     }
 }
 
-fn plural(n: usize, word: &str) -> String {
+pub fn plural(n: usize, word: &str) -> String {
     if n == 1 {
         format!("1 {word}")
     } else {
@@ -675,5 +745,16 @@ fn row(e: &Entry, client: Client) -> ImportRow {
         tone,
         progress: it.progress,
         why: why.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn thousands() {
+        assert_eq!(super::thousands(7), "7");
+        assert_eq!(super::thousands(1000), "1,000");
+        assert_eq!(super::thousands(60000), "60,000");
+        assert_eq!(super::thousands(1234567), "1,234,567");
     }
 }

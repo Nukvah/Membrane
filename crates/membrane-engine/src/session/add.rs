@@ -474,18 +474,16 @@ impl Session {
 
         let _permit = self.spawner.semaphore().acquire_owned().await?;
 
-        let (managed_torrent, metadata) = {
-            let mut g = self.db.write();
-            if let Some((id, handle)) = g.torrents.iter().find_map(|(eid, t)| {
-                if t.info_hash() == info_hash || *eid == id {
-                    Some((*eid, t.clone()))
-                } else {
-                    None
-                }
-            }) {
-                return Ok(AddTorrentResponse::AlreadyManaged(id, handle));
-            }
+        let managed = |g: &super::SessionDatabase| {
+            g.torrents.iter().find_map(|(eid, t)| {
+                (t.info_hash() == info_hash || *eid == id).then(|| (*eid, t.clone()))
+            })
+        };
+        if let Some((id, handle)) = managed(&self.db.read()) {
+            return Ok(AddTorrentResponse::AlreadyManaged(id, handle));
+        }
 
+        let (managed_torrent, metadata) = {
             let span = debug_span!(parent: self.rs(), "torrent", id);
             let peer_opts = self.merge_peer_opts(opts.peer_opts);
             let metadata = Arc::new(metadata);
@@ -514,12 +512,22 @@ impl Session {
                 client_name_and_version: self.client_name_and_version.clone(),
             });
 
+            // Creating the files takes a while for a torrent with many thousands of them
+            // (seconds on Windows): done before taking the lock, so the list (which reads
+            // it every second) doesn't wait for it.
+            let storage = self
+                .spawner
+                .block_in_place(|| minfo.storage_factory.create_and_init(&minfo, &metadata))?;
+            let mut g = self.db.write();
+            // Added by someone else in the meantime.
+            if let Some((id, handle)) = managed(&g) {
+                return Ok(AddTorrentResponse::AlreadyManaged(id, handle));
+            }
             let initializing = Arc::new(TorrentStateInitializing::new(
                 minfo.clone(),
                 metadata.clone(),
                 only_files.clone(),
-                self.spawner
-                    .block_in_place(|| minfo.storage_factory.create_and_init(&minfo, &metadata))?,
+                storage,
                 false,
             ));
             let handle = Arc::new(ManagedTorrent {

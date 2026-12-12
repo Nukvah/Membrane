@@ -56,7 +56,7 @@ mod window_state;
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     num::NonZeroU32,
     path::{Path, PathBuf},
     rc::Rc,
@@ -2734,8 +2734,12 @@ impl App {
         });
     }
 
-    /// Adds the picked torrents where the other app keeps their files.
+    /// Adds the picked torrents where the other app keeps their files. The engine adds
+    /// them in the background; a card over the window shows how far it is.
     fn run_import(&mut self, ui: &AppWindow) {
+        if self.import.job.is_some() {
+            return;
+        }
         self.import.check_running();
         if self.import.running.is_some() {
             self.push_import(ui);
@@ -2753,15 +2757,28 @@ impl App {
                 settings::Rate::kb(f64::from(b) / 1e3)
             }
         };
-        let (mut paused, mut checked, mut added, mut magnets) = (0, 0, 0, 0);
+        let mut folders: Vec<PathBuf> = Vec::new();
         for it in &picked {
-            let source = match (&it.torrent, &it.magnet) {
-                (Some(b), _) => Source::Bytes(b.clone().into()),
+            if !folders.contains(&it.save_dir) {
+                folders.push(it.save_dir.clone());
+            }
+        }
+        let mut job = import_view::Job {
+            outcome: import_view::Outcome { client, added: 0, paused: 0, checked: 0, magnets: 0, skipped },
+            total: 0,
+            done: 0,
+            waiting: HashMap::new(),
+            shown: false,
+            hidden: false,
+        };
+        let mut adds = Vec::new();
+        for mut it in picked {
+            let source = match (it.torrent.take(), &it.magnet) {
+                (Some(b), _) => Source::Bytes(b.into()),
                 (None, Some(m)) => Source::Link(m.clone()),
                 (None, None) => continue,
             };
-            let magnet = it.torrent.is_none();
-            magnets += usize::from(magnet);
+            let magnet = source.is_magnet();
             // Already complete in the other app: no "Download finished" when it shows up.
             if it.progress >= 1.0 && !it.missing {
                 self.imported_done.insert(it.info_hash.clone());
@@ -2772,11 +2789,8 @@ impl App {
                 .have
                 .clone()
                 .filter(|h| opts.trust && !it.missing && h.iter().any(|&b| b != 0));
-            if !magnet && have.is_none() {
-                checked += 1;
-            }
+            let checked = !magnet && have.is_none();
             let keep_paused = opts.keep_paused && it.paused();
-            paused += usize::from(keep_paused);
             let root_folder = if magnet { source.magnet_name() } else { it.root_folder.clone() };
             let req = AddRequest {
                 save_dir: Some(it.save_dir.clone()),
@@ -2812,28 +2826,76 @@ impl App {
                     }
                 }
             });
-            self.engine().add_with(req);
-            added += 1;
+            let o = &mut job.outcome;
+            o.added += 1;
+            o.magnets += usize::from(magnet);
+            o.checked += usize::from(checked);
+            o.paused += usize::from(keep_paused);
+            job.total += 1;
+            if magnet {
+                // Waits for peers to send its file list: shows as a row in the list
+                // right away, nothing to wait for here.
+                job.done += 1;
+                self.engine().add_with(req);
+            } else {
+                adds.push((it.info_hash.clone(), req));
+                job.waiting.insert(it.info_hash.clone(), (it, keep_paused, checked));
+            }
         }
         self.meta.save();
         if opts.star_folders {
-            let mut folders: Vec<PathBuf> = Vec::new();
-            for it in &picked {
-                if !folders.contains(&it.save_dir) {
-                    folders.push(it.save_dir.clone());
-                }
-            }
             for f in folders {
                 if !self.favorites.contains(&f) {
                     self.favorites.toggle(&f);
                 }
             }
         }
-        tracing::info!("imported {added} torrents from {}", client.name());
-        let outcome = import_view::Outcome { client, added, paused, checked, magnets, skipped };
-        self.import.show_outcome(ui, &outcome);
+        self.import.job = Some(job);
+        // The list under the card stays as it was until the done screen replaces it.
+        ui.global::<ImportData>().set_can_import(false);
+        for (hash, req) in adds {
+            self.engine().add_then(req, move |ok| {
+                with_app_later(move |app, ui| app.import_added(ui, &hash, ok));
+            });
+        }
+        self.import_progress(ui);
+        after(Duration::from_millis(400), |app, ui| {
+            if let Some(job) = app.import.job.as_mut() {
+                job.shown = true;
+                app.import_progress(ui);
+            }
+        });
+    }
+
+    /// The engine has added one imported torrent (or failed to).
+    fn import_added(&mut self, ui: &AppWindow, hash: &str, ok: bool) {
+        if let Some(job) = self.import.job.as_mut() {
+            job.added(hash, ok);
+        }
+        self.import_progress(ui);
+    }
+
+    /// The card over the window, and the done screen once every torrent is in.
+    fn import_progress(&mut self, ui: &AppWindow) {
+        let Some(job) = &self.import.job else { return };
+        if !job.finished() {
+            job.push(ui);
+            return;
+        }
+        let job = self.import.job.take().unwrap();
+        let o = job.outcome;
+        tracing::info!("imported {} torrents from {}", o.added, o.client.name());
+        let d = ui.global::<ImportData>();
+        if d.get_busy() {
+            d.set_busy(false);
+            ui.invoke_focus_list();
+        }
+        if job.hidden && ui.get_view() != 1 {
+            self.notice(ui, format!("Imported {} from {}", import_view::plural(o.added, "torrent"), o.client.name()));
+        }
+        self.import.show_outcome(ui, &o);
         self.push_import(ui);
-        after(Duration::from_millis(500), |app, ui| app.refresh(ui));
+        self.refresh(ui);
     }
 }
 
@@ -3208,6 +3270,15 @@ fn wire_import(ui: &AppWindow) {
         })
     });
     d.on_import(|| with_app(|app, ui| app.run_import(ui)));
+    d.on_hide_busy(|| {
+        with_app(|app, ui| {
+            if let Some(job) = app.import.job.as_mut() {
+                job.hidden = true;
+            }
+            ui.global::<ImportData>().set_busy(false);
+            ui.invoke_focus_list();
+        })
+    });
     d.on_go_to_torrents(|| {
         with_app(|_, ui| {
             ui.set_view(0);

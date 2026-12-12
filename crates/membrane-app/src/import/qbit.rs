@@ -92,6 +92,7 @@ fn read(fastresume: &Path) -> Option<Item> {
         renamed: Default::default(),
         only_files: None,
         skipped_files: 0,
+        files: 0,
         have: None,
         progress: 0.0,
         state: State::Downloading,
@@ -146,7 +147,8 @@ fn read(fastresume: &Path) -> Option<Item> {
         .map(|(i, _)| i)
         .collect();
     if !skipped.is_empty() {
-        item.only_files = Some((0..t.files.len()).filter(|i| !skipped.contains(i)).collect());
+        let skipped_set: std::collections::HashSet<usize> = skipped.iter().copied().collect();
+        item.only_files = Some((0..t.files.len()).filter(|i| !skipped_set.contains(i)).collect());
         item.skipped_files = skipped
             .iter()
             .filter(|&&i| t.files.get(i).is_some_and(|f| !f.padding))
@@ -169,6 +171,7 @@ fn read(fastresume: &Path) -> Option<Item> {
     item.root_folder = root;
     item.renamed = renamed;
     item.total_bytes = t.total_bytes;
+    item.files = t.files.iter().filter(|f| !f.padding).count();
     item.single_file = (item.root_folder.is_none() && t.files.len() == 1).then(|| t.name.clone());
     item.have = Some(have);
     item.torrent = torrent;

@@ -20,7 +20,7 @@ pub mod running;
 mod transmission;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -85,6 +85,8 @@ pub struct Item {
     /// Files to download, when some are skipped.
     pub only_files: Option<Vec<usize>>,
     pub skipped_files: usize,
+    /// Files in the torrent (padding left out); 0 while the file list is unknown.
+    pub files: usize,
     /// Finished pieces, BitTorrent bitfield order.
     pub have: Option<Vec<u8>>,
     /// Share of the wanted bytes on disk, 0..1.
@@ -403,7 +405,8 @@ fn progress_and_missing(
 /// Fills in the progress and file checks once the layout and bitfield are known.
 fn finish(item: &mut Item, t: &TorrentSummary) {
     let Some(have) = item.have.clone() else { return };
-    let only = item.only_files.clone();
+    // A set: torrents can have tens of thousands of files.
+    let only: Option<HashSet<usize>> = item.only_files.as_ref().map(|o| o.iter().copied().collect());
     let wanted = |i: usize| only.as_ref().is_none_or(|o| o.contains(&i));
     let folder = item.folder();
     let path_of = |i: usize| match item.renamed.get(&i) {
