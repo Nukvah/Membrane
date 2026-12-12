@@ -13,6 +13,10 @@
 //!   3 KiB/s, the next 5 KiB/s and so on; one slot more than pass. A fixed 4 (qBittorrent's
 //!   default) left most of a fast line idle when the peers are slow; with a speed cap the
 //!   rates fall as slots are added, so the count settles below what the cap carries.
+//!   While downloading, every interested peer gets a share at first (up to [`START_SLOTS`]),
+//!   and when every unchoked peer passes, the slots grow at once to what the upload carries
+//!   (at most double): peers that trade tit-for-tat choke anyone who doesn't give back within
+//!   seconds, and one more slot every 10 s took minutes to reach them all.
 //! - Every 30 s the optimistic slots move to the interested peers that waited longest for
 //!   one (peers never tried come first). One optimistic slot per 5 regular ones, at least one.
 //! - When a peer becomes interested between rounds it is unchoked at once if a slot is free.
@@ -28,6 +32,13 @@ use crate::bt::choke::{ChokeDecision, ChokePeer, ChokeRound, Choker, ChokerFacto
 
 /// Regular upload slots per torrent at least, besides the optimistic ones.
 pub const SLOTS: usize = 4;
+/// Regular upload slots before the first full round, while downloading. Nothing is measured
+/// yet, and peers that trade tit-for-tat decide in their first seconds whether we give back:
+/// so everyone interested gets a share, up to this many, and the rate-based rule trims after
+/// 10 s. A torrent that starts as a seed starts at [`SLOTS`].
+pub const START_SLOTS: usize = 20;
+/// A full round sooner than this after the last one keeps the slots as they are.
+const MEASURE_MIN: Duration = Duration::from_secs(5);
 /// Regular upload slots per torrent at most.
 pub const MAX_SLOTS: usize = 40;
 /// The rate-based rule (see the module docs): the first threshold, and how much it rises
@@ -67,13 +78,18 @@ impl Default for TitForTat {
             last: HashMap::new(),
             last_round: None,
             rates: HashMap::new(),
-            slots: SLOTS,
+            slots: START_SLOTS,
             optimistic: Vec::new(),
             had_turn: HashMap::new(),
             seen: HashMap::new(),
             last_drop: None,
         }
     }
+}
+
+/// The rate the n-th fastest peer must take for n regular slots (n from 1).
+fn threshold_for(n: usize) -> f64 {
+    RATE_FIRST + RATE_STEP * (n.saturating_sub(1)) as f64
 }
 
 /// One optimistic slot per 5 regular ones, at least one.
@@ -83,13 +99,15 @@ fn optimistic_slots(slots: usize) -> usize {
 
 impl TitForTat {
     /// The rate-based rule on what the unchoked peers took in the last round.
-    fn rate_based_slots(&self, peers: &[ChokePeer]) -> usize {
+    fn rate_based_slots(&self, peers: &[ChokePeer], seeding: bool) -> usize {
         let mut up: Vec<f64> = peers
             .iter()
             .filter(|p| p.unchoked)
             .filter_map(|p| self.rates.get(&p.addr).map(|r| r.1))
             .collect();
         up.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        let unchoked = up.len();
+        let total: f64 = up.iter().sum();
         let mut threshold = RATE_FIRST;
         let mut n = 0;
         for r in up {
@@ -99,21 +117,38 @@ impl TitForTat {
             n += 1;
             threshold += RATE_STEP;
         }
-        (n + 1).clamp(SLOTS, MAX_SLOTS)
+        let mut slots = n + 1;
+        if !seeding && n > 0 && n == unchoked {
+            // Every peer took its share: grow faster than one slot a round, up to as many
+            // as the upload we have now still passes the rule for (the n-th peer gets
+            // total / n), at most twice as many. One a round took minutes to reach the
+            // 20 or so a fast line carries, while peers that want a share back waited.
+            let mut fit = n;
+            while fit < 2 * n && total / (fit + 1) as f64 >= threshold_for(fit + 1) {
+                fit += 1;
+            }
+            slots = slots.max(fit);
+        }
+        slots.clamp(SLOTS, MAX_SLOTS)
     }
 
-    fn update_rates(&mut self, now: Instant, peers: &[ChokePeer]) {
+    fn update_rates(&mut self, now: Instant, peers: &[ChokePeer], seeding: bool) {
         let secs = self
             .last_round
             .map(|t| now.saturating_duration_since(t).as_secs_f64())
             .filter(|s| *s > 0.0);
         self.rates.clear();
         for p in peers {
-            let (d0, u0) = self
-                .last
-                .get(&p.addr)
-                .copied()
-                .unwrap_or((p.downloaded, p.uploaded));
+            // While downloading, a peer that came after the last round moved all its bytes
+            // since then, so the rate rule sees what the first peers took. When seeding it
+            // counts from now: a newcomer doesn't push out the peers already taking pieces
+            // (counting it in full made the first copy of a new torrent 3 s slower).
+            let new_peer = if seeding {
+                (p.downloaded, p.uploaded)
+            } else {
+                (0, 0)
+            };
+            let (d0, u0) = self.last.get(&p.addr).copied().unwrap_or(new_peer);
             let rate =
                 |now: u64, then: u64| secs.map_or(0.0, |s| now.saturating_sub(then) as f64 / s);
             self.rates
@@ -187,6 +222,10 @@ impl Choker for TitForTat {
             seeding,
             crowded,
         } = round;
+        if seeding && self.last_round.is_none() {
+            // Seeding from the start: nobody gives back, so no reason to share widely.
+            self.slots = SLOTS;
+        }
         if !full {
             // Only unchoke more, up to the slots (optimistic one included).
             let mut out: Vec<SocketAddr> = peers
@@ -211,8 +250,14 @@ impl Choker for TitForTat {
             };
         }
 
-        self.update_rates(now, peers);
-        self.slots = self.rate_based_slots(peers);
+        // A round right after the start (the first peers arrive) measures nothing yet.
+        let measured = self
+            .last_round
+            .is_some_and(|t| now.saturating_duration_since(t) >= MEASURE_MIN);
+        self.update_rates(now, peers, seeding);
+        if measured {
+            self.slots = self.rate_based_slots(peers, seeding);
+        }
         let ranked = self.ranked(seeding, peers);
         let regular: Vec<SocketAddr> = ranked.iter().take(self.slots).map(|p| p.addr).collect();
         let mut others: Vec<&ChokePeer> = ranked.into_iter().skip(self.slots).collect();
@@ -352,11 +397,11 @@ mod tests {
 
     #[test]
     fn interested_peers_are_unchoked_at_once_up_to_the_slots() {
-        let mut s = Swarm::new(8);
+        let mut s = Swarm::new(30);
         let got = s.round(false, false);
-        assert_eq!(got.len(), SLOTS + 1);
+        assert_eq!(got.len(), START_SLOTS + optimistic_slots(START_SLOTS));
         // A between-rounds round never chokes.
-        s.peers[7].interested = false;
+        s.peers[29].interested = false;
         let again = s.round(false, false);
         assert_eq!(again, got);
     }
@@ -375,6 +420,36 @@ mod tests {
     }
 
     #[test]
+    fn everyone_shares_at_first_then_a_slow_line_trims() {
+        let mut s = Swarm::new(30);
+        let start = START_SLOTS + optimistic_slots(START_SLOTS);
+        assert_eq!(s.round(true, false).len(), start);
+        // 240 KiB/s over 24 peers: 10 KiB/s each passes the rule for 5 slots only.
+        let up: Vec<u64> = (0..30)
+            .map(|i| if i < start { 10 * 1024 } else { 0 })
+            .collect();
+        s.pass(&[], &up);
+        assert_eq!(s.round(true, false).len(), 6 + optimistic_slots(6));
+    }
+
+    #[test]
+    fn slots_grow_fast_while_every_peer_takes_its_share() {
+        let mut s = Swarm::new(40);
+        s.round(true, false);
+        // A slow line first: down to 4 slots (+1 optimistic).
+        s.pass(&[], &[2 * 1024; 40]);
+        assert_eq!(s.round(true, false).len(), SLOTS + 1);
+        // Then the 5 unchoked take 200 KiB/s each: twice the slots at once, not one more.
+        let unchoked: Vec<u64> = s
+            .peers
+            .iter()
+            .map(|p| if p.unchoked { 200 * 1024 } else { 0 })
+            .collect();
+        s.pass(&[], &unchoked);
+        assert_eq!(s.round(true, false).len(), 10 + optimistic_slots(10));
+    }
+
+    #[test]
     fn seeding_counts_upload() {
         let mut s = Swarm::new(6);
         s.round(true, true);
@@ -389,6 +464,7 @@ mod tests {
     #[test]
     fn the_optimistic_slot_goes_round() {
         let mut s = Swarm::new(8);
+        s.round(true, false);
         let mut had = HashSet::new();
         // The same four give the most all along; the other four share the fifth slot.
         for _ in 0..12 {

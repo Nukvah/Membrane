@@ -206,6 +206,7 @@ impl StreamConnector {
                 tcp_res = &mut tcp_connect, if tcp_err.is_none() => {
                     match tcp_res {
                         Ok(Some(stream)) => {
+                            small_send_queue(&stream);
                             let (r, w) = stream.into_split();
                             return Ok((ConnectionKind::Tcp, Box::new(r), Box::new(w)));
                         },
@@ -237,3 +238,23 @@ impl StreamConnector {
         }
     }
 }
+
+/// Keeps at most one block of not-yet-sent data in the kernel. By default it takes as much as
+/// the send buffer grows to, and on a busy upload every later message on that connection, our
+/// own requests too, waits seconds behind it; the rest waits in the writer instead, which
+/// sends small messages first (`wire::conn`). In `tft` (swarmbench) 16 KiB finishes in 21.6 s,
+/// 128 KiB in 33.5, 256 KiB in 50, none in 76. Linux only; elsewhere the default stays.
+pub(crate) fn small_send_queue(stream: &tokio::net::TcpStream) {
+    #[cfg(target_os = "linux")]
+    {
+        if let Err(e) = socket2::SockRef::from(stream).set_tcp_notsent_lowat(NOT_SENT_MAX) {
+            debug!("TCP_NOTSENT_LOWAT: {e}");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = stream;
+}
+
+/// See [`small_send_queue`].
+#[cfg(target_os = "linux")]
+const NOT_SENT_MAX: u32 = 16 * 1024;
