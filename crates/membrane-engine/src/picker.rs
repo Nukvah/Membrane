@@ -7,11 +7,16 @@
 //! Order:
 //! 1. In order mode: the earliest piece in flight, taken over from a peer 3x slower than
 //!    the asking one that has had it at least 2 s (a video player waits on it).
-//! 2. A piece in flight 10x longer than the asking peer takes per piece.
+//! 2. A piece whose holder looks stuck: held 10x longer than the asking peer takes per
+//!    piece, and twice as long as the holder itself should take.
 //! 3. Queued pieces: the files to fetch first, one after the other, then the rest. Within
 //!    each, rarest first, among pieces fewer than [`PLENTY`] peers have; the rest, and
 //!    ties, in file order. In order mode each file strictly from its start.
-//! 4. A piece in flight 3x longer than the asking peer takes per piece (endgame).
+//! 4. Endgame, nothing queued: a piece held 2x longer than the asking peer takes per piece,
+//!    by a peer at least twice as slow, the one its holder would finish last.
+//!
+//! "Takes per piece" is a piece's length over the peer's current speed, as `bt` measures it;
+//! the picker remembers each peer's from its last pick, to judge holders.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -79,6 +84,8 @@ impl PieceAvailability for Availability {
 pub struct Picker {
     inflight: HashMap<u32, Inflight>,
     available: Arc<Availability>,
+    /// Each peer's time per piece, as of its last pick.
+    piece_times: HashMap<SocketAddr, Duration>,
 }
 
 impl Picker {
@@ -86,6 +93,7 @@ impl Picker {
         Self {
             inflight: HashMap::new(),
             available: Arc::new(Availability::new(pieces)),
+            piece_times: HashMap::new(),
         }
     }
 
@@ -110,17 +118,27 @@ impl Picker {
         Some(Pick::Stolen { piece, from_peer })
     }
 
-    /// The piece in flight longest, held by another peer for `factor` times the asking
-    /// peer's time per piece, that the asking peer has.
-    fn steal_slowest(&mut self, req: &PickRequest<'_>, factor: f64) -> Option<Pick> {
-        let least = req.peer_avg_time?.mul_f64(factor);
+    /// A piece another peer holds that the asking peer has and would get sooner: held for
+    /// `factor` times the asking peer's time per piece, by a peer at least twice as slow
+    /// (or of unknown speed), and, if `stuck`, for twice the holder's own time per piece.
+    /// Of those, the one its holder would finish last.
+    fn steal_slowest(&mut self, req: &PickRequest<'_>, factor: f64, stuck: bool) -> Option<Pick> {
+        let mine = req.peer_avg_time?;
+        let least = mine.mul_f64(factor);
         let (piece, _) = self
             .inflight
             .iter()
             .filter(|(p, i)| i.peer != req.peer && (req.peer_has)(**p))
-            .map(|(p, i)| (*p, i.started.elapsed()))
-            .filter(|(_, held)| *held >= least)
-            .max_by_key(|(_, held)| *held)?;
+            .filter_map(|(p, i)| {
+                let held = i.started.elapsed();
+                let theirs = self.piece_times.get(&i.peer).copied();
+                let slower = theirs.is_none_or(|t| t >= mine * 2);
+                let late = !stuck || theirs.is_none_or(|t| held >= t * 2);
+                // Time the holder still needs; unknown speed: as long as it has held it.
+                let left = theirs.map_or(held, |t| t.saturating_sub(held));
+                (held >= least && slower && late).then_some((*p, (left, held)))
+            })
+            .max_by_key(|(_, k)| *k)?;
         if !(req.can_steal)(piece) {
             return None;
         }
@@ -193,13 +211,16 @@ impl PiecePicker for Picker {
         {
             return p;
         }
-        if let Some(p) = self.steal_slowest(&req, 10.0) {
+        if let Some(t) = req.peer_avg_time {
+            self.piece_times.insert(req.peer, t);
+        }
+        if let Some(p) = self.steal_slowest(&req, 10.0, true) {
             return p;
         }
         if let Some(p) = self.best_queued(&req) {
             return self.reserve(p, req.peer);
         }
-        self.steal_slowest(&req, 3.0).unwrap_or(Pick::None)
+        self.steal_slowest(&req, 2.0, false).unwrap_or(Pick::None)
     }
 
     fn inflight(&self, piece: u32) -> Option<Inflight> {
@@ -217,6 +238,7 @@ impl PiecePicker for Picker {
     }
 
     fn release_peer(&mut self, peer: SocketAddr) -> Vec<u32> {
+        self.piece_times.remove(&peer);
         let gone: Vec<u32> = self
             .inflight
             .iter()

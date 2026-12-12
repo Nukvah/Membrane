@@ -10,6 +10,7 @@
 | `MEMBRANE_DOWN_LIMIT=bytes_per_sec` | Cap the download speed (wins over Settings). |
 | `MEMBRANE_UP_LIMIT=bytes_per_sec` | Cap the upload speed (wins over Settings). |
 | `MEMBRANE_THEME=light\|dark` | Force the light or dark theme instead of the theme setting. |
+| `MEMBRANE_PUBLIC=1` | `interop_peer` only: turn on DHT, peer exchange and local discovery, to download a public torrent. |
 | `MEMBRANE_TEST_LOCAL_IS_PUBLIC=1` | Count peers on local addresses as "from the internet" for the port check. |
 | `SLINT_SCALE_FACTOR=1.5` | Interface scale while Settings › Interface size is Auto. |
 | `RUST_LOG=...` | Log filter (defaults to warnings). |
@@ -49,9 +50,9 @@ of a real swarm.
 - `tools/interop/interop.py`: qBittorrent and Transmission in Docker against Membrane's engine,
   every transfer checked byte for byte (`--encryption off|allowed|required`). About a minute.
 - `tools/swarmbench`: a made-up swarm on localhost (slow peers, rare pieces, peers leaving,
-  one line cap for all) that races Membrane against stock librqbit, libtorrent, qBittorrent
-  and Transmission on finish time and rare pieces. Results and how to run it:
-  [engine/race.md](engine/race.md).
+  one line cap for all) that races Membrane against libtorrent, anacrolix, rtorrent and aria2
+  on finish time and rare pieces; `realswarm.py` does the same on a public torrent. Results and
+  how to run them: [engine/race.md](engine/race.md).
 - `tools/interop/baseline.py`: speed, the 600 KiB/s cap and memory under load (220 slow peers
   plus 1,800 dead addresses). Engine changes compare it against `main`, run from a second clone
   with its own `CARGO_TARGET_DIR`, alternating runs.

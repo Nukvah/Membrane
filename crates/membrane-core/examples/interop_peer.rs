@@ -44,9 +44,12 @@ fn main() -> anyhow::Result<()> {
     opts.upload_limit = env_limit("MEMBRANE_UP_LIMIT");
     opts.encryption = membrane_core::encryption_from_env().unwrap_or(opts.encryption);
     opts.listen_port = Some(port);
-    opts.enable_dht = false;
-    opts.enable_pex = false;
-    opts.enable_lsd = false;
+    // MEMBRANE_PUBLIC=1: DHT, peer exchange and local discovery on, for a real swarm
+    // (tools/swarmbench/realswarm.py). Port mapping stays off.
+    let public = std::env::var("MEMBRANE_PUBLIC").is_ok_and(|v| v == "1");
+    opts.enable_dht = public;
+    opts.enable_pex = public;
+    opts.enable_lsd = public;
     opts.upnp = false;
 
     let engine = Engine::start(opts)?;
