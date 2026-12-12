@@ -189,6 +189,9 @@ class Qbittorrent(Client):
         base = f"http://127.0.0.1:{WEB}/api/v2"
         for _ in range(150):
             try:
+                # A slow answer to an add that went through must not add it twice.
+                if json.loads(http(f"{base}/torrents/info")):
+                    return
                 if self.a.torrent.startswith("magnet:"):
                     http(f"{base}/torrents/add", urllib.parse.urlencode({"urls": self.a.torrent}).encode(),
                          {"Content-Type": "application/x-www-form-urlencoded"})
@@ -199,7 +202,7 @@ class Qbittorrent(Client):
                         Path(self.a.torrent).read_bytes() + f"\r\n--{b}--\r\n".encode()
                     http(f"{base}/torrents/add", body, {"Content-Type": f"multipart/form-data; boundary={b}"})
                 return
-            except OSError:
+            except (OSError, ValueError):
                 time.sleep(0.2)
         raise RuntimeError("qBittorrent's web API never answered")
 
