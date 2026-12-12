@@ -762,6 +762,8 @@ impl EngineBase {
             settings::Encryption::Required => membrane_core::Encryption::Required,
         };
         o.preallocate = s.downloads.preallocate;
+        // Peers see "Membrane" and this version, which the updater bumps.
+        o.client_version = env!("CARGO_PKG_VERSION").to_owned();
         // The real limits are set every second from Settings; start with them already.
         let (d, u) = rules::limits(s, false, false);
         o.download_limit = self.env_limits.0.or(d);

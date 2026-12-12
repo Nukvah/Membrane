@@ -233,7 +233,7 @@ pub struct SessionOptions {
     pub ipv4_only: bool,
 
     /// Override the client name and version used in User-Agent headers and
-    /// peer extended handshakes. Defaults to "rqbit X.Y.Z".
+    /// peer extended handshakes. Defaults to "Membrane X.Y.Z" (the engine crate's version).
     pub client_name_and_version: Option<String>,
 }
 

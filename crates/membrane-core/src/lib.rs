@@ -71,6 +71,9 @@ pub struct EngineOptions {
     pub preallocate: bool,
     /// Encrypted peer connections: off, allowed (the default) or required.
     pub encryption: Encryption,
+    /// The app's version, shown to peers and trackers as "Membrane 0.1.0" and in the
+    /// peer id ("-MB0100-…").
+    pub client_version: String,
 }
 
 impl EngineOptions {
@@ -91,6 +94,7 @@ impl EngineOptions {
             enable_lsd: true,
             preallocate: false,
             encryption: Encryption::Allowed,
+            client_version: env!("CARGO_PKG_VERSION").to_owned(),
         }
     }
 }
@@ -458,6 +462,10 @@ impl Engine {
                 default_storage_factory: Some(
                     membrane_engine::bt::storage::StorageFactoryExt::boxed(storage),
                 ),
+                peer_id: Some(membrane_engine::bt::peer_id_for(&opts.client_version)),
+                client_name_and_version: Some(membrane_engine::bt::client_name_for(
+                    &opts.client_version,
+                )),
                 ..Default::default()
             };
             // The DHT routing table goes in the state folder with everything else, which an

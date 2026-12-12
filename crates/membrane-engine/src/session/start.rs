@@ -43,7 +43,7 @@ impl Session {
         async move {
             let peer_id = opts
                 .peer_id
-                .unwrap_or_else(|| generate_azereus_style(*b"rQ", crate_version!()));
+                .unwrap_or_else(|| generate_azereus_style(crate::bt::PEER_ID_CODE, crate_version!()));
             let token = opts.cancellation_token.take().unwrap_or_default();
 
             let listen_result = if let Some(listen_opts) = opts.listen.take() {

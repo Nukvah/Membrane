@@ -37,6 +37,7 @@ const AZUREUS: &[(&[u8; 2], &str)] = &[
     (b"PI", "PicoTorrent"),
     (b"FW", "FrostWire"),
     (b"rQ", "rqbit"),
+    (b"MB", "Membrane"),
 ];
 
 /// One version character: 0–9, then A–Z for 10–35.
@@ -109,6 +110,10 @@ mod tests {
         assert_eq!(
             from_peer_id(&id(b"M7-4-3--")).as_deref(),
             Some("BitTorrent 7.4.3")
+        );
+        assert_eq!(
+            from_peer_id(&id(b"-MB0100-")).as_deref(),
+            Some("Membrane 0.1.0")
         );
     }
 
