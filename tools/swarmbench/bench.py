@@ -413,6 +413,7 @@ def run_once(client_cls, scenario, seed, out: Path, args):
         for k in ("metadata_s", "first_block_s", "first_piece_s"):
             if result.get(k) is not None:
                 result[k + "_launch"] = round(result[k] + hs, 2)
+    add_gaps(result)
     name = args.membrane_label if client_cls is Membrane else client_cls.name
     result.update(client=name, peak_pss_mib=round(peak / 1024, 1), cpu_s=round(cpu, 1))
     dest = out / scenario
@@ -421,6 +422,22 @@ def run_once(client_cls, scenario, seed, out: Path, args):
     if not args.keep:
         shutil.rmtree(work, ignore_errors=True)
     return result
+
+
+def gap(value, best):
+    """How far above the theoretical best, in percent."""
+    if value is None or not best:
+        return None
+    return round((value / best - 1) * 100, 1)
+
+
+def add_gaps(r):
+    """The goal is the theoretical best, not the other clients: every result also says how far
+    it is from it. Seeding: the first full copy out, and every peer done."""
+    main = r.get("copy_s") if r["scenario"] == "seeder" else r.get("finish_s")
+    r["gap_pct"] = gap(main, r.get("best_possible_s"))
+    if r.get("best_peers_done_s"):
+        r["gap_all_pct"] = gap(r.get("peers_all_done_s"), r["best_peers_done_s"])
 
 
 # What to show for each scenario, besides finish time, waste, memory and CPU.
@@ -432,13 +449,14 @@ EXTRA = {
     "start": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
     "rough": ["t90_s", "bad_mib", "bad_mib_after_first"],
     "many": ["t50_s", "swarms_done"],
-    "seeder": ["copy_s", "client_up_at_copy_mib", "peers_median_done_s", "peers_all_done_s", "client_up_mib"],
+    "seeder": ["copy_s", "client_up_at_copy_mib", "peers_median_done_s", "peers_all_done_s", "gap_all_pct",
+               "client_up_mib"],
 }
 HEAD = {"t90_s": "t90", "rare_done_s": "rare", "rare_before_gone": "rare<gone", "client_up_mib": "upMiB",
         "tft_unchoked_share": "unchoked", "handshake_s": "hshake", "metadata_s_launch": "meta",
         "first_block_s_launch": "1stblk", "first_piece_s_launch": "1stpc",
         "bad_mib": "badMiB", "bad_mib_after_first": "bad>1st", "t50_s": "t50", "copy_s": "copy",
-        "client_up_at_copy_mib": "up@copy", "swarms_done": "done", "peers_median_done_s": "peers50", "peers_all_done_s": "peers100"}
+        "client_up_at_copy_mib": "up@copy", "swarms_done": "done", "gap_pct": "gap%", "gap_all_pct": "gapAll%", "peers_median_done_s": "peers50", "peers_all_done_s": "peers100"}
 
 
 def med(rows, key):
@@ -477,7 +495,7 @@ def main():
                     continue
                 rows.append(r)
                 extra = " ".join(f"{HEAD.get(k, k)} {r.get(k)}" for k in EXTRA.get(scenario, []))
-                print(f"{scenario:9} seed {seed} {r['client']:13} finish {r['finish_s']}s {extra} "
+                print(f"{scenario:9} seed {seed} {r['client']:13} finish {r['finish_s']}s gap {r.get('gap_pct')}% {extra} "
                       f"waste {r['waste_pct']}% pss {r['peak_pss_mib']} MiB cpu {r['cpu_s']}s "
                       f"({r['end']}, {time.time() - t:.0f}s)", flush=True)
     summary = []
@@ -488,13 +506,13 @@ def main():
             row = {"scenario": scenario, "client": label, "runs": len(rs),
                    "finished": sum(r["finish_s"] is not None for r in rs),
                    "best_possible_s": rs[0].get("best_possible_s") if rs else None}
-            for k in ["finish_s", "waste_pct", "peak_pss_mib", "cpu_s"] + EXTRA.get(scenario, []):
+            for k in ["finish_s", "gap_pct", "waste_pct", "peak_pss_mib", "cpu_s"] + EXTRA.get(scenario, []):
                 row[k] = med(rs, k)
             summary.append(row)
     (a.out / "summary.json").write_text(json.dumps(summary, indent=1))
     f = lambda v: "-" if v is None else str(v)
     for scenario in a.scenarios.split(","):
-        keys = ["finish_s"] + EXTRA.get(scenario, []) + ["waste_pct", "peak_pss_mib", "cpu_s"]
+        keys = ["finish_s", "gap_pct"] + EXTRA.get(scenario, []) + ["waste_pct", "peak_pss_mib", "cpu_s"]
         heads = {"finish_s": "finish", "waste_pct": "waste%", "peak_pss_mib": "PSS", "cpu_s": "CPU", **HEAD}
         best = next((s["best_possible_s"] for s in summary if s["scenario"] == scenario), None)
         print(f"\n{scenario} (best {f(best)} s; medians, seconds / MiB)")

@@ -1,7 +1,8 @@
 # The engine race
 
-Goal: finish a torrent sooner than other engines (libtorrent, anacrolix, rtorrent, aria2)
-under the same speed cap, and get the rarest pieces before the few peers that have them leave.
+Goal: come as close as possible to the theoretical best in every scenario; the other engines
+(libtorrent, anacrolix, rtorrent, aria2) show what is already done, not where to stop. Under
+the same speed cap, and get the rarest pieces before the few peers that have them leave.
 
 ## The benchmark: `tools/swarmbench`
 
@@ -168,3 +169,34 @@ What it shows:
 `tft` caveat: the client's upload cap is enforced by reading its data slower, so its
 requests queue behind its uploads in the socket; on a real line they queue in the modem, for
 less time. It punishes a full upload pipe more than most real lines would.
+
+## Gap to the theoretical best
+
+Every result now has `gap_pct`: how far its main time is above the scenario's best possible
+(`best_possible_s`): the line speed, or all peers there from the start together if that is
+less; the client's upload cap for the first copy when it seeds. `seeder` also has
+`gap_all_pct`: every peer done, against all wanting peers fed by the client's upload and the
+peers' own trading together (`best_peers_done_s`). Medians of the per-run gaps, seeds 1-3, main
+with the fixes above:
+
+| scenario | Membrane | best rival |
+|---|---|---|
+| tft | 248 % | qBittorrent 141 % |
+| seeder, first copy | 35 % | qBittorrent 22 % |
+| rough | 9 % | rtorrent 11 % |
+| seeder, every peer done | 8 % | aria2 7 % |
+| rare | 3 % | anacrolix 0 % |
+| mixed | 3 % | anacrolix 1 % |
+| start | 2 % | libtorrent 0.4 % |
+| slowtail | 2 % | qBittorrent 2 % |
+| many | 2 % | anacrolix 5 % |
+
+`tft`'s best (21 s) is reachable: 20 KiB/s to each of the 20 peers is 400 KiB/s, well under
+the 1 MiB/s cap, and keeps all of them sending. So the next waves, largest gap first:
+
+1. **Upload under tit for tat**: spread upload over the peers that send back, enough to keep
+   each one, and leave room in the upload line so our own requests aren't stuck behind it.
+2. **First seed**: send each piece once before any twice (super-seeding), so the first copy
+   costs the size of the torrent.
+3. **Rough swarms**: stalls and peers coming back.
+4. The last 2-3 % elsewhere (start-up, tails).
