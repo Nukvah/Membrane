@@ -42,7 +42,8 @@ is left alone). Its one choice, **Settings and torrent list** (not ticked), also
 
 ## Debian package
 
-Installs `/usr/bin/membrane`, the menu entry `membrane.desktop` (which declares
+Installs `/usr/bin/membrane`, the menu entry `io.github.nukvah.membrane.desktop` (named after the AppStream id, so GNOME
+Software can match the app to its package; it declares
 `x-scheme-handler/magnet` and `application/x-bittorrent`), the icon in `hicolor` from 16 to
 256 px, AppStream metadata (so software centres show it), a man page, and the licences in
 `/usr/share/doc/membrane`. Debian's triggers refresh the menu, MIME and icon caches.

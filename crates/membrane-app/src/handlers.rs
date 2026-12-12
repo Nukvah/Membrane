@@ -191,7 +191,11 @@ mod imp {
     use super::Handler;
     use std::path::{Path, PathBuf};
 
-    const DESKTOP: &str = "membrane.desktop";
+    /// Named after the AppStream id, as GNOME expects: Software and the app grid's App Details
+    /// find the app by its menu entry's name.
+    const DESKTOP: &str = "io.github.nukvah.membrane.desktop";
+    /// What the entry was called before; a home-folder copy by that name is removed.
+    const OLD_DESKTOP: &str = "membrane.desktop";
     const TYPES: [&str; 2] = ["x-scheme-handler/magnet", "application/x-bittorrent"];
 
     fn data_home() -> Option<PathBuf> {
@@ -262,6 +266,8 @@ mod imp {
             TYPES.join(";")
         );
         std::fs::write(apps.join(DESKTOP), entry).map_err(|e| e.to_string())?;
+        // An entry written under the old name would show Membrane twice in the menu.
+        let _ = std::fs::remove_file(apps.join(OLD_DESKTOP));
         // Refresh the desktop's cache of which app opens which type; not there everywhere.
         let _ = std::process::Command::new("update-desktop-database")
             .arg(&apps)
@@ -365,8 +371,8 @@ mod tests {
         let new = set_defaults(old);
         assert!(new.contains("application/pdf=reader.desktop;"));
         assert!(new.contains("text/html=browser.desktop;"));
-        assert!(new.contains("x-scheme-handler/magnet=membrane.desktop;"));
-        assert!(new.contains("application/x-bittorrent=membrane.desktop;"));
+        assert!(new.contains("x-scheme-handler/magnet=io.github.nukvah.membrane.desktop;"));
+        assert!(new.contains("application/x-bittorrent=io.github.nukvah.membrane.desktop;"));
         assert!(!new.contains("other-client"));
         assert_eq!(new.matches("[Default Applications]").count(), 1);
 
