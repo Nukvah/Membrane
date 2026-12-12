@@ -22,6 +22,21 @@ pub struct PeerSpec {
     pub have: Vec<bool>,
     /// Has nothing and only listens, so every client tells it each piece it gets (HAVE).
     pub watcher: bool,
+    /// Also downloads from the client: asks for the pieces the client has and it lacks.
+    pub wants: bool,
+    /// Tit for tat: after its first 10 s, keeps the client unchoked only while the client sent
+    /// it at least this many bytes a second over the last 10 s.
+    pub tft: Option<f64>,
+    /// Trades pieces with the other trading peers (inside the swarm, at its own speed).
+    pub trades: bool,
+    /// Up to this much more delay on each block, at random.
+    pub jitter: Duration,
+    /// Stalls a minute, on average, of 1 to 4 s each (like a lost packet's resend timeout).
+    pub stalls: f64,
+    /// Share of pieces it sends wrong (every block of those).
+    pub corrupt: f64,
+    /// On for the first, then away for the second number of seconds, over and over.
+    pub cycle: Option<(f64, f64)>,
 }
 
 pub struct Scenario {
@@ -33,6 +48,12 @@ pub struct Scenario {
     pub line_cap: Option<f64>,
     pub peers: Vec<PeerSpec>,
     pub timeout: f64,
+    /// The client's upload line: what all peers together take from it at most.
+    pub up_cap: Option<f64>,
+    /// The client gets a magnet link and fetches the metadata from the peers.
+    pub magnet: bool,
+    /// The client has the whole file and only seeds; the peers start with nothing.
+    pub client_seeds: bool,
 }
 
 pub const NAMES: &[(&str, &str)] = &[
@@ -52,6 +73,26 @@ pub const NAMES: &[(&str, &str)] = &[
         "fast",
         "512 MiB. 4 seeds on the same machine, no cap: how fast the client itself can go.",
     ),
+    (
+        "tft",
+        "128 MiB. 2 slow seeds and 20 peers that want pieces too and keep the client unchoked only while it uploads to them (20 KiB/s each). 6 MiB/s down, 1 MiB/s up.",
+    ),
+    (
+        "start",
+        "128 MiB in 32 KiB pieces, from a magnet link (80 KB of metadata). 8 seeds, 20-300 ms, handed out by the tracker. 4 MiB/s line.",
+    ),
+    (
+        "rough",
+        "128 MiB. Jittery peers that stall, partial peers that come and go, and one fast peer that sends half its pieces wrong. 3 MiB/s line.",
+    ),
+    (
+        "small",
+        "16 MiB, 4 seeds, 1 MiB/s line: one of the many torrents of bench.py's `many`.",
+    ),
+    (
+        "seeder",
+        "32 MiB new torrent: the client is the only seed, 20 peers with nothing trade among themselves. 1 MiB/s up.",
+    ),
 ];
 
 impl PeerSpec {
@@ -64,6 +105,13 @@ impl PeerSpec {
             leave: None,
             have: vec![false; pieces],
             watcher: false,
+            wants: false,
+            tft: None,
+            trades: false,
+            jitter: Duration::ZERO,
+            stalls: 0.0,
+            corrupt: 0.0,
+            cycle: None,
         }
     }
 
@@ -79,6 +127,16 @@ impl PeerSpec {
 
     fn rtt_ms(mut self, ms: f64) -> Self {
         self.rtt = Duration::from_secs_f64(ms / 1000.0);
+        self
+    }
+
+    fn jitter_ms(mut self, ms: f64) -> Self {
+        self.jitter = Duration::from_secs_f64(ms / 1000.0);
+        self
+    }
+
+    fn cover(mut self, rng: &mut Rng, share: f64) -> Self {
+        self.have.iter_mut().for_each(|h| *h = rng.chance(share));
         self
     }
 }
@@ -156,6 +214,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 line_cap: Some(3.0 * MIB),
                 peers,
                 timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
             }
         }
         "mixed" => {
@@ -191,6 +252,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 line_cap: Some(6.0 * MIB),
                 peers,
                 timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
             }
         }
         "slowtail" => {
@@ -219,6 +283,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 line_cap: Some(8.0 * MIB),
                 peers,
                 timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
             }
         }
         "fast" => {
@@ -235,6 +302,161 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 line_cap: None,
                 peers,
                 timeout: 300.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
+            }
+        }
+        "tft" => {
+            let (size, piece_len) = (128 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..2)
+                .map(|_| {
+                    PeerSpec::new("seed", n)
+                        .seed()
+                        .rate(250.0 * KIB)
+                        .rtt_ms(rng.range(40.0, 120.0))
+                })
+                .collect();
+            for _ in 0..20 {
+                let share = rng.range(0.4, 0.7);
+                let mut p = PeerSpec::new("trader", n)
+                    .rate(300.0 * KIB)
+                    .rtt_ms(rng.log_range(20.0, 200.0))
+                    .cover(&mut rng, share);
+                p.wants = true;
+                p.tft = Some(20.0 * KIB);
+                peers.push(p);
+            }
+            peers.push(watcher(n));
+            Scenario {
+                name: "tft",
+                about: NAMES[4].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(6.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: Some(MIB),
+                magnet: false,
+                client_seeds: false,
+            }
+        }
+        "start" => {
+            let (size, piece_len) = (128 * MIB as u64, 32 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..8)
+                .map(|_| {
+                    PeerSpec::new("seed", n)
+                        .seed()
+                        .rate(rng.log_range(200.0 * KIB, 800.0 * KIB))
+                        .rtt_ms(rng.log_range(20.0, 300.0))
+                })
+                .collect();
+            peers.push(watcher(n));
+            Scenario {
+                name: "start",
+                about: NAMES[5].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(4.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: None,
+                magnet: true,
+                client_seeds: false,
+            }
+        }
+        "rough" => {
+            let (size, piece_len) = (128 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..4)
+                .map(|_| {
+                    let mut p = PeerSpec::new("seed", n)
+                        .seed()
+                        .rate(rng.log_range(300.0 * KIB, 700.0 * KIB))
+                        .rtt_ms(rng.range(50.0, 250.0))
+                        .jitter_ms(200.0);
+                    p.stalls = 2.0;
+                    p
+                })
+                .collect();
+            for _ in 0..9 {
+                let mut p = PeerSpec::new("flaky", n)
+                    .rate(rng.log_range(100.0 * KIB, 500.0 * KIB))
+                    .rtt_ms(rng.log_range(30.0, 400.0))
+                    .jitter_ms(300.0)
+                    .cover(&mut rng, 0.6);
+                p.stalls = 3.0;
+                p.cycle = Some((rng.range(20.0, 40.0), rng.range(5.0, 15.0)));
+                peers.push(p);
+            }
+            let mut bad = PeerSpec::new("corrupt", n).seed().rate(MIB).rtt_ms(20.0);
+            bad.corrupt = 0.5;
+            peers.push(bad);
+            peers.push(watcher(n));
+            Scenario {
+                name: "rough",
+                about: NAMES[6].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(3.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
+            }
+        }
+        "small" => {
+            let (size, piece_len) = (16 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..4)
+                .map(|_| {
+                    PeerSpec::new("seed", n)
+                        .seed()
+                        .rate(300.0 * KIB)
+                        .rtt_ms(rng.log_range(20.0, 200.0))
+                })
+                .collect();
+            peers.push(watcher(n));
+            Scenario {
+                name: "small",
+                about: NAMES[7].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
+            }
+        }
+        "seeder" => {
+            let (size, piece_len) = (32 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let peers: Vec<PeerSpec> = (0..20)
+                .map(|_| {
+                    let mut p = PeerSpec::new("leecher", n)
+                        .rate(rng.log_range(100.0 * KIB, 400.0 * KIB))
+                        .rtt_ms(rng.log_range(20.0, 200.0));
+                    p.wants = true;
+                    p.trades = true;
+                    p
+                })
+                .collect();
+            Scenario {
+                name: "seeder",
+                about: NAMES[8].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: None,
+                peers,
+                timeout: 900.0,
+                up_cap: Some(MIB),
+                magnet: false,
+                client_seeds: true,
             }
         }
         _ => return None,

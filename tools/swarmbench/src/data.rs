@@ -90,14 +90,15 @@ impl B {
     }
 }
 
-/// The `.torrent` file and the info hash.
+/// The `.torrent` file, the info dictionary (for peers that hand out metadata) and the
+/// info hash.
 pub fn torrent(
     seed: u64,
     name: &str,
     size: u64,
     piece_len: u32,
     announce: &str,
-) -> (Vec<u8>, [u8; 20]) {
+) -> (Vec<u8>, Vec<u8>, [u8; 20]) {
     let pieces = size.div_ceil(u64::from(piece_len));
     let mut hashes = Vec::with_capacity(pieces as usize * 20);
     let mut buf = vec![0u8; piece_len as usize];
@@ -116,7 +117,70 @@ pub fn torrent(
     let info_bytes = info.to_vec();
     let hash = sha1_smol::Sha1::from(&info_bytes).digest().bytes();
     let meta = B::Dict(vec![("announce", B::str(announce)), ("info", info)]);
-    (meta.to_vec(), hash)
+    (meta.to_vec(), info_bytes, hash)
+}
+
+/// A decoded bencode value, as much as the extension messages need.
+#[derive(Debug, PartialEq)]
+pub enum V {
+    Int(i64),
+    Bytes(Vec<u8>),
+    List(Vec<V>),
+    Dict(Vec<(Vec<u8>, V)>),
+}
+
+impl V {
+    pub fn get(&self, key: &str) -> Option<&V> {
+        match self {
+            V::Dict(d) => d.iter().find(|(k, _)| k == key.as_bytes()).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn int(&self) -> Option<i64> {
+        match self {
+            V::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+}
+
+/// Decodes one value at the start of `b`; returns it and the bytes it took.
+pub fn decode(b: &[u8]) -> Option<(V, usize)> {
+    match *b.first()? {
+        b'i' => {
+            let end = b.iter().position(|&c| c == b'e')?;
+            let n = std::str::from_utf8(&b[1..end]).ok()?.parse().ok()?;
+            Some((V::Int(n), end + 1))
+        }
+        b'l' | b'd' => {
+            let dict = b[0] == b'd';
+            let mut at = 1;
+            let (mut list, mut items) = (Vec::new(), Vec::new());
+            while *b.get(at)? != b'e' {
+                if dict {
+                    let (k, n) = decode(&b[at..])?;
+                    at += n;
+                    let V::Bytes(k) = k else { return None };
+                    let (v, n) = decode(&b[at..])?;
+                    at += n;
+                    items.push((k, v));
+                } else {
+                    let (v, n) = decode(&b[at..])?;
+                    at += n;
+                    list.push(v);
+                }
+            }
+            Some((if dict { V::Dict(items) } else { V::List(list) }, at + 1))
+        }
+        b'0'..=b'9' => {
+            let colon = b.iter().position(|&c| c == b':')?;
+            let len: usize = std::str::from_utf8(&b[..colon]).ok()?.parse().ok()?;
+            let bytes = b.get(colon + 1..colon + 1 + len)?;
+            Some((V::Bytes(bytes.to_vec()), colon + 1 + len))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -130,5 +194,23 @@ mod tests {
         let mut part = vec![0u8; 50];
         fill(7, 53, &mut part);
         assert_eq!(&whole[50..], &part[..]);
+    }
+
+    #[test]
+    fn decodes_what_it_encodes() {
+        let b = B::Dict(vec![
+            ("m", B::Dict(vec![("ut_metadata", B::Int(3))])),
+            ("v", B::str("x")),
+        ]);
+        let enc = b.to_vec();
+        let (v, n) = decode(&enc).unwrap();
+        assert_eq!(n, enc.len());
+        assert_eq!(
+            v.get("m")
+                .and_then(|m| m.get("ut_metadata"))
+                .and_then(V::int),
+            Some(3)
+        );
+        assert_eq!(decode(b"li1ei2ee").unwrap().1, 8);
     }
 }

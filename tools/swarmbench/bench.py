@@ -35,6 +35,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -91,7 +92,8 @@ class Client:
         self.args = args
         self.proc = None
 
-    def start(self, torrent: Path):
+    def start(self, sources):
+        """Add the torrents (paths or magnet links) and start; data already in work/dl is seeded."""
         raise NotImplementedError
 
     def pids(self):
@@ -114,10 +116,10 @@ class Client:
 class Membrane(Client):
     name = "membrane"
 
-    def start(self, torrent):
+    def start(self, sources):
         exe = target_dir(self.args.membrane_target) / "release/examples/interop_peer"
         self.spawn(
-            [str(exe), str(self.work / "dl"), str(CLIENT_PORT), str(torrent)],
+            [str(exe), str(self.work / "dl"), str(CLIENT_PORT), *map(str, sources)],
             stdin=subprocess.PIPE,
             env={**os.environ, "RUST_LOG": "warn"},
         )
@@ -149,7 +151,7 @@ def v6shim():
 class Rqbit(Client):
     name = "rqbit"
 
-    def start(self, torrent):
+    def start(self, sources):
         exe = shutil.which("rqbit") or "/tmp/rqbit/bin/rqbit"
         env = {**os.environ, "RQBIT_LOG_LEVEL_CONSOLE": "warn"}
         if not ipv6_works():
@@ -157,22 +159,30 @@ class Rqbit(Client):
         self.spawn(
             [exe, "--disable-dht", "--disable-dht-persistence", "--ipv4-only", "--disable-lsd",
              "--disable-upnp-port-forward", "--listen-port", str(CLIENT_PORT),
-             "download", "--disable-http-api", "-o", str(self.work / "dl"), str(torrent)],
+             "download", "--disable-http-api", "-o", str(self.work / "dl"), *map(str, sources)],
             env=env,
         )
 
 
 LT_SCRIPT = textwrap.dedent("""
     import sys, time, libtorrent as lt
-    torrent, save, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+    save, port, sources = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
     s = lt.session({
         'listen_interfaces': f'0.0.0.0:{port}',
         'enable_dht': False, 'enable_lsd': False, 'enable_upnp': False, 'enable_natpmp': False,
         'enable_outgoing_utp': False, 'enable_incoming_utp': False,
         'out_enc_policy': lt.enc_policy.disabled, 'in_enc_policy': lt.enc_policy.enabled,
         'alert_mask': 0,
+        # No queue: every torrent runs at once, as in the other clients.
+        'active_downloads': -1, 'active_seeds': -1, 'active_limit': -1, 'active_checking': -1,
     })
-    s.add_torrent({'ti': lt.torrent_info(torrent), 'save_path': save})
+    for src in sources:
+        if src.startswith('magnet:'):
+            p = lt.parse_magnet_uri(src)
+            p.save_path = save
+            s.add_torrent(p)
+        else:
+            s.add_torrent({'ti': lt.torrent_info(src), 'save_path': save})
     while True:
         time.sleep(1)
 """)
@@ -181,20 +191,20 @@ LT_SCRIPT = textwrap.dedent("""
 class Libtorrent(Client):
     name = "libtorrent"
 
-    def start(self, torrent):
+    def start(self, sources):
         script = self.work / "lt_client.py"
         script.write_text(LT_SCRIPT)
-        (self.work / "dl").mkdir()
-        self.spawn([sys.executable, "-I", str(script), str(torrent), str(self.work / "dl"), str(CLIENT_PORT)])
+        (self.work / "dl").mkdir(exist_ok=True)
+        self.spawn([sys.executable, "-I", str(script), str(self.work / "dl"), str(CLIENT_PORT), *map(str, sources)])
 
 
 class Qbittorrent(Client):
     name = "qbittorrent"
 
-    def start(self, torrent):
+    def start(self, sources):
         conf = self.work / "profile/qBittorrent/config"
         conf.mkdir(parents=True)
-        (self.work / "dl").mkdir()
+        (self.work / "dl").mkdir(exist_ok=True)
         (conf / "qBittorrent.conf").write_text(textwrap.dedent(f"""
             [LegalNotice]
             Accepted=true
@@ -220,28 +230,34 @@ class Qbittorrent(Client):
         self.spawn(["qbittorrent-nox", f"--profile={self.work / 'profile'}", f"--webui-port={WEB_PORT}"])
         url = f"http://127.0.0.1:{WEB_PORT}/api/v2/torrents/add"
         boundary = "swarmbench"
-        body = (
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"torrents\"; filename=\"bench.torrent\"\r\n"
-            "Content-Type: application/x-bittorrent\r\n\r\n"
-        ).encode() + torrent.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
-        for _ in range(100):
-            try:
-                req = urllib.request.Request(url, data=body, headers={
-                    "Content-Type": f"multipart/form-data; boundary={boundary}"})
-                urllib.request.urlopen(req, timeout=5).read()
-                return
-            except OSError:
-                time.sleep(0.2)
-        raise RuntimeError("qbittorrent web API never answered")
+        for src in sources:
+            if str(src).startswith("magnet:"):
+                body = urllib.parse.urlencode({"urls": src}).encode()
+                ctype = "application/x-www-form-urlencoded"
+            else:
+                body = (
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"torrents\"; filename=\"bench.torrent\"\r\n"
+                    "Content-Type: application/x-bittorrent\r\n\r\n"
+                ).encode() + Path(src).read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+                ctype = f"multipart/form-data; boundary={boundary}"
+            for _ in range(100):
+                try:
+                    req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype})
+                    urllib.request.urlopen(req, timeout=5).read()
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            else:
+                raise RuntimeError("qbittorrent web API never answered")
 
 
 class Transmission(Client):
     name = "transmission"
 
-    def start(self, torrent):
+    def start(self, sources):
         cfg = self.work / "config"
         cfg.mkdir()
-        (self.work / "dl").mkdir()
+        (self.work / "dl").mkdir(exist_ok=True)
         (cfg / "settings.json").write_text(json.dumps({
             "dht-enabled": False, "pex-enabled": False, "lpd-enabled": False,
             "port-forwarding-enabled": False, "utp-enabled": False,
@@ -254,31 +270,34 @@ class Transmission(Client):
             "message-level": 1,
         }))
         self.spawn(["transmission-daemon", "-f", "-g", str(cfg)])
-        for _ in range(100):
-            r = subprocess.run(["transmission-remote", str(WEB_PORT), "-a", str(torrent)],
-                               capture_output=True, text=True)
-            if r.returncode == 0 and "success" in r.stdout:
-                return
-            time.sleep(0.2)
-        raise RuntimeError("transmission RPC never answered")
+        for src in sources:
+            for _ in range(100):
+                r = subprocess.run(["transmission-remote", str(WEB_PORT), "-a", str(src)],
+                                   capture_output=True, text=True)
+                if r.returncode == 0 and "success" in r.stdout:
+                    break
+                time.sleep(0.2)
+            else:
+                raise RuntimeError("transmission RPC never answered")
 
 
 class Aria2(Client):
     name = "aria2"
 
-    def start(self, torrent):
-        (self.work / "dl").mkdir()
+    def start(self, sources):
+        (self.work / "dl").mkdir(exist_ok=True)
+        # -V: check data already there (and seed it); -j: no queue.
         self.spawn(["aria2c", "--enable-dht=false", "--enable-dht6=false", "--enable-peer-exchange=false",
                     "--bt-enable-lpd=false", "--enable-color=false", "--summary-interval=0",
                     f"--listen-port={CLIENT_PORT}", f"--dir={self.work / 'dl'}", "--seed-ratio=0.0",
-                    "--seed-time=60", str(torrent)])
+                    "--seed-time=60", "-V", "-j", "100", *map(str, sources)])
 
 
 class Rtorrent(Client):
     name = "rtorrent"
 
-    def start(self, torrent):
-        (self.work / "dl").mkdir()
+    def start(self, sources):
+        (self.work / "dl").mkdir(exist_ok=True)
         (self.work / "session").mkdir()
         rc = self.work / "rtorrent.rc"
         rc.write_text(textwrap.dedent(f"""
@@ -291,19 +310,19 @@ class Rtorrent(Client):
             trackers.use_udp.set = no
             protocol.encryption.set = allow_incoming,try_outgoing,enable_retry
             system.daemon.set = true
-            load.start = {torrent}
-        """))
+        """) + "".join(f'load.start = "{s}"\n' for s in sources))
         self.spawn(["rtorrent", "-n", "-o", f"import={rc}"])
 
 
 class Anacrolix(Client):
     name = "anacrolix"
 
-    def start(self, torrent):
+    def start(self, sources):
         exe = shutil.which("torrent") or str(Path.home() / "go/bin/torrent")
-        (self.work / "dl").mkdir()
+        (self.work / "dl").mkdir(exist_ok=True)
         self.spawn([exe, "download", f"--addr=:{CLIENT_PORT}", "--dht=false", "--pex=false",
-                    "--no-utp-peers", "--no-ipv6", "--no-port-forward", "--no-webtorrent", "--seed", str(torrent)],
+                    "--no-utp-peers", "--no-ipv6", "--no-port-forward", "--no-webtorrent", "--seed",
+                    "--verify", *map(str, sources)],
                    cwd=self.work / "dl")
 
 
@@ -313,31 +332,87 @@ CLIENTS = {c.name: c for c in (Membrane, Rqbit, Libtorrent, Qbittorrent, Transmi
 # ---------------------------------------------------------------- one run
 
 
+# `many`: this many `small` swarms at once, each its own torrent, tracker and peers.
+MANY = 40
+
+
+def start_swarm(scenario, seed, work: Path, i=0):
+    """Starts one swarmbench; returns the process, the .torrent and the magnet link."""
+    # From a magnet link the client connects out: some clients take no incoming peers before
+    # they have the metadata.
+    listen = ["--listen"] if scenario == "start" else []
+    swarm = subprocess.Popen(
+        [str(target_dir(None) / "release/swarmbench"), "run", scenario, "--dir", str(work / f"swarm{i}"),
+         "--seed", str(seed + 1000 * i), "--tracker-port", str(TRACKER_PORT + i),
+         "--peer-port", str(26881 + i), "--client-dir", str(work / "dl"), *listen],
+        stdout=subprocess.PIPE, stderr=open(work / f"swarm{i}.log", "w"), text=True,
+    )
+    line = swarm.stdout.readline().split()
+    if not line or line[0] != "ready":
+        raise RuntimeError(f"swarm did not start: {line!r}")
+    return swarm, Path(line[1]), line[2]
+
+
+def combine(results):
+    """`many`: one result for all the swarms, timed from the first one's start."""
+    t0 = min(r["t0_unix"] for r in results if r.get("t0_unix"))
+    shift = lambda r, k: None if r.get(k) is None or not r.get("t0_unix") else r["t0_unix"] - t0 + r[k]
+    finish = [shift(r, "finish_s") for r in results]
+    size = sum(r["size_bytes"] for r in results)
+    return {
+        "scenario": "many", "seed": results[0]["seed"], "end": ",".join(sorted({r["end"] for r in results})),
+        "swarms": len(results), "size_bytes": size,
+        "finish_s": round(max(finish), 2) if all(f is not None for f in finish) else None,
+        "t50_s": (lambda d: round(d[len(results) // 2], 2) if len(d) > len(results) // 2 else None)(
+            sorted(f for f in finish if f is not None)),
+        "swarms_done": sum(f is not None for f in finish),
+        "first_block_s": min((shift(r, "first_block_s") for r in results if r.get("first_block_s") is not None), default=None),
+        "waste_pct": round((sum(r["bytes_sent"] for r in results) - size) / size * 100, 2),
+        "best_possible_s": max(r["best_possible_s"] for r in results),
+        "rare_done_s": None,
+    }
+
+
 def run_once(client_cls, scenario, seed, out: Path, args):
     work = Path(tempfile.mkdtemp(prefix=f"sb-{client_cls.name}-", dir=args.work))
-    swarm = subprocess.Popen(
-        [str(target_dir(None) / "release/swarmbench"), "run", scenario, "--dir", str(work / "swarm"),
-         "--seed", str(seed), "--tracker-port", str(TRACKER_PORT)],
-        stdout=subprocess.PIPE, stderr=open(work / "swarm.log", "w"), text=True,
-    )
-    line = swarm.stdout.readline()
-    if not line.startswith("ready"):
-        raise RuntimeError(f"swarm did not start: {line!r}")
-    torrent = Path(line.split(None, 1)[1].strip())
+    (work / "dl").mkdir()
+    swarms = []
+    try:
+        if scenario == "many":
+            swarms = [start_swarm("small", seed, work, i) for i in range(MANY)]
+            sources = [t for _, t, _ in swarms]
+        else:
+            swarms = [start_swarm(scenario, seed, work)]
+            _, torrent, magnet = swarms[0]
+            sources = [magnet if scenario == "start" else torrent]
+    except Exception:
+        for sw, _, _ in swarms:
+            sw.kill()
+        raise
     client = client_cls(work, args)
     peak, cpu = 0, 0.0
+    launched = time.time()
     try:
-        client.start(torrent)
-        while swarm.poll() is None:
+        client.start(sources)
+        while any(sw.poll() is None for sw, _, _ in swarms):
             pids = client.pids()
             peak = max(peak, sum(pss_kib(p) for p in pids))
             cpu = max(cpu, sum(cpu_s(p) for p in pids))
             time.sleep(0.5)
     finally:
         client.stop()
-        if swarm.poll() is None:
-            swarm.kill()
-    result = json.loads((work / "swarm/result.json").read_text())
+        for sw, _, _ in swarms:
+            if sw.poll() is None:
+                sw.kill()
+    results = [json.loads((work / f"swarm{i}/result.json").read_text()) for i in range(len(swarms))]
+    result = combine(results) if scenario == "many" else results[0]
+    if scenario != "many" and result.get("t0_unix"):
+        # From the client's launch, not its first handshake (which starts the swarm's clock).
+        hs = result["t0_unix"] - launched
+        result["handshake_s"] = round(hs, 2)
+        for k in ("metadata_s", "first_block_s", "first_piece_s"):
+            if result.get(k) is not None:
+                result[k + "_launch"] = round(result[k] + hs, 2)
     name = args.membrane_label if client_cls is Membrane else client_cls.name
     result.update(client=name, peak_pss_mib=round(peak / 1024, 1), cpu_s=round(cpu, 1))
     dest = out / scenario
@@ -348,6 +423,24 @@ def run_once(client_cls, scenario, seed, out: Path, args):
     return result
 
 
+# What to show for each scenario, besides finish time, waste, memory and CPU.
+EXTRA = {
+    "rare": ["t90_s", "rare_done_s", "rare_before_gone"],
+    "mixed": ["t90_s"],
+    "slowtail": ["t90_s"],
+    "tft": ["client_up_mib", "tft_unchoked_share"],
+    "start": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
+    "rough": ["t90_s", "bad_mib", "bad_mib_after_first"],
+    "many": ["t50_s", "swarms_done"],
+    "seeder": ["copy_s", "client_up_at_copy_mib", "peers_median_done_s", "peers_all_done_s", "client_up_mib"],
+}
+HEAD = {"t90_s": "t90", "rare_done_s": "rare", "rare_before_gone": "rare<gone", "client_up_mib": "upMiB",
+        "tft_unchoked_share": "unchoked", "handshake_s": "hshake", "metadata_s_launch": "meta",
+        "first_block_s_launch": "1stblk", "first_piece_s_launch": "1stpc",
+        "bad_mib": "badMiB", "bad_mib_after_first": "bad>1st", "t50_s": "t50", "copy_s": "copy",
+        "client_up_at_copy_mib": "up@copy", "swarms_done": "done", "peers_median_done_s": "peers50", "peers_all_done_s": "peers100"}
+
+
 def med(rows, key):
     v = [r[key] for r in rows if r.get(key) is not None]
     return round(statistics.median(v), 1) if v else None
@@ -356,7 +449,7 @@ def med(rows, key):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--clients", default="membrane,qbittorrent,libtorrent,rtorrent,aria2,anacrolix")
-    ap.add_argument("--scenarios", default="rare,mixed,slowtail")
+    ap.add_argument("--scenarios", default="rare,mixed,slowtail,tft,start,rough,many,seeder")
     ap.add_argument("--seeds", default="1,2,3")
     ap.add_argument("--out", type=Path, default=Path("/tmp/swarmbench-out"))
     ap.add_argument("--work", default=None, help="where downloads go (default: system temp)")
@@ -377,9 +470,14 @@ def main():
             # Clients take turns within a seed, so slow drift of the machine hits all alike.
             for name in a.clients.split(","):
                 t = time.time()
-                r = run_once(CLIENTS[name], scenario, seed, a.out, a)
+                try:
+                    r = run_once(CLIENTS[name], scenario, seed, a.out, a)
+                except Exception as e:
+                    print(f"{scenario:9} seed {seed} {name:13} failed: {e!r}", flush=True)
+                    continue
                 rows.append(r)
-                print(f"{scenario:9} seed {seed} {r['client']:13} finish {r['finish_s']}s rare {r['rare_done_s']}s "
+                extra = " ".join(f"{HEAD.get(k, k)} {r.get(k)}" for k in EXTRA.get(scenario, []))
+                print(f"{scenario:9} seed {seed} {r['client']:13} finish {r['finish_s']}s {extra} "
                       f"waste {r['waste_pct']}% pss {r['peak_pss_mib']} MiB cpu {r['cpu_s']}s "
                       f"({r['end']}, {time.time() - t:.0f}s)", flush=True)
     summary = []
@@ -387,22 +485,23 @@ def main():
         for name in a.clients.split(","):
             label = a.membrane_label if name == "membrane" else name
             rs = [r for r in rows if r["scenario"] == scenario and r["client"] == label]
-            summary.append({
-                "scenario": scenario, "client": label, "runs": len(rs),
-                "finished": sum(r["finish_s"] is not None for r in rs),
-                "finish_s": med(rs, "finish_s"), "t90_s": med(rs, "t90_s"),
-                "rare_done_s": med(rs, "rare_done_s"),
-                "rare_before_gone": med(rs, "rare_before_gone"),
-                "waste_pct": med(rs, "waste_pct"), "peak_pss_mib": med(rs, "peak_pss_mib"),
-                "cpu_s": med(rs, "cpu_s"), "best_possible_s": rs[0]["best_possible_s"] if rs else None,
-            })
+            row = {"scenario": scenario, "client": label, "runs": len(rs),
+                   "finished": sum(r["finish_s"] is not None for r in rs),
+                   "best_possible_s": rs[0].get("best_possible_s") if rs else None}
+            for k in ["finish_s", "waste_pct", "peak_pss_mib", "cpu_s"] + EXTRA.get(scenario, []):
+                row[k] = med(rs, k)
+            summary.append(row)
     (a.out / "summary.json").write_text(json.dumps(summary, indent=1))
-    print()
-    print(f"{'scenario':9} {'client':13} {'finish':>7} {'t90':>6} {'rare':>6} {'rare<gone':>9} {'waste%':>6} {'PSS':>6} {'CPU':>5}  (medians, seconds / MiB)")
-    for s in summary:
-        f = lambda v: "-" if v is None else str(v)
-        print(f"{s['scenario']:9} {s['client']:13} {f(s['finish_s']):>7} {f(s['t90_s']):>6} {f(s['rare_done_s']):>6} "
-              f"{f(s['rare_before_gone']):>9} {f(s['waste_pct']):>6} {f(s['peak_pss_mib']):>6} {f(s['cpu_s']):>5}")
+    f = lambda v: "-" if v is None else str(v)
+    for scenario in a.scenarios.split(","):
+        keys = ["finish_s"] + EXTRA.get(scenario, []) + ["waste_pct", "peak_pss_mib", "cpu_s"]
+        heads = {"finish_s": "finish", "waste_pct": "waste%", "peak_pss_mib": "PSS", "cpu_s": "CPU", **HEAD}
+        best = next((s["best_possible_s"] for s in summary if s["scenario"] == scenario), None)
+        print(f"\n{scenario} (best {f(best)} s; medians, seconds / MiB)")
+        print(f"{'client':13} " + " ".join(f"{heads[k]:>9}" for k in keys))
+        for s in summary:
+            if s["scenario"] == scenario:
+                print(f"{s['client']:13} " + " ".join(f"{f(s[k]):>9}" for k in keys))
 
 
 if __name__ == "__main__":

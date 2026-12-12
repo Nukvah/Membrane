@@ -2,37 +2,48 @@
 //!
 //!     swarmbench list
 //!     swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen]
+//!                             [--client-dir DIR]
 //!
 //! `run` writes DIR/bench.torrent (made-up content from the seed), starts an HTTP tracker on
-//! 127.0.0.1 and one peer per scenario peer on 127.0.1.x, prints `ready PATH` and waits for a
-//! client to download the torrent. The peers connect to the client, at the port it announces
-//! (Transmission won't connect to loopback addresses itself); with `--listen` the tracker hands
-//! them out and the client connects instead. The peers only upload: each one serves the
-//! pieces it has, a block one round trip after its request, at its own speed, and all of them
-//! together at most the scenario's line speed (the same cap for every client). Peers join and
-//! leave on the scenario's clock, which starts at the client's first handshake, so a client's
-//! own start-up time doesn't count.
+//! 127.0.0.1 and one peer per scenario peer on 127.0.1.x, prints `ready PATH MAGNET` and waits
+//! for a client to download the torrent. The peers connect to the client, at the port it
+//! announces (Transmission won't connect to loopback addresses itself); with `--listen` the
+//! tracker hands them out and the client connects instead. Each peer serves the pieces it has,
+//! a block one round trip after its request, at its own speed, and all of them together at
+//! most the scenario's line speed (the same cap for every client). Peers join and leave on the
+//! scenario's clock, which starts at the client's first handshake, so a client's own start-up
+//! time doesn't count.
+//!
+//! Depending on the scenario, peers also: download from the client (and choke it unless it
+//! uploads to them, tit for tat), trade pieces among themselves, hand out the metadata to a
+//! client that has only a magnet link, stall, come and go, or send wrong data. When the client
+//! is the seed (`--client-dir` gets the content), the peers start with nothing.
 //!
 //! What the swarm sees is the result, whatever the client: when each piece's last block was
-//! sent and when the client said it had the piece (HAVE, sent to the watcher peer at least).
+//! sent and when the client said it had the piece (HAVE, sent to the watcher peer at least),
+//! what the client uploaded, and when the peers had what they wanted.
 //! Writes DIR/result.json and prints `done`. Nothing leaves the machine.
+
+#![recursion_limit = "256"]
 
 mod data;
 mod scenario;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
+use data::Rng;
 use scenario::{PeerSpec, Scenario};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, mpsc};
 
 const BLOCK: u32 = 16384;
 
@@ -87,6 +98,25 @@ struct Stats {
     per_peer: Vec<u64>,
     first_block: Option<f64>,
     connections: Vec<u32>,
+    /// Bytes the client uploaded to the peers, in all and per peer.
+    client_up: u64,
+    client_up_per_peer: Vec<u64>,
+    /// Pieces some peer has; when they first made a whole copy, and the client's upload then.
+    union: Vec<bool>,
+    union_count: usize,
+    copy_at: Option<f64>,
+    client_up_at_copy: Option<u64>,
+    /// When each peer that wants pieces had them all.
+    peer_done: Vec<Option<f64>>,
+    meta_sent: Vec<bool>,
+    metadata_at: Option<f64>,
+    /// Blocks sent wrong, and when the first wrong piece was whole at the client.
+    bad_bytes: u64,
+    bad_blocks: Vec<Vec<bool>>,
+    first_bad_piece: Option<f64>,
+    bad_bytes_after_first: u64,
+    tft_checks: u64,
+    tft_unchoked: u64,
 }
 
 struct Swarm {
@@ -98,7 +128,16 @@ struct Swarm {
     dial: bool,
     client_port: OnceLock<u16>,
     t0: OnceLock<Instant>,
+    t0_unix: OnceLock<f64>,
     line: Option<Bucket>,
+    /// The client's upload line (peers read from it no faster).
+    up_line: Option<Bucket>,
+    buckets: Vec<Option<Bucket>>,
+    peers: Vec<PeerState>,
+    /// How many scenario peers have each piece now.
+    counts: Mutex<Vec<u16>>,
+    /// The info dictionary, for metadata requests.
+    info: Vec<u8>,
     stats: Mutex<Stats>,
 }
 
@@ -109,7 +148,28 @@ impl Swarm {
 
     fn present(&self, p: &PeerSpec) -> bool {
         let t = self.elapsed().unwrap_or(0.0);
-        p.join <= t && p.leave.is_none_or(|l| t < l)
+        p.join <= t
+            && p.leave.is_none_or(|l| t < l)
+            && p.cycle
+                .is_none_or(|(on, off)| (t - p.join) % (on + off) < on)
+    }
+
+    /// How long until the peer leaves, or goes away for a while.
+    fn leave_in(&self, p: &PeerSpec) -> Option<Duration> {
+        let t = self.elapsed().unwrap_or(0.0);
+        let away = p.cycle.map(|(on, off)| on - (t - p.join) % (on + off));
+        let gone = p.leave.map(|l| l - t);
+        let d = match (away, gone) {
+            (Some(a), Some(g)) => Some(a.min(g)),
+            (a, g) => a.or(g),
+        };
+        d.map(|d| Duration::from_secs_f64(d.max(0.0)))
+    }
+
+    fn record_upload(&self, peer: usize, len: u32) {
+        let mut s = self.stats.lock().unwrap();
+        s.client_up += u64::from(len);
+        s.client_up_per_peer[peer] += u64::from(len);
     }
 
     fn piece_size(&self, piece: u32) -> u32 {
@@ -117,10 +177,23 @@ impl Swarm {
         (self.sc.size - off).min(u64::from(self.sc.piece_len)) as u32
     }
 
-    fn record_block(&self, peer: usize, piece: u32, begin: u32, len: u32) {
+    fn record_block(&self, peer: usize, piece: u32, begin: u32, len: u32, bad: bool) {
         let now = self.elapsed().unwrap_or(0.0);
         let mut s = self.stats.lock().unwrap();
         s.bytes_sent += u64::from(len);
+        if bad {
+            s.bad_bytes += u64::from(len);
+            if s.first_bad_piece.is_some() {
+                s.bad_bytes_after_first += u64::from(len);
+            }
+            let p = piece as usize;
+            if let Some(x) = s.bad_blocks[p].get_mut((begin / BLOCK) as usize) {
+                *x = true;
+            }
+            if s.first_bad_piece.is_none() && s.bad_blocks[p].iter().all(|x| *x) {
+                s.first_bad_piece = Some(now);
+            }
+        }
         s.per_peer[peer] += u64::from(len);
         s.first_block.get_or_insert(now);
         let p = piece as usize;
@@ -232,29 +305,120 @@ struct Req {
     due: Instant,
 }
 
-#[derive(Default)]
-struct Queue {
+/// One connection between a scenario peer and the client.
+struct Conn {
+    /// Messages to the client, written in order by the connection's writer.
+    tx: mpsc::UnboundedSender<Vec<u8>>,
+    /// Blocks the client asked for, waiting their turn.
     q: Mutex<VecDeque<Req>>,
     notify: Notify,
+    /// We choke the client (tit for tat): its requests are dropped.
+    choking: AtomicBool,
+    /// The client chokes us.
+    choked: AtomicBool,
+    /// What the client says it has (bitfield and HAVEs on this connection).
+    client_have: Mutex<Vec<bool>>,
+    /// Blocks we asked the client for and still wait on.
+    asked: Mutex<HashSet<(u32, u32)>>,
+    /// The client's id for metadata messages (BEP 9), from its extension handshake.
+    client_ut_metadata: Mutex<Option<u8>>,
+    wake: Notify,
+}
+
+/// What a scenario peer knows across its connections.
+struct PeerState {
+    have: Mutex<Vec<bool>>,
+    /// Blocks of pieces it is getting from the client.
+    partial: Mutex<HashMap<u32, Vec<bool>>>,
+    /// Pieces it is getting from another trading peer.
+    incoming: Mutex<HashSet<u32>>,
+    /// Bytes the client sent it, with when (the last 10 s or so).
+    recv_log: Mutex<VecDeque<(Instant, u32)>>,
+    conns: Mutex<Vec<Arc<Conn>>>,
+    rng: Mutex<Rng>,
+    next_stall: Mutex<Option<Instant>>,
+}
+
+fn msg(id: u8, payload: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(5 + payload.len());
+    m.extend((payload.len() as u32 + 1).to_be_bytes());
+    m.push(id);
+    m.extend(payload);
+    m
+}
+
+fn u32s(v: &[u32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_be_bytes()).collect()
+}
+
+/// Our id for metadata messages in our extension handshake.
+const OUR_UT_METADATA: u8 = 3;
+const META_PIECE: usize = 16384;
+
+impl Swarm {
+    /// A scenario peer got a whole piece (from the client or another peer).
+    fn peer_got_piece(&self, idx: usize, piece: u32) {
+        let p = piece as usize;
+        let complete = {
+            let mut h = self.peers[idx].have.lock().unwrap();
+            if h[p] {
+                return;
+            }
+            h[p] = true;
+            h.iter().all(|x| *x)
+        };
+        self.peers[idx].partial.lock().unwrap().remove(&piece);
+        self.counts.lock().unwrap()[p] += 1;
+        let have = msg(4, &piece.to_be_bytes());
+        for c in self.peers[idx].conns.lock().unwrap().iter() {
+            let _ = c.tx.send(have.clone());
+            c.wake.notify_one();
+        }
+        let now = self.elapsed().unwrap_or(0.0);
+        let mut s = self.stats.lock().unwrap();
+        if !s.union[p] {
+            s.union[p] = true;
+            s.union_count += 1;
+            if s.union_count == s.union.len() {
+                s.copy_at = Some(now);
+                s.client_up_at_copy = Some(s.client_up);
+            }
+        }
+        if complete {
+            s.peer_done[idx] = Some(now);
+        }
+    }
+
+    fn rarity(&self, p: usize) -> u16 {
+        self.counts.lock().unwrap()[p]
+    }
+
+    fn meta_sent(&self, piece: usize) {
+        let now = self.elapsed().unwrap_or(0.0);
+        let mut s = self.stats.lock().unwrap();
+        if let Some(m) = s.meta_sent.get_mut(piece) {
+            *m = true;
+        }
+        if s.metadata_at.is_none() && s.meta_sent.iter().all(|m| *m) {
+            s.metadata_at = Some(now);
+        }
+    }
 }
 
 async fn peer_listener(sw: Arc<Swarm>, idx: usize, l: TcpListener) {
-    let bucket = sw.sc.peers[idx].rate.map(|r| Arc::new(Bucket::new(r)));
     loop {
         let Ok((s, _)) = l.accept().await else {
             continue;
         };
         let sw = sw.clone();
-        let bucket = bucket.clone();
         tokio::spawn(async move {
-            let _ = serve(sw, idx, s, bucket, false).await;
+            let _ = serve(sw, idx, s, false).await;
         });
     }
 }
 
 /// Connects the peer to the client whenever it is in the swarm and not connected.
 async fn dialer(sw: Arc<Swarm>, idx: usize) {
-    let bucket = sw.sc.peers[idx].rate.map(|r| Arc::new(Bucket::new(r)));
     let spec = &sw.sc.peers[idx];
     loop {
         let wait = match (sw.client_port.get(), sw.elapsed()) {
@@ -265,11 +429,16 @@ async fn dialer(sw: Arc<Swarm>, idx: usize) {
                     let s = sock
                         .connect(SocketAddr::from((Ipv4Addr::LOCALHOST, *port)))
                         .await?;
-                    serve(sw.clone(), idx, s, bucket.clone(), true).await
+                    serve(sw.clone(), idx, s, true).await
                 }
                 .await;
-                // Not yet taken (the client may still be adding the torrent): try again soon.
-                if ok.is_err() && t.is_none() { 0.5 } else { 5.0 }
+                // Not yet taken (the client may still be adding the torrent), or a peer that
+                // comes back after a while: try again soon.
+                if (ok.is_err() && t.is_none()) || spec.cycle.is_some() {
+                    0.5
+                } else {
+                    5.0
+                }
             }
             (_, Some(t)) if spec.leave.is_some_and(|l| t >= l) => return,
             (_, Some(t)) if spec.join > t => (spec.join - t).min(1.0),
@@ -279,18 +448,16 @@ async fn dialer(sw: Arc<Swarm>, idx: usize) {
     }
 }
 
-async fn serve(
-    sw: Arc<Swarm>,
-    idx: usize,
-    mut s: TcpStream,
-    bucket: Option<Arc<Bucket>>,
-    outgoing: bool,
-) -> anyhow::Result<()> {
+async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> anyhow::Result<()> {
     s.set_nodelay(true)?;
     let mut ours = Vec::with_capacity(68);
     ours.push(19);
     ours.extend(b"BitTorrent protocol");
-    ours.extend([0u8; 8]);
+    let mut reserved = [0u8; 8];
+    if sw.sc.magnet {
+        reserved[5] |= 0x10;
+    }
+    ours.extend(reserved);
     ours.extend(sw.info_hash);
     ours.extend(b"-SB0001-");
     ours.extend(format!("{idx:012}").bytes());
@@ -311,26 +478,88 @@ async fn serve(
         return Ok(());
     }
     sw.stats.lock().unwrap().connections[idx] += 1;
-    let leave_in = spec
-        .leave
-        .map(|l| Duration::from_secs_f64((l - sw.elapsed().unwrap_or(0.0)).max(0.0)));
+    let leave_in = sw.leave_in(spec);
     let (rd, wr) = s.into_split();
-    let q = Arc::new(Queue::default());
+    let (tx, rx) = mpsc::unbounded_channel();
+    let conn = Arc::new(Conn {
+        tx,
+        q: Mutex::new(VecDeque::new()),
+        notify: Notify::new(),
+        choking: AtomicBool::new(false),
+        choked: AtomicBool::new(true),
+        client_have: Mutex::new(vec![false; sw.sc.pieces()]),
+        asked: Mutex::new(HashSet::new()),
+        client_ut_metadata: Mutex::new(None),
+        wake: Notify::new(),
+    });
+    sw.peers[idx].conns.lock().unwrap().push(conn.clone());
+    hello(&sw, idx, &conn);
     let leave = async {
         match leave_in {
             Some(d) => tokio::time::sleep(d).await,
             None => std::future::pending().await,
         }
     };
-    tokio::select! {
-        r = reader(&sw, idx, rd, &q) => r,
-        r = writer(&sw, idx, wr, &q, bucket.as_deref()) => r,
+    let r = tokio::select! {
+        r = reader(&sw, idx, rd, &conn) => r,
+        r = writer(wr, rx) => r,
+        r = blocks(&sw, idx, &conn) => r,
+        r = requester(&sw, idx, &conn) => r,
+        r = tit_for_tat(&sw, idx, &conn) => r,
         _ = leave => Ok(()),
+    };
+    sw.peers[idx]
+        .conns
+        .lock()
+        .unwrap()
+        .retain(|c| !Arc::ptr_eq(c, &conn));
+    // Pieces it was getting from the client on this connection can be asked for again.
+    let asked: Vec<u32> = conn.asked.lock().unwrap().iter().map(|(p, _)| *p).collect();
+    let mut partial = sw.peers[idx].partial.lock().unwrap();
+    for p in asked {
+        partial.remove(&p);
+    }
+    r
+}
+
+/// Bitfield, interest, unchoke, extension handshake: the first messages to the client.
+fn hello(sw: &Swarm, idx: usize, conn: &Conn) {
+    let spec = &sw.sc.peers[idx];
+    // Always a bitfield, all zeroes for the watcher, though BEP 3 lets a peer with nothing
+    // leave it out: some clients then never tell that peer what they get.
+    let have = sw.peers[idx].have.lock().unwrap();
+    let mut bf = vec![0u8; have.len().div_ceil(8)];
+    for (i, _) in have.iter().enumerate().filter(|(_, h)| **h) {
+        bf[i / 8] |= 0x80 >> (i % 8);
+    }
+    drop(have);
+    let _ = conn.tx.send(msg(5, &bf));
+    if sw.sc.magnet {
+        let ext = data::B::Dict(vec![
+            (
+                "m",
+                data::B::Dict(vec![("ut_metadata", data::B::Int(OUR_UT_METADATA.into()))]),
+            ),
+            ("metadata_size", data::B::Int(sw.info.len() as i64)),
+        ])
+        .to_vec();
+        let mut p = vec![0u8];
+        p.extend(ext);
+        let _ = conn.tx.send(msg(20, &p));
+    }
+    if spec.watcher || spec.wants {
+        // Wants pieces, so the client keeps it and tells it each new one.
+        let _ = conn.tx.send(msg(2, &[]));
+    }
+    if !spec.watcher {
+        // Unchoked from the start (tit-for-tat peers too, for their first 10 s).
+        let _ = conn.tx.send(msg(1, &[]));
     }
 }
 
-async fn reader(sw: &Swarm, idx: usize, mut rd: OwnedReadHalf, q: &Queue) -> anyhow::Result<()> {
+async fn reader(sw: &Swarm, idx: usize, mut rd: OwnedReadHalf, conn: &Conn) -> anyhow::Result<()> {
     let spec = &sw.sc.peers[idx];
+    let st = &sw.peers[idx];
     let mut body = Vec::new();
     loop {
         let len = rd.read_u32().await? as usize;
@@ -344,102 +573,408 @@ async fn reader(sw: &Swarm, idx: usize, mut rd: OwnedReadHalf, q: &Queue) -> any
         rd.read_exact(&mut body).await?;
         let be = |i: usize| u32::from_be_bytes(body[i..i + 4].try_into().unwrap());
         match body[0] {
-            4 if len >= 5 => sw.record_have(be(1)),
+            0 => {
+                conn.choked.store(true, Ordering::Relaxed);
+                // Requests die with a choke (BEP 3).
+                let asked: Vec<(u32, u32)> = conn.asked.lock().unwrap().drain().collect();
+                let mut partial = st.partial.lock().unwrap();
+                for (p, _) in asked {
+                    partial.remove(&p);
+                }
+            }
+            1 => {
+                conn.choked.store(false, Ordering::Relaxed);
+                conn.wake.notify_one();
+            }
+            4 if len >= 5 => {
+                let p = be(1);
+                sw.record_have(p);
+                if let Some(h) = conn.client_have.lock().unwrap().get_mut(p as usize) {
+                    *h = true;
+                }
+                conn.wake.notify_one();
+            }
             5 => {
+                let mut ch = conn.client_have.lock().unwrap();
                 for (byte_i, byte) in body[1..].iter().enumerate() {
                     for bit in 0..8 {
+                        let p = byte_i * 8 + bit;
                         if byte & (0x80 >> bit) != 0 {
-                            sw.record_have((byte_i * 8 + bit) as u32);
+                            sw.record_have(p as u32);
+                            if let Some(h) = ch.get_mut(p) {
+                                *h = true;
+                            }
                         }
                     }
                 }
+                drop(ch);
+                conn.wake.notify_one();
+            }
+            // HAVE ALL (fast extension, BEP 6)
+            14 => {
+                let mut ch = conn.client_have.lock().unwrap();
+                for (p, h) in ch.iter_mut().enumerate() {
+                    sw.record_have(p as u32);
+                    *h = true;
+                }
+                drop(ch);
+                conn.wake.notify_one();
             }
             6 if len >= 13 => {
                 let (piece, begin, blen) = (be(1), be(5), be(9));
                 let ok = !spec.watcher
-                    && spec.have.get(piece as usize) == Some(&true)
+                    && !conn.choking.load(Ordering::Relaxed)
+                    && st.have.lock().unwrap().get(piece as usize) == Some(&true)
                     && blen > 0
                     && blen <= 128 * 1024
                     && u64::from(begin) + u64::from(blen) <= u64::from(sw.piece_size(piece));
-                let mut g = q.q.lock().unwrap();
+                let mut g = conn.q.lock().unwrap();
                 if ok && g.len() < 4096 {
+                    let extra = if spec.jitter.is_zero() {
+                        Duration::ZERO
+                    } else {
+                        spec.jitter.mul_f64(st.rng.lock().unwrap().f64())
+                    };
                     g.push_back(Req {
                         piece,
                         begin,
                         len: blen,
-                        due: Instant::now() + spec.rtt,
+                        due: Instant::now() + spec.rtt + extra,
                     });
                     drop(g);
-                    q.notify.notify_one();
+                    conn.notify.notify_one();
                 }
+            }
+            // A block from the client.
+            7 if len >= 9 => {
+                let (piece, begin) = (be(1), be(5));
+                let blen = (len - 9) as u32;
+                if let Some(b) = &sw.up_line {
+                    // Reading slower is what limits the client's upload.
+                    b.take(blen).await;
+                }
+                sw.record_upload(idx, blen);
+                st.recv_log
+                    .lock()
+                    .unwrap()
+                    .push_back((Instant::now(), blen));
+                conn.asked.lock().unwrap().remove(&(piece, begin));
+                let whole = {
+                    let mut partial = st.partial.lock().unwrap();
+                    let blocks = sw.piece_size(piece).div_ceil(BLOCK) as usize;
+                    let e = partial.entry(piece).or_insert_with(|| vec![false; blocks]);
+                    if let Some(x) = e.get_mut((begin / BLOCK) as usize) {
+                        *x = true;
+                    }
+                    e.iter().all(|x| *x)
+                };
+                if whole {
+                    sw.peer_got_piece(idx, piece);
+                }
+                conn.wake.notify_one();
             }
             8 if len >= 13 => {
                 let (piece, begin, blen) = (be(1), be(5), be(9));
-                q.q.lock()
+                conn.q
+                    .lock()
                     .unwrap()
                     .retain(|r| !(r.piece == piece && r.begin == begin && r.len == blen));
             }
+            20 if len >= 2 => on_extended(sw, conn, &body[1..]),
             _ => {}
         }
     }
 }
 
-async fn writer(
-    sw: &Swarm,
-    idx: usize,
-    mut wr: OwnedWriteHalf,
-    q: &Queue,
-    bucket: Option<&Bucket>,
-) -> anyhow::Result<()> {
-    let spec = &sw.sc.peers[idx];
-    let mut hello = Vec::with_capacity(128);
-    // Always a bitfield, all zeroes for the watcher, though BEP 3 lets a peer with nothing
-    // leave it out: some clients then never tell that peer what they get.
-    let mut bf = vec![0u8; spec.have.len().div_ceil(8)];
-    for (i, _) in spec.have.iter().enumerate().filter(|(_, h)| **h) {
-        bf[i / 8] |= 0x80 >> (i % 8);
+/// Extension messages (BEP 10): the client's handshake, and metadata requests (BEP 9).
+fn on_extended(sw: &Swarm, conn: &Conn, b: &[u8]) {
+    let Some((v, used)) = data::decode(&b[1..]) else {
+        return;
+    };
+    let _ = used;
+    if b[0] == 0 {
+        let id = v
+            .get("m")
+            .and_then(|m| m.get("ut_metadata"))
+            .and_then(data::V::int);
+        *conn.client_ut_metadata.lock().unwrap() = id.and_then(|i| u8::try_from(i).ok());
+        return;
     }
-    hello.extend((bf.len() as u32 + 1).to_be_bytes());
-    hello.push(5);
-    hello.extend(bf);
-    if spec.watcher {
-        // Wants pieces, so the client keeps it and tells it each new one.
-        hello.extend([0, 0, 0, 1, 2]);
-    } else {
-        // Unchoked from the start: these peers only give.
-        hello.extend([0, 0, 0, 1, 1]);
+    if b[0] != OUR_UT_METADATA || !sw.sc.magnet {
+        return;
     }
-    wr.write_all(&hello).await?;
+    let Some(their) = *conn.client_ut_metadata.lock().unwrap() else {
+        return;
+    };
+    let (Some(0), Some(piece)) = (
+        v.get("msg_type").and_then(data::V::int),
+        v.get("piece").and_then(data::V::int),
+    ) else {
+        return;
+    };
+    let piece = piece as usize;
+    let start = piece * META_PIECE;
+    if start >= sw.info.len() {
+        return;
+    }
+    let end = (start + META_PIECE).min(sw.info.len());
+    let mut p = vec![their];
+    p.extend(
+        data::B::Dict(vec![
+            ("msg_type", data::B::Int(1)),
+            ("piece", data::B::Int(piece as i64)),
+            ("total_size", data::B::Int(sw.info.len() as i64)),
+        ])
+        .to_vec(),
+    );
+    p.extend(&sw.info[start..end]);
+    let _ = conn.tx.send(msg(20, &p));
+    sw.meta_sent(piece);
+}
 
-    let mut msg = Vec::new();
+async fn writer(
+    mut wr: OwnedWriteHalf,
+    mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+) -> anyhow::Result<()> {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await {
+            Ok(Some(m)) => wr.write_all(&m).await?,
+            Ok(None) => return Ok(()),
+            Err(_) => wr.write_all(&[0, 0, 0, 0]).await?,
+        }
+    }
+}
+
+/// Serves the client's requests, one round trip late, at the peer's speed and the line's.
+async fn blocks(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
+    let spec = &sw.sc.peers[idx];
+    let st = &sw.peers[idx];
+    let bucket = &sw.buckets[idx];
     loop {
         let req = loop {
-            if let Some(r) = q.q.lock().unwrap().pop_front() {
+            if let Some(r) = conn.q.lock().unwrap().pop_front() {
                 break r;
             }
-            tokio::select! {
-                _ = q.notify.notified() => {}
-                _ = tokio::time::sleep(Duration::from_secs(30)) => wr.write_all(&[0, 0, 0, 0]).await?,
-            }
+            conn.notify.notified().await;
         };
         tokio::time::sleep_until(req.due.into()).await;
+        if spec.stalls > 0.0 {
+            let stall = {
+                let mut next = st.next_stall.lock().unwrap();
+                let mut rng = st.rng.lock().unwrap();
+                let now = Instant::now();
+                let mean = 60.0 / spec.stalls;
+                let n = next.get_or_insert_with(|| {
+                    now + Duration::from_secs_f64(-mean * (1.0 - rng.f64()).ln())
+                });
+                if now >= *n {
+                    *n = now + Duration::from_secs_f64(-mean * (1.0 - rng.f64()).ln());
+                    Some(Duration::from_secs_f64(rng.range(1.0, 4.0)))
+                } else {
+                    None
+                }
+            };
+            if let Some(d) = stall {
+                tokio::time::sleep(d).await;
+            }
+        }
+        if conn.choking.load(Ordering::Relaxed) {
+            continue;
+        }
         if let Some(b) = bucket {
             b.take(req.len).await;
         }
         if let Some(b) = &sw.line {
             b.take(req.len).await;
         }
-        msg.clear();
-        msg.extend((9 + req.len).to_be_bytes());
-        msg.push(7);
-        msg.extend(req.piece.to_be_bytes());
-        msg.extend(req.begin.to_be_bytes());
-        let at = msg.len();
-        msg.resize(at + req.len as usize, 0);
+        let mut m = Vec::with_capacity(13 + req.len as usize);
+        m.extend((9 + req.len).to_be_bytes());
+        m.push(7);
+        m.extend(req.piece.to_be_bytes());
+        m.extend(req.begin.to_be_bytes());
+        let at = m.len();
+        m.resize(at + req.len as usize, 0);
         let off = u64::from(req.piece) * u64::from(sw.sc.piece_len) + u64::from(req.begin);
-        data::fill(sw.seed, off, &mut msg[at..]);
-        wr.write_all(&msg).await?;
-        sw.record_block(idx, req.piece, req.begin, req.len);
+        data::fill(sw.seed, off, &mut m[at..]);
+        let bad = spec.corrupt > 0.0 && {
+            let h = data::splitmix(sw.seed ^ (idx as u64) << 32 ^ u64::from(req.piece));
+            (h >> 11) as f64 / (1u64 << 53) as f64 <= spec.corrupt
+        };
+        if bad {
+            m[at] ^= 0xFF;
+        }
+        if conn.tx.send(m).is_err() {
+            return Ok(());
+        }
+        sw.record_block(idx, req.piece, req.begin, req.len, bad);
+    }
+}
+
+/// A peer that wants pieces asks the client for them, rarest in the swarm first.
+async fn requester(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
+    const WINDOW: usize = 24;
+    let spec = &sw.sc.peers[idx];
+    if !spec.wants {
+        return std::future::pending().await;
+    }
+    let st = &sw.peers[idx];
+    loop {
+        let wake = conn.wake.notified();
+        if !conn.choked.load(Ordering::Relaxed) {
+            loop {
+                if conn.asked.lock().unwrap().len() >= WINDOW {
+                    break;
+                }
+                // The rarest piece the client has and we lack and aren't getting.
+                let pick = {
+                    let have = st.have.lock().unwrap();
+                    let partial = st.partial.lock().unwrap();
+                    let incoming = st.incoming.lock().unwrap();
+                    let ch = conn.client_have.lock().unwrap();
+                    let counts = sw.counts.lock().unwrap();
+                    let mut rng = st.rng.lock().unwrap();
+                    let mut best: Option<((u16, u64), usize)> = None;
+                    for p in 0..have.len() {
+                        if have[p]
+                            || !ch[p]
+                            || partial.contains_key(&(p as u32))
+                            || incoming.contains(&(p as u32))
+                        {
+                            continue;
+                        }
+                        let key = (counts[p], rng.next_u64());
+                        if best.is_none_or(|(k, _)| key < k) {
+                            best = Some((key, p));
+                        }
+                    }
+                    best.map(|(_, p)| p as u32)
+                };
+                let Some(piece) = pick else { break };
+                let size = sw.piece_size(piece);
+                let blocks = size.div_ceil(BLOCK);
+                st.partial
+                    .lock()
+                    .unwrap()
+                    .insert(piece, vec![false; blocks as usize]);
+                let mut asked = conn.asked.lock().unwrap();
+                for b in 0..blocks {
+                    let begin = b * BLOCK;
+                    let len = BLOCK.min(size - begin);
+                    asked.insert((piece, begin));
+                    let _ = conn.tx.send(msg(6, &u32s(&[piece, begin, len])));
+                }
+            }
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(500), wake).await;
+    }
+}
+
+/// Tit for tat: every 10 s, chokes the client unless it sent us enough over the last 10 s.
+async fn tit_for_tat(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
+    let Some(min) = sw.sc.peers[idx].tft else {
+        return std::future::pending().await;
+    };
+    let st = &sw.peers[idx];
+    loop {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let since = Instant::now() - Duration::from_secs(10);
+        let got: u64 = {
+            let mut log = st.recv_log.lock().unwrap();
+            while log.front().is_some_and(|(t, _)| *t < since) {
+                log.pop_front();
+            }
+            log.iter().map(|(_, n)| u64::from(*n)).sum()
+        };
+        let unchoke = got as f64 >= min * 10.0;
+        {
+            let mut s = sw.stats.lock().unwrap();
+            s.tft_checks += 1;
+            s.tft_unchoked += u64::from(unchoke);
+        }
+        let was_choking = conn.choking.swap(!unchoke, Ordering::Relaxed);
+        if was_choking == unchoke {
+            if !unchoke {
+                conn.q.lock().unwrap().clear();
+            }
+            let _ = conn.tx.send(msg(if unchoke { 1 } else { 0 }, &[]));
+        }
+    }
+}
+
+/// Trading peers hand each other pieces, each at its own speed, rarest first.
+async fn trader(sw: Arc<Swarm>) {
+    const TICK: f64 = 0.1;
+    let traders: Vec<usize> = (0..sw.sc.peers.len())
+        .filter(|&i| sw.sc.peers[i].trades)
+        .collect();
+    if traders.is_empty() {
+        return;
+    }
+    // Per giver: (receiver, piece, bytes so far).
+    let mut jobs: HashMap<usize, (usize, u32, f64)> = HashMap::new();
+    let mut rng = Rng::new(sw.seed ^ 0x7EAD);
+    let mut tick = tokio::time::interval(Duration::from_secs_f64(TICK));
+    loop {
+        tick.tick().await;
+        if sw.elapsed().is_none() {
+            continue;
+        }
+        for &g in &traders {
+            let spec = &sw.sc.peers[g];
+            if !sw.present(spec) {
+                jobs.remove(&g);
+                continue;
+            }
+            if let Some(&(r, p, _)) = jobs.get(&g)
+                && sw.peers[r].have.lock().unwrap()[p as usize]
+            {
+                sw.peers[r].incoming.lock().unwrap().remove(&p);
+                jobs.remove(&g);
+            }
+            if let std::collections::hash_map::Entry::Vacant(slot) = jobs.entry(g) {
+                // A receiver that lacks something the giver has; the rarest such piece.
+                let gh = sw.peers[g].have.lock().unwrap().clone();
+                let mut options: Vec<(usize, u32)> = Vec::new();
+                for &r in &traders {
+                    if r == g || !sw.present(&sw.sc.peers[r]) {
+                        continue;
+                    }
+                    let rh = sw.peers[r].have.lock().unwrap();
+                    let inc = sw.peers[r].incoming.lock().unwrap();
+                    // Pieces it is getting from the client count too: the client may never
+                    // send them.
+                    let mut best: Option<((u16, u64), u32)> = None;
+                    for p in 0..gh.len() {
+                        if !gh[p] || rh[p] || inc.contains(&(p as u32)) {
+                            continue;
+                        }
+                        let key = (sw.rarity(p), rng.next_u64());
+                        if best.is_none_or(|(k, _)| key < k) {
+                            best = Some((key, p as u32));
+                        }
+                    }
+                    if let Some((_, p)) = best {
+                        options.push((r, p));
+                    }
+                }
+                if options.is_empty() {
+                    continue;
+                }
+                let (r, p) = options[rng.below(options.len())];
+                sw.peers[r].incoming.lock().unwrap().insert(p);
+                slot.insert((r, p, 0.0));
+            }
+            let Some(job) = jobs.get_mut(&g) else {
+                continue;
+            };
+            job.2 += spec.rate.unwrap_or(f64::MAX) * TICK;
+            if job.2 >= f64::from(sw.piece_size(job.1)) {
+                let (r, p, _) = *job;
+                jobs.remove(&g);
+                sw.peers[r].incoming.lock().unwrap().remove(&p);
+                sw.peer_got_piece(r, p);
+            }
+        }
     }
 }
 
@@ -464,6 +999,7 @@ async fn run(
     tracker_port: u16,
     peer_port: u16,
     dial: bool,
+    client_dir: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let sc =
         scenario::build(name, seed).with_context(|| format!("no scenario {name:?}, see `list`"))?;
@@ -473,19 +1009,30 @@ async fn run(
         .context("tracker port")?;
     let announce = format!("http://127.0.0.1:{}/announce", tl.local_addr()?.port());
     let file_name = format!("Moonforge-{name}-{seed}.bin");
-    let (torrent, info_hash) = data::torrent(seed, &file_name, sc.size, sc.piece_len, &announce);
+    let (torrent, info, info_hash) =
+        data::torrent(seed, &file_name, sc.size, sc.piece_len, &announce);
     let torrent_path = dir.join("bench.torrent");
     std::fs::write(&torrent_path, torrent)?;
+    if sc.client_seeds {
+        let cd = client_dir.context("this scenario needs --client-dir (the client seeds)")?;
+        std::fs::create_dir_all(&cd)?;
+        write_content(seed, sc.size, &cd.join(&file_name))?;
+    }
 
     let n = sc.pieces();
+    let np = sc.peers.len();
     let mut stats = Stats {
         missing: Vec::with_capacity(n),
         complete_at: vec![None; n],
         last_peer: vec![None; n],
         senders: vec![Vec::new(); n],
         have_at: vec![None; n],
-        per_peer: vec![0; sc.peers.len()],
-        connections: vec![0; sc.peers.len()],
+        per_peer: vec![0; np],
+        connections: vec![0; np],
+        client_up_per_peer: vec![0; np],
+        union: vec![false; n],
+        peer_done: vec![None; np],
+        meta_sent: vec![false; info.len().div_ceil(META_PIECE)],
         ..Default::default()
     };
     for p in 0..n {
@@ -493,10 +1040,42 @@ async fn run(
             (sc.size - p as u64 * u64::from(sc.piece_len)).min(u64::from(sc.piece_len)) as u32;
         let blocks = len.div_ceil(BLOCK);
         stats.sent_blocks.push(vec![false; blocks as usize]);
+        stats.bad_blocks.push(vec![false; blocks as usize]);
         stats.missing.push(blocks);
     }
+    let mut counts = vec![0u16; n];
+    for p in sc.peers.iter().filter(|p| !p.watcher) {
+        for (i, h) in p.have.iter().enumerate() {
+            if *h {
+                counts[i] += 1;
+                if !stats.union[i] {
+                    stats.union[i] = true;
+                    stats.union_count += 1;
+                }
+            }
+        }
+    }
+    let peers = sc
+        .peers
+        .iter()
+        .enumerate()
+        .map(|(i, p)| PeerState {
+            have: Mutex::new(p.have.clone()),
+            partial: Mutex::new(HashMap::new()),
+            incoming: Mutex::new(HashSet::new()),
+            recv_log: Mutex::new(VecDeque::new()),
+            conns: Mutex::new(Vec::new()),
+            rng: Mutex::new(Rng::new(seed ^ ((i as u64 + 1) * 0x1000_0001))),
+            next_stall: Mutex::new(None),
+        })
+        .collect();
     let sw = Arc::new(Swarm {
         line: sc.line_cap.map(Bucket::new),
+        up_line: sc.up_cap.map(Bucket::new),
+        buckets: sc.peers.iter().map(|p| p.rate.map(Bucket::new)).collect(),
+        peers,
+        counts: Mutex::new(counts),
+        info,
         sc,
         seed,
         info_hash,
@@ -504,6 +1083,7 @@ async fn run(
         dial,
         client_port: OnceLock::new(),
         t0: OnceLock::new(),
+        t0_unix: OnceLock::new(),
         stats: Mutex::new(stats),
     });
     for i in 0..sw.sc.peers.len() {
@@ -516,10 +1096,17 @@ async fn run(
         }
     }
     tokio::spawn(tracker(sw.clone(), tl));
-    println!("ready {}", torrent_path.display());
+    tokio::spawn(trader(sw.clone()));
+    let hex: String = info_hash.iter().map(|b| format!("{b:02x}")).collect();
+    let magnet = format!(
+        "magnet:?xt=urn:btih:{hex}&dn={file_name}&tr={}",
+        announce.replace(':', "%3A").replace('/', "%2F")
+    );
+    println!("ready {} {magnet}", torrent_path.display());
 
     let started = Instant::now();
     let mut last_print = Instant::now();
+    let wanting: Vec<usize> = (0..np).filter(|&i| sw.sc.peers[i].wants).collect();
     let reason = loop {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let Some(t) = sw.elapsed() else {
@@ -528,25 +1115,40 @@ async fn run(
             }
             continue;
         };
+        sw.t0_unix.get_or_init(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64() - t)
+                .unwrap_or(0.0)
+        });
         let s = sw.stats.lock().unwrap();
         if last_print.elapsed() >= Duration::from_secs(5) {
             last_print = Instant::now();
             eprintln!(
-                "{t:6.1}s  sent {:5} MiB  pieces {:4}/{n}  haves {:4}",
+                "{t:6.1}s  sent {:5} MiB  pieces {:4}/{n}  haves {:4}  client up {:5} MiB  peers done {}/{}",
                 s.bytes_sent >> 20,
                 s.completed,
-                s.haves
+                s.haves,
+                s.client_up >> 20,
+                s.peer_done.iter().flatten().count(),
+                wanting.len(),
             );
         }
-        if s.haves == n {
-            break "have";
-        }
-        // A client that tells no one what it has: the last block sent, plus some time.
-        if s.completed == n
-            && s.last_complete
-                .is_some_and(|l| l.elapsed() > Duration::from_secs(15))
-        {
-            break "sent";
+        if sw.sc.client_seeds {
+            if wanting.iter().all(|&i| s.peer_done[i].is_some()) {
+                break "seeded";
+            }
+        } else {
+            if s.haves == n {
+                break "have";
+            }
+            // A client that tells no one what it has: the last block sent, plus some time.
+            if s.completed == n
+                && s.last_complete
+                    .is_some_and(|l| l.elapsed() > Duration::from_secs(15))
+            {
+                break "sent";
+            }
         }
         if t > sw.sc.timeout {
             break "timeout";
@@ -570,10 +1172,16 @@ async fn run(
         .filter(|p| !p.watcher && p.join == 0.0)
         .map(|p| p.rate)
         .sum();
-    let best = match (sc.line_cap, peers_rate) {
-        (Some(c), Some(p)) => Some(c.min(p)),
-        (c, p) => c.or(p),
+    let best = if sc.client_seeds {
+        sc.up_cap
+    } else {
+        match (sc.line_cap, peers_rate) {
+            (Some(c), Some(p)) => Some(c.min(p)),
+            (c, p) => c.or(p),
+        }
     };
+    let peers_done: Vec<f64> = wanting.iter().filter_map(|&i| s.peer_done[i]).collect();
+    let mib = |b: u64| r2(b as f64 / 1048576.0);
     let result = json!({
         "scenario": sc.name,
         "about": sc.about,
@@ -582,9 +1190,13 @@ async fn run(
         "piece_bytes": sc.piece_len,
         "pieces": n,
         "line_cap_bytes_s": sc.line_cap,
+        "up_cap_bytes_s": sc.up_cap,
         "end": reason,
-        "finish_s": if all { got.iter().copied().reduce(f64::max).map(r2) } else { None },
+        "t0_unix": sw.t0_unix.get(),
+        "finish_s": if all && !sc.client_seeds { got.iter().copied().reduce(f64::max).map(r2) } else { None },
         "first_block_s": s.first_block.map(r2),
+        "first_piece_s": if sc.client_seeds { None } else { got.iter().copied().reduce(f64::min).map(r2) },
+        "metadata_s": s.metadata_at.map(r2),
         "t50_s": quantile(got.clone(), 0.5).filter(|_| got.len() * 2 >= n).map(r2),
         "t90_s": quantile(got.clone(), 0.9).filter(|_| got.len() * 10 >= n * 9).map(r2),
         "pieces_done": got.len(),
@@ -595,12 +1207,23 @@ async fn run(
         "rare_before_gone": gone.map(|g| rare_done.iter().filter(|&&t| t <= g).count()),
         "bytes_sent": s.bytes_sent,
         "waste_pct": r2((s.bytes_sent as f64 - size).max(0.0) / size * 100.0),
+        "client_up_mib": mib(s.client_up),
+        "copy_s": s.copy_at.map(r2),
+        "client_up_at_copy_mib": s.client_up_at_copy.map(mib),
+        "peers_done": peers_done.len(),
+        "peers_wanting": wanting.len(),
+        "peers_all_done_s": if peers_done.len() == wanting.len() && !wanting.is_empty() { peers_done.iter().copied().reduce(f64::max).map(r2) } else { None },
+        "peers_median_done_s": quantile(peers_done.clone(), 0.5).map(r2),
+        "tft_unchoked_share": if s.tft_checks > 0 { Some(r2(s.tft_unchoked as f64 / s.tft_checks as f64)) } else { None },
+        "bad_mib": mib(s.bad_bytes),
+        "bad_mib_after_first": mib(s.bad_bytes_after_first),
         // Line speed, or all peers there from the start together if that is less.
         "best_possible_s": best.map(|b| r2(size / b)),
         "per_peer": sc.peers.iter().enumerate().map(|(i, p)| json!({
             "label": p.label, "rate": p.rate, "rtt_ms": p.rtt.as_millis() as u64,
             "join": p.join, "leave": p.leave, "pieces": p.have.iter().filter(|h| **h).count(),
             "sent": s.per_peer[i], "connections": s.connections[i],
+            "got_from_client": s.client_up_per_peer[i], "done_s": s.peer_done[i].map(r2),
         })).collect::<Vec<_>>(),
         "piece_done_s": done.iter().map(|d| d.map(r2)).collect::<Vec<_>>(),
         "piece_last_peer": s.last_peer,
@@ -608,6 +1231,22 @@ async fn run(
     });
     std::fs::write(dir.join("result.json"), serde_json::to_vec_pretty(&result)?)?;
     println!("done {reason}");
+    Ok(())
+}
+
+/// Writes the torrent's content, for a client that seeds it.
+fn write_content(seed: u64, size: u64, path: &std::path::Path) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut buf = vec![0u8; 1 << 20];
+    let mut off = 0;
+    while off < size {
+        let n = (size - off).min(buf.len() as u64) as usize;
+        data::fill(seed, off, &mut buf[..n]);
+        f.write_all(&buf[..n])?;
+        off += n as u64;
+    }
+    f.flush()?;
     Ok(())
 }
 
@@ -622,8 +1261,8 @@ fn main() -> anyhow::Result<()> {
         }
         Some("run") => {
             let name = args.next().context("SCENARIO")?;
-            let (mut dir, mut seed, mut tport, mut pport, mut dial) =
-                (None, 1u64, 0u16, 26881u16, true);
+            let (mut dir, mut seed, mut tport, mut pport, mut dial, mut cdir) =
+                (None, 1u64, 0u16, 26881u16, true, None);
             while let Some(a) = args.next() {
                 if a == "--listen" {
                     dial = false;
@@ -635,6 +1274,7 @@ fn main() -> anyhow::Result<()> {
                     "--seed" => seed = v.parse()?,
                     "--tracker-port" => tport = v.parse()?,
                     "--peer-port" => pport = v.parse()?,
+                    "--client-dir" => cdir = Some(PathBuf::from(v)),
                     _ => bail!("unknown option {a}"),
                 }
             }
@@ -643,11 +1283,11 @@ fn main() -> anyhow::Result<()> {
                 .worker_threads(2)
                 .enable_all()
                 .build()?
-                .block_on(run(&name, dir, seed, tport, pport, dial))
+                .block_on(run(&name, dir, seed, tport, pport, dial, cdir))
         }
         _ => {
             eprintln!(
-                "usage: swarmbench list | swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen]"
+                "usage: swarmbench list | swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen] [--client-dir DIR]"
             );
             std::process::exit(2);
         }
