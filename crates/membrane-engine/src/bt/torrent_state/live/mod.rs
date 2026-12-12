@@ -48,8 +48,8 @@ pub mod stats;
 use std::{
     borrow::Cow,
     cmp::Reverse,
-    collections::{BinaryHeap, HashSet},
-    net::SocketAddr,
+    collections::{BinaryHeap, HashMap, HashSet},
+    net::{IpAddr, SocketAddr},
     num::NonZeroU32,
     sync::{
         Arc,
@@ -234,6 +234,10 @@ pub struct TorrentStateLive {
     finished_notify: Notify,
     new_pieces_notify: Notify,
 
+    /// Pieces that failed their hash check, per address of the peer that sent them; at
+    /// [`BAD_DATA_BAN`] we take no more connections from that address.
+    bad_data: Mutex<HashMap<IpAddr, u8>>,
+
     down_speed_estimator: SpeedEstimator,
     up_speed_estimator: SpeedEstimator,
     cancellation_token: CancellationToken,
@@ -336,6 +340,7 @@ impl TorrentStateLive {
             reconnect_queue: Mutex::new(BinaryHeap::new()),
             reconnect_notify: Notify::new(),
             new_pieces_notify: Notify::new(),
+            bad_data: Mutex::new(HashMap::new()),
             peer_queue_tx,
             finished_notify: Notify::new(),
             down_speed_estimator,
@@ -454,6 +459,9 @@ impl TorrentStateLive {
         checked_peer: CheckedIncomingConnection,
     ) -> anyhow::Result<AddIncomingPeerResult> {
         use dashmap::mapref::entry::Entry;
+        if self.is_banned(checked_peer.addr.ip()) {
+            anyhow::bail!("{} sent bad data before, not taking it", checked_peer.addr);
+        }
         let (tx, rx) = unbounded_channel();
         let permit = match self.try_acquire_peer_permit() {
             Some(permit) => permit,
@@ -884,6 +892,11 @@ impl TorrentStateLive {
                 continue;
             }
 
+            if state.is_banned(addr.ip()) {
+                debug!(?addr, "skipping peer that sent bad data");
+                continue;
+            }
+
             let permit = state.acquire_peer_permit().await?;
             state.spawn(
                 debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
@@ -953,11 +966,28 @@ impl TorrentStateLive {
         let _ = self.have_broadcast_tx.send(index);
     }
 
+    /// A peer at this address sent us pieces that failed their hash check too often.
+    fn is_banned(&self, ip: IpAddr) -> bool {
+        self.bad_data
+            .lock()
+            .get(&ip)
+            .is_some_and(|n| *n >= BAD_DATA_BAN)
+    }
+
+    fn on_bad_piece_from(&self, ip: IpAddr) {
+        let mut g = self.bad_data.lock();
+        let n = g.entry(ip).or_default();
+        *n = n.saturating_add(1);
+    }
+
     pub(crate) fn add_peer_if_not_seen(
         &self,
         addr: SocketAddr,
         source: crate::bt::membrane::PeerSource,
     ) -> crate::bt::Result<bool> {
+        if self.is_banned(addr.ip()) {
+            return Ok(false);
+        }
         match self.peers.add_if_not_seen(addr, source) {
             Some(handle) => handle,
             None => return Ok(false),
@@ -1155,6 +1185,10 @@ enum AddRequest {
 }
 
 /// How long a peer with nothing to fetch waits before looking for a slow piece to take over.
+/// Pieces failing their hash check after which a peer's address is shut out. More than one,
+/// as a piece taken over from another peer mixes blocks from both.
+const BAD_DATA_BAN: u8 = 2;
+
 const RETRY_TAKE_OVER: Duration = Duration::from_millis(250);
 
 /// How many seconds of a peer's speed we keep asked for: enough to cover the round trip
@@ -2394,6 +2428,7 @@ impl PeerHandler {
                         .lock_write("mark_piece_broken")
                         .get_pieces_mut()?
                         .mark_piece_hash_failed(chunk_info.piece_index);
+                    state.on_bad_piece_from(addr.ip());
                     state.new_pieces_notify.notify_waiters();
                     anyhow::bail!("i am probably a bogus peer. dying.")
                 }
