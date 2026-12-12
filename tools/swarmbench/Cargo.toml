@@ -1,0 +1,13 @@
+[package]
+name = "swarmbench"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "A made-up swarm on localhost to race torrent clients against each other"
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+sha1_smol = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "sync"] }
