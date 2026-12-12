@@ -1,0 +1,232 @@
+# Shalidor's Insights
+
+The milestone after v0.1.0: most of the rest of the engine rewrite, so that Membrane's engine
+is its own and not librqbit's, plus the bugs found around the release. No new features until
+the engine is all Membrane's (no BitTorrent v2, no redesign waves).
+
+The goal is the one in [race.md](race.md): come as close as possible to the theoretical best
+in every bench scenario, not only beat the other clients. Every step below names the scenarios
+it must improve and the ones it must not make worse. This document and the findings stay
+public, like the rest of `docs/engine`.
+
+**Status: plan, waiting for the owner's approval. Nothing is built yet.**
+
+## Where the engine stands
+
+Already Membrane's own (`crates/membrane-engine/src`, about 9,400 lines): the piece picker,
+the choker, speed caps, peer connections and their handshake, trackers, magnet metadata and
+peer exchange, the files on disk, the saved torrent list and the session.
+
+Still from librqbit:
+
+| part | where | size |
+|---|---|---|
+| The running torrent: the download loop, peer tasks, which blocks are asked of whom, endgame | `bt/torrent_state` | 5,200 lines |
+| Which blocks and pieces we have and have queued | `bt/chunk_tracker.rs`, `bt/piece_tracker.rs` | 1,150 lines |
+| Reading and writing pieces, hash checks, fast resume bitfields | `bt/file_ops.rs`, `bt/storage`, `bt/bitv*.rs` | 1,200 lines |
+| Sockets: listening and connecting, IPv4 and IPv6 | `bt/listen.rs`, `bt/stream_connect.rs`, `librqbit-dualstack-sockets` | 450 lines + crate |
+| Creating .torrent files | `bt/create_torrent_file.rs` | 330 lines |
+| Smaller glue: API names, errors, stats, spawn helpers | the rest of `bt/` | 1,900 lines |
+| Peer messages | `vendor/librqbit-peer-protocol` (patched) | crate |
+| Torrent files, info hashes, magnet links, lengths | `librqbit-core` | crate |
+| Bencode, byte buffers | `librqbit-bencode`, `librqbit-buffers`, `librqbit-clone-to-owned` | crates |
+| SHA-1 | `librqbit-sha1-wrapper` | crate |
+| DHT, local discovery, UPnP, uTP | `librqbit-dht`, `librqbit-lsd`, `librqbit-upnp`, `librqbit-utp` | crates |
+
+Shalidor's Insights replaces everything in that table except DHT and uTP, which are large,
+protocol-heavy and barely touched by the bench (it turns both off). They are the next
+milestone; see the end.
+
+## Where the bench stands (gap to the best, medians of seeds 1-3)
+
+| scenario | Membrane now | target at the end |
+|---|---|---|
+| tft | 248 % | under 25 % |
+| seeder, first copy | 35 % | under 3 % |
+| rough | 9 % | under 4 % |
+| seeder, every peer done | 8 % | under 5 % |
+| rare | 3 % | under 1 % |
+| mixed | 3 % | under 1 % |
+| start | 2 % | under 1 % |
+| slowtail | 2 % | under 1 % |
+| many | 2 % | under 1 %, PSS no higher than now (14 MiB) |
+
+Memory: under load (2 torrents, about 200 peers, 2 MB/s) under 90 MB, idle under 30 MB, light
+use under 40 MB, and flat over time. The engine is far below that today (8-9 MiB PSS in the
+bench, 15.8 MB in `baseline.py`'s load test), so the budget leaves room for better state
+(block-level tracking, per-peer history) but no step may grow without a reason in its PR.
+
+The 4K idle figure (37 MB) is the UI's pixel buffer, not the engine, so it is not part of this
+milestone.
+
+## Rules for every step
+
+- One pull request per step (big steps in a few), each with a bench run of every scenario,
+  seeds 1-3, against main, and the RAM numbers (`baseline.py` load, bench PSS).
+- "Must improve": the step's target scenarios move by more than the noise band (measured in
+  step 1). "Must not regress": every other scenario stays inside the noise band.
+- The old and new code don't run side by side for long: each step switches over and deletes
+  what it replaced, so the engine never carries two versions of a part.
+- Interop stays green: `tools/interop` against qBittorrent and Transmission after every step
+  that touches the wire, storage or the torrent loop.
+- No real-swarm runs on the owner's line except where a step says so (2 TB monthly cap); when
+  one is needed, under 2 GB, and asked for first.
+
+## The steps
+
+### 1. Release fixes (v0.1.1)
+
+Bugs from the release, before any engine work, so v0.1.1 can ship while the rewrite runs.
+
+- **Windows notifications show as from PowerShell.** `notify-rust` falls back to PowerShell's
+  app id. Give Membrane its own AppUserModelID: set it on the process at start, put it on the
+  installer's Start menu shortcut, and pass it to the notifications.
+- **Slow start and the "Download finished" flood** (fixed in PR 91): the owner's check on
+  Windows. Add the start timings from its log to the bug report template, so a slow start can
+  be measured later.
+- **A torrent stopped by a passing write error does a full check when resumed.** Recheck only
+  the pieces written since the last saved bitfield; keep the full check for missing files.
+- The first real update through the in-app updater (v0.1.0 to v0.1.1) on Windows and Debian.
+- Clippy: `make_peer_rx` takes 8 arguments.
+
+Bench: none expected to move; all must not regress.
+
+### 2. Sharper bench
+
+So the rest of the plan can be judged by numbers.
+
+- **A gate**: `bench.py --gate` runs Membrane alone on every scenario, seeds 1-3, compares with
+  a saved result in `docs/engine/baseline.json`, and says which scenarios moved past the noise
+  band. Measure the noise band per scenario first (five runs of the same build).
+- **A truer best**: the best possible today is the line speed. Add what no client can avoid:
+  the first round trip, and hashing the last piece. Small, but at 1-3 % gaps it matters.
+- **The `tft` caveat**: model the upload queue like a modem's (a fixed buffer outside the
+  client) as a second variant, so the upload step is judged on both.
+- RAM in the gate: bench PSS and `baseline.py` load, flagged past +10 %.
+
+Bench: no engine change.
+
+### 3. Own peer messages, bencode and buffers
+
+The bottom layer first, since everything above uses it.
+
+- `wire::msg`: every peer message Membrane speaks (BEP 3, 6 fast extension, 10 extended
+  handshake, 9 metadata, 11 peer exchange), read straight from the connection's read buffer
+  without copying blocks, written straight into its write buffer.
+- An own bencode reader and writer (also used by the qBittorrent and Transmission import).
+- Drop `vendor/librqbit-peer-protocol`, `librqbit-bencode`, `librqbit-buffers`,
+  `librqbit-clone-to-owned`.
+
+Bench: all must not regress; `many` PSS should drop (fewer copies per block).
+
+### 4. Own torrent and magnet types
+
+- Info hash, piece and block lengths, the parsed .torrent (files, pieces, trackers, private
+  flag), magnet links, SHA-1 (on the `sha1` or `ring` crate directly).
+- Torrent creation (`bt/create_torrent_file.rs`) rewritten on top of it.
+- Drop `librqbit-core` and `librqbit-sha1-wrapper` from the engine and `membrane-core`.
+
+Bench: all must not regress. Tests: every .torrent in the test data parses the same as before.
+
+### 5. Own piece state: blocks, not pieces
+
+Today a piece belongs to one peer at a time; anacrolix asks several peers for blocks of one
+piece, which is the last 1-3 % in `rare` and `mixed`.
+
+- One block map per torrent: for every block, missing, asked of which peers (one or more),
+  received, written; for every piece, verified or not. Replaces `chunk_tracker.rs` and
+  `piece_tracker.rs`.
+- The picker hands out blocks: a peer takes the rarest piece's next free block, then the next
+  piece; several peers can share a piece; near the end a slow peer's blocks are asked of a
+  faster one too (cancelled at the first arrival).
+- Pieces with blocks from several peers that fail their hash: find who sent the bad block
+  (ask again from one peer, compare) instead of blaming all of them.
+
+Must improve: `rare`, `mixed`, `slowtail` (the tail). Must not regress: `rough` (bad data),
+`start`, `many` (RAM: one byte or so per block).
+
+### 6. Own torrent loop
+
+The biggest step: `bt/torrent_state` (5,200 lines) replaced by Membrane's own. Likely 2-3
+pull requests.
+
+- One task per torrent owns the torrent's state (block map, peers, choke state); peer tasks
+  only read and write their connection and send it events. No shared locks between peers, so
+  no lock order to get wrong and no waiting on a lock under load.
+- Peer lifecycle (connecting, live, dead, not needed), reconnects with backoff, bans.
+- The request pipeline per peer (wave 1's 2 s of the peer's speed) and the endgame (wave 2)
+  carried over, measured again.
+- Incoming peers during a magnet's metadata fetch (libtorrent takes them; Membrane doesn't).
+- Pause, resume, stop on error, file priorities and "only these files".
+- Drop the rest of `bt/` except storage (next step).
+
+Must improve: `start` (incoming during metadata). Must not regress: everything else, and RAM
+under load under 90 MB.
+
+### 7. Upload under tit for tat
+
+The largest gap (248 %). `tft`'s best (21 s) is reachable: 20 KiB/s to each of 20 peers is
+400 KiB/s of a 1 MiB/s line.
+
+- The choker keeps every peer that sends back, giving each the least that keeps it sending
+  (learned per peer: when it chokes us, raise its share), instead of filling the line for a few.
+- Leave room on the upload line: our own requests and HAVEs go ahead of piece data in the
+  write queue, and upload stays a little under the cap so they never wait behind it.
+- Seeding keeps today's rule (upload to whoever takes it fastest).
+
+Must improve: `tft` (target under 25 %, both variants from step 2). Must not regress: `seeder`,
+`mixed`, `rare`.
+
+### 8. First seed: each piece once
+
+When Membrane is the only seed (a torrent it just made), it sends each piece once before any
+piece twice, and tells each peer only about pieces nobody has yet (BEP 16, super-seeding), on
+by itself while no other seed is around.
+
+Must improve: `seeder` first copy (target under 3 %) and every peer done (under 5 %). Must not
+regress: `tft`, upload on the other scenarios.
+
+### 9. Rough swarms
+
+- A stalled peer (no block for 2x its usual time) gives its blocks to others at once and gets
+  fewer requests until it recovers, instead of waiting for the 3 s stuck rule.
+- Peers that leave and come back reconnect right away, with what we knew of them kept.
+- Round trip per peer from its jitter, not only its average.
+
+Must improve: `rough` (target under 4 %). Must not regress: `start`, `rare`.
+
+### 10. Own storage, sockets, local discovery and UPnP
+
+- Storage: `bt/file_ops.rs`, `bt/storage` and the fast-resume bitfields replaced by
+  `storage`. Files open only when a piece in them is read or written, and close when idle, so
+  a 60,000-file torrent doesn't open 57,000 files at start (the slow start in PR 91's notes).
+  Writes stay shared with other programs (PR 19: never block other programs).
+- Sockets: listening and connecting on IPv4 and IPv6, replacing `bt/listen.rs`,
+  `bt/stream_connect.rs` and `librqbit-dualstack-sockets`.
+- Local discovery (BEP 14) and UPnP port mapping: small protocols, own versions.
+
+Must improve: start time with 200 saved torrents and the 60,000-file one (window at once,
+restore under 1 s for the 200). Must not regress: every scenario, `many` RAM.
+
+### 11. Close the milestone
+
+- Bench: every scenario, seeds 1-5, against the v0.1.0 engine and the rivals; results into
+  `race.md`.
+- One small real-swarm check on the owner's line (under 2 GB, asked first) that nothing broke
+  and memory is where the bench says.
+- `bt/` and its librqbit licence notice removed if no derived code is left. If some is (DHT and
+  uTP still come from librqbit crates), the notices stay where the code is.
+- Docs: how the engine is built, in `docs/engine`.
+
+## After Shalidor's Insights
+
+- **DHT** (BEP 5) and **uTP** (BEP 29, with LEDBAT): the last librqbit crates. Both need a
+  bench of their own first (a made-up DHT, uTP under loss and delay), so they are a milestone
+  of their own.
+- Then the features waiting behind the engine: BitTorrent v2 and the redesign waves.
+
+## Order and size
+
+Steps 1 and 2 first (small, a day or two). Steps 3 and 4 are the foundation and mostly
+mechanical. Steps 5 and 6 are the heart and the riskiest; 7, 8 and 9 are where the large gaps
+close and depend on 6. Step 10 can run in parallel with 7-9. Roughly 15-20 pull requests.
