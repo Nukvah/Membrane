@@ -22,6 +22,9 @@
     </ul>
   </description>
   <launchable type="desktop-id">membrane.desktop</launchable>
+  <!-- Ties this file to the membrane .deb, so GNOME Software can show its details page and
+       uninstall it. Without it a locally installed .deb is never matched to its package. -->
+  <pkgname>membrane</pkgname>
   <url type="homepage">https://github.com/Nukvah/membrane</url>
   <url type="bugtracker">https://github.com/Nukvah/membrane/issues</url>
   <screenshots>
