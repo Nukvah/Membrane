@@ -69,12 +69,12 @@ jobs:
       - run: packaging/build.sh deb
       - name: Check
         run: |
-          desktop-file-validate packaging/linux/membrane.desktop
+          desktop-file-validate packaging/linux/io.github.nukvah.membrane.desktop
           appstreamcli validate --no-net packaging/linux/io.github.nukvah.membrane.metainfo.xml
           lintian --suppress-tags initial-upload-closes-no-bugs target/package/*.deb
           apt-get install -y ./target/package/membrane_*_amd64.deb
           test -x /usr/bin/membrane
-          grep -q 'x-scheme-handler/magnet=membrane.desktop' /usr/share/applications/mimeinfo.cache
+          grep -q 'x-scheme-handler/magnet=io.github.nukvah.membrane.desktop' /usr/share/applications/mimeinfo.cache
           apt-get remove -y membrane
           test ! -e /usr/bin/membrane
       - uses: actions/upload-artifact@v4
