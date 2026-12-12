@@ -167,8 +167,40 @@ What it shows:
   does), so in `start` the tracker hands peers out and the client connects. To fix.
 
 `tft` caveat: the client's upload cap is enforced by reading its data slower, so its
-requests queue behind its uploads in the socket; on a real line they queue in the modem, for
-less time. It punishes a full upload pipe more than most real lines would.
+requests queue behind its uploads in the socket; on a real line they queue in the modem.
+Since wave 3 a capped peer's receive buffer is 8 KiB (about 0.2 s of upload in flight over 20
+peers, like a home router); before, loopback's default held more than a second.
+
+## Wave 3: upload under tit for tat
+
+`tft` was 248 % over its best. Three causes, each measured on seed 1:
+
+1. **Our requests waited behind our own uploads.** The kernel took megabytes of piece data
+   per connection, and a request written after it waited seconds. Now the kernel keeps at most
+   16 KiB unsent (`TCP_NOTSENT_LOWAT`, Linux), the rest waits in Membrane's writer, and the
+   writer sends small messages (requests, have) before queued piece data. Choke and unchoke
+   still wait for the blocks asked for before them. Limit swept: 16 KiB 21.6 s, 128 KiB 33.5,
+   256 KiB 50, none 76.
+2. **Upload went to too few peers.** The choker started at 4 slots and added one every 10 s;
+   peers that trade tit for tat had choked Membrane long before it reached them. While
+   downloading, every interested peer now gets a share from the start (up to 20 slots), and
+   when every unchoked peer takes its share the slots grow at once to what the upload carries
+   (at most double); the rate rule trims them as before. A torrent that starts as a seed starts
+   at 4, and while seeding a newcomer's rate counts from its first round (counting it in full
+   made the first copy 3 s slower).
+3. **The swarm's queue was too deep** (see the caveat above). Main on the new swarm is still at
+   74.3 s, so the engine changes are what moved it.
+
+Medians, seeds 1-6 for Membrane, 1-3 for the rest, same swarm:
+
+| | Membrane main | Membrane | qBittorrent | aria2 | anacrolix | rtorrent | libtorrent |
+|---|---|---|---|---|---|---|---|
+| tft (best 21.3) | 74.3 | **21.6** | 51.1 | 55.7 | 72.2 | 126.8 | 213.4 |
+| peers keeping it unchoked | 51 % | **100 %** | 20 % | 46 % | 100 % | 100 % | 100 % |
+
+The rivals' times are the same as on the old swarm. `seeder` first copy: Membrane 45.8 s
+(seeds 1-6), main 46.3 on the same swarm. rare, mixed, slowtail, start and many are
+unchanged; rough moves 45-53 s run to run for main too and nothing uploads there.
 
 ## Gap to the theoretical best
 
@@ -181,7 +213,6 @@ with the fixes above:
 
 | scenario | Membrane | best rival |
 |---|---|---|
-| tft | 248 % | qBittorrent 141 % |
 | seeder, first copy | 35 % | qBittorrent 22 % |
 | rough | 9 % | rtorrent 11 % |
 | seeder, every peer done | 8 % | aria2 7 % |
@@ -190,12 +221,12 @@ with the fixes above:
 | start | 2 % | libtorrent 0.4 % |
 | slowtail | 2 % | qBittorrent 2 % |
 | many | 2 % | anacrolix 5 % |
+| tft | 1 % after wave 3 (was 248 %) | qBittorrent 141 % |
 
 `tft`'s best (21 s) is reachable: 20 KiB/s to each of the 20 peers is 400 KiB/s, well under
 the 1 MiB/s cap, and keeps all of them sending. So the next waves, largest gap first:
 
-1. **Upload under tit for tat**: spread upload over the peers that send back, enough to keep
-   each one, and leave room in the upload line so our own requests aren't stuck behind it.
+1. **Upload under tit for tat**: done in wave 3 (above).
 2. **First seed**: send each piece once before any twice (super-seeding), so the first copy
    costs the size of the torrent.
 3. **Rough swarms**: stalls and peers coming back.
