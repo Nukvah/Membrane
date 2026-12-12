@@ -1219,6 +1219,16 @@ async fn run(
         "bad_mib_after_first": mib(s.bad_bytes_after_first),
         // Line speed, or all peers there from the start together if that is less.
         "best_possible_s": best.map(|b| r2(size / b)),
+        // Client seeding: every wanting peer gets the whole torrent, from the client's upload
+        // and all the peers' trading together, and not before the first copy is out.
+        "best_peers_done_s": if sc.client_seeds {
+            sc.up_cap.map(|up| {
+                let trade: f64 = sc.peers.iter().filter(|p| p.trades).filter_map(|p| p.rate).sum();
+                r2((wanting.len() as f64 * size / (up + trade)).max(size / up))
+            })
+        } else {
+            None
+        },
         "per_peer": sc.peers.iter().enumerate().map(|(i, p)| json!({
             "label": p.label, "rate": p.rate, "rtt_ms": p.rtt.as_millis() as u64,
             "join": p.join, "leave": p.leave, "pieces": p.have.iter().filter(|h| **h).count(),
