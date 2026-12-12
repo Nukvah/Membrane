@@ -47,6 +47,8 @@ mod stats;
 mod tray;
 mod tree;
 mod tree_model;
+mod update;
+mod update_view;
 mod usage;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland_drop;
@@ -102,6 +104,7 @@ fn main() -> anyhow::Result<()> {
     let mut sources = Vec::new();
     let mut background = false;
     let mut quit = false;
+    let mut after_update = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -116,6 +119,8 @@ fn main() -> anyhow::Result<()> {
             }
             "--background" => background = true,
             "--quit" => quit = true,
+            // The updater started this one: wait for the old one to be gone.
+            "--after-update" => after_update = true,
             _ => sources.push(a),
         }
     }
@@ -126,6 +131,9 @@ fn main() -> anyhow::Result<()> {
             tracing::info!("the running Membrane has quit");
         }
         return Ok(());
+    }
+    if after_update && let Some(dir) = &state {
+        instance::wait_until_free(dir, Duration::from_secs(30));
     }
     let mut instance = match &state {
         Some(dir) => match instance::claim(dir, &sources, background)? {
@@ -236,6 +244,7 @@ fn main() -> anyhow::Result<()> {
         pair_note: String::new(),
         remotes_model: Rc::new(VecModel::default()),
         computers_model: Rc::new(VecModel::default()),
+        updater: update_view::Updater::new(state.clone()),
     };
     drop(engine);
     app.after_engine_start();
@@ -243,6 +252,7 @@ fn main() -> anyhow::Result<()> {
     app.apply_theme(&ui);
     ui.set_inspector_width(app.settings.settings.app.inspector_width.max(400.0));
     app.push_settings(&ui);
+    update_view::push_settings(&app, &ui);
     app.detail.attach(&ui);
     app.import.attach(&ui);
     ui.global::<SettingsData>().set_controllers(ModelRc::from(app.controllers_model.clone()));
@@ -267,6 +277,7 @@ fn main() -> anyhow::Result<()> {
     with_app(|app, ui| {
         app.refresh(ui);
         app.check_handler(ui);
+        update_view::Updater::start(app, ui);
     });
     if start_hidden {
         with_app(|app, _| app.hidden = true);
@@ -288,15 +299,26 @@ fn main() -> anyhow::Result<()> {
     slint::run_event_loop_until_quit()?;
     drop(timer);
     // Save what was counted, then drop the UI state and the engine.
+    let mut on_exit = update_view::OnExit::Nothing;
     APP.with(|a| {
         if let Some((app, _)) = a.borrow_mut().as_mut() {
             app.usage.save();
             app.meta.save();
             app.tray = None;
+            on_exit = app.updater.on_exit(app.settings.settings.updates.when);
         }
         a.borrow_mut().take()
     });
     drop(instance);
+    // An update: once everything is saved and this Membrane has let go of its folder.
+    let started = match on_exit {
+        update_view::OnExit::Nothing => Ok(()),
+        update_view::OnExit::Install(path, relaunch) => update::run_installer(&path, relaunch),
+        update_view::OnExit::Relaunch => update::relaunch(),
+    };
+    if let Err(e) = started {
+        tracing::warn!("update: {e:#}");
+    }
     Ok(())
 }
 
@@ -356,6 +378,7 @@ fn after(delay: Duration, f: impl FnOnce(&mut App, &AppWindow) + 'static) {
 }
 
 fn wire(ui: &AppWindow) {
+    update_view::wire(ui);
     ui.on_inspector_width_changed(|w| {
         with_app(move |app, _ui| {
             if app.settings.settings.app.inspector_width != w {
@@ -824,6 +847,7 @@ struct App {
     pair_note: String,
     remotes_model: Rc<VecModel<ControllerRow>>,
     computers_model: Rc<VecModel<SideComputer>>,
+    updater: update_view::Updater,
 }
 
 impl App {

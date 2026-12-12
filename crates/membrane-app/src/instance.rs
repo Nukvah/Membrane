@@ -115,6 +115,19 @@ pub fn quit_running(state: &Path, wait: Duration) -> anyhow::Result<bool> {
     }
 }
 
+/// Started by the updater (`--after-update`): wait, up to `wait`, for the old Membrane to let
+/// go of `state`, so this start becomes the first instance instead of handing over to it.
+pub fn wait_until_free(state: &Path, wait: Duration) {
+    let Ok(lock) = File::options().write(true).open(state.join("instance.lock")) else { return };
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        if lock.try_lock().is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Send `args` to the running instance. It may still be starting up, so try for a few seconds.
 fn send(state: &Path, args: &[String]) -> anyhow::Result<()> {
     let args = absolute(args);

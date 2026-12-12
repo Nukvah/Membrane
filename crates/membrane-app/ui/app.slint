@@ -14,6 +14,7 @@ import { ImportData, ImportBusy, ImportSource, ImportPlace, ImportRow, ImportChi
 import { OptionsDialog, OptionsData, PromptDialog } from "torrent_dialogs.slint";
 import { CreatePage, CreateData } from "create.slint";
 import { StatsPage, StatsData, StatBar, TopRow } from "stats.slint";
+import { UpdateData, UpdateDialog, UpdatingPanel } from "update.slint";
 import "fonts/FunnelSans-Light.ttf";
 import "fonts/FunnelSans-Regular.ttf";
 import "fonts/FunnelSans-Medium.ttf";
@@ -22,7 +23,7 @@ import "fonts/FunnelSans-Bold.ttf";
 import "fonts/FunnelSans-ExtraBold.ttf";
 import "fonts/RobotoMono-Regular.ttf";
 
-export { SideItem, SideComputer, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow, ImportData, ImportSource, ImportPlace, ImportRow, ImportChip, ImportTile }
+export { UpdateData, SideItem, SideComputer, OptionsData, CreateData, StatsData, StatBar, TopRow, FileRow, SaveFolder, DetailData, PieceDot, TrackerItem, SourceCard, CountryChip, PeerItem, TreeItem, Tokens, SettingsData, DayBar, LicenseLine, ControllerRow, ImportData, ImportSource, ImportPlace, ImportRow, ImportChip, ImportTile }
 
 // Status codes shared with Rust (see main.rs `status_code`).
 // 0 queued, 1 downloading, 2 seeding, 3 paused, 4 stalled, 5 error, 6 checking, 7 fetching file list
@@ -310,7 +311,8 @@ export component AppWindow inherits Window {
 
     // A dialog or overlay is open over the window.
     property <bool> modal-open: root.add-open || root.remove-open || root.options-open
-        || root.prompt-open || root.about-slint-open || root.licenses-open || ImportData.busy;
+        || root.prompt-open || root.about-slint-open || root.licenses-open
+        || UpdateData.dialog-open || UpdateData.phase == 4 || ImportData.busy;
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -661,6 +663,20 @@ export component AppWindow inherits Window {
     }
 
     if ImportData.busy: ImportBusy {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+
+    if UpdateData.dialog-open && UpdateData.phase != 4: UpdateDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+
+    if UpdateData.phase == 4: UpdatingPanel {
         x: 0;
         y: 0;
         width: root.width;

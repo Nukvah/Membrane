@@ -37,12 +37,27 @@ licenses() {
     echo "$lic"
 }
 
+# The metainfo again, as a one-app AppStream catalog. GNOME Software searches only catalogs, not
+# installed metainfo, when the app grid's "App Details" asks for the app by its menu entry; a .deb
+# from no repository has no catalog, so without this one it answers "no details".
+catalog() {
+    file="$out/membrane-swcatalog.xml"
+    {
+        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
+        printf '%s\n' '<components version="1.0" origin="membrane">'
+        sed -e '1{/^<?xml/d}' -e 's/^/  /' "$root/packaging/linux/io.github.nukvah.membrane.metainfo.xml"
+        printf '%s\n' '</components>'
+    } > "$file"
+    echo "$file"
+}
+
 case "${1:-}" in
 licenses)
     licenses
     ;;
 deb)
     licenses > /dev/null
+    catalog > /dev/null
     cargo deb --manifest-path "$root/crates/membrane-app/Cargo.toml" -p membrane-app \
         --output "$out/membrane_${version}-1_amd64.deb"
     ;;
