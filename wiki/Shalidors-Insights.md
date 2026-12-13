@@ -221,6 +221,14 @@ scheduler and their locks, queues and notifications are gone. Bench (gate, 2 run
 every scenario the same; `rough`, the noisiest, checked again with 8 runs each against part
 1 (median 47.3 s both). Load test 14.2 MB.
 
+**Blame for mixed pieces.** The real-swarm test after part 3 (a Linux install image from a magnet,
+795 MB, 403 s at the 2 MB/s cap, 8.9 MiB peak) had 6 pieces fail their check, 5 of them with
+blocks from several peers. Such a failure banned no one, so one peer sending bad blocks could
+spoil piece after piece. Now each block's sender is noted; when a piece from several peers
+fails, each block's SHA-1 is kept, and once the piece passes, the blocks that differ name the
+peer that sent bad data, which is then treated like the sender of a whole bad piece. If no
+block differs, it says so: that would be a fault of ours, not a peer's.
+
 Still to come in step 6 (part 4): the piece state as the loop's own block map instead of
 `chunk_tracker`/`piece_tracker` under a lock, and the rest of `bt/` except storage.
 
