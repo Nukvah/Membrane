@@ -15,8 +15,7 @@ use std::time::Duration;
 
 use crate::bt::exchange::{LivePeers, PeerExchange};
 use crate::bt::peer_wire::{BoxFuture, WriterRequest};
-use buffers::ByteBuf;
-use peer_binary_protocol::extended::ut_pex::UtPex;
+use crate::wire::msg::{PexOut, UtPex};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::trace;
 
@@ -55,7 +54,7 @@ fn usable(addr: SocketAddr) -> bool {
 }
 
 /// The added peers of a message worth trying.
-pub(crate) fn peers_to_try(from: SocketAddr, msg: &UtPex<ByteBuf<'_>>) -> Vec<SocketAddr> {
+pub(crate) fn peers_to_try(from: SocketAddr, msg: &UtPex<'_>) -> Vec<SocketAddr> {
     let from_local = is_local(from.ip());
     msg.added_peers()
         .map(|p| p.addr)
@@ -78,7 +77,7 @@ impl Told {
         &mut self,
         to: SocketAddr,
         live: &HashSet<SocketAddr>,
-    ) -> Option<UtPex<buffers::ByteBufOwned>> {
+    ) -> Option<PexOut> {
         let to_local = is_local(to.ip());
         let shown = |a: &&SocketAddr| **a != to && (to_local || !is_local(a.ip()));
         let added: Vec<SocketAddr> = live
@@ -103,7 +102,7 @@ impl Told {
         }
         self.peers.extend(added.iter().copied());
         trace!(%to, added = added.len(), dropped = dropped.len(), "peer exchange");
-        Some(UtPex::from_addrs(
+        Some(PexOut::from_addrs(
             added.iter().copied(),
             dropped.iter().copied(),
         ))
@@ -111,7 +110,7 @@ impl Told {
 }
 
 impl PeerExchange for Pex {
-    fn received(&self, from: SocketAddr, msg: &UtPex<ByteBuf<'_>>) -> Vec<SocketAddr> {
+    fn received(&self, from: SocketAddr, msg: &UtPex<'_>) -> Vec<SocketAddr> {
         peers_to_try(from, msg)
     }
 
@@ -151,8 +150,8 @@ mod tests {
         s.parse().unwrap()
     }
 
-    fn roundtrip(msg: &UtPex<buffers::ByteBufOwned>) -> (Vec<SocketAddr>, Vec<SocketAddr>) {
-        let b = msg.as_borrowed();
+    fn roundtrip(msg: &PexOut) -> (Vec<SocketAddr>, Vec<SocketAddr>) {
+        let b = msg.as_received();
         let mut added: Vec<_> = b.added_peers().map(|p| p.addr).collect();
         let mut dropped: Vec<_> = b.dropped_peers().map(|p| p.addr).collect();
         added.sort();
@@ -210,7 +209,7 @@ mod tests {
     #[test]
     fn what_a_message_gives() {
         let from = a("203.0.113.9:6881");
-        let msg = UtPex::from_addrs(
+        let msg = PexOut::from_addrs(
             [
                 a("198.51.100.1:1000"),
                 a("10.0.0.5:2000"),
@@ -223,13 +222,13 @@ mod tests {
         );
         // Only the usable added peer; never the dropped one.
         assert_eq!(
-            peers_to_try(from, &msg.as_borrowed()),
+            peers_to_try(from, &msg.as_received()),
             vec![a("198.51.100.1:1000")]
         );
         // From a peer on our network, its network's addresses are fine.
         let lan = a("10.0.0.9:6881");
         assert_eq!(
-            peers_to_try(lan, &msg.as_borrowed()),
+            peers_to_try(lan, &msg.as_received()),
             vec![a("198.51.100.1:1000"), a("10.0.0.5:2000"), from]
         );
     }

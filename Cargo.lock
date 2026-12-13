@@ -648,12 +648,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "byteorder"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
-
-[[package]]
 name = "byteorder-lite"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3175,25 +3169,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "librqbit-peer-protocol"
-version = "9.1.0"
-dependencies = [
- "anyhow",
- "bitvec",
- "byteorder",
- "bytes",
- "itertools",
- "librqbit-bencode",
- "librqbit-buffers",
- "librqbit-clone-to-owned",
- "librqbit-core",
- "serde",
- "serde_derive",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
 name = "librqbit-sha1-wrapper"
 version = "9.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3492,7 +3467,6 @@ dependencies = [
  "librqbit-dht",
  "librqbit-dualstack-sockets",
  "librqbit-lsd",
- "librqbit-peer-protocol",
  "librqbit-sha1-wrapper",
  "librqbit-upnp",
  "librqbit-utp",

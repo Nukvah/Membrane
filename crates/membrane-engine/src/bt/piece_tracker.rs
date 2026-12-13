@@ -13,9 +13,8 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use buffers::ByteBuf;
 use librqbit_core::lengths::ValidPieceIndex;
-use peer_binary_protocol::Piece;
+use crate::wire::msg::Piece;
 
 use crate::bt::{
     chunk_tracker::{ChunkMarkingResult, ChunkTracker},
@@ -208,7 +207,7 @@ impl PieceTracker {
     /// Mark a chunk as downloaded. Returns the result indicating if the piece is complete.
     pub fn mark_chunk_downloaded(
         &mut self,
-        piece: &Piece<ByteBuf<'_>>,
+        piece: &Piece<'_>,
     ) -> Option<ChunkMarkingResult> {
         self.chunks.mark_chunk_downloaded(piece)
     }
@@ -256,7 +255,7 @@ mod tests {
         constants::CHUNK_SIZE,
         lengths::{Lengths, ValidPieceIndex},
     };
-    use peer_binary_protocol::Piece;
+    use crate::wire::msg::Piece;
 
     use super::{AcquireRequest, AcquireResult, PieceTracker};
     use crate::bt::{

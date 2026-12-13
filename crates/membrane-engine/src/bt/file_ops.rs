@@ -2,13 +2,13 @@
 use std::marker::PhantomData;
 
 use anyhow::Context;
-use buffers::{ByteBuf, ByteBufOwned};
+use buffers::ByteBufOwned;
 use librqbit_core::{
     lengths::{ChunkInfo, ValidPieceIndex},
     torrent_metainfo::ValidatedTorrentMetaV1Info,
 };
 use librqbit_sha1_wrapper::{ISha1, Sha1};
-use peer_binary_protocol::{DoubleBufHelper, Piece};
+use crate::wire::msg::{Piece, Split};
 use tracing::{trace, warn};
 
 use crate::bt::{
@@ -190,11 +190,11 @@ impl<'a> FileOps<'a> {
     pub fn write_chunk(
         &self,
         who_sent: PeerHandle,
-        data: &Piece<ByteBuf<'a>>,
+        data: &Piece<'_>,
         chunk_info: &ChunkInfo,
     ) -> anyhow::Result<()> {
         let mut absolute_offset = self.torrent.lengths().chunk_absolute_offset(chunk_info);
-        let mut data = DoubleBufHelper::new(data.data().0, data.data().1);
+        let mut data = Split::new(data.data().0, data.data().1);
 
         for (file_idx, file_info) in self.file_infos.iter().enumerate() {
             let file_len = file_info.len;
@@ -216,8 +216,8 @@ impl<'a> FileOps<'a> {
                 to_write,
                 absolute_offset
             );
-            let slices = data.as_ioslices(to_write);
-            debug_assert_eq!(slices[0].len() + slices[1].len(), to_write);
+            let [x, y] = data.take(to_write).context("bug: block shorter than counted")?;
+            let slices = [std::io::IoSlice::new(x), std::io::IoSlice::new(y)];
             if !file_info.attrs.padding {
                 let written = self
                     .files
@@ -230,7 +230,6 @@ impl<'a> FileOps<'a> {
                     })?;
                 debug_assert_eq!(written, to_write);
             }
-            data.advance(to_write);
             if data.is_empty() {
                 break;
             }
@@ -249,7 +248,7 @@ mod tests {
     use buffers::{ByteBuf, ByteBufOwned};
     use librqbit_core::{constants::CHUNK_SIZE, torrent_metainfo::TorrentMetaV1Info};
     use parking_lot::Mutex;
-    use peer_binary_protocol::Piece;
+    use crate::wire::msg::Piece;
 
     use super::FileOps;
     use crate::bt::{

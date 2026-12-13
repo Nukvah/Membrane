@@ -7,7 +7,7 @@ use std::sync::{Arc, atomic::Ordering};
 
 use librqbit_core::hash_id::Id20;
 use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};
-use peer_binary_protocol::{Message, Request};
+use crate::wire::msg::{Message, Request};
 
 use tokio::sync::{
     Notify,

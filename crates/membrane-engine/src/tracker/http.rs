@@ -1,20 +1,11 @@
 //! HTTP announces (BEP 3, compact peers from BEP 23 and BEP 7), from librqbit's
 //! `tracker_comms_http.rs`: the request's query string and the tracker's bencoded answer.
 
-use buffers::ByteBuf;
-use itertools::Either;
-use serde::Deserializer;
-use serde_derive::Deserialize;
-use serde_with::serde_as;
-use std::{
-    marker::PhantomData,
-    net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6},
-};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use librqbit_core::{
-    compact_ip::{CompactListInBuffer, CompactSerialize, CompactSerializeFixedLen},
-    hash_id::Id20,
-};
+use librqbit_core::hash_id::Id20;
+
+use crate::bencode::{self, Value};
 
 #[derive(Clone, Copy)]
 pub enum TrackerRequestEvent {
@@ -40,118 +31,61 @@ pub struct TrackerRequest<'a> {
     pub trackerid: Option<&'a str>,
 }
 
-#[derive(Deserialize, Debug)]
-pub struct TrackerError<'a> {
-    #[serde(rename = "failure reason", borrow)]
-    pub failure_reason: ByteBuf<'a>,
-}
-
-pub enum Peers<'a, AddrType> {
-    DictPeers(Vec<SocketAddr>),
-    Compact(CompactListInBuffer<ByteBuf<'a>, AddrType>),
-}
-
-impl<'a, AddrType> std::fmt::Debug for Peers<'a, AddrType>
-where
-    AddrType:
-        std::fmt::Debug + CompactSerialize + CompactSerializeFixedLen + Copy + Into<SocketAddr>,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.iter()).finish()
-    }
-}
-
-impl<'a, AddrType> Default for Peers<'a, AddrType> {
-    fn default() -> Self {
-        Self::DictPeers(Default::default())
-    }
-}
-
-impl<'a, AddrType> Peers<'a, AddrType>
-where
-    AddrType: CompactSerialize + CompactSerializeFixedLen + Copy + Into<SocketAddr>,
-{
-    fn iter(&self) -> impl Iterator<Item = SocketAddr> {
-        match self {
-            Peers::DictPeers(a) => Either::Left(a.iter().copied()),
-            Peers::Compact(l) => Either::Right(l.iter().map(Into::into)),
-        }
-    }
-}
-
-impl<'a, 'de, AddrType> serde::de::Deserialize<'de> for Peers<'a, AddrType>
-where
-    AddrType: CompactSerialize + CompactSerializeFixedLen + Into<SocketAddr> + 'static,
-    'de: 'a,
-{
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[serde_as]
-        #[derive(Deserialize)]
-        struct DictPeer {
-            #[serde_as(as = "serde_with::DisplayFromStr")]
-            ip: IpAddr,
-            port: u16,
-        }
-
-        struct Visitor<'a, 'de, AddrType> {
-            phantom: std::marker::PhantomData<&'de &'a AddrType>,
-        }
-        impl<'a, 'de, AddrType> serde::de::Visitor<'de> for Visitor<'a, 'de, AddrType>
-        where
-            AddrType: CompactSerialize + CompactSerializeFixedLen + Into<SocketAddr>,
-        {
-            type Value = Peers<'de, AddrType>;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a list of peers in dict or compact format")
-            }
-
-            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-            where
-                A: serde::de::SeqAccess<'de>,
-            {
-                let mut addrs = Vec::new();
-                while let Some(peer) = seq.next_element::<DictPeer>()? {
-                    addrs.push(SocketAddr::from((peer.ip, peer.port)))
-                }
-                Ok(Peers::DictPeers(addrs))
-            }
-
-            fn visit_borrowed_bytes<E>(self, v: &'de [u8]) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                Ok(Peers::Compact(CompactListInBuffer::new_from_buf(v.into())))
-            }
-        }
-        deserializer.deserialize_any(Visitor {
-            phantom: PhantomData,
-        })
-    }
-}
-
-#[derive(Deserialize, Debug)]
-pub struct TrackerResponse<'a> {
-    #[serde(default)]
-    pub complete: u64,
+/// What a tracker answered.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TrackerResponse {
     pub interval: u64,
-    #[serde(rename = "min interval")]
     pub min_interval: Option<u64>,
-    #[serde(default)]
+    pub complete: u64,
     pub incomplete: u64,
-    #[serde(borrow)]
-    pub peers: Peers<'a, SocketAddrV4>,
-    #[serde(default, borrow)]
-    pub peers6: Peers<'a, SocketAddrV6>,
+    pub peers: Vec<SocketAddr>,
 }
 
-impl TrackerResponse<'_> {
-    pub fn iter_peers(&self) -> impl Iterator<Item = SocketAddr> {
-        self.peers.iter().chain(self.peers6.iter())
+/// Reads a tracker's answer: peers in compact form (BEP 23, and BEP 7 for IPv6) or as a list
+/// of dictionaries. A "failure reason" becomes the error. Bytes after the answer are ignored,
+/// as some trackers add them.
+pub fn parse_response(b: &[u8]) -> anyhow::Result<TrackerResponse> {
+    let (v, _) = bencode::decode_prefix(b)?;
+    if let Some(reason) = v.bytes_of("failure reason") {
+        anyhow::bail!(
+            "tracker returned failure. Failure reason: {}",
+            String::from_utf8_lossy(reason)
+        );
     }
+    let num = |k| v.int_of::<u64>(k);
+    let mut peers = Vec::new();
+    for (key, ip_len) in [("peers", 4), ("peers6", 16)] {
+        match v.get(key) {
+            Some(Value::Bytes(b)) => peers.extend(compact(b, ip_len)),
+            Some(Value::List(l)) => peers.extend(l.iter().filter_map(dict_peer)),
+            _ => {}
+        }
+    }
+    Ok(TrackerResponse {
+        interval: num("interval").ok_or_else(|| anyhow::anyhow!("tracker answer without an interval"))?,
+        min_interval: num("min interval"),
+        complete: num("complete").unwrap_or(0),
+        incomplete: num("incomplete").unwrap_or(0),
+        peers,
+    })
+}
+
+/// Compact peers: an address of `ip_len` bytes and a port, back to back.
+fn compact(b: &[u8], ip_len: usize) -> impl Iterator<Item = SocketAddr> + '_ {
+    b.chunks_exact(ip_len + 2).map(move |c| {
+        let port = u16::from_be_bytes([c[ip_len], c[ip_len + 1]]);
+        let ip = match ip_len {
+            4 => IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(&c[..4]).unwrap())),
+            _ => IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(&c[..16]).unwrap())),
+        };
+        SocketAddr::new(ip, port)
+    })
+}
+
+/// `{"ip": "…", "port": …}`, the original form.
+fn dict_peer(v: &Value<'_>) -> Option<SocketAddr> {
+    let ip: IpAddr = v.get("ip")?.str()?.parse().ok()?;
+    Some(SocketAddr::new(ip, v.int_of("port")?))
 }
 
 impl TrackerRequest<'_> {
@@ -225,34 +159,37 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_tracker_response_compact() {
+    fn compact_peers() {
         let data = b"d8:intervali1800e5:peers6:iiiipp6:peers618:iiiiiiiiiiiiiiiippe";
-        let response = bencode::from_bytes::<TrackerResponse>(data).unwrap();
+        let response = parse_response(data).unwrap();
+        assert_eq!(response.interval, 1800);
         assert_eq!(
-            response.iter_peers().collect::<Vec<_>>(),
+            response.peers,
             vec![
-                "105.105.105.105:28784".parse().unwrap(),
-                "[6969:6969:6969:6969:6969:6969:6969:6969]:28784"
-                    .parse()
-                    .unwrap()
+                "105.105.105.105:28784".parse::<SocketAddr>().unwrap(),
+                "[6969:6969:6969:6969:6969:6969:6969:6969]:28784".parse().unwrap()
             ]
         );
-        dbg!(response);
     }
 
     #[test]
-    fn parse_peers_dict() {
-        let buf = b"ld2:ip9:127.0.0.14:porti100eed2:ip39:6969:6969:6969:6969:6969:6969:6969:69694:porti101eee";
-        dbg!(bencode::dyn_from_bytes::<ByteBuf>(buf).unwrap());
-        let peers = bencode::from_bytes::<Peers<SocketAddrV4>>(buf).unwrap();
+    fn dictionary_peers_and_counts() {
+        let data = b"d8:completei5e10:incompletei7e8:intervali900e12:min intervali60e5:peersld2:ip9:127.0.0.14:porti100eed2:ip39:6969:6969:6969:6969:6969:6969:6969:69694:porti101eeeeTRAILING";
+        let r = parse_response(data).unwrap();
+        assert_eq!((r.complete, r.incomplete, r.interval, r.min_interval), (5, 7, 900, Some(60)));
         assert_eq!(
-            peers.iter().collect::<Vec<_>>(),
+            r.peers,
             vec![
-                "127.0.0.1:100".parse().unwrap(),
-                "[6969:6969:6969:6969:6969:6969:6969:6969]:101"
-                    .parse()
-                    .unwrap()
+                "127.0.0.1:100".parse::<SocketAddr>().unwrap(),
+                "[6969:6969:6969:6969:6969:6969:6969:6969]:101".parse().unwrap()
             ]
         );
+    }
+
+    #[test]
+    fn failure_reason_is_the_error() {
+        let e = parse_response(b"d14:failure reason11:not allowede").unwrap_err();
+        assert!(e.to_string().contains("not allowed"), "{e}");
+        assert!(parse_response(b"d5:peers0:e").is_err());
     }
 }

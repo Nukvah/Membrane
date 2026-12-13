@@ -15,7 +15,6 @@ use crate::bt::peer_wire::{
     WireConnect, WireCrypto, WireHandler, WirePeerInfo, WriterRequest,
 };
 use crate::bt::{Error, Result};
-use buffers::ByteBuf;
 use futures::TryFutureExt;
 use librqbit_core::{
     hash_id::Id20,
@@ -23,10 +22,8 @@ use librqbit_core::{
     peer_id::try_decode_peer_id,
 };
 use parking_lot::RwLock;
-use peer_binary_protocol::{
-    Handshake, Message,
-    extended::{ExtendedMessage, PeerExtendedMessageIds, handshake::ExtendedHandshake},
-    serialize_piece_preamble,
+use super::msg::{
+    ExtendedHandshake, ExtendedMessage, Handshake, Message, PeerExtendedMessageIds, piece_preamble,
 };
 use tokio::time::timeout;
 use tracing::{Instrument, debug, trace, trace_span};
@@ -317,8 +314,8 @@ impl PeerConnection<'_> {
 
         if supports_extended {
             let mut my_extended = ExtendedHandshake::new();
-            my_extended.v = Some(ByteBuf(self.handler.client_name_and_version().as_bytes()));
-            my_extended.yourip = Some(self.addr.ip().into());
+            my_extended.v = Some(self.handler.client_name_and_version().as_bytes());
+            my_extended.yourip = Some(self.addr.ip());
             self.handler
                 .update_my_extended_handshake(&mut my_extended)
                 .map_err(Error::Anyhow)?;
@@ -431,16 +428,16 @@ impl PeerConnection<'_> {
                 let len = match req {
                     WriterRequest::Message(msg) => msg.serialize(&mut *write_buf, ext_msg_ids)?,
                     WriterRequest::UtMetadata(utm) => {
-                        Message::Extended(ExtendedMessage::UtMetadata(utm.as_borrowed()))
+                        Message::Extended(ExtendedMessage::MetadataOut(&utm))
                             .serialize(&mut *write_buf, ext_msg_ids)?
                     }
                     WriterRequest::UtPex(ut_pex) => {
-                        Message::Extended(ExtendedMessage::UtPex(ut_pex.as_borrowed()))
+                        Message::Extended(ExtendedMessage::PexOut(&ut_pex))
                             .serialize(&mut *write_buf, ext_msg_ids)?
                     }
                     WriterRequest::ReadChunkRequest(chunk) => {
                         // this whole section is an optimization
-                        let preamble_len = serialize_piece_preamble(&chunk, &mut *write_buf);
+                        let preamble_len = piece_preamble(chunk.piece_index.get(), chunk.offset, chunk.size, &mut *write_buf);
                         let full_len = preamble_len + chunk.size as usize;
                         self.handler
                             .read_chunk(&chunk, &mut write_buf[preamble_len..full_len])
@@ -490,8 +487,7 @@ impl PeerConnection<'_> {
                     *extended_handshake_ref.write() = Some(h.peer_extended_messages());
                     // The name it gives itself beats the one guessed from its peer id.
                     if let Some(name) =
-                        h.v.as_ref()
-                            .and_then(|v| client::from_handshake(v.as_ref()))
+                        h.v.and_then(client::from_handshake)
                     {
                         self.handler.membrane_peer_info(WirePeerInfo {
                             client: Some(name),

@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 
 /// Holds one whole message (`MAX_MSG_LEN`, about 16.1 KiB).
 pub(crate) const BUFLEN: usize = 17 * 1024;
-const _: () = assert!(BUFLEN >= peer_binary_protocol::MAX_MSG_LEN);
+const _: () = assert!(BUFLEN >= super::msg::MAX_MSG_LEN);
 
 /// Free buffers kept for reuse; more than this are freed.
 const KEEP: usize = 32;

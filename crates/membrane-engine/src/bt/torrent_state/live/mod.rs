@@ -59,8 +59,7 @@ use std::{
 };
 
 use anyhow::Context;
-use buffers::{ByteBuf, ByteBufOwned};
-use clone_to_owned::CloneToOwned;
+use buffers::ByteBufOwned;
 use librqbit_core::{
     constants::CHUNK_SIZE,
     hash_id::Id20,
@@ -70,14 +69,9 @@ use librqbit_core::{
     torrent_metainfo::ValidatedTorrentMetaV1Info,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use peer_binary_protocol::{
-    Handshake, Message, Piece, Request,
-    extended::{
-        ExtendedMessage,
-        handshake::ExtendedHandshake,
-        ut_metadata::{UtMetadata, UtMetadataData},
-        ut_pex::UtPex,
-    },
+use crate::wire::msg::{
+    ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
+    UtMetadata, UtPex,
 };
 use tokio::sync::{
     Notify, OwnedSemaphorePermit, Semaphore,
@@ -1316,7 +1310,7 @@ impl WireHandler for &'_ PeerHandler {
                         .context("on_download_request")?;
                 }
                 Message::Bitfield(b) => self
-                    .on_bitfield(b.clone_to_owned(None))
+                    .on_bitfield(b)
                     .context("on_bitfield")?,
                 // The fast extension (BEP 6).
                 Message::HaveAll => self.on_have_all_or_none(true),
@@ -1397,7 +1391,7 @@ impl WireHandler for &'_ PeerHandler {
 
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize> {
         let g = self.state.lock_read("serialize_bitfield_message_to_buf");
-        let msg = Message::Bitfield(ByteBuf(g.get_chunks()?.get_have_pieces().as_bytes()));
+        let msg = Message::Bitfield(g.get_chunks()?.get_have_pieces().as_bytes());
         let len = msg.serialize(buf, &Default::default)?;
         trace!("sending: {:?}, length={}", &msg, len);
         Ok(len)
@@ -1452,7 +1446,7 @@ impl WireHandler for &'_ PeerHandler {
         })
     }
 
-    fn on_extended_handshake(&self, hs: &ExtendedHandshake<ByteBuf>) -> anyhow::Result<()> {
+    fn on_extended_handshake(&self, hs: &ExtendedHandshake<'_>) -> anyhow::Result<()> {
         if let Some(reqq) = hs.reqq.and_then(|reqq| usize::try_from(reqq).ok())
             && reqq > 0
         {
@@ -1553,7 +1547,7 @@ impl WireHandler for &'_ PeerHandler {
 
     fn update_my_extended_handshake(
         &self,
-        handshake: &mut ExtendedHandshake<ByteBuf>,
+        handshake: &mut ExtendedHandshake<'_>,
     ) -> anyhow::Result<()> {
         let info_bytes = &self.state.metadata.info_bytes;
         if !info_bytes.is_empty()
@@ -1864,15 +1858,15 @@ impl PeerHandler {
         self.on_bitfield_notify.notify_waiters();
     }
 
-    fn on_bitfield(&self, bitfield: ByteBufOwned) -> anyhow::Result<()> {
-        if bitfield.as_ref().len() != self.state.lengths.piece_bitfield_bytes() {
+    fn on_bitfield(&self, bitfield: &[u8]) -> anyhow::Result<()> {
+        if bitfield.len() != self.state.lengths.piece_bitfield_bytes() {
             anyhow::bail!(
                 "dropping peer as its bitfield has unexpected size. Got {}, expected {}",
-                bitfield.as_ref().len(),
+                bitfield.len(),
                 self.state.lengths.piece_bitfield_bytes(),
             );
         }
-        let bf = BF::from_boxed_slice(bitfield.0.to_vec().into_boxed_slice());
+        let bf = BF::from_boxed_slice(bitfield.into());
         self.set_bitfield(bf);
         Ok(())
     }
@@ -2202,7 +2196,7 @@ impl PeerHandler {
         self.notify_request_slots_changed();
     }
 
-    async fn on_received_piece(&self, piece: Piece<ByteBuf<'_>>) -> anyhow::Result<()> {
+    async fn on_received_piece(&self, piece: Piece<'_>) -> anyhow::Result<()> {
         let piece_index = self
             .state
             .lengths
@@ -2269,7 +2263,7 @@ impl PeerHandler {
             state: &TorrentStateLive,
             addr: PeerHandle,
             counters: &AtomicPeerCounters,
-            piece: &Piece<ByteBuf<'_>>,
+            piece: &Piece<'_>,
             chunk_info: &ChunkInfo,
         ) -> anyhow::Result<()> {
             let index = piece.index;
@@ -2464,7 +2458,7 @@ impl PeerHandler {
         if piece_id as usize >= total_pieces {
             // A reject (BEP 9) instead of dropping the peer.
             self.tx
-                .send(WriterRequest::UtMetadata(UtMetadata::Reject(piece_id)))
+                .send(WriterRequest::UtMetadata(MetadataOut::Reject(piece_id)))
                 .context("error sending UtMetadata: channel closed")?;
             return Ok(());
         }
@@ -2478,9 +2472,11 @@ impl PeerHandler {
         let data = data.slice(offset as usize..end as usize);
 
         self.tx
-            .send(WriterRequest::UtMetadata(UtMetadata::Data(
-                UtMetadataData::from_bytes(piece_id, total_size, data.into()),
-            )))
+            .send(WriterRequest::UtMetadata(MetadataOut::Data {
+                piece: piece_id,
+                total_size,
+                data,
+            }))
             .context("error sending UtMetadata: channel closed")?;
         Ok(())
     }
@@ -2496,7 +2492,7 @@ impl PeerHandler {
                 .is_some_and(|s| s.membrane_disable_pex)
     }
 
-    fn on_pex_message(&self, msg: UtPex<ByteBuf<'_>>) {
+    fn on_pex_message(&self, msg: UtPex<'_>) {
         // Membrane-engine's peer exchange picks the peers worth trying.
         let Some(session) = self.state.torrent().session.upgrade() else {
             return;

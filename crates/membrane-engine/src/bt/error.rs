@@ -1,5 +1,5 @@
 // Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
-use peer_binary_protocol::MessageDeserializeError;
+use crate::wire::msg::DecodeError as MessageDeserializeError;
 use tokio::sync::AcquireError;
 
 #[derive(thiserror::Error, Debug)]
@@ -38,7 +38,7 @@ pub enum Error {
     PeerDisconnected,
 
     #[error(transparent)]
-    ProtoSerialize(#[from] peer_binary_protocol::SerializeError),
+    ProtoSerialize(#[from] crate::wire::msg::EncodeError),
 
     #[error("error deserializing handshake: {0:#}")]
     DeserializeHandshake(#[source] MessageDeserializeError),

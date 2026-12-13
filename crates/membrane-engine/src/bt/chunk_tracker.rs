@@ -2,9 +2,8 @@
 use std::collections::HashSet;
 
 use anyhow::Context;
-use buffers::ByteBuf;
 use librqbit_core::lengths::{ChunkInfo, Lengths, ValidPieceIndex};
-use peer_binary_protocol::Piece;
+use crate::wire::msg::Piece;
 use tracing::{debug, trace};
 
 use crate::bt::{
@@ -346,7 +345,7 @@ impl ChunkTracker {
     // return true if the whole piece is marked downloaded
     pub fn mark_chunk_downloaded(
         &mut self,
-        piece: &Piece<ByteBuf<'_>>,
+        piece: &Piece<'_>,
     ) -> Option<ChunkMarkingResult> {
         let chunk_info = self.lengths.chunk_info_from_received_data(
             self.lengths.validate_piece_index(piece.index)?,

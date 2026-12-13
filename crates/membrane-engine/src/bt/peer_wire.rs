@@ -8,15 +8,11 @@
 
 use std::{fmt::Debug, future::Future, net::SocketAddr, pin::Pin, time::Duration};
 
-use buffers::{ByteBuf, ByteBufOwned};
 use librqbit_core::{
     hash_id::Id20,
     lengths::{ChunkInfo, ValidPieceIndex},
 };
-use peer_binary_protocol::{
-    Handshake, Message,
-    extended::{handshake::ExtendedHandshake, ut_metadata::UtMetadata, ut_pex::UtPex},
-};
+use crate::wire::msg::{ExtendedHandshake, Handshake, Message, MetadataOut, PexOut};
 
 pub use crate::bt::{
     peer_connection::PeerConnectionOptions,
@@ -31,8 +27,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 #[derive(Debug)]
 pub enum WriterRequest {
     Message(Message<'static>),
-    UtMetadata(UtMetadata<ByteBufOwned>),
-    UtPex(UtPex<ByteBufOwned>),
+    UtMetadata(MetadataOut),
+    UtPex(PexOut),
     ReadChunkRequest(ChunkInfo),
     Disconnect(anyhow::Result<()>),
 }
@@ -70,7 +66,7 @@ pub trait WireHandler: Send + Sync {
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()>;
     fn on_extended_handshake(
         &self,
-        extended_handshake: &ExtendedHandshake<ByteBuf>,
+        extended_handshake: &ExtendedHandshake<'_>,
     ) -> anyhow::Result<()>;
     fn on_received_message<'a>(&'a self, msg: Message<'a>) -> BoxFuture<'a, anyhow::Result<()>>;
     fn should_transmit_have(&self, id: ValidPieceIndex) -> bool;
@@ -83,7 +79,7 @@ pub trait WireHandler: Send + Sync {
     ) -> BoxFuture<'a, anyhow::Result<()>>;
     fn update_my_extended_handshake(
         &self,
-        _handshake: &mut ExtendedHandshake<ByteBuf>,
+        _handshake: &mut ExtendedHandshake<'_>,
     ) -> anyhow::Result<()> {
         Ok(())
     }

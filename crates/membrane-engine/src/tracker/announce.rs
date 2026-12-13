@@ -440,18 +440,7 @@ impl TrackerComms {
             anyhow::bail!("tracker responded with {:?}", response.status());
         }
         let bytes = response.bytes().await?;
-        if let Ok((error, _)) = bencode::from_bytes_with_rest::<http::TrackerError>(&bytes) {
-            anyhow::bail!(
-                "tracker returned failure. Failure reason: {}",
-                error.failure_reason
-            )
-        };
-        let response = bencode::from_bytes_with_rest::<http::TrackerResponse>(&bytes)
-            .map_err(|e| {
-                trace!("error deserializing TrackerResponse: {e:#}");
-                e.into_kind()
-            })?
-            .0;
+        let response = http::parse_response(&bytes)?;
 
         // "min interval" only limits re-announces we ask for; the tracker wants "interval".
         let interval = response.interval.max(response.min_interval.unwrap_or(0));
@@ -459,7 +448,7 @@ impl TrackerComms {
             interval: Duration::from_secs(interval),
             seeders: response.complete.min(u32::MAX as u64) as u32,
             leechers: response.incomplete.min(u32::MAX as u64) as u32,
-            peers: response.iter_peers().collect(),
+            peers: response.peers,
         })
     }
 
