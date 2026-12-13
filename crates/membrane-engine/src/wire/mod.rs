@@ -26,7 +26,7 @@ use crate::bt::peer_wire::{
 };
 use crate::bt::{Error, Result};
 use anyhow::{Context, bail};
-use librqbit_core::{hash_id::Id20, lengths::ValidPieceIndex};
+use crate::meta::{Id20, ValidPieceIndex};
 use tokio::io::AsyncReadExt;
 
 pub use crypto::Encryption;

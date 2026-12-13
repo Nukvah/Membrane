@@ -14,7 +14,7 @@
 
 pub mod ext;
 
-use librqbit_core::hash_id::Id20;
+use crate::meta::Id20;
 
 pub use ext::{
     ExtendedHandshake, ExtendedMessage, MetadataOut, PeerExtendedMessageIds, PexOut, UtMetadata,

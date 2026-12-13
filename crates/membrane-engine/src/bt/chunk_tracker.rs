@@ -2,7 +2,7 @@
 use std::collections::HashSet;
 
 use anyhow::Context;
-use librqbit_core::lengths::{ChunkInfo, Lengths, ValidPieceIndex};
+use crate::meta::{ChunkInfo, Lengths, ValidPieceIndex};
 use crate::wire::msg::Piece;
 use tracing::{debug, trace};
 
@@ -456,7 +456,7 @@ impl ChunkTracker {
 
 #[cfg(test)]
 mod tests {
-    use librqbit_core::{constants::CHUNK_SIZE, lengths::Lengths};
+    use crate::meta::{CHUNK_SIZE, Lengths};
     use std::collections::HashSet;
 
     use crate::bt::{

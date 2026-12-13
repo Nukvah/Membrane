@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use librqbit_core::{hash_id::Id20, spawn_utils::spawn_with_cancel};
+use crate::{bt::spawn_utils::spawn_with_cancel, meta::Id20};
 use librqbit_dualstack_sockets::UdpSocket;
 use parking_lot::RwLock;
 use rand::RngExt;

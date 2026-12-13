@@ -90,7 +90,7 @@ pub enum Error {
     SessionDestroyed,
 
     #[error(transparent)]
-    Core(#[from] librqbit_core::Error),
+    Core(#[from] crate::meta::MetaError),
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

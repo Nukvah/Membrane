@@ -4,7 +4,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use crate::bt::trackers::TrackerStart;
 use crate::bt::{ManagedTorrent, merge_streams::merge_streams, type_aliases::PeerStream};
-use dht::Id20;
+use crate::meta::Id20;
 use futures::{Stream, StreamExt, stream::BoxStream};
 use tracing::{trace, warn};
 
@@ -81,7 +81,7 @@ impl Session {
         t: &Arc<ManagedTorrent>,
         announce: bool,
     ) -> Option<PeerStream> {
-        let is_private = t.with_metadata(|m| m.info.info().private).unwrap_or(false);
+        let is_private = t.with_metadata(|m| m.info.private()).unwrap_or(false);
         self.make_peer_rx(PeerRxFor {
             info_hash: t.info_hash(),
             trackers: t.shared().trackers.read().iter().cloned().collect(),
@@ -118,7 +118,7 @@ impl Session {
             None
         } else {
             self.dht.as_ref().map(|dht| {
-                dht.get_peers(info_hash, if announce { self.announce_port } else { None })
+                dht.get_peers(info_hash.into(), if announce { self.announce_port } else { None })
                     .map(stamp(PeerSource::Dht))
             })
         };
@@ -127,7 +127,7 @@ impl Session {
             None
         } else {
             self.lsd.as_ref().map(|lsd| {
-                lsd.announce(info_hash, if announce { self.announce_port } else { None })
+                lsd.announce(info_hash.into(), if announce { self.announce_port } else { None })
                     .map(stamp(PeerSource::Lsd))
             })
         };

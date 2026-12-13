@@ -24,7 +24,7 @@ use std::{
 
 use anyhow::Context;
 use async_trait::async_trait;
-use dht::Id20;
+use crate::meta::Id20;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
@@ -196,7 +196,7 @@ impl TorrentStore {
     async fn read_torrent_file(&self, info_hash: &Id20) -> bytes::Bytes {
         let file = self.torrent_file(info_hash);
         match tokio::fs::read(&file).await {
-            Ok(buf) => match librqbit_core::torrent_metainfo::torrent_from_bytes(&buf) {
+            Ok(buf) => match crate::meta::torrent_from_bytes(&bytes::Bytes::from(buf.clone())) {
                 Ok(_) => buf.into(),
                 Err(e) => {
                     // Without it the torrent comes back from its info hash, like a magnet.

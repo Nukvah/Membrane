@@ -227,9 +227,10 @@ pub struct SummaryFile {
 
 /// Reads a .torrent file's info dict.
 pub fn torrent_summary(bytes: &[u8]) -> anyhow::Result<TorrentSummary> {
-    let t = librqbit_core::torrent_metainfo::torrent_from_bytes(bytes).context("not a torrent file")?;
+    let t = membrane_engine::meta::torrent_from_bytes(&bytes::Bytes::copy_from_slice(bytes))
+        .context("not a torrent file")?;
     let info_hash = t.info_hash.as_string();
-    let info = t.info.data.validate().context("broken torrent file")?;
+    let info = t.info;
     let lengths = *info.lengths();
     let files = info
         .iter_file_details_ext()
@@ -253,13 +254,13 @@ pub fn torrent_summary(bytes: &[u8]) -> anyhow::Result<TorrentSummary> {
 /// Writes another app's bitfield as this torrent's fast-resume file, unless the torrent is
 /// already in the list (its own file must not be touched) or the length is wrong.
 fn seed_fast_resume(session: &Session, dir: &std::path::Path, torrent: &[u8], have: &[u8]) {
-    let Ok(t) = librqbit_core::torrent_metainfo::torrent_from_bytes(torrent) else {
+    let Ok(t) = membrane_engine::meta::torrent_from_bytes(&bytes::Bytes::copy_from_slice(torrent)) else {
         return;
     };
     if session.get(t.info_hash.into()).is_some() {
         return;
     }
-    let Ok(info) = t.info.data.validate() else { return };
+    let info = t.info;
     if have.len() != info.lengths().piece_bitfield_bytes() {
         tracing::warn!("imported bitfield has the wrong length, the files are checked instead");
         return;
@@ -1301,9 +1302,9 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
         added_at: None,
         folder: t.output_folder().to_owned(),
         shape: t
-            .with_metadata(|m| match &m.info.info().files {
-                Some(_) => Shape::Folder,
-                None => Shape::File(
+            .with_metadata(|m| match m.info.is_multi_file() {
+                true => Shape::Folder,
+                false => Shape::File(
                     m.file_infos.first().map(|f| f.relative_filename.to_string_lossy().into_owned()).unwrap_or_default(),
                 ),
             })

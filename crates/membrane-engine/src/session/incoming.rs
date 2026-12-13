@@ -13,7 +13,7 @@ use crate::bt::{
     type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
 };
 use anyhow::{Context, bail};
-use dht::Id20;
+use crate::meta::Id20;
 use futures::{StreamExt, TryFutureExt, stream::FuturesUnordered};
 use tracing::{Instrument, debug, debug_span, trace, warn};
 

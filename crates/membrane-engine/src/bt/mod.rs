@@ -33,6 +33,7 @@ pub(crate) mod piece_tracker;
 pub mod session_persistence;
 pub mod session_stats;
 pub mod spawn_utils;
+pub mod speed_estimator;
 
 pub mod storage;
 pub(crate) mod stream_connect;
@@ -47,7 +48,7 @@ pub(crate) use crate::session::Session;
 pub use api_error::{ApiError, WithStatus, WithStatusError};
 pub use create_torrent_file::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub use dht;
-pub use librqbit_core::spawn_utils::spawn as librqbit_spawn;
+pub use spawn_utils::spawn as librqbit_spawn;
 pub use listen::{ListenerMode, ListenerOptions};
 pub use peer_connection::PeerConnectionOptions;
 pub use stream_connect::ConnectionOptions;
@@ -57,9 +58,9 @@ pub use torrent_state::{
 };
 pub use type_aliases::FileInfos;
 
-pub use librqbit_core::magnet::*;
-pub use librqbit_core::peer_id::*;
-pub use librqbit_core::torrent_metainfo::*;
+pub use crate::meta::{
+    FileDetails, FileDetailsAttrs, Id20, Magnet, TorrentFile, TorrentInfo, generate_azureus_style, torrent_from_bytes,
+};
 
 /// The librqbit version this code came from.
 pub const fn version() -> &'static str {
@@ -83,13 +84,13 @@ pub fn client_name_for(version: &str) -> String {
 
 /// A fresh peer id for an app version like "0.1.0": "-MB0100-" and twelve random bytes.
 /// Each part above 35 shows as 35 (Z), the highest one version digit can hold.
-pub fn peer_id_for(version: &str) -> librqbit_core::hash_id::Id20 {
+pub fn peer_id_for(version: &str) -> Id20 {
     let mut parts = version
         .split(['.', '-', '+'])
         .map(|p| p.parse::<u8>().map_or(0, |n| n.min(35)));
     let mut next = || parts.next().unwrap_or(0);
     let v = (next(), next(), next(), next());
-    generate_azereus_style(PEER_ID_CODE, v)
+    generate_azureus_style(PEER_ID_CODE, v)
 }
 
 #[cfg(test)]

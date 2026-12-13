@@ -8,10 +8,7 @@
 
 use std::{fmt::Debug, future::Future, net::SocketAddr, pin::Pin, time::Duration};
 
-use librqbit_core::{
-    hash_id::Id20,
-    lengths::{ChunkInfo, ValidPieceIndex},
-};
+use crate::meta::{ChunkInfo, Id20, ValidPieceIndex};
 use crate::wire::msg::{ExtendedHandshake, Handshake, Message, MetadataOut, PexOut};
 
 pub use crate::bt::{

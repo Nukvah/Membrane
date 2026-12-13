@@ -8,10 +8,7 @@
 
 use std::path::Path;
 
-use librqbit_core::{
-    constants::CHUNK_SIZE,
-    lengths::{Lengths, ValidPieceIndex},
-};
+use crate::meta::{CHUNK_SIZE, Lengths, ValidPieceIndex};
 use parking_lot::Mutex;
 
 use crate::bt::{ManagedTorrentShared, TorrentMetadata, storage::TorrentStorage};

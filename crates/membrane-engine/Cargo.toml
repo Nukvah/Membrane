@@ -12,27 +12,25 @@ arc-swap = "1.7"
 async-stream = "0.3"
 async-trait = "0.1"
 backon = "1.5"
-bencode = { package = "librqbit-bencode", version = "9.1", default-features = false }
 bitvec = "1"
-buffers = { package = "librqbit-buffers", version = "9.1" }
 bytes = "1"
-clone_to_owned = { package = "librqbit-clone-to-owned", version = "9.1" }
+chardetng = "1"
 dashmap = "6"
 dht = { package = "librqbit-dht", version = "9.1", default-features = false }
 fs4 = { version = "0.13", features = ["sync"] }
+encoding_rs = "0.8"
 futures = "0.3"
 hex = "0.4"
 http = "1"
 itertools = "0.15"
-librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 librqbit-dualstack-sockets = "0.7"
 librqbit-lsd = { version = "9.1", default-features = false }
 librqbit-upnp = "9.1"
 librqbit-utp = "0.7"
-librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 num-bigint = "0.4"
 parking_lot = "0.12"
 rand = "0.10"
+ring = "0.17"
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
 serde = { version = "1", features = ["rc"] }
 serde_derive = "1"

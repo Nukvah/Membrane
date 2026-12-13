@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use librqbit_core::hash_id::Id20;
+use membrane_engine::meta::Id20;
 use membrane_engine::bt::trackers::{
     TorrentStatsProvider, TrackerContext, TrackerReport, TrackerStart, TrackerState, TrackerStats,
     TrackerStatsState, Trackers, TrackersFactory,

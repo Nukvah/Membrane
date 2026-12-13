@@ -187,7 +187,7 @@ impl Session {
         self.membrane_save(handle).await;
 
         let is_private = handle
-            .with_metadata(|m| m.info.info().private)
+            .with_metadata(|m| m.info.private())
             .unwrap_or(false);
         let Some(live) = handle.live() else {
             // Paused: it is used from the next start.
@@ -212,7 +212,7 @@ impl Session {
         };
         // Feed it into the running torrent until it stops; the next start includes it.
         let live = Arc::downgrade(&live);
-        librqbit_core::spawn_utils::spawn(
+        crate::bt::spawn_utils::spawn(
             debug_span!(parent: handle.shared().span.clone(), "added_tracker"),
             "added_tracker",
             async move {

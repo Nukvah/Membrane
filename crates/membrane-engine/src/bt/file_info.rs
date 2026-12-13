@@ -1,7 +1,7 @@
 // Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::path::PathBuf;
 
-use librqbit_core::torrent_metainfo::FileDetailsAttrs;
+use crate::meta::FileDetailsAttrs;
 
 #[derive(Debug, Clone)]
 pub struct FileInfo {

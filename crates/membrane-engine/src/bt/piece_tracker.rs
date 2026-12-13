@@ -13,7 +13,7 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use librqbit_core::lengths::ValidPieceIndex;
+use crate::meta::ValidPieceIndex;
 use crate::wire::msg::Piece;
 
 use crate::bt::{
@@ -251,10 +251,7 @@ impl PieceTracker {
 mod tests {
     use std::{collections::HashSet, net::SocketAddr};
 
-    use librqbit_core::{
-        constants::CHUNK_SIZE,
-        lengths::{Lengths, ValidPieceIndex},
-    };
+    use crate::meta::{CHUNK_SIZE, Lengths, ValidPieceIndex};
     use crate::wire::msg::Piece;
 
     use super::{AcquireRequest, AcquireResult, PieceTracker};
@@ -315,7 +312,7 @@ mod tests {
         pt.chunks().membrane_queued()[piece.get_usize()]
     }
 
-    fn chunk(l: &Lengths, piece: ValidPieceIndex, n: usize) -> librqbit_core::lengths::ChunkInfo {
+    fn chunk(l: &Lengths, piece: ValidPieceIndex, n: usize) -> crate::meta::ChunkInfo {
         l.iter_chunk_infos(piece).nth(n).unwrap()
     }
 

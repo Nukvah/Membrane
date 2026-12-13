@@ -16,15 +16,13 @@ use std::time::Duration;
 use anyhow::Context;
 use anyhow::bail;
 use arc_swap::ArcSwapOption;
-use buffers::ByteBufOwned;
 use bytes::Bytes;
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use librqbit_core::hash_id::Id20;
-use librqbit_core::lengths::Lengths;
+use crate::meta::Id20;
+use crate::meta::Lengths;
 
-use librqbit_core::spawn_utils::spawn_with_cancel;
-use librqbit_core::torrent_metainfo::ValidatedTorrentMetaV1Info;
+use crate::bt::spawn_utils::spawn_with_cancel;
 pub use live::*;
 use parking_lot::RwLock;
 
@@ -119,17 +117,15 @@ pub(crate) struct ManagedTorrentOptions {
 
 // Torrent bencodee "info" + some precomputed fields based on it for frequent access.
 pub struct TorrentMetadata {
-    pub info: ValidatedTorrentMetaV1Info<ByteBufOwned>,
+    pub info: crate::meta::TorrentInfo,
     pub torrent_bytes: Bytes,
-    pub info_bytes: Bytes,
     pub file_infos: FileInfos,
 }
 
 impl TorrentMetadata {
     pub(crate) fn new(
-        info: ValidatedTorrentMetaV1Info<ByteBufOwned>,
+        info: crate::meta::TorrentInfo,
         torrent_bytes: Bytes,
-        info_bytes: Bytes,
     ) -> anyhow::Result<Self> {
         let file_infos = info
             .iter_file_details_ext()
@@ -147,7 +143,6 @@ impl TorrentMetadata {
         Ok(Self {
             info,
             torrent_bytes,
-            info_bytes,
             file_infos,
         })
     }

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use librqbit_core::Id20;
+use crate::meta::Id20;
 use tracing::trace;
 
 use crate::bt::{

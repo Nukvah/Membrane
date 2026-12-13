@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::stream::BoxStream;
-use librqbit_core::hash_id::Id20;
+use crate::meta::Id20;
 use url::Url;
 
 use crate::bt::peer_wire::BoxFuture;

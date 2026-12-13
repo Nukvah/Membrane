@@ -203,15 +203,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "assert_cfg"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04e2651f366b7ee3f97729fded1441539b49d5f39eeb05b842689e11e84501b2"
-dependencies = [
- "const_panic",
-]
-
-[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -878,15 +869,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "const_panic"
-version = "0.2.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9603f79528ece8163c496f8932121cb36cfe46259e9c907bb3d8205139d7caa3"
-dependencies = [
- "typewit",
 ]
 
 [[package]]
@@ -3088,7 +3070,6 @@ dependencies = [
  "librqbit-bencode",
  "librqbit-buffers",
  "librqbit-clone-to-owned",
- "librqbit-sha1-wrapper",
  "memchr",
  "parking_lot 0.12.5",
  "rand 0.10.4",
@@ -3166,16 +3147,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
-]
-
-[[package]]
-name = "librqbit-sha1-wrapper"
-version = "9.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4633bfa4c77dd7153be92584947d669a0ff8f61b82bb8bf283ff5f11ddee75be"
-dependencies = [
- "assert_cfg",
- "aws-lc-rs",
 ]
 
 [[package]]
@@ -3434,7 +3405,6 @@ dependencies = [
  "anyhow",
  "bytes",
  "libc",
- "librqbit-core",
  "membrane-engine",
  "tokio",
  "tracing",
@@ -3454,26 +3424,24 @@ dependencies = [
  "backon",
  "bitvec",
  "bytes",
+ "chardetng",
  "dashmap",
+ "encoding_rs",
  "fs4",
  "futures",
  "hex",
  "http",
  "itertools",
- "librqbit-bencode",
- "librqbit-buffers",
- "librqbit-clone-to-owned",
- "librqbit-core",
  "librqbit-dht",
  "librqbit-dualstack-sockets",
  "librqbit-lsd",
- "librqbit-sha1-wrapper",
  "librqbit-upnp",
  "librqbit-utp",
  "num-bigint",
  "parking_lot 0.12.5",
  "rand 0.10.4",
  "reqwest",
+ "ring",
  "serde",
  "serde_derive",
  "serde_json",
@@ -6399,12 +6367,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "typewit"
-version = "1.15.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
 name = "udev"

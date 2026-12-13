@@ -2,12 +2,8 @@
 use std::marker::PhantomData;
 
 use anyhow::Context;
-use buffers::ByteBufOwned;
-use librqbit_core::{
-    lengths::{ChunkInfo, ValidPieceIndex},
-    torrent_metainfo::ValidatedTorrentMetaV1Info,
-};
-use librqbit_sha1_wrapper::{ISha1, Sha1};
+use crate::meta::{ChunkInfo, ValidPieceIndex};
+use crate::meta::sha1::Sha1;
 use crate::wire::msg::{Piece, Split};
 use tracing::{trace, warn};
 
@@ -17,7 +13,7 @@ use crate::bt::{
     type_aliases::{FileInfos, PeerHandle},
 };
 
-pub fn update_hash_from_file<Sha1: ISha1>(
+pub fn update_hash_from_file(
     file_id: usize,
     file_info: &FileInfo,
     mut pos: u64,
@@ -47,7 +43,7 @@ pub fn update_hash_from_file<Sha1: ISha1>(
 }
 
 pub(crate) struct FileOps<'a> {
-    torrent: &'a ValidatedTorrentMetaV1Info<ByteBufOwned>,
+    torrent: &'a crate::meta::TorrentInfo,
     files: &'a dyn TorrentStorage,
     file_infos: &'a FileInfos,
     phantom_data: PhantomData<Sha1>,
@@ -55,7 +51,7 @@ pub(crate) struct FileOps<'a> {
 
 impl<'a> FileOps<'a> {
     pub fn new(
-        torrent: &'a ValidatedTorrentMetaV1Info<ByteBufOwned>,
+        torrent: &'a crate::meta::TorrentInfo,
         files: &'a dyn TorrentStorage,
         file_infos: &'a FileInfos,
     ) -> Self {
@@ -116,7 +112,6 @@ impl<'a> FileOps<'a> {
 
         match self
             .torrent
-            .info()
             .compare_hash(piece_index.get(), h.finish())
         {
             Some(true) => {
@@ -245,8 +240,7 @@ impl<'a> FileOps<'a> {
 mod tests {
     use std::{io::IoSlice, path::Path};
 
-    use buffers::{ByteBuf, ByteBufOwned};
-    use librqbit_core::{constants::CHUNK_SIZE, torrent_metainfo::TorrentMetaV1Info};
+    use crate::meta::{CHUNK_SIZE, TorrentInfo};
     use parking_lot::Mutex;
     use crate::wire::msg::Piece;
 
@@ -298,7 +292,7 @@ mod tests {
     /// Two files of one piece (two blocks) each: "Starfall/a.bin" ends exactly where the
     /// second piece and "Starfall/b.bin" start.
     fn two_files() -> (
-        librqbit_core::torrent_metainfo::ValidatedTorrentMetaV1Info<ByteBufOwned>,
+        TorrentInfo,
         FileInfos,
     ) {
         let piece = CHUNK_SIZE * 2;
@@ -312,10 +306,7 @@ mod tests {
             b"e".to_vec(),
         ]
         .concat();
-        let info = bencode::from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info).unwrap();
-        let info = clone_to_owned::CloneToOwned::clone_to_owned(&info, None)
-            .validate()
-            .unwrap();
+        let info = TorrentInfo::from_bytes(info.into()).unwrap();
         let file_infos = info
             .iter_file_details_ext()
             .map(|fd| crate::bt::file_info::FileInfo {

@@ -34,7 +34,7 @@ use std::{
     path::Path,
 };
 
-use librqbit_core::lengths::ValidPieceIndex;
+use crate::meta::ValidPieceIndex;
 
 use crate::bt::torrent_state::{ManagedTorrentShared, TorrentMetadata};
 
