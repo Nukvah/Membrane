@@ -43,7 +43,7 @@ fn session_and_torrent(
     base: &Path,
     port: u16,
     seed: bool,
-) -> ([u8; 20], Arc<membrane_engine::bt::ManagedTorrent>) {
+) -> ([u8; 20], Arc<membrane_engine::bt::Torrent>) {
     let seed_dir = base.join("seed");
     std::fs::create_dir_all(&seed_dir).unwrap();
     let file = seed_dir.join("Moonforge charts.bin");

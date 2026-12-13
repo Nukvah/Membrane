@@ -4,14 +4,14 @@
 
 use std::{collections::HashMap, path::PathBuf};
 
-use async_trait::async_trait;
-use bytes::Bytes;
 use crate::meta::Id20;
 use crate::meta::Magnet;
+use async_trait::async_trait;
+use bytes::Bytes;
 
 use crate::{
-    bt::torrent_state::ManagedTorrentHandle,
     session::{AddTorrent, AddTorrentOptions, TorrentId},
+    torrent::TorrentHandle,
 };
 
 /// Everything kept of one torrent between runs, apart from its finished pieces (those
@@ -39,7 +39,7 @@ pub struct SavedTorrent {
 
 impl SavedTorrent {
     /// What to save of a torrent in the session now.
-    pub fn of(torrent: &ManagedTorrentHandle) -> Self {
+    pub fn of(torrent: &TorrentHandle) -> Self {
         Self {
             id: torrent.id(),
             info_hash: torrent.info_hash(),

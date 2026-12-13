@@ -36,7 +36,7 @@ use std::{
 
 use crate::meta::ValidPieceIndex;
 
-use crate::bt::torrent_state::{ManagedTorrentShared, TorrentMetadata};
+use crate::torrent::{TorrentMetadata, TorrentShared};
 
 /// What went wrong with a file another program deleted or changed while
 /// the torrent wasn't holding it open. A storage returns it from reads, writes and
@@ -55,12 +55,12 @@ pub trait StorageFactory: Send + Sync + Any {
 
     fn create(
         &self,
-        shared: &ManagedTorrentShared,
+        shared: &TorrentShared,
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<Self::Storage>;
     fn create_and_init(
         &self,
-        shared: &ManagedTorrentShared,
+        shared: &TorrentShared,
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<Self::Storage> {
         let mut storage = self.create(shared, metadata)?;
@@ -103,7 +103,7 @@ impl<SF: StorageFactory> StorageFactoryExt for SF {
 
             fn create(
                 &self,
-                shared: &ManagedTorrentShared,
+                shared: &TorrentShared,
                 metadata: &TorrentMetadata,
             ) -> anyhow::Result<Self::Storage> {
                 let s = self.sf.create(shared, metadata)?;
@@ -132,7 +132,7 @@ impl<U: StorageFactory + ?Sized> StorageFactory for Box<U> {
 
     fn create(
         &self,
-        shared: &ManagedTorrentShared,
+        shared: &TorrentShared,
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<U::Storage> {
         (**self).create(shared, metadata)
@@ -153,11 +153,7 @@ impl<U: StorageFactory + ?Sized> StorageFactory for Box<U> {
 
 pub trait TorrentStorage: Send + Sync {
     // Create/open files etc.
-    fn init(
-        &mut self,
-        shared: &ManagedTorrentShared,
-        metadata: &TorrentMetadata,
-    ) -> anyhow::Result<()>;
+    fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()>;
 
     /// Given a file_id (which you can get more info from in init_storage() through torrent info)
     /// read buf.len() bytes into buf at offset.
@@ -252,11 +248,7 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
         (**self).remove_directory_if_empty(path)
     }
 
-    fn init(
-        &mut self,
-        shared: &ManagedTorrentShared,
-        metadata: &TorrentMetadata,
-    ) -> anyhow::Result<()> {
+    fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()> {
         (**self).init(shared, metadata)
     }
 
@@ -285,7 +277,7 @@ mod tests {
         BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage,
         test_util::{Probe, assert_forwards_defaults},
     };
-    use crate::bt::torrent_state::{ManagedTorrentShared, TorrentMetadata};
+    use crate::torrent::{TorrentMetadata, TorrentShared};
 
     // Stands in for a storage that keeps files on disk (Membrane's lives in membrane-engine).
     #[derive(Clone, Copy, Default)]
@@ -294,11 +286,7 @@ mod tests {
     impl StorageFactory for Disk {
         type Storage = Box<dyn TorrentStorage>;
 
-        fn create(
-            &self,
-            _: &ManagedTorrentShared,
-            _: &TorrentMetadata,
-        ) -> anyhow::Result<Self::Storage> {
+        fn create(&self, _: &TorrentShared, _: &TorrentMetadata) -> anyhow::Result<Self::Storage> {
             anyhow::bail!("test only")
         }
 
@@ -323,7 +311,7 @@ mod tests {
 
         fn create(
             &self,
-            shared: &ManagedTorrentShared,
+            shared: &TorrentShared,
             metadata: &TorrentMetadata,
         ) -> anyhow::Result<Self::Storage> {
             self.underlying_factory.create(shared, metadata)

@@ -53,19 +53,31 @@ use link::{Fingerprint, PairingCode};
 pub enum Command {
     Pause(Vec<usize>),
     Resume(Vec<usize>),
-    Remove { ids: Vec<usize>, delete_files: bool },
+    Remove {
+        ids: Vec<usize>,
+        delete_files: bool,
+    },
     /// A magnet or http(s) link, an info hash, or a .torrent file's contents; `paused`:
     /// start paused or not (`None`: as Settings › General says).
-    Add { source: Source, paused: Option<bool> },
+    Add {
+        source: Source,
+        paused: Option<bool>,
+    },
     /// A controller paired with the code shown here: remember it.
-    Paired { name: String, fingerprint: Fingerprint },
+    Paired {
+        name: String,
+        fingerprint: Fingerprint,
+    },
     /// The pairing code was used up by wrong tries.
     PairingFailed,
 }
 
 /// Which mode the server is for.
 pub enum Kind {
-    Web { password: String, local_only: bool },
+    Web {
+        password: String,
+        local_only: bool,
+    },
     Linked {
         identity: Arc<link::Identity>,
         /// Controllers let in.
@@ -109,14 +121,32 @@ const MAX_TORRENT: usize = 16 << 20;
 
 impl Server {
     /// Listens on `port` on every IPv4 address. Fails at once if the port is taken.
-    pub fn start(port: u16, kind: Kind, send: impl Fn(Command) + Send + Sync + 'static) -> std::io::Result<Self> {
+    pub fn start(
+        port: u16,
+        kind: Kind,
+        send: impl Fn(Command) + Send + Sync + 'static,
+    ) -> std::io::Result<Self> {
         let listener = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
         listener.set_nonblocking(true)?;
         let (password, local_only, host, paired, name, tls) = match kind {
-            Kind::Web { password, local_only } => (password, local_only, None, Vec::new(), String::new(), None),
-            Kind::Linked { identity, paired, name } => {
+            Kind::Web {
+                password,
+                local_only,
+            } => (password, local_only, None, Vec::new(), String::new(), None),
+            Kind::Linked {
+                identity,
+                paired,
+                name,
+            } => {
                 let config = identity.server_config().map_err(std::io::Error::other)?;
-                (String::new(), false, Some(identity.fingerprint), paired, name, Some(Arc::new(config)))
+                (
+                    String::new(),
+                    false,
+                    Some(identity.fingerprint),
+                    paired,
+                    name,
+                    Some(Arc::new(config)),
+                )
             }
         };
         let shared = Arc::new(Shared {
@@ -133,7 +163,11 @@ impl Server {
         });
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let app = router(shared.clone());
-        let what = if tls.is_some() { "linked" } else { "web interface" };
+        let what = if tls.is_some() {
+            "linked"
+        } else {
+            "web interface"
+        };
         std::thread::Builder::new()
             .name("membrane-remote".into())
             .spawn(move || {
@@ -228,7 +262,11 @@ impl Server {
 
 /// Accepts TLS connections and serves each with `app`, which then knows the caller's
 /// certificate (`Caller`) and address.
-async fn serve_tls(listener: tokio::net::TcpListener, config: Arc<rustls::ServerConfig>, app: Router) {
+async fn serve_tls(
+    listener: tokio::net::TcpListener,
+    config: Arc<rustls::ServerConfig>,
+    app: Router,
+) {
     let acceptor = tokio_rustls::TlsAcceptor::from(config);
     loop {
         let (tcp, peer) = match listener.accept().await {
@@ -242,13 +280,23 @@ async fn serve_tls(listener: tokio::net::TcpListener, config: Arc<rustls::Server
         let acceptor = acceptor.clone();
         let app = app.clone();
         tokio::spawn(async move {
-            let Ok(Ok(tls)) = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await else {
+            let Ok(Ok(tls)) =
+                tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await
+            else {
                 return;
             };
-            let Some(fp) = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).map(|c| link::fingerprint(c)) else {
+            let Some(fp) = tls
+                .get_ref()
+                .1
+                .peer_certificates()
+                .and_then(|c| c.first())
+                .map(|c| link::fingerprint(c))
+            else {
                 return;
             };
-            let app = app.layer(Extension(Caller(fp))).layer(Extension(ConnectInfo(peer)));
+            let app = app
+                .layer(Extension(Caller(fp)))
+                .layer(Extension(ConnectInfo(peer)));
             let svc = hyper_util::service::TowerToHyperService::new(app);
             let _ = hyper::server::conn::http1::Builder::new()
                 .timer(hyper_util::rt::TokioTimer::new())
@@ -269,12 +317,27 @@ impl Drop for Server {
 
 fn router(shared: Arc<Shared>) -> Router {
     Router::new()
-        .route("/", get(|| page("text/html; charset=utf-8", include_str!("web/index.html"))))
-        .route("/app.css", get(|| page("text/css; charset=utf-8", include_str!("web/app.css"))))
-        .route("/app.js", get(|| page("text/javascript; charset=utf-8", include_str!("web/app.js"))))
-        .route("/icon.png", get(|| async {
-            ([(header::CONTENT_TYPE, "image/png")], include_bytes!("../../data/icon/app-64.png").as_slice())
-        }))
+        .route(
+            "/",
+            get(|| page("text/html; charset=utf-8", include_str!("web/index.html"))),
+        )
+        .route(
+            "/app.css",
+            get(|| page("text/css; charset=utf-8", include_str!("web/app.css"))),
+        )
+        .route(
+            "/app.js",
+            get(|| page("text/javascript; charset=utf-8", include_str!("web/app.js"))),
+        )
+        .route(
+            "/icon.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../../data/icon/app-64.png").as_slice(),
+                )
+            }),
+        )
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/state", get(state))
@@ -282,7 +345,10 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/api/resume", post(resume))
         .route("/api/remove", post(remove))
         .route("/api/add", post(add))
-        .route("/api/add-file", post(add_file).layer(DefaultBodyLimit::max(MAX_TORRENT)))
+        .route(
+            "/api/add-file",
+            post(add_file).layer(DefaultBodyLimit::max(MAX_TORRENT)),
+        )
         .route("/link/hello", get(hello))
         .route("/link/pair", post(pair))
         .route("/link/confirm", post(confirm))
@@ -299,7 +365,11 @@ async fn guard(
     next: Next,
 ) -> Response {
     let mut res = if shared.local_only.load(Ordering::Relaxed) && !auth::is_local(peer.ip()) {
-        (StatusCode::FORBIDDEN, "This Membrane only answers on its local network.").into_response()
+        (
+            StatusCode::FORBIDDEN,
+            "This Membrane only answers on its local network.",
+        )
+            .into_response()
     } else if req.method() == axum::http::Method::POST
         && req.headers().get("x-membrane").is_none_or(|v| v != "1")
     {
@@ -312,8 +382,14 @@ async fn guard(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
     );
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     if !h.contains_key(header::CACHE_CONTROL) {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -397,7 +473,11 @@ async fn logout(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Respon
 
 async fn state(State(shared): State<Arc<Shared>>, _: Auth) -> Response {
     let json = shared.state.lock().unwrap().clone();
-    ([(header::CONTENT_TYPE, "application/json")], json.to_string()).into_response()
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        json.to_string(),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -433,24 +513,54 @@ async fn resume(State(shared): State<Arc<Shared>>, _: Auth, Json(b): Json<Ids>) 
 }
 
 async fn remove(State(shared): State<Arc<Shared>>, _: Auth, Json(b): Json<Removal>) -> Response {
-    done(&shared, Command::Remove { ids: b.ids, delete_files: b.delete_files })
+    done(
+        &shared,
+        Command::Remove {
+            ids: b.ids,
+            delete_files: b.delete_files,
+        },
+    )
 }
 
 async fn add(State(shared): State<Arc<Shared>>, _: Auth, Json(b): Json<Link>) -> Response {
     match Source::parse(&b.link) {
         // Paths name files on this computer: not for a browser to pick.
-        Some(s @ Source::Link(_)) => done(&shared, Command::Add { source: s, paused: b.paused }),
-        _ => (StatusCode::BAD_REQUEST, "Not a magnet link, torrent link or info hash.").into_response(),
+        Some(s @ Source::Link(_)) => done(
+            &shared,
+            Command::Add {
+                source: s,
+                paused: b.paused,
+            },
+        ),
+        _ => (
+            StatusCode::BAD_REQUEST,
+            "Not a magnet link, torrent link or info hash.",
+        )
+            .into_response(),
     }
 }
 
-async fn add_file(State(shared): State<Arc<Shared>>, _: Auth, uri: axum::http::Uri, body: Bytes) -> Response {
+async fn add_file(
+    State(shared): State<Arc<Shared>>,
+    _: Auth,
+    uri: axum::http::Uri,
+    body: Bytes,
+) -> Response {
     // Every .torrent file is a bencoded dictionary.
     if !body.starts_with(b"d") {
         return (StatusCode::BAD_REQUEST, "Not a .torrent file.").into_response();
     }
-    let paused = uri.query().is_some_and(|q| q.split('&').any(|kv| kv == "paused=1")).then_some(true);
-    done(&shared, Command::Add { source: Source::Bytes(body), paused })
+    let paused = uri
+        .query()
+        .is_some_and(|q| q.split('&').any(|kv| kv == "paused=1"))
+        .then_some(true);
+    done(
+        &shared,
+        Command::Add {
+            source: Source::Bytes(body),
+            paused,
+        },
+    )
 }
 
 // ---- Pairing (Linked) ----
@@ -496,17 +606,31 @@ struct PairConfirm {
 
 fn no_code(shared: &Shared) -> Response {
     let name = shared.name.lock().unwrap().clone();
-    (StatusCode::GONE, format!("No pairing code is shown on {name}. Show one in Settings › Remote there.")).into_response()
+    (
+        StatusCode::GONE,
+        format!("No pairing code is shown on {name}. Show one in Settings › Remote there."),
+    )
+        .into_response()
 }
 
-async fn pair(State(shared): State<Arc<Shared>>, caller: Option<Extension<Caller>>, Json(b): Json<PairAsk>) -> Response {
+async fn pair(
+    State(shared): State<Arc<Shared>>,
+    caller: Option<Extension<Caller>>,
+    Json(b): Json<PairAsk>,
+) -> Response {
     let (Some(Extension(Caller(fp))), Some(host)) = (caller, shared.host) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let Some(a) = link::unhex(&b.a) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let name: String = b.name.trim().chars().filter(|c| !c.is_control()).take(64).collect();
+    let name: String = b
+        .name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
     let mut pairing = shared.pairing.lock().unwrap();
     if pairing.as_ref().is_some_and(|p| p.attempts_left == 0) {
         *pairing = None;
@@ -527,7 +651,11 @@ async fn pair(State(shared): State<Arc<Shared>>, caller: Option<Extension<Caller
     }
 }
 
-async fn confirm(State(shared): State<Arc<Shared>>, caller: Option<Extension<Caller>>, Json(b): Json<PairConfirm>) -> Response {
+async fn confirm(
+    State(shared): State<Arc<Shared>>,
+    caller: Option<Extension<Caller>>,
+    Json(b): Json<PairConfirm>,
+) -> Response {
     let (Some(Extension(Caller(fp))), Some(host)) = (caller, shared.host) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -742,10 +870,16 @@ mod tests {
     #[test]
     fn cookie_token() {
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, HeaderValue::from_static("a=1; membrane_session=abc; b=2"));
+        h.insert(
+            header::COOKIE,
+            HeaderValue::from_static("a=1; membrane_session=abc; b=2"),
+        );
         assert_eq!(token(&h), Some("abc"));
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, HeaderValue::from_static("membrane_sessionx=abc"));
+        h.insert(
+            header::COOKIE,
+            HeaderValue::from_static("membrane_sessionx=abc"),
+        );
         assert_eq!(token(&h), None);
     }
 
@@ -760,7 +894,10 @@ mod tests {
             let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
             l.local_addr().unwrap().port()
         };
-        let kind = Kind::Web { password: auth::hash_password("starfall"), local_only: true };
+        let kind = Kind::Web {
+            password: auth::hash_password("starfall"),
+            local_only: true,
+        };
         let server = Server::start(port, kind, move |c| {
             let _ = tx.lock().unwrap().send(c);
         })
@@ -780,15 +917,24 @@ mod tests {
             ))
         };
         let get = |path: &str, extra: &str| {
-            ask(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{extra}\r\n"))
+            ask(format!(
+                "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{extra}\r\n"
+            ))
         };
 
         assert!(get("/", "").starts_with("HTTP/1.1 200"));
         assert!(get("/api/state", "").starts_with("HTTP/1.1 401"));
         // No X-Membrane header: refused before the password is even looked at.
         assert!(post("/api/login", "{\"password\":\"starfall\"}", "").starts_with("HTTP/1.1 403"));
-        assert!(post("/api/login", "{\"password\":\"nope\"}", "X-Membrane: 1\r\n").starts_with("HTTP/1.1 401"));
-        let res = post("/api/login", "{\"password\":\"starfall\"}", "X-Membrane: 1\r\n");
+        assert!(
+            post("/api/login", "{\"password\":\"nope\"}", "X-Membrane: 1\r\n")
+                .starts_with("HTTP/1.1 401")
+        );
+        let res = post(
+            "/api/login",
+            "{\"password\":\"starfall\"}",
+            "X-Membrane: 1\r\n",
+        );
         assert!(res.starts_with("HTTP/1.1 204"), "{res}");
         let cookie = res
             .lines()
@@ -798,12 +944,25 @@ mod tests {
             .to_owned();
         let with = format!("Cookie: {cookie}\r\n");
         let res = get("/api/state", &with);
-        assert!(res.starts_with("HTTP/1.1 200") && res.ends_with("{\"torrents\":[{\"id\":7}]}"), "{res}");
-        let res = post("/api/pause", "{\"ids\":[7]}", &format!("X-Membrane: 1\r\n{with}"));
+        assert!(
+            res.starts_with("HTTP/1.1 200") && res.ends_with("{\"torrents\":[{\"id\":7}]}"),
+            "{res}"
+        );
+        let res = post(
+            "/api/pause",
+            "{\"ids\":[7]}",
+            &format!("X-Membrane: 1\r\n{with}"),
+        );
         assert!(res.starts_with("HTTP/1.1 204"), "{res}");
-        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(Command::Pause(ids)) if ids == [7]));
+        assert!(
+            matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(Command::Pause(ids)) if ids == [7])
+        );
         // A file path is not something the page may add.
-        let res = post("/api/add", "{\"link\":\"/tmp/x.torrent\"}", &format!("X-Membrane: 1\r\n{with}"));
+        let res = post(
+            "/api/add",
+            "{\"link\":\"/tmp/x.torrent\"}",
+            &format!("X-Membrane: 1\r\n{with}"),
+        );
         assert!(res.starts_with("HTTP/1.1 400"), "{res}");
         // A new password signs everyone out.
         server.set_password(&auth::hash_password("moonforge"));
@@ -821,7 +980,11 @@ mod tests {
             l.local_addr().unwrap().port()
         };
         let host = Arc::new(link::Identity::load_or_create(None).unwrap());
-        let kind = Kind::Linked { identity: host.clone(), paired: vec![], name: "Moonforge desktop".into() };
+        let kind = Kind::Linked {
+            identity: host.clone(),
+            paired: vec![],
+            name: "Moonforge desktop".into(),
+        };
         let server = Server::start(port, kind, move |c| {
             let _ = tx.lock().unwrap().send(c);
         })
@@ -830,7 +993,10 @@ mod tests {
         let me = link::Identity::load_or_create(None).unwrap();
         let stranger = link::Identity::load_or_create(None).unwrap();
         let addr: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         rt.block_on(async {
             use link::request;
             // Not paired yet.

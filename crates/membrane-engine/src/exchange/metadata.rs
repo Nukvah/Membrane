@@ -20,18 +20,18 @@ use crate::bt::peer_wire::{
     BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect, WireHandler, WirePeer,
     WriterRequest,
 };
-use anyhow::{Context, bail};
-use bytes::Bytes;
-use futures::{FutureExt, StreamExt};
-use futures::stream::FuturesUnordered;
 use crate::meta::CHUNK_SIZE;
 use crate::meta::Id20;
-use crate::meta::{ChunkInfo, ValidPieceIndex};
 use crate::meta::sha1::Sha1;
-use parking_lot::Mutex;
+use crate::meta::{ChunkInfo, ValidPieceIndex};
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, UtMetadata, UtMetadataData,
 };
+use anyhow::{Context, bail};
+use bytes::Bytes;
+use futures::stream::FuturesUnordered;
+use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{Instrument, debug, debug_span, trace};
 

@@ -1,6 +1,6 @@
 //! File tree with checkboxes, for the add dialog and the Files tab. Plain data, no UI types.
 
-use membrane_core::{File, Priority, PreviewFile};
+use membrane_core::{File, PreviewFile, Priority};
 
 #[derive(Debug, Clone)]
 struct Node {
@@ -341,10 +341,9 @@ impl FileTree {
                     stack.push(i);
                     continue;
                 }
-                let hit = self
-                    .words
-                    .iter()
-                    .all(|w| lower.contains(w.as_str()) || path.iter().any(|p| p.contains(w.as_str())));
+                let hit = self.words.iter().all(|w| {
+                    lower.contains(w.as_str()) || path.iter().any(|p| p.contains(w.as_str()))
+                });
                 if hit {
                     self.matches += 1;
                     self.nodes[i].matched = true;
@@ -363,7 +362,11 @@ impl FileTree {
 
     /// Files shown by the search.
     pub fn match_count(&self) -> usize {
-        if self.words.is_empty() { 0 } else { self.matches }
+        if self.words.is_empty() {
+            0
+        } else {
+            self.matches
+        }
     }
 
     fn hits(&self, name: &str) -> Vec<(usize, usize)> {
@@ -407,7 +410,9 @@ impl FileTree {
     fn relayout(&mut self) {
         self.lines.clear();
         if !self.words.is_empty() {
-            self.lines = (0..self.nodes.len()).filter(|&i| self.nodes[i].matched).collect();
+            self.lines = (0..self.nodes.len())
+                .filter(|&i| self.nodes[i].matched)
+                .collect();
             return;
         }
         let mut i = 0;
@@ -512,11 +517,19 @@ impl FileTree {
         let Some(&i) = self.lines.get(line) else {
             return;
         };
-        if shift && let Some(from) = self.anchor.and_then(|a| self.lines.iter().position(|&n| n == a)) {
+        if shift
+            && let Some(from) = self
+                .anchor
+                .and_then(|a| self.lines.iter().position(|&n| n == a))
+        {
             if !ctrl {
                 self.clear_selection();
             }
-            let (a, b) = if from <= line { (from, line) } else { (line, from) };
+            let (a, b) = if from <= line {
+                (from, line)
+            } else {
+                (line, from)
+            };
             for k in a..=b {
                 let n = self.lines[k];
                 self.nodes[n].selected = true;
@@ -561,7 +574,10 @@ impl FileTree {
         if self.picked != 1 {
             return None;
         }
-        self.nodes.iter().find(|n| n.selected).map(|n| n.name.as_str())
+        self.nodes
+            .iter()
+            .find(|n| n.selected)
+            .map(|n| n.name.as_str())
     }
 
     /// For the one picked line: a torrent file at or under it, and how many folders up
@@ -616,7 +632,11 @@ impl FileTree {
         for (k, &i) in order.iter().enumerate() {
             // A subtree stays in one piece, so it ends where its last node now sits.
             let n = &self.nodes[i];
-            nodes[k].end = if n.end > i + 1 { new_of[i] + (n.end - i) } else { k + 1 };
+            nodes[k].end = if n.end > i + 1 {
+                new_of[i] + (n.end - i)
+            } else {
+                k + 1
+            };
         }
         self.nodes = nodes;
         self.anchor = self.anchor.map(|a| new_of[a]);
@@ -665,7 +685,11 @@ impl FileTree {
 
     fn progress(&self, i: usize) -> f64 {
         let n = &self.nodes[i];
-        if n.len == 0 { 1.0 } else { n.done as f64 / n.len as f64 }
+        if n.len == 0 {
+            1.0
+        } else {
+            n.done as f64 / n.len as f64
+        }
     }
 
     /// Skip, mixed, Normal, High.
@@ -821,12 +845,20 @@ mod tests {
         let ep = lines.iter().find(|l| l.name.contains("02")).unwrap();
         assert_eq!(&ep.name[ep.cut..], "02 - Ashes (1080p).mkv");
         // "notes" is too short to be worth saying apart.
-        assert!(lines.iter().filter(|l| l.name.starts_with("notes")).all(|l| l.cut == 0));
+        assert!(
+            lines
+                .iter()
+                .filter(|l| l.name.starts_with("notes"))
+                .all(|l| l.cut == 0)
+        );
     }
 
     #[test]
     fn nothing_shared_between_different_names() {
-        let t = FileTree::new(&[file(0, "Mirelle.txt", 1), file(1, "Moonforge.txt", 1)], Some("Mix"));
+        let t = FileTree::new(
+            &[file(0, "Mirelle.txt", 1), file(1, "Moonforge.txt", 1)],
+            Some("Mix"),
+        );
         assert!(t.lines().all(|l| l.cut == 0));
     }
 
@@ -924,7 +956,10 @@ mod tests {
         let mut t = FileTree::new(&files, Some("Mirelle"));
         t.search("moonforge");
         let names: Vec<String> = t.lines().map(|l| l.name).collect();
-        assert_eq!(names, ["Mirelle", "Art", "Moonforge cover.png", "Moonforge.epub"]);
+        assert_eq!(
+            names,
+            ["Mirelle", "Art", "Moonforge cover.png", "Moonforge.epub"]
+        );
         assert_eq!(t.match_count(), 2);
         let cover = t.lines().nth(2).unwrap();
         assert_eq!(cover.hits, [(0, 9)]);
@@ -960,13 +995,25 @@ mod tests {
     #[test]
     fn big_tree_stays_quick() {
         let files: Vec<PreviewFile> = (0..60_000)
-            .map(|i| file(i, &format!("disc {}/part {}/track {i}.flac", i % 50, i % 600), 1))
+            .map(|i| {
+                file(
+                    i,
+                    &format!("disc {}/part {}/track {i}.flac", i % 50, i % 600),
+                    1,
+                )
+            })
             .collect();
         let start = std::time::Instant::now();
         let mut t = FileTree::new(&files, Some("Starfall"));
         let full: Vec<File> = files
             .iter()
-            .map(|f| File { index: f.index, path: Vec::new(), len: 1, done: 1, priority: Priority::Normal })
+            .map(|f| File {
+                index: f.index,
+                path: Vec::new(),
+                len: 1,
+                done: 1,
+                priority: Priority::Normal,
+            })
             .collect();
         t.update(&full);
         t.search("track 59999");
@@ -983,16 +1030,44 @@ mod tests {
         // Lines: root, previews, a.png, b.png, images-train.tar, LICENSE.txt
         t.select(4, false, false);
         assert!(t.sort(FileSort::Size, true));
-        assert_eq!(names(&t), ["Mirelle Dataset", "images-train.tar", "previews", "b.png", "a.png", "LICENSE.txt"]);
+        assert_eq!(
+            names(&t),
+            [
+                "Mirelle Dataset",
+                "images-train.tar",
+                "previews",
+                "b.png",
+                "a.png",
+                "LICENSE.txt"
+            ]
+        );
         // The selection and the folders' extents move with their nodes.
         assert_eq!(t.single_selected_file(), Some(0));
         assert_eq!(t.files_under(2), vec![2, 1]);
         t.expand(2);
-        assert_eq!(names(&t), ["Mirelle Dataset", "images-train.tar", "previews", "LICENSE.txt"]);
+        assert_eq!(
+            names(&t),
+            [
+                "Mirelle Dataset",
+                "images-train.tar",
+                "previews",
+                "LICENSE.txt"
+            ]
+        );
         t.expand(2);
         // Name: folders first, A to Z; nothing moves the second time.
         assert!(t.sort(FileSort::Name, false));
-        assert_eq!(names(&t), ["Mirelle Dataset", "previews", "a.png", "b.png", "images-train.tar", "LICENSE.txt"]);
+        assert_eq!(
+            names(&t),
+            [
+                "Mirelle Dataset",
+                "previews",
+                "a.png",
+                "b.png",
+                "images-train.tar",
+                "LICENSE.txt"
+            ]
+        );
         assert!(!t.sort(FileSort::Name, false));
     }
 }

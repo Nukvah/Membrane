@@ -8,9 +8,9 @@ use std::{
 
 use crate::bt::{
     storage::TorrentStorage,
-    torrent_state::TorrentMetadata,
     type_aliases::{BF, BS},
 };
+use crate::torrent::TorrentMetadata;
 
 /// What a check works on.
 pub struct CheckContext<'a> {

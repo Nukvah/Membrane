@@ -32,6 +32,7 @@ use std::{
     time::Duration,
 };
 
+use crate::bt::spawn_utils::spawn_with_cancel;
 use crate::bt::trackers::Trackers;
 use crate::bt::{
     api::TorrentIdOrHash,
@@ -43,12 +44,11 @@ use crate::bt::{
     spawn_utils::BlockingSpawner,
     storage::BoxStorageFactory,
     stream_connect::{ConnectionKind, ConnectionOptions, StreamConnector},
-    torrent_state::{ManagedTorrentHandle, TorrentMetadata},
     type_aliases::PeerStream,
 };
 use crate::meta::Id20;
+use crate::torrent::{TorrentHandle, TorrentMetadata};
 use dht::{Dht, DhtPersistenceConfig};
-use crate::bt::spawn_utils::spawn_with_cancel;
 use librqbit_lsd::LocalServiceDiscovery;
 use parking_lot::RwLock;
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -58,11 +58,11 @@ pub type TorrentId = usize;
 
 #[derive(Default)]
 pub struct SessionDatabase {
-    torrents: HashMap<TorrentId, ManagedTorrentHandle>,
+    torrents: HashMap<TorrentId, TorrentHandle>,
 }
 
 impl SessionDatabase {
-    fn add_torrent(&mut self, torrent: ManagedTorrentHandle, id: TorrentId) {
+    fn add_torrent(&mut self, torrent: TorrentHandle, id: TorrentId) {
         self.torrents.insert(id, torrent);
     }
 }
@@ -370,12 +370,12 @@ impl Session {
     /// Run a callback given the currently managed torrents.
     pub fn with_torrents<R>(
         &self,
-        callback: impl Fn(&mut dyn Iterator<Item = (TorrentId, &ManagedTorrentHandle)>) -> R,
+        callback: impl Fn(&mut dyn Iterator<Item = (TorrentId, &TorrentHandle)>) -> R,
     ) -> R {
         callback(&mut self.db.read().torrents.iter().map(|(id, t)| (*id, t)))
     }
 
-    pub fn get(&self, id: TorrentIdOrHash) -> Option<ManagedTorrentHandle> {
+    pub fn get(&self, id: TorrentIdOrHash) -> Option<TorrentHandle> {
         match id {
             TorrentIdOrHash::Id(id) => self.db.read().torrents.get(&id).cloned(),
             TorrentIdOrHash::Hash(id) => self.db.read().torrents.iter().find_map(|(_, v)| {

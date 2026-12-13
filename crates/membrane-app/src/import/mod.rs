@@ -193,7 +193,9 @@ fn candidates() -> Vec<(Client, &'static str, PathBuf)> {
     }
     #[cfg(not(windows))]
     {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
         let data = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
@@ -202,7 +204,11 @@ fn candidates() -> Vec<(Client, &'static str, PathBuf)> {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home.join(".config"));
-        c.push((Client::Qbit, "qBittorrent", data.join("qBittorrent/BT_backup")));
+        c.push((
+            Client::Qbit,
+            "qBittorrent",
+            data.join("qBittorrent/BT_backup"),
+        ));
         c.push((
             Client::Qbit,
             "qBittorrent (older version)",
@@ -243,7 +249,13 @@ fn candidates() -> Vec<(Client, &'static str, PathBuf)> {
 pub fn place_from_folder(dir: &Path) -> Option<Place> {
     let has_ext = |d: &Path, ext: &str| {
         std::fs::read_dir(d).is_ok_and(|mut it| {
-            it.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case(ext))))
+            it.any(|e| {
+                e.is_ok_and(|e| {
+                    e.path()
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case(ext))
+                })
+            })
         })
     };
     let qbit_dirs = [
@@ -266,7 +278,10 @@ pub fn place_from_folder(dir: &Path) -> Option<Place> {
         dir.to_path_buf(),
         dir.parent().map(Path::to_path_buf).unwrap_or_default(),
     ];
-    if let Some(d) = tr_dirs.iter().find(|d| has_ext(&d.join("resume"), "resume")) {
+    if let Some(d) = tr_dirs
+        .iter()
+        .find(|d| has_ext(&d.join("resume"), "resume"))
+    {
         return Some(Place {
             client: Client::Transmission,
             label: "Chosen folder".into(),
@@ -323,7 +338,10 @@ fn layout(
     let join = |p: &[String]| p.iter().collect::<PathBuf>();
     if t.files.len() == 1 && t.files[0].path.len() <= 1 {
         // A single file: saved right in the save folder as the torrent's name.
-        let wanted = actual.first().cloned().unwrap_or_else(|| vec![t.name.clone()]);
+        let wanted = actual
+            .first()
+            .cloned()
+            .unwrap_or_else(|| vec![t.name.clone()]);
         if wanted != [t.name.clone()] {
             renamed.insert(0, join(&wanted));
         }
@@ -404,9 +422,14 @@ fn progress_and_missing(
 
 /// Fills in the progress and file checks once the layout and bitfield are known.
 fn finish(item: &mut Item, t: &TorrentSummary) {
-    let Some(have) = item.have.clone() else { return };
+    let Some(have) = item.have.clone() else {
+        return;
+    };
     // A set: torrents can have tens of thousands of files.
-    let only: Option<HashSet<usize>> = item.only_files.as_ref().map(|o| o.iter().copied().collect());
+    let only: Option<HashSet<usize>> = item
+        .only_files
+        .as_ref()
+        .map(|o| o.iter().copied().collect());
     let wanted = |i: usize| only.as_ref().is_none_or(|o| o.contains(&i));
     let folder = item.folder();
     let path_of = |i: usize| match item.renamed.get(&i) {

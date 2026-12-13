@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, bail};
 use crate::{bt::spawn_utils::spawn_with_cancel, meta::Id20};
+use anyhow::{Context, bail};
 use librqbit_dualstack_sockets::UdpSocket;
 use parking_lot::RwLock;
 use rand::RngExt;

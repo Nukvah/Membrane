@@ -22,10 +22,7 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
     net::{IpAddr, SocketAddr},
-    sync::{
-        Arc,
-        atomic::Ordering,
-    },
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -42,7 +39,7 @@ use crate::bt::{
     membrane::PeerSource,
     peer_wire::WriterRequest,
     spawn_utils::spawn_with_cancel,
-    type_aliases::{BF, FilePriorities, FileInfos, FileStorage},
+    type_aliases::{BF, FileInfos, FilePriorities, FileStorage},
 };
 use crate::meta::{Lengths, ValidPieceIndex};
 use crate::pieces::{PieceMap, Published, Totals, Verified};
@@ -52,7 +49,7 @@ use self::{
     peers::{PeerState, PeerStates},
     stats::{Counters, LiveStats, Speed},
 };
-use super::{ManagedTorrentShared, TorrentMetadata, paused::TorrentStatePaused};
+use super::{TorrentMetadata, TorrentShared, paused::PausedTorrent};
 
 /// The order files are downloaded in: the files marked high priority first (in the order
 /// given), then the rest by name, since many torrents list their files in random order.
@@ -84,9 +81,9 @@ const DEFAULT_PEER_REQUEST_WINDOW: usize = 500;
 /// a piece can mix blocks from several peers.
 const BAD_DATA_BAN: u8 = 2;
 
-pub struct TorrentStateLive {
+pub struct LiveTorrent {
     peers: PeerStates,
-    pub(crate) shared: Arc<ManagedTorrentShared>,
+    pub(crate) shared: Arc<TorrentShared>,
     metadata: Arc<TorrentMetadata>,
     /// The piece map, while the torrent runs. Only the download loop changes it; pausing
     /// takes it, and the bitfield is saved through it. Peers never lock it.
@@ -118,9 +115,9 @@ pub struct TorrentStateLive {
     session_traffic: Option<Arc<dyn Traffic>>,
 }
 
-impl TorrentStateLive {
+impl LiveTorrent {
     pub(crate) fn new(
-        paused: TorrentStatePaused,
+        paused: PausedTorrent,
         fatal_errors_tx: tokio::sync::oneshot::Sender<anyhow::Error>,
         cancellation_token: CancellationToken,
     ) -> anyhow::Result<Arc<Self>> {
@@ -138,7 +135,7 @@ impl TorrentStateLive {
         let (dl_tx, dl_rx) = unbounded_channel();
         let (upload_tx, upload_rx) = unbounded_channel();
 
-        let state = Arc::new(TorrentStateLive {
+        let state = Arc::new(LiveTorrent {
             peers: PeerStates {
                 stats: Default::default(),
                 states: Default::default(),
@@ -251,7 +248,7 @@ impl TorrentStateLive {
         }
     }
 
-    pub fn torrent(&self) -> &ManagedTorrentShared {
+    pub fn torrent(&self) -> &TorrentShared {
         &self.shared
     }
 
@@ -261,8 +258,7 @@ impl TorrentStateLive {
 
     /// The piece map, for the download loop. `Err` once the torrent is paused.
     pub(crate) fn pieces(&self) -> crate::bt::Result<MappedMutexGuard<'_, PieceMap>> {
-        MutexGuard::try_map(self.pieces.lock(), Option::as_mut)
-            .map_err(|_| Error::TorrentIsNotLive)
+        MutexGuard::try_map(self.pieces.lock(), Option::as_mut).map_err(|_| Error::TorrentIsNotLive)
     }
 
     pub fn get_uploaded_bytes(&self) -> u64 {
@@ -339,7 +335,7 @@ impl TorrentStateLive {
     }
 
     /// Stops the torrent: its tasks end, and the piece map and files are handed back.
-    pub fn pause(&self) -> anyhow::Result<TorrentStatePaused> {
+    pub fn pause(&self) -> anyhow::Result<PausedTorrent> {
         self.cancellation_token.cancel();
         // No fatal error after pausing.
         self.fatal_errors_tx.lock().take();
@@ -357,7 +353,7 @@ impl TorrentStateLive {
         // A paused torrent holds no files open, so other programs can open, move or
         // delete them. They are reopened when the torrent next needs them.
         files.release_file_handles(None);
-        Ok(TorrentStatePaused {
+        Ok(PausedTorrent {
             shared: self.shared.clone(),
             metadata: self.metadata.clone(),
             files,
@@ -416,7 +412,10 @@ impl TorrentStateLive {
         for mut p in self.peers.states.iter_mut() {
             if let PeerState::Live(l) = p.value().get_state()
                 && l.has_full_torrent(total)
-                && let Some(live) = p.value_mut().set_not_needed(&self.peers).take_live_no_counters()
+                && let Some(live) = p
+                    .value_mut()
+                    .set_not_needed(&self.peers)
+                    .take_live_no_counters()
             {
                 let _ = live.tx.send(WriterRequest::Disconnect(Ok(())));
             }
@@ -437,7 +436,7 @@ impl TorrentStateLive {
     }
 }
 
-impl crate::bt::exchange::LivePeers for TorrentStateLive {
+impl crate::bt::exchange::LivePeers for LiveTorrent {
     fn live_peers(&self, out: &mut HashSet<SocketAddr>) {
         out.clear();
         out.extend(self.peers.live_outgoing_peers.read().iter().copied());

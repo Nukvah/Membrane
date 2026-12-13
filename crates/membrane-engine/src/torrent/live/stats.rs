@@ -99,7 +99,9 @@ pub struct LiveStats {
 pub enum TorrentStatsState {
     /// Checking its files. `paused`: a pause stopped the check (not while a paused
     /// torrent's check still runs).
-    Initializing { paused: bool },
+    Initializing {
+        paused: bool,
+    },
     Live,
     Paused,
     Error,

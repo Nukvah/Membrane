@@ -14,7 +14,7 @@
 //! It also decides who we upload to (the choke rounds) and when to dial peers.
 //!
 //! It owns the piece map (`crate::pieces`) and the picker. The map sits in
-//! `TorrentStateLive` so that pausing can take it back; nothing else changes it, and the
+//! `LiveTorrent` so that pausing can take it back; nothing else changes it, and the
 //! rest of the engine (uploads, the detail view, stats) reads its published copy.
 
 use std::{
@@ -39,7 +39,7 @@ use crate::pieces::Written;
 use crate::wire::msg::{Message, Request};
 
 use super::{
-    TorrentStateLive,
+    LiveTorrent,
     peers::{PeerCountersAtomic, PeerState, PeerTx},
 };
 
@@ -54,19 +54,40 @@ pub(crate) enum DlEvent {
         fast: bool,
     },
     /// The connection ended.
-    PeerGone { addr: PeerHandle },
+    PeerGone {
+        addr: PeerHandle,
+    },
     /// Its pieces: a bitfield, "have all"/"have none", or an empty one when its first
     /// message was something else (BEP 3 lets a peer with nothing send no bitfield).
-    Bitfield { addr: PeerHandle, bitfield: BF },
-    Have { addr: PeerHandle, piece: u32 },
-    Choked { addr: PeerHandle },
-    Unchoked { addr: PeerHandle },
+    Bitfield {
+        addr: PeerHandle,
+        bitfield: BF,
+    },
+    Have {
+        addr: PeerHandle,
+        piece: u32,
+    },
+    Choked {
+        addr: PeerHandle,
+    },
+    Unchoked {
+        addr: PeerHandle,
+    },
     /// It wants pieces from us, or no more.
-    Interest { addr: PeerHandle, interested: bool },
+    Interest {
+        addr: PeerHandle,
+        interested: bool,
+    },
     /// It won't send a block we asked for (fast extension).
-    Reject { addr: PeerHandle, chunk: ChunkInfo },
+    Reject {
+        addr: PeerHandle,
+        chunk: ChunkInfo,
+    },
     /// Its extension handshake said how many requests it takes.
-    MaxWindow { addr: PeerHandle, max: usize },
+    MaxWindow {
+        addr: PeerHandle,
+        max: usize,
+    },
     /// A block came: write it? `Err` drops the peer (it sent what we never asked for).
     Block {
         addr: PeerHandle,
@@ -90,11 +111,19 @@ pub(crate) enum DlEvent {
     /// Which pieces we want changed (files picked): look for work again.
     Refresh,
     /// Files in download order, and how many of them go first.
-    FileOrder { order: FilePriorities, first: usize },
+    FileOrder {
+        order: FilePriorities,
+        first: usize,
+    },
     /// A peer to dial, new or not needed before.
-    Connect { addr: PeerHandle },
+    Connect {
+        addr: PeerHandle,
+    },
     /// A peer whose connection failed: dial it again after its backoff.
-    Reconnect { addr: PeerHandle, after: Duration },
+    Reconnect {
+        addr: PeerHandle,
+        after: Duration,
+    },
 }
 
 /// How long a peer with nothing to fetch waits before looking for a slow piece to take over.
@@ -299,7 +328,7 @@ enum HandOver {
 }
 
 pub(crate) struct DownloadLoop {
-    state: Arc<TorrentStateLive>,
+    state: Arc<LiveTorrent>,
     rx: UnboundedReceiver<DlEvent>,
     peers: HashMap<PeerHandle, DlPeer>,
     /// Blocks being written now.
@@ -331,7 +360,7 @@ pub(crate) struct DownloadLoop {
 
 impl DownloadLoop {
     pub(crate) fn new(
-        state: Arc<TorrentStateLive>,
+        state: Arc<LiveTorrent>,
         rx: UnboundedReceiver<DlEvent>,
         picker: Box<dyn PiecePicker>,
         (order, first_files): (FilePriorities, usize),
@@ -492,7 +521,8 @@ impl DownloadLoop {
                 self.dial_queued();
             }
             DlEvent::Reconnect { addr, after } => {
-                self.reconnects.push(Reverse((Instant::now() + after, addr)));
+                self.reconnects
+                    .push(Reverse((Instant::now() + after, addr)));
             }
             DlEvent::FileOrder { order, first } => {
                 self.order = order;
@@ -668,7 +698,10 @@ impl DownloadLoop {
         if let Some(addr) = decision.drop
             && let Some(p) = self.peers.get(&addr)
         {
-            debug!(?addr, "dropping a peer that gives and takes nothing, to make room");
+            debug!(
+                ?addr,
+                "dropping a peer that gives and takes nothing, to make room"
+            );
             let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
         }
         let unchoke: HashSet<PeerHandle> = decision.unchoke.into_iter().collect();
@@ -679,7 +712,11 @@ impl DownloadLoop {
             }
             p.unchoked = want;
             p.counters.unchoked.store(want, Ordering::Relaxed);
-            p.send(if want { Message::Unchoke } else { Message::Choke });
+            p.send(if want {
+                Message::Unchoke
+            } else {
+                Message::Choke
+            });
         }
     }
 
@@ -994,12 +1031,7 @@ impl DownloadLoop {
     /// A piece that failed with blocks from several peers has now passed: the blocks that
     /// differ from the good copy were bad, and their senders are blamed like the sender of
     /// a whole bad piece.
-    fn blame(
-        &mut self,
-        index: u32,
-        earlier: &[WrittenBlock],
-        good: Option<&[[u8; 20]]>,
-    ) {
+    fn blame(&mut self, index: u32, earlier: &[WrittenBlock], good: Option<&[[u8; 20]]>) {
         let Some(good) = good else {
             return;
         };
@@ -1110,7 +1142,11 @@ impl DownloadLoop {
                     }
                 }
             }
-            if self.peers.get(&addr).is_none_or(|p| p.requests.contains(&chunk)) {
+            if self
+                .peers
+                .get(&addr)
+                .is_none_or(|p| p.requests.contains(&chunk))
+            {
                 continue;
             }
             let at = self.book(chunk.size);
@@ -1294,7 +1330,12 @@ impl DownloadLoop {
 
     /// Whether `addr`, helping with `piece`, should ask for `chunk`; the requests of
     /// fetchers that would get it later are cancelled.
-    fn hand_over(&mut self, addr: PeerHandle, piece: ValidPieceIndex, chunk: &ChunkInfo) -> HandOver {
+    fn hand_over(
+        &mut self,
+        addr: PeerHandle,
+        piece: ValidPieceIndex,
+        chunk: &ChunkInfo,
+    ) -> HandOver {
         let fetchers = self.picker.fetchers(piece.get());
         let Some((&holder, others)) = fetchers.split_first() else {
             return HandOver::Stop;
@@ -1358,7 +1399,7 @@ impl DownloadLoop {
 pub(crate) type DlTx = tokio::sync::mpsc::UnboundedSender<DlEvent>;
 
 /// Each block's SHA-1, read back from disk; `None` if it can't be read.
-fn block_hashes(state: &TorrentStateLive, piece: ValidPieceIndex) -> Option<Vec<[u8; 20]>> {
+fn block_hashes(state: &LiveTorrent, piece: ValidPieceIndex) -> Option<Vec<[u8; 20]>> {
     let ops = state.file_ops();
     let mut buf = vec![0u8; CHUNK_SIZE as usize];
     state
@@ -1366,7 +1407,8 @@ fn block_hashes(state: &TorrentStateLive, piece: ValidPieceIndex) -> Option<Vec<
         .iter_chunk_infos(piece)
         .map(|c| {
             let buf = &mut buf[..c.size as usize];
-            ops.read_chunk(PeerHandle::from(([0, 0, 0, 0], 0)), &c, buf).ok()?;
+            ops.read_chunk(PeerHandle::from(([0, 0, 0, 0], 0)), &c, buf)
+                .ok()?;
             Some(crate::meta::sha1::sha1(buf))
         })
         .collect()
@@ -1403,7 +1445,10 @@ mod tests {
             (Some(starfall), [3; 20]),
         ];
         let good = [[1; 20], [2; 20], [3; 20]];
-        assert_eq!(differing_blocks(&earlier, &good), vec![(1, Some(moonforge))]);
+        assert_eq!(
+            differing_blocks(&earlier, &good),
+            vec![(1, Some(moonforge))]
+        );
         // Nothing differs: the failure wasn't a peer's.
         assert!(differing_blocks(&earlier[..1], &good[..1]).is_empty());
     }

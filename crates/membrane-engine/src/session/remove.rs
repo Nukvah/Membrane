@@ -2,9 +2,8 @@
 
 use std::{collections::HashSet, path::Path};
 
-use crate::bt::{
-    FileInfos, api::TorrentIdOrHash, storage::TorrentStorage, torrent_state::ManagedTorrentState,
-};
+use crate::bt::{FileInfos, api::TorrentIdOrHash, storage::TorrentStorage};
+use crate::torrent::TorrentState;
 use anyhow::Context;
 use tracing::{debug, error, info, warn};
 
@@ -77,9 +76,9 @@ impl Session {
 
         let storage = removed
             .with_state_mut(|s| match s.take() {
-                ManagedTorrentState::Initializing(p) => p.files.take().ok(),
-                ManagedTorrentState::Paused(p) => Some(p.files),
-                ManagedTorrentState::Live(l) => l
+                TorrentState::Checking(p) => p.files.take().ok(),
+                TorrentState::Paused(p) => Some(p.files),
+                TorrentState::Live(l) => l
                     .pause()
                     // inspect_err not available in 1.75
                     .map_err(|e| {

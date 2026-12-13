@@ -60,7 +60,11 @@ mod windows {
                 (value_w.len() * 2) as u32,
             )
         };
-        if status == 0 { Ok(()) } else { Err(format!("Windows error {status} writing {key}")) }
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(format!("Windows error {status} writing {key}"))
+        }
     }
 
     /// Name and icon for [`super::APP_ID`]. Cheap enough to do once per run, so a moved
@@ -71,7 +75,11 @@ mod windows {
         if let Some(dir) = crate::paths::state_dir() {
             let icon = dir.join("notification-icon.png");
             let fresh = std::fs::read(&icon).is_ok_and(|b| b == ICON);
-            if fresh || std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&icon, ICON)).is_ok() {
+            if fresh
+                || std::fs::create_dir_all(&dir)
+                    .and_then(|_| std::fs::write(&icon, ICON))
+                    .is_ok()
+            {
                 set(&key, "IconUri", &icon.display().to_string())?;
             }
         }

@@ -19,8 +19,10 @@ macro_rules! sizes {
 }
 
 const APP: &[(u32, &[u8])] = sizes!("app": 16, 20, 24, 32, 40, 48, 56, 64, 80, 96, 128, 256);
-const TRAY_BLACK: &[(u32, &[u8])] = sizes!("tray-black": 16, 20, 22, 24, 32, 40, 48, 64, 80, 96, 128, 192);
-const TRAY_WHITE: &[(u32, &[u8])] = sizes!("tray-white": 16, 20, 22, 24, 32, 40, 48, 64, 80, 96, 128, 192);
+const TRAY_BLACK: &[(u32, &[u8])] =
+    sizes!("tray-black": 16, 20, 22, 24, 32, 40, 48, 64, 80, 96, 128, 192);
+const TRAY_WHITE: &[(u32, &[u8])] =
+    sizes!("tray-white": 16, 20, 22, 24, 32, 40, 48, 64, 80, 96, 128, 192);
 
 /// PNG file bytes of the smallest stored size that is at least `size` (else the largest),
 /// with that size.
@@ -30,7 +32,10 @@ pub fn png(kind: Kind, size: u32) -> (u32, &'static [u8]) {
         Kind::TrayBlack => TRAY_BLACK,
         Kind::TrayWhite => TRAY_WHITE,
     };
-    *table.iter().find(|(s, _)| *s >= size).unwrap_or(&table[table.len() - 1])
+    *table
+        .iter()
+        .find(|(s, _)| *s >= size)
+        .unwrap_or(&table[table.len() - 1])
 }
 
 /// Straight RGBA pixels of the icon closest to `size` (see `png`), and their edge length.
@@ -57,8 +62,14 @@ pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     buf.truncate(info.buffer_size());
     let px = match info.color_type {
         png::ColorType::Rgba => buf,
-        png::ColorType::Rgb => buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Rgb => buf
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .chunks_exact(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
         png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         _ => return None,
     };
@@ -71,7 +82,11 @@ mod tests {
 
     #[test]
     fn every_icon_decodes_at_its_size() {
-        for (kind, table) in [(Kind::App, APP), (Kind::TrayBlack, TRAY_BLACK), (Kind::TrayWhite, TRAY_WHITE)] {
+        for (kind, table) in [
+            (Kind::App, APP),
+            (Kind::TrayBlack, TRAY_BLACK),
+            (Kind::TrayWhite, TRAY_WHITE),
+        ] {
             for &(s, _) in table {
                 let (got, px) = rgba(kind, s);
                 assert_eq!(got, s);

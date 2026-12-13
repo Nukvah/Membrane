@@ -10,15 +10,15 @@ use std::fmt::Debug;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use bytes::Bytes;
-use futures::stream::BoxStream;
 use crate::meta::Id20;
 use crate::wire::msg::UtPex;
+use bytes::Bytes;
+use futures::stream::BoxStream;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::bt::peer_wire::{
-    Accepted, BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect,
-    WireHandler, WriterRequest,
+    Accepted, BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect, WireHandler,
+    WriterRequest,
 };
 use crate::meta::ValidPieceIndex;
 

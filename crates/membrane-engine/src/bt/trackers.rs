@@ -12,8 +12,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use futures::stream::BoxStream;
 use crate::meta::Id20;
+use futures::stream::BoxStream;
 use url::Url;
 
 use crate::bt::peer_wire::BoxFuture;

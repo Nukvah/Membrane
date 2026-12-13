@@ -3,10 +3,10 @@
 
 use std::sync::atomic::Ordering;
 
-use super::TorrentStateLive;
+use super::LiveTorrent;
 use crate::bt::membrane::{SwarmCell, SwarmDetail, SwarmPeer};
 
-impl TorrentStateLive {
+impl LiveTorrent {
     /// Pieces grid, peers and peer sources, for a detail view.
     ///
     /// The grid always has `cells` cells (fewer only if the torrent has no pieces):

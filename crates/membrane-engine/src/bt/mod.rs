@@ -2,12 +2,11 @@
 //! (Apache-2.0, `LICENSE` in this folder) and changed by Membrane; every file here carries
 //! that notice. The session that holds the torrents is in [`crate::session`].
 //!
-//! The main type is [`ManagedTorrent`]. Membrane's other modules (storage, traffic, picker,
+//! The main type is [`Torrent`]. Membrane's other modules (storage, traffic, picker,
 //! choker, wire, trackers, exchange) plug in through the traits here. The client introduces
 //! itself as "Membrane x.y.z" to peers and trackers, with a "-MBxyz0-" peer id.
 
 #![warn(clippy::cast_possible_truncation)]
-
 
 pub mod api;
 pub(crate) mod api_error;
@@ -30,7 +29,6 @@ pub mod spawn_utils;
 
 pub mod storage;
 pub(crate) mod stream_connect;
-pub(crate) mod torrent_state;
 pub mod trackers;
 pub(crate) mod type_aliases;
 pub mod vectored_traits;
@@ -38,21 +36,22 @@ pub mod vectored_traits;
 pub use error::{Error, Result};
 
 pub(crate) use crate::session::Session;
+pub use crate::torrent::{
+    Torrent, TorrentHandle, TorrentMetadata, TorrentShared, TorrentState, TorrentStats,
+    TorrentStatsState,
+};
 pub use api_error::{ApiError, WithStatus, WithStatusError};
 pub use create_torrent_file::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub use dht;
-pub use spawn_utils::spawn as librqbit_spawn;
 pub use listen::{ListenerMode, ListenerOptions};
 pub use peer_connection::PeerConnectionOptions;
+pub use spawn_utils::spawn as librqbit_spawn;
 pub use stream_connect::ConnectionOptions;
-pub use torrent_state::{
-    ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, TorrentMetadata, TorrentStats,
-    TorrentStatsState,
-};
 pub use type_aliases::FileInfos;
 
 pub use crate::meta::{
-    FileDetails, FileDetailsAttrs, Id20, Magnet, TorrentFile, TorrentInfo, generate_azureus_style, torrent_from_bytes,
+    FileDetails, FileDetailsAttrs, Id20, Magnet, TorrentFile, TorrentInfo, generate_azureus_style,
+    torrent_from_bytes,
 };
 
 /// The librqbit version this code came from.

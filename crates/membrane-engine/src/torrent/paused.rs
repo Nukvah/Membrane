@@ -1,19 +1,21 @@
-// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
-use std::{collections::HashSet, sync::Arc};
+//! A checked torrent that isn't talking to peers: its files and piece map, ready to go live.
+
+use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::bt::type_aliases::FileStorage;
 use crate::pieces::{PieceMap, Totals};
 
-use super::{ManagedTorrentShared, TorrentMetadata};
+use super::{TorrentMetadata, TorrentShared};
 
-pub struct TorrentStatePaused {
-    pub(crate) shared: Arc<ManagedTorrentShared>,
+pub struct PausedTorrent {
+    pub(crate) shared: Arc<TorrentShared>,
     pub(crate) metadata: Arc<TorrentMetadata>,
     pub(crate) files: FileStorage,
     pub(crate) pieces: Box<PieceMap>,
 }
 
-impl TorrentStatePaused {
+impl PausedTorrent {
     pub(crate) fn update_only_files(&mut self, only_files: &HashSet<usize>) -> anyhow::Result<()> {
         self.pieces
             .select_files(&self.metadata.file_infos, only_files);

@@ -33,7 +33,9 @@ fn main() -> anyhow::Result<()> {
     opts.download_limit = env_limit("MEMBRANE_DOWN_LIMIT");
     opts.upload_limit = env_limit("MEMBRANE_UP_LIMIT");
     // A fixed listening port (one the router forwards), instead of a free one.
-    opts.listen_port = std::env::var("MEMBRANE_PORT").ok().and_then(|v| v.parse().ok());
+    opts.listen_port = std::env::var("MEMBRANE_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok());
     opts.encryption = membrane_core::encryption_from_env().unwrap_or(opts.encryption);
     if let Ok(p) = std::env::var("MEMBRANE_PEERS") {
         opts.initial_peers = p.split(',').filter_map(|a| a.trim().parse().ok()).collect();

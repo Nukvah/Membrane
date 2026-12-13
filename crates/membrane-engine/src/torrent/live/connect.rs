@@ -17,10 +17,7 @@ use crate::bt::{
 };
 use crate::session::CheckedIncomingConnection;
 
-use super::{
-    TorrentStateLive,
-    handler::PeerHandler,
-};
+use super::{LiveTorrent, handler::PeerHandler};
 
 /// Held for as long as a peer connection lives.
 pub(crate) struct PeerPermit {
@@ -28,7 +25,7 @@ pub(crate) struct PeerPermit {
     _global: Option<OwnedSemaphorePermit>,
 }
 
-impl TorrentStateLive {
+impl LiveTorrent {
     /// A slot for one more live peer, within both the torrent's and the session's limit.
     pub(crate) fn try_acquire_peer_permit(&self) -> Option<PeerPermit> {
         let torrent = self.peer_semaphore.clone().try_acquire_owned().ok()?;
@@ -171,7 +168,10 @@ impl TorrentStateLive {
         permit: PeerPermit,
     ) -> crate::bt::Result<()> {
         let Some((rx, tx)) = self.peers.mark_peer_connecting(addr)? else {
-            debug!(?addr, "peer connected to us while it waited, not dialing it");
+            debug!(
+                ?addr,
+                "peer connected to us while it waited, not dialing it"
+            );
             return Ok(());
         };
         let counters = self

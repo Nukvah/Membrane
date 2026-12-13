@@ -15,7 +15,9 @@
 
 use std::{io::Write, path::PathBuf};
 
-use membrane_engine::bt::{CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::bt::{
+    CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt,
+};
 use membrane_engine::session::{Session, SessionOptions};
 
 const NAMES: [&str; 6] = [
@@ -48,14 +50,16 @@ async fn main() -> anyhow::Result<()> {
             membrane_checker: Some(std::sync::Arc::new(
                 membrane_engine::storage::check::Checker,
             )),
-            membrane_traffic: Some(std::sync::Arc::new(
-                membrane_engine::traffic::MeterFactory,
-            )),
+            membrane_traffic: Some(std::sync::Arc::new(membrane_engine::traffic::MeterFactory)),
             membrane_picker: Some(std::sync::Arc::new(membrane_engine::picker::PickerFactory)),
             // Unchokes everyone, so the test swarm moves data at once (see `UnchokeAll`).
             membrane_choker: Some(std::sync::Arc::new(membrane_engine::choke::UnchokeAll)),
-            membrane_wire: Some(std::sync::Arc::new(membrane_engine::wire::Wire(membrane_core::encryption_from_env().unwrap_or_default()))),
-            membrane_trackers: Some(std::sync::Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
+            membrane_wire: Some(std::sync::Arc::new(membrane_engine::wire::Wire(
+                membrane_core::encryption_from_env().unwrap_or_default(),
+            ))),
+            membrane_trackers: Some(std::sync::Arc::new(
+                membrane_engine::tracker::SessionTrackersFactory,
+            )),
             membrane_metadata: Some(std::sync::Arc::new(membrane_engine::exchange::Metadata)),
             membrane_pex: Some(std::sync::Arc::new(membrane_engine::exchange::Pex)),
             disable_local_service_discovery: true,

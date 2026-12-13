@@ -10,7 +10,7 @@ use std::{
 };
 
 use membrane_engine::bt::{
-    ManagedTorrent,
+    Torrent,
     membrane::{PeerSource, SwarmDetail, TrackerState},
 };
 use membrane_engine::session::Session;
@@ -195,7 +195,14 @@ pub(crate) struct PeerSpeeds {
 
 impl PeerSpeeds {
     /// Smoothed speeds (bytes/s) for this peer; forgets peers of other torrents.
-    fn speed(&mut self, id: usize, addr: SocketAddr, down: u64, up: u64, now: Instant) -> (f64, f64) {
+    fn speed(
+        &mut self,
+        id: usize,
+        addr: SocketAddr,
+        down: u64,
+        up: u64,
+        now: Instant,
+    ) -> (f64, f64) {
         if self.torrent != Some(id) {
             self.torrent = Some(id);
             self.last.clear();
@@ -221,7 +228,7 @@ impl PeerSpeeds {
 pub(crate) fn build(
     session: &Session,
     id: usize,
-    t: &ManagedTorrent,
+    t: &Torrent,
     want: Want,
     speeds: &Mutex<PeerSpeeds>,
     high: &[usize],
@@ -232,7 +239,12 @@ pub(crate) fn build(
         save_path: save_path(t),
         private: t.with_metadata(|m| m.info.private()).unwrap_or(false),
         file_count: t
-            .with_metadata(|m| m.info.iter_file_details().filter(|f| !f.attrs().padding).count())
+            .with_metadata(|m| {
+                m.info
+                    .iter_file_details()
+                    .filter(|f| !f.attrs().padding)
+                    .count()
+            })
             .unwrap_or(0),
         tracker_count: t.shared().trackers.read().len(),
         live: t.live().is_some(),
@@ -308,10 +320,12 @@ pub(crate) fn build(
     if want.trackers {
         d.trackers = trackers(t);
         let count = |src: PeerSource| {
-            swarm.as_ref().map_or(SourceCount::default(), |s| SourceCount {
-                known: s.known_by_source[src as usize],
-                connected: s.live_by_source[src as usize],
-            })
+            swarm
+                .as_ref()
+                .map_or(SourceCount::default(), |s| SourceCount {
+                    known: s.known_by_source[src as usize],
+                    connected: s.live_by_source[src as usize],
+                })
         };
         let dht = session.get_dht();
         let public = !d.private;
@@ -340,7 +354,7 @@ pub(crate) fn build(
 /// The pieces grid of a paused torrent: what we have, nothing about peers.
 /// Cells cover pieces the same way as for a running torrent (see the engine's
 /// `membrane_detail`).
-fn offline_cells(t: &ManagedTorrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
+fn offline_cells(t: &Torrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
     let total = d.total_pieces as usize;
     if total == 0 {
         return Vec::new();
@@ -400,11 +414,11 @@ fn offline_cells(t: &ManagedTorrent, cells: usize, d: &mut Detail) -> Vec<Cell> 
         .collect()
 }
 
-fn save_path(t: &ManagedTorrent) -> PathBuf {
+fn save_path(t: &Torrent) -> PathBuf {
     t.output_folder().to_owned()
 }
 
-fn trackers(t: &ManagedTorrent) -> Vec<Tracker> {
+fn trackers(t: &Torrent) -> Vec<Tracker> {
     let now = Instant::now();
     let running = t.live().is_some();
     let mut out: Vec<Tracker> = t
@@ -475,10 +489,16 @@ pub fn tracker_error(e: &str) -> String {
     if lower.contains("timeout") || lower.contains("timed out") {
         return "Timed out".into();
     }
-    if lower.contains("error looking up") || lower.contains("dns error") || lower.contains("zero addresses") {
+    if lower.contains("error looking up")
+        || lower.contains("dns error")
+        || lower.contains("zero addresses")
+    {
         return "Host not found".into();
     }
-    if lower.contains("connection refused") || lower.contains("os error 111") || lower.contains("os error 10061") {
+    if lower.contains("connection refused")
+        || lower.contains("os error 111")
+        || lower.contains("os error 10061")
+    {
         return "Connection refused".into();
     }
     if let Some(i) = lower.find("failure reason: ") {
@@ -497,7 +517,7 @@ pub fn tracker_error(e: &str) -> String {
 }
 
 fn files(
-    t: &ManagedTorrent,
+    t: &Torrent,
     high: &[usize],
     paths: bool,
     renamed: &HashMap<usize, std::path::PathBuf>,
@@ -550,7 +570,6 @@ fn files(
     .unwrap_or_default()
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,7 +585,10 @@ mod tests {
             tracker_error("tracker returned failure. Failure reason: unregistered torrent"),
             "Unregistered torrent"
         );
-        assert_eq!(tracker_error("tracker responded with 404 Not Found"), "HTTP 404");
+        assert_eq!(
+            tracker_error("tracker responded with 404 Not Found"),
+            "HTTP 404"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! A torrent's piece map: which pieces we have, which the user wants, which wait to be
 //! fetched, and which blocks of the pieces under way are written.
 //!
-//! The map belongs to the torrent's download loop (see `bt::torrent_state::live::download`),
+//! The map belongs to the torrent's download loop (see `torrent::live::download`),
 //! which alone changes it; pausing takes it back. What the rest of the engine reads (our
 //! pieces for uploads and bitfields, progress, per-file bytes, the detail view) is copied
 //! to [`Published`] as it changes, so readers take no lock and never wait on the loop.
@@ -23,7 +23,9 @@ use crate::meta::{ChunkInfo, Lengths, ValidPieceIndex};
 pub type Bits = BitBox<u8, Msb0>;
 
 fn zeros(len: usize) -> Bits {
-    Bits::from_bitslice(&Bits::from_boxed_slice(vec![0u8; len.div_ceil(8)].into_boxed_slice())[..len])
+    Bits::from_bitslice(
+        &Bits::from_boxed_slice(vec![0u8; len.div_ceil(8)].into_boxed_slice())[..len],
+    )
 }
 
 /// Bytes we have, still need, and want, counting only whole verified pieces.
@@ -154,8 +156,10 @@ impl PieceMap {
             unsaved: 0,
         };
         map.recount();
-        map.published.set_bits(&map.published.have, map.have.as_slice());
-        map.published.set_bits(&map.published.selected, &map.selected);
+        map.published
+            .set_bits(&map.published.have, map.have.as_slice());
+        map.published
+            .set_bits(&map.published.selected, &map.selected);
         map.publish_counts();
         Ok(map)
     }
@@ -270,7 +274,11 @@ impl PieceMap {
     }
 
     /// `piece` passed its check.
-    pub(crate) fn piece_verified(&mut self, piece: ValidPieceIndex, files: &[FileInfo]) -> Verified {
+    pub(crate) fn piece_verified(
+        &mut self,
+        piece: ValidPieceIndex,
+        files: &[FileInfo],
+    ) -> Verified {
         let i = piece.get();
         self.partial.remove(&i);
         self.queued.set(i as usize, false);
@@ -279,7 +287,8 @@ impl PieceMap {
         let mut files_done = Vec::new();
         if !self.has(i) {
             self.have.as_slice_mut().set(i as usize, true);
-            self.published.set_bit(&self.published.have, i as usize, true);
+            self.published
+                .set_bit(&self.published.have, i as usize, true);
             let len = u64::from(self.lengths.piece_length(piece));
             self.totals.have_bytes += len;
             if wanted {
@@ -293,9 +302,9 @@ impl PieceMap {
                 .skip_while(|(_, f)| !f.piece_range.contains(&i))
                 .take_while(|(_, f)| f.piece_range.contains(&i))
             {
-                self.per_file[f] += self
-                    .lengths
-                    .size_of_piece_in_file(i, info.offset_in_torrent, info.len);
+                self.per_file[f] +=
+                    self.lengths
+                        .size_of_piece_in_file(i, info.offset_in_torrent, info.len);
                 if self.per_file[f] >= info.len {
                     files_done.push(f);
                 }
@@ -318,7 +327,8 @@ impl PieceMap {
             self.queued.set(i, queue);
         }
         self.recount();
-        self.published.set_bits(&self.published.selected, &self.selected);
+        self.published
+            .set_bits(&self.published.selected, &self.selected);
         self.publish_counts();
         self.totals
     }
@@ -355,8 +365,10 @@ impl PieceMap {
 
     fn publish_counts(&self) {
         let p = &self.published;
-        p.have_bytes.store(self.totals.have_bytes, Ordering::Relaxed);
-        p.needed_bytes.store(self.totals.needed_bytes, Ordering::Relaxed);
+        p.have_bytes
+            .store(self.totals.have_bytes, Ordering::Relaxed);
+        p.needed_bytes
+            .store(self.totals.needed_bytes, Ordering::Relaxed);
         p.selected_bytes
             .store(self.totals.selected_bytes, Ordering::Relaxed);
         for (slot, n) in p.per_file.iter().zip(&self.per_file) {
@@ -436,7 +448,10 @@ impl Published {
 
     /// Our pieces as a wire bitfield (spare bits of the last byte clear).
     pub fn have_bitfield(&self) -> Vec<u8> {
-        self.have.iter().map(|b| b.load(Ordering::Acquire)).collect()
+        self.have
+            .iter()
+            .map(|b| b.load(Ordering::Acquire))
+            .collect()
     }
 
     pub fn have_bits(&self) -> Bits {
@@ -574,12 +589,18 @@ mod tests {
         m.block_written(&block(&l, p, 1));
         m.block_written(&block(&l, q, 0));
         m.requeue_all();
-        assert!(m.queued()[0] && m.queued()[1], "both queued again after the pause");
+        assert!(
+            m.queued()[0] && m.queued()[1],
+            "both queued again after the pause"
+        );
         assert!(
             !m.is_written(&block(&l, p, 0)),
             "its blocks are fetched again, since nobody checks it otherwise"
         );
-        assert!(m.is_written(&block(&l, q, 0)), "a piece part way keeps its blocks");
+        assert!(
+            m.is_written(&block(&l, q, 0)),
+            "a piece part way keeps its blocks"
+        );
     }
 
     #[test]
@@ -593,7 +614,10 @@ mod tests {
         m.select_files(&files, &HashSet::from([0]));
         assert!(!m.queued()[0], "in flight, not queued too");
         assert!(m.queued()[1] && m.queued()[2]);
-        assert!(m.is_written(&block(&l, p, 0)), "the block already written is kept");
+        assert!(
+            m.is_written(&block(&l, p, 0)),
+            "the block already written is kept"
+        );
     }
 
     #[test]

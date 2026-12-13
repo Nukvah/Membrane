@@ -22,7 +22,7 @@ use std::{
 };
 
 use crate::bt::{
-    ManagedTorrentShared, TorrentMetadata,
+    TorrentMetadata, TorrentShared,
     storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
 };
 use anyhow::Context;
@@ -40,11 +40,7 @@ pub struct FileStorageFactory {
 impl StorageFactory for FileStorageFactory {
     type Storage = FileStorage;
 
-    fn create(
-        &self,
-        shared: &ManagedTorrentShared,
-        _: &TorrentMetadata,
-    ) -> anyhow::Result<FileStorage> {
+    fn create(&self, shared: &TorrentShared, _: &TorrentMetadata) -> anyhow::Result<FileStorage> {
         Ok(FileStorage {
             folder: shared.output_folder().to_owned(),
             files: Vec::new(),
@@ -93,11 +89,7 @@ impl FileStorage {
 }
 
 impl TorrentStorage for FileStorage {
-    fn init(
-        &mut self,
-        shared: &ManagedTorrentShared,
-        metadata: &TorrentMetadata,
-    ) -> anyhow::Result<()> {
+    fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()> {
         self.renamed = shared.membrane_renamed_files();
         let mut files = Vec::with_capacity(metadata.file_infos.len());
         for (idx, info) in metadata.file_infos.iter().enumerate() {

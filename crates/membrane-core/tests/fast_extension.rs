@@ -11,7 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_engine::bt::{CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::bt::{
+    CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt,
+};
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 
 const SIZE: usize = 512 * 1024;
@@ -37,7 +39,7 @@ fn session_and_torrent(
     base: &Path,
     port: u16,
     seed: bool,
-) -> ([u8; 20], Arc<membrane_engine::bt::ManagedTorrent>) {
+) -> ([u8; 20], Arc<membrane_engine::bt::Torrent>) {
     let seed_dir = base.join("seed");
     std::fs::create_dir_all(&seed_dir).unwrap();
     let file = seed_dir.join("Moonforge charts.bin");
@@ -285,7 +287,10 @@ fn the_peers_tab_knows_the_client_and_encryption() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(peer.client.as_deref(), Some("ZZ 1.2.3"));
-    assert_eq!(peer.crypto, membrane_engine::bt::peer_wire::WireCrypto::Plain);
+    assert_eq!(
+        peer.crypto,
+        membrane_engine::bt::peer_wire::WireCrypto::Plain
+    );
     assert!(!peer.utp);
     drop(s);
 

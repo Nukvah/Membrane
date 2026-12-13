@@ -87,9 +87,7 @@ pub fn country(ip: IpAddr) -> Option<Country> {
         IpAddr::V4(v4) => t.v4.find(u32::from(v4))?,
         IpAddr::V6(v6) => t.v6.find((u128::from(v6) >> 96) as u32)?,
     } as usize;
-    t.countries
-        .get(idx * 2..idx * 2 + 2)
-        .map(|c| [c[0], c[1]])
+    t.countries.get(idx * 2..idx * 2 + 2).map(|c| [c[0], c[1]])
 }
 
 /// The flag as a 42×28 PNG (21×14 at 2x), if there is one.

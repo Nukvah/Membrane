@@ -1,0 +1,248 @@
+//! A torrent checking its files as it starts. The saved finished-pieces file is trusted
+//! after a spot check; without one (or when it fails) every piece is hashed. The hashing
+//! itself is the session's [`TorrentChecker`].
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use anyhow::Context;
+use parking_lot::Mutex;
+use size_format::SizeFormatterBinary as SF;
+use tracing::{info, warn};
+
+use crate::bt::bitv::BitV;
+use crate::bt::bitv_factory::BitVFactory;
+use crate::bt::storage::check::{CheckContext, TorrentChecker};
+use crate::bt::type_aliases::{FileStorage, PeerStream};
+use crate::pieces::{PieceMap, selected_pieces};
+
+use super::{PausedTorrent, TorrentMetadata, TorrentShared};
+
+/// How a check starts out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckKind {
+    /// A normal start: trust the saved pieces after a spot check.
+    Saved,
+    /// Resuming a torrent stopped by an error (a write failing on a full disk, files gone):
+    /// the saved pieces still count if their files are there and pass the spot check, so a
+    /// passing error doesn't cost a full check of a big torrent. Files gone: full check.
+    AfterError,
+    /// The user asked for a recheck: every piece from scratch.
+    Full,
+}
+
+pub struct CheckingTorrent {
+    pub(crate) files: FileStorage,
+    pub(crate) shared: Arc<TorrentShared>,
+    pub(crate) metadata: Arc<TorrentMetadata>,
+    pub(crate) only_files: Option<Vec<usize>>,
+    /// Bytes hashed so far, the progress shown while checking.
+    pub(crate) checked_bytes: AtomicU64,
+    pause_requested: AtomicBool,
+    running: AtomicBool,
+    kind: CheckKind,
+    /// The peers of a start asked for while the check ran, used when it ends.
+    pub(crate) pending_peer_rx: Mutex<Option<PeerStream>>,
+}
+
+impl CheckingTorrent {
+    pub fn new(
+        shared: Arc<TorrentShared>,
+        metadata: Arc<TorrentMetadata>,
+        only_files: Option<Vec<usize>>,
+        files: FileStorage,
+        kind: CheckKind,
+    ) -> Self {
+        Self {
+            files,
+            shared,
+            metadata,
+            only_files,
+            checked_bytes: AtomicU64::new(0),
+            pause_requested: AtomicBool::new(false),
+            running: AtomicBool::new(false),
+            kind,
+            pending_peer_rx: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn request_pause(&self) {
+        self.pause_requested.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn clear_pause_request(&self) {
+        self.pause_requested.store(false, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_pause_requested(&self) -> bool {
+        self.pause_requested.load(Ordering::Relaxed)
+    }
+
+    /// Marks the check as running; false if it already is.
+    pub(crate) fn try_start_check(&self) -> bool {
+        !self.running.swap(true, Ordering::AcqRel)
+    }
+
+    /// Whether the check is running (or about to).
+    pub(crate) fn is_check_running(&self) -> bool {
+        self.running.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn finish_check(&self) {
+        self.running.store(false, Ordering::Release);
+    }
+
+    fn wanted(&self, file: usize) -> bool {
+        self.only_files.as_ref().is_none_or(|o| o.contains(&file))
+    }
+
+    fn context<'a>(
+        &'a self,
+        folder: &'a Path,
+        renamed: &'a HashMap<usize, PathBuf>,
+    ) -> CheckContext<'a> {
+        CheckContext {
+            metadata: &self.metadata,
+            files: &*self.files,
+            output_folder: folder,
+            renamed,
+            checked_bytes: &self.checked_bytes,
+            pause_requested: &self.pause_requested,
+        }
+    }
+
+    /// Checks the files and returns the paused torrent with its piece map.
+    pub async fn check(&self) -> anyhow::Result<PausedTorrent> {
+        let hash = self.shared.info_hash;
+        let session = self.shared.session.upgrade().context("session is dead")?;
+        let saved = session.bitv_factory.clone();
+        let checker = session.membrane_checker.clone();
+        drop(session);
+        let renamed = self.shared.membrane_renamed_files();
+        let folder = self.shared.output_folder();
+        let cx = self.context(&folder, &renamed);
+
+        let mut have = match self.kind {
+            CheckKind::Full => {
+                forget(&*saved, self, "full check").await;
+                None
+            }
+            _ => saved
+                .load(hash)
+                .await
+                .context("error loading the finished pieces")?,
+        };
+
+        // The saved progress has pieces of a file that is gone (folder moved, drive
+        // unplugged): stop with an error rather than quietly download it all again.
+        // Resuming after that error checks everything.
+        if let Some(h) = &have
+            && let Err(e) = checker.ensure_files_present(&cx, h.as_slice())
+        {
+            if self.kind != CheckKind::AfterError {
+                return Err(e);
+            }
+            info!("resuming after an error with files gone ({e:#}): full check");
+            forget(&*saved, self, "files gone").await;
+            have = None;
+        }
+
+        let have = match have {
+            Some(h) => self.trust_saved(&*checker, &cx, &*saved, h).await,
+            None => None,
+        };
+        let have = match have {
+            Some(h) => h,
+            None => {
+                info!("checking every piece, this may take a while");
+                let bits = self
+                    .shared
+                    .spawner
+                    .block_in_place_with_semaphore(|| checker.full_check(&cx))
+                    .await?;
+                saved
+                    .store_initial_check(hash, bits)
+                    .await
+                    .context("error saving the check's result")?
+            }
+        };
+
+        let lengths = *self.metadata.lengths();
+        let selected = selected_pieces(&lengths, &self.metadata.file_infos, |i| self.wanted(i));
+        let pieces = PieceMap::new(have, selected, lengths, &self.metadata.file_infos)
+            .context("error creating the piece map")?;
+        let t = pieces.totals();
+        info!(
+            torrent = ?self.shared.id,
+            "checked: have {}, need {}, selected {}",
+            SF::new(t.have_bytes),
+            SF::new(t.needed_bytes),
+            SF::new(t.selected_bytes)
+        );
+
+        self.set_file_lengths().await?;
+        Ok(PausedTorrent {
+            shared: self.shared.clone(),
+            metadata: self.metadata.clone(),
+            files: self.files.take()?,
+            pieces: Box::new(pieces),
+        })
+    }
+
+    /// The saved pieces, if they are the right size and a sample of them hashes right.
+    async fn trust_saved(
+        &self,
+        checker: &dyn TorrentChecker,
+        cx: &CheckContext<'_>,
+        saved: &dyn BitVFactory,
+        have: Box<dyn BitV>,
+    ) -> Option<Box<dyn BitV>> {
+        let expected = self.metadata.lengths().piece_bitfield_bytes();
+        if have.as_bytes().len() != expected {
+            warn!(
+                len = have.as_bytes().len(),
+                expected, "the saved pieces are for another size, checking everything"
+            );
+            return None;
+        }
+        let good = self
+            .shared
+            .spawner
+            .block_in_place_with_semaphore(|| checker.spot_check(cx, have.as_slice()))
+            .await;
+        if !good {
+            warn!(id = ?self.shared.id, "saved pieces failed the spot check, checking everything");
+            forget(saved, self, "spot check failed").await;
+            self.checked_bytes.store(0, Ordering::Relaxed);
+            return None;
+        }
+        Some(have)
+    }
+
+    /// Sets each wanted file to its full length.
+    async fn set_file_lengths(&self) -> anyhow::Result<()> {
+        self.shared
+            .spawner
+            .block_in_place_with_semaphore(|| {
+                for (i, fi) in self.metadata.file_infos.iter().enumerate() {
+                    if fi.attrs.padding || !self.wanted(i) {
+                        continue;
+                    }
+                    if let Err(e) = self.files.ensure_file_length(i, fi.len) {
+                        warn!(id = ?self.shared.id, "can't set the length of {:?} to {}: {e:#}", fi.relative_filename, fi.len);
+                    }
+                }
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+    }
+}
+
+/// Deletes the saved finished pieces.
+async fn forget(saved: &dyn BitVFactory, t: &CheckingTorrent, why: &str) {
+    if let Err(e) = saved.clear(t.shared.info_hash).await {
+        warn!(id = ?t.shared.id, "error clearing the saved pieces ({why}): {e:#}");
+    }
+}

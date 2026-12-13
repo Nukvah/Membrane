@@ -4,7 +4,7 @@
 //! any, the BitTorrent handshake and extension handshake, then reading messages and
 //! handing them to a [`WireHandler`] while writing what the torrent sends through the
 //! [`WriterRequest`] channel, with keep-alives and timeouts. The torrent decides what the
-//! messages mean (`torrent_state/live`). The implementation is `crate::wire::Wire`.
+//! messages mean (`crate::torrent::live`). The implementation is `crate::wire::Wire`.
 
 use std::{fmt::Debug, future::Future, net::SocketAddr, pin::Pin, time::Duration};
 

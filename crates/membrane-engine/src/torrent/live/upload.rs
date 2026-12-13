@@ -14,7 +14,7 @@ use crate::meta::ChunkInfo;
 use crate::wire::msg::{Message, Request};
 
 use super::{
-    TorrentStateLive,
+    LiveTorrent,
     peers::{PeerCountersAtomic, PeerTx},
 };
 
@@ -31,7 +31,7 @@ pub(crate) type UploadTx = tokio::sync::mpsc::UnboundedSender<UploadRequest>;
 /// Sends each block in turn once the caps let it go. A peer whose connection closed
 /// meanwhile is skipped; one we choked meanwhile gets a reject (fast extension) or nothing.
 pub(super) async fn run(
-    state: Arc<TorrentStateLive>,
+    state: Arc<LiveTorrent>,
     mut rx: UnboundedReceiver<UploadRequest>,
 ) -> crate::bt::Result<()> {
     while let Some(r) = rx.recv().await {

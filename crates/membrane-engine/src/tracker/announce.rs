@@ -16,11 +16,11 @@ use crate::bt::trackers::{
     StopOnDrop, TorrentStatsProvider, TrackerReport, TrackerStart, TrackerState, TrackerStats,
     TrackerStatsState,
 };
+use crate::meta::Id20;
 use anyhow::{Context, bail};
 use backon::{ExponentialBuilder, Retryable};
 use futures::StreamExt;
 use futures::stream::{BoxStream, FuturesUnordered};
-use crate::meta::Id20;
 use parking_lot::Mutex;
 use tracing::{Instrument, debug, debug_span, trace, trace_span};
 use url::Url;

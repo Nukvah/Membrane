@@ -11,7 +11,10 @@ use std::{
 use membrane_core::{CreateRequest, Engine, EngineOptions, Priority, Status, Want};
 
 fn base(name: &str) -> PathBuf {
-    let base = std::env::temp_dir().join(format!("membrane-torrent-store-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!(
+        "membrane-torrent-store-{name}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     base
@@ -33,7 +36,11 @@ fn seed_album(e: &Engine, base: &Path) -> PathBuf {
     std::fs::create_dir_all(album.join("disc 2")).unwrap();
     std::fs::write(album.join("01 Starfall.flac"), vec![1u8; 100_000]).unwrap();
     std::fs::write(album.join("cover.png"), vec![2u8; 20_000]).unwrap();
-    std::fs::write(album.join("disc 2").join("02 Mirelle.flac"), vec![3u8; 80_000]).unwrap();
+    std::fs::write(
+        album.join("disc 2").join("02 Mirelle.flac"),
+        vec![3u8; 80_000],
+    )
+    .unwrap();
     let torrent = base.join("Moonforge.torrent");
     let (tx, rx) = mpsc::channel();
     let _task = e.create_torrent(
@@ -61,7 +68,11 @@ fn the_torrent(e: &Engine) -> usize {
     let end = Instant::now() + Duration::from_secs(30);
     loop {
         assert!(Instant::now() < end, "no torrent: {:?}", e.snapshot());
-        if let Some(r) = e.snapshot().into_iter().find(|r| !r.pending && r.status != Status::Checking) {
+        if let Some(r) = e
+            .snapshot()
+            .into_iter()
+            .find(|r| !r.pending && r.status != Status::Checking)
+        {
             return r.id;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -71,9 +82,20 @@ fn the_torrent(e: &Engine) -> usize {
 /// (path, priority) of each file, by index.
 fn files(e: &Engine, id: usize) -> Vec<(String, Priority)> {
     let d = e
-        .detail(id, Want { files: true, file_paths: true, ..Default::default() })
+        .detail(
+            id,
+            Want {
+                files: true,
+                file_paths: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
-    let mut f: Vec<_> = d.files.into_iter().map(|f| (f.index, f.path.join("/"), f.priority)).collect();
+    let mut f: Vec<_> = d
+        .files
+        .into_iter()
+        .map(|f| (f.index, f.path.join("/"), f.priority))
+        .collect();
     f.sort_by_key(|(i, ..)| *i);
     f.into_iter().map(|(_, p, pr)| (p, pr)).collect()
 }
@@ -86,9 +108,15 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
     let id = the_torrent(&e);
     let before = files(&e, id);
     let names: Vec<&str> = before.iter().map(|(p, _)| p.as_str()).collect();
-    let starfall = names.iter().position(|p| p.ends_with("01 Starfall.flac")).unwrap();
+    let starfall = names
+        .iter()
+        .position(|p| p.ends_with("01 Starfall.flac"))
+        .unwrap();
     let cover = names.iter().position(|p| p.ends_with("cover.png")).unwrap();
-    let mirelle = names.iter().position(|p| p.ends_with("02 Mirelle.flac")).unwrap();
+    let mirelle = names
+        .iter()
+        .position(|p| p.ends_with("02 Mirelle.flac"))
+        .unwrap();
 
     e.set_priority(id, &[mirelle], Priority::High);
     e.set_priority(id, &[cover], Priority::Skip);
@@ -101,7 +129,10 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
     rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
     assert_eq!(the_torrent(&e), id, "same place in the list");
     let set = files(&e, id);
-    assert!(set[starfall].0.ends_with("01 Starfall (live).flac"), "{set:?}");
+    assert!(
+        set[starfall].0.ends_with("01 Starfall (live).flac"),
+        "{set:?}"
+    );
     assert_eq!(set[mirelle].1, Priority::High, "{set:?}");
     assert_eq!(set[cover].1, Priority::Skip);
     // The saves run on the engine's threads.
@@ -110,10 +141,22 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
 
     let e = engine(&base);
     let id = the_torrent(&e);
-    assert_eq!(files(&e, id), set, "priorities and the renamed file come back");
+    assert_eq!(
+        files(&e, id),
+        set,
+        "priorities and the renamed file come back"
+    );
     assert!(e.sequential(id), "download in order comes back");
-    for old in ["session.json", "renames.txt", "priorities.txt", "sequential.txt"] {
-        assert!(!base.join("state").join(old).exists(), "{old} is written again");
+    for old in [
+        "session.json",
+        "renames.txt",
+        "priorities.txt",
+        "sequential.txt",
+    ] {
+        assert!(
+            !base.join("state").join(old).exists(),
+            "{old} is written again"
+        );
     }
 
     // Removed, it is forgotten: nothing of it in the list.
@@ -142,7 +185,12 @@ fn an_older_state_folder_is_moved_over() {
         let e = Engine::start(opts).unwrap();
         let t = seed_album(&e, &base);
         let id = the_torrent(&e);
-        let hash = e.snapshot().into_iter().find(|r| r.id == id).unwrap().info_hash;
+        let hash = e
+            .snapshot()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap()
+            .info_hash;
         drop(e);
         (t, hash)
     };

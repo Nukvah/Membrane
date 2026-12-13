@@ -13,8 +13,8 @@ use std::{
 };
 
 use membrane_engine::bt::{
-    CreateTorrentOptions, ListenerMode, ListenerOptions, ManagedTorrent, ManagedTorrentShared,
-    ManagedTorrentState, TorrentMetadata,
+    CreateTorrentOptions, ListenerMode, ListenerOptions, Torrent, TorrentMetadata, TorrentShared,
+    TorrentState,
     limits::LimitsConfig,
     storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
 };
@@ -89,7 +89,7 @@ fn wait_for(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn state_name(t: &ManagedTorrent) -> &'static str {
+fn state_name(t: &Torrent) -> &'static str {
     t.with_state(|s| s.name())
 }
 
@@ -159,11 +159,7 @@ struct Flaky {
 }
 
 impl TorrentStorage for Flaky {
-    fn init(
-        &mut self,
-        shared: &ManagedTorrentShared,
-        metadata: &TorrentMetadata,
-    ) -> anyhow::Result<()> {
+    fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()> {
         self.inner.init(shared, metadata)
     }
     fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
@@ -218,7 +214,7 @@ impl StorageFactory for FlakyFactory {
     type Storage = Box<dyn TorrentStorage>;
     fn create(
         &self,
-        shared: &ManagedTorrentShared,
+        shared: &TorrentShared,
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<Self::Storage> {
         Ok(Box::new(Flaky {
@@ -286,7 +282,7 @@ fn a_disk_that_fails_to_read_stops_the_torrent_with_an_error() {
     });
     fail.store(true, Ordering::Relaxed);
     wait_for("an error", 20, || {
-        handle.with_state(|s| matches!(s, ManagedTorrentState::Error(_)))
+        handle.with_state(|s| matches!(s, TorrentState::Error(_)))
     });
 
     std::mem::forget(rt);
@@ -350,7 +346,7 @@ fn resuming_after_a_disk_error_keeps_the_saved_pieces() {
     wait_for("1 MiB downloaded", 30, || have() >= 1 << 20);
     fail.store(true, Ordering::Relaxed);
     wait_for("an error", 20, || {
-        handle.with_state(|s| matches!(s, ManagedTorrentState::Error(_)))
+        handle.with_state(|s| matches!(s, TorrentState::Error(_)))
     });
 
     // The disk is fine again. Resume: only a spot check reads the saved pieces back.

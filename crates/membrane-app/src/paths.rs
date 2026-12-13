@@ -137,7 +137,11 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
         let s = p.to_string_lossy();
         let s = s.trim_end_matches(['/', '\\']);
-        if cfg!(windows) { s.to_lowercase() } else { s.to_owned() }
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s.to_owned()
+        }
     };
     norm(a) == norm(b)
 }
@@ -172,7 +176,10 @@ mod tests {
         assert!(f.toggle(Path::new("/data/Moonforge")));
         assert!(f.contains(Path::new("/data/Moonforge/")));
         assert!(f.toggle(Path::new("/media/Moonforge")));
-        assert_eq!(favorite_labels(&f.list), ["data/Moonforge", "media/Moonforge"]);
+        assert_eq!(
+            favorite_labels(&f.list),
+            ["data/Moonforge", "media/Moonforge"]
+        );
         assert!(!f.toggle(Path::new("/data/Moonforge")));
         assert_eq!(favorite_labels(&f.list), ["Moonforge"]);
         for i in 0..10 {

@@ -37,7 +37,9 @@ impl App {
             found: None,
         });
         let w = ui.global::<WelcomeData>();
-        w.set_size_at_start(crate::scale::size_index(self.settings.settings.app.interface_size));
+        w.set_size_at_start(crate::scale::size_index(
+            self.settings.settings.app.interface_size,
+        ));
         w.set_scale_hint(
             if cfg!(windows) {
                 "Auto follows Windows scaling. Bigger helps on a TV."
@@ -67,7 +69,9 @@ impl App {
     }
 
     fn welcome_found(&mut self, ui: &AppWindow, found: Option<(Client, usize)>) {
-        let Some(opened) = self.welcome.as_mut() else { return };
+        let Some(opened) = self.welcome.as_mut() else {
+            return;
+        };
         let w = ui.global::<WelcomeData>();
         let Some((client, n)) = found else {
             w.set_found(false);
@@ -75,10 +79,18 @@ impl App {
         };
         opened.found = Some(client);
         let name = client.name();
-        let place = if cfg!(windows) { "this PC" } else { "this computer" };
+        let place = if cfg!(windows) {
+            "this PC"
+        } else {
+            "this computer"
+        };
         w.set_client(if client == Client::Qbit { 0 } else { 1 });
         w.set_found_title(
-            format!("{name} is on {place} with {}", crate::import_view::plural(n, "torrent")).into(),
+            format!(
+                "{name} is on {place} with {}",
+                crate::import_view::plural(n, "torrent")
+            )
+            .into(),
         );
         w.set_found_hint(
             format!(
@@ -93,12 +105,20 @@ impl App {
     /// The save folder as the welcome page and the empty list show it, and the welcome
     /// page's line on what Skip leaves.
     pub(crate) fn push_skip_note(&self, ui: &AppWindow) {
-        ui.global::<WelcomeData>().set_folder(short_path(&self.base.folder(&self.settings.settings)).into());
+        ui.global::<WelcomeData>()
+            .set_folder(short_path(&self.base.folder(&self.settings.settings)).into());
         let Some(opened) = &self.welcome else { return };
         let s = &opened.settings;
         let folder = self.base.folder(s);
         let mut parts = vec![short_path(&folder)];
-        parts.push(if s.speed.down_on || s.speed.up_on { "your speed limits" } else { "no limits" }.into());
+        parts.push(
+            if s.speed.down_on || s.speed.up_on {
+                "your speed limits"
+            } else {
+                "no limits"
+            }
+            .into(),
+        );
         if s.app.close_to_tray {
             parts.push("tray on".into());
         }
@@ -148,7 +168,9 @@ impl App {
 
     fn welcome_start(&mut self, ui: &AppWindow) {
         self.welcome_limits(ui);
-        let Some(opened) = self.welcome.take() else { return };
+        let Some(opened) = self.welcome.take() else {
+            return;
+        };
         let w = ui.global::<WelcomeData>();
         w.set_open(false);
         self.settings.save();
@@ -162,7 +184,14 @@ impl App {
             let mut more = Vec::new();
             if let Some(c) = bring {
                 more.push("--open-import".to_owned());
-                more.push(if c == Client::Qbit { "qbittorrent" } else { "transmission" }.to_owned());
+                more.push(
+                    if c == Client::Qbit {
+                        "qbittorrent"
+                    } else {
+                        "transmission"
+                    }
+                    .to_owned(),
+                );
             }
             self.relaunch = Some(more);
             self.quit(ui);
@@ -175,7 +204,9 @@ impl App {
 
     /// Skip: put back what the page opened with.
     fn welcome_skip(&mut self, ui: &AppWindow) {
-        let Some(opened) = self.welcome.take() else { return };
+        let Some(opened) = self.welcome.take() else {
+            return;
+        };
         ui.global::<WelcomeData>().set_open(false);
         let from = opened.settings;
         let folder_changed = from.downloads.folder != self.settings.settings.downloads.folder;

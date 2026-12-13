@@ -10,11 +10,11 @@ use crate::bt::{
     exchange::IncomingPeer,
     listen::Accept,
     stream_connect::ConnectionKind,
-    torrent_state::TorrentStateLive,
     type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
 };
-use anyhow::{Context, bail};
 use crate::meta::Id20;
+use crate::torrent::LiveTorrent;
+use anyhow::{Context, bail};
 use futures::{StreamExt, TryFutureExt, stream::FuturesUnordered};
 use tracing::{Instrument, debug, debug_span, trace, warn};
 
@@ -27,7 +27,7 @@ impl Session {
         kind: ConnectionKind,
         reader: BoxAsyncReadVectored,
         writer: BoxAsyncWrite,
-    ) -> anyhow::Result<Option<(Arc<TorrentStateLive>, CheckedIncomingConnection)>> {
+    ) -> anyhow::Result<Option<(Arc<LiveTorrent>, CheckedIncomingConnection)>> {
         let rwtimeout = self
             .peer_opts
             .read_write_timeout

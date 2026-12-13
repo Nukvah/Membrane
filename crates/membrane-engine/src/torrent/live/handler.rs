@@ -31,14 +31,14 @@ use crate::wire::msg::{
 };
 
 use super::{
-    TorrentStateLive,
+    LiveTorrent,
     download::DlEvent,
     peers::{PeerCountersAtomic, PeerState, PeerTx},
 };
 
 /// A live connection to one peer, as the torrent sees it.
 pub(super) struct PeerHandler {
-    pub(super) state: Arc<TorrentStateLive>,
+    pub(super) state: Arc<LiveTorrent>,
     pub(super) counters: Arc<PeerCountersAtomic>,
     pub(super) addr: SocketAddr,
     /// It connected to us.
@@ -53,7 +53,7 @@ pub(super) struct PeerHandler {
 
 impl PeerHandler {
     pub(super) fn new(
-        state: &Arc<TorrentStateLive>,
+        state: &Arc<LiveTorrent>,
         addr: SocketAddr,
         incoming: bool,
         tx: PeerTx,
@@ -102,7 +102,11 @@ impl PeerHandler {
         let peers = &self.state.peers;
         let addr = self.addr;
         let Some(mut entry) = peers.states.get_mut(&addr) else {
-            warn!(id = self.state.shared.id, ?addr, "bug: peer not in the table, forgetting it");
+            warn!(
+                id = self.state.shared.id,
+                ?addr,
+                "bug: peer not in the table, forgetting it"
+            );
             return Ok(());
         };
         match entry.value_mut().take_state(peers) {
@@ -114,7 +118,11 @@ impl PeerHandler {
                 return Ok(());
             }
             s @ (PeerState::Queued | PeerState::Dead) => {
-                warn!(id = self.state.shared.id, ?addr, "bug: peer died in state {s:?}, forgetting it");
+                warn!(
+                    id = self.state.shared.id,
+                    ?addr,
+                    "bug: peer died in state {s:?}, forgetting it"
+                );
                 drop(entry);
                 peers.drop_peer(addr);
                 return Ok(());
@@ -158,8 +166,15 @@ impl PeerHandler {
         // A peer we choke may have sent this before our choke reached it (BEP 3): dropped,
         // or rejected with the fast extension.
         if !self.counters.unchoked.load(Ordering::Relaxed) {
-            if self.state.peers.with_live(self.addr, |l| l.fast).unwrap_or(false) {
-                let _ = self.tx.send(WriterRequest::Message(Message::Reject(request)));
+            if self
+                .state
+                .peers
+                .with_live(self.addr, |l| l.fast)
+                .unwrap_or(false)
+            {
+                let _ = self
+                    .tx
+                    .send(WriterRequest::Message(Message::Reject(request)));
             }
             return Ok(());
         }
@@ -200,7 +215,10 @@ impl PeerHandler {
             drop(bit);
             self.state.peers.update_seeder_flag(live, total);
         });
-        self.dl(DlEvent::Have { addr: self.addr, piece });
+        self.dl(DlEvent::Have {
+            addr: self.addr,
+            piece,
+        });
     }
 
     fn set_bitfield(&self, bitfield: BF) {
@@ -233,9 +251,14 @@ impl PeerHandler {
             }
         }
         let bytes = u64::from(len);
-        self.counters.fetched_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.counters
+            .fetched_bytes
+            .fetch_add(bytes, Ordering::Relaxed);
         self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
-        self.state.stats.fetched_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.state
+            .stats
+            .fetched_bytes
+            .fetch_add(bytes, Ordering::Relaxed);
 
         // The download loop says whether the block is still wanted, and from us.
         let (reply, answer) = tokio::sync::oneshot::channel();
@@ -308,7 +331,11 @@ impl PeerHandler {
         };
         for addr in session.membrane_pex.received(self.addr, msg) {
             if let Err(e) = self.state.add_peer_if_not_seen(addr, PeerSource::Pex) {
-                warn!(id = self.state.shared.id, ?addr, "couldn't add a peer from peer exchange: {e:#}");
+                warn!(
+                    id = self.state.shared.id,
+                    ?addr,
+                    "couldn't add a peer from peer exchange: {e:#}"
+                );
             }
         }
     }
@@ -349,9 +376,9 @@ impl PeerHandler {
                 self.set_bitfield(bits);
             }
             Message::Reject(r) => {
-                let chunk = self
-                    .chunk_of(&r)
-                    .with_context(|| format!("peer rejected a request we can't have made: {r:?}"))?;
+                let chunk = self.chunk_of(&r).with_context(|| {
+                    format!("peer rejected a request we can't have made: {r:?}")
+                })?;
                 self.dl(DlEvent::Reject { addr, chunk });
             }
             Message::Choke => self.dl(DlEvent::Choked { addr }),
@@ -365,7 +392,10 @@ impl PeerHandler {
                 interested: false,
             }),
             // We pick pieces ourselves, and send a block once read: nothing to do.
-            Message::Suggest(_) | Message::AllowedFast(_) | Message::Cancel(_) | Message::KeepAlive => {}
+            Message::Suggest(_)
+            | Message::AllowedFast(_)
+            | Message::Cancel(_)
+            | Message::KeepAlive => {}
             Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(piece))) => {
                 if self.state.metadata.info.private() {
                     self.warn_private("a metadata request");
@@ -474,14 +504,19 @@ impl WireHandler for PeerHandler {
         !self
             .state
             .peers
-            .with_live(self.addr, |l| l.bitfield.get(id.get_usize()).is_some_and(|b| *b))
+            .with_live(self.addr, |l| {
+                l.bitfield.get(id.get_usize()).is_some_and(|b| *b)
+            })
             .unwrap_or(false)
     }
 
     fn on_uploaded_bytes(&self, bytes: u32) {
         let n = u64::from(bytes);
         self.counters.uploaded_bytes.fetch_add(n, Ordering::Relaxed);
-        self.state.stats.uploaded_bytes.fetch_add(n, Ordering::Relaxed);
+        self.state
+            .stats
+            .uploaded_bytes
+            .fetch_add(n, Ordering::Relaxed);
         self.state.shared.membrane.traffic.sent(bytes);
         if let Some(session) = &self.state.session_traffic {
             session.sent(bytes);
@@ -526,12 +561,14 @@ impl WireHandler for PeerHandler {
     }
 
     fn membrane_peer_info(&self, info: WirePeerInfo) {
-        self.state.peers.with_live_mut(self.addr, "peer info", |live| {
-            if info.client.is_some() {
-                live.client_name = info.client;
-            }
-            live.crypto = info.crypto;
-        });
+        self.state
+            .peers
+            .with_live_mut(self.addr, "peer info", |live| {
+                if info.client.is_some() {
+                    live.client_name = info.client;
+                }
+                live.crypto = info.crypto;
+            });
     }
 
     fn client_name_and_version(&self) -> &str {

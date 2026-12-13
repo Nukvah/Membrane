@@ -122,10 +122,7 @@ impl Picker {
             .inflight
             .iter()
             .filter(|(p, i)| {
-                i.peer != req.peer
-                    && !self.single.contains(p)
-                    && (req.peer_has)(**p)
-                    && slower(i)
+                i.peer != req.peer && !self.single.contains(p) && (req.peer_has)(**p) && slower(i)
             })
             .map(|(p, i)| {
                 let held = i.started.elapsed();
@@ -666,7 +663,10 @@ mod tests {
         let mut t = Torrent::new(&[1]);
         let fast = Some(Duration::from_secs(1));
         let slow = Some(Duration::from_secs(3));
-        assert_eq!(t.pick_with(peer(1), fast, false, &|_| true), Pick::Reserved(0));
+        assert_eq!(
+            t.pick_with(peer(1), fast, false, &|_| true),
+            Pick::Reserved(0)
+        );
         assert_eq!(t.pick_with(peer(2), slow, false, &|_| true), Pick::None);
         // A peer as fast as the holder may help.
         assert_eq!(t.pick_with(peer(3), fast, false, &|_| true), Pick::Help(0));

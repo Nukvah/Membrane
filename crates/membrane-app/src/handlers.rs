@@ -61,7 +61,11 @@ mod imp {
                 (value_w.len() * 2) as u32,
             )
         };
-        if status == 0 { Ok(()) } else { Err(format!("Windows error {status} writing {key}")) }
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(format!("Windows error {status} writing {key}"))
+        }
     }
 
     fn get(root: HKEY, key: &str, name: Option<&str>) -> Option<String> {
@@ -93,26 +97,65 @@ mod imp {
         let open = format!("\"{exe}\" \"%1\"");
         let icon = format!("\"{exe}\",0");
         let classes = r"Software\Classes";
-        for (progid, label) in [(MAGNET_PROGID, "Magnet link"), (TORRENT_PROGID, "Torrent file")] {
+        for (progid, label) in [
+            (MAGNET_PROGID, "Magnet link"),
+            (TORRENT_PROGID, "Torrent file"),
+        ] {
             set(&format!(r"{classes}\{progid}"), None, label)?;
             set(&format!(r"{classes}\{progid}\DefaultIcon"), None, &icon)?;
-            set(&format!(r"{classes}\{progid}\shell\open\command"), None, &open)?;
+            set(
+                &format!(r"{classes}\{progid}\shell\open\command"),
+                None,
+                &open,
+            )?;
         }
-        set(&format!(r"{classes}\{MAGNET_PROGID}"), Some("URL Protocol"), "")?;
+        set(
+            &format!(r"{classes}\{MAGNET_PROGID}"),
+            Some("URL Protocol"),
+            "",
+        )?;
         // The class Windows falls back to when the user picked no app.
         set(&format!(r"{classes}\magnet"), None, "URL:Magnet link")?;
         set(&format!(r"{classes}\magnet"), Some("URL Protocol"), "")?;
         set(&format!(r"{classes}\magnet\DefaultIcon"), None, &icon)?;
-        set(&format!(r"{classes}\magnet\shell\open\command"), None, &open)?;
+        set(
+            &format!(r"{classes}\magnet\shell\open\command"),
+            None,
+            &open,
+        )?;
         set(&format!(r"{classes}\.torrent"), None, TORRENT_PROGID)?;
-        set(&format!(r"{classes}\.torrent"), Some("Content Type"), "application/x-bittorrent")?;
-        set(&format!(r"{classes}\.torrent\OpenWithProgids"), Some(TORRENT_PROGID), "")?;
+        set(
+            &format!(r"{classes}\.torrent"),
+            Some("Content Type"),
+            "application/x-bittorrent",
+        )?;
+        set(
+            &format!(r"{classes}\.torrent\OpenWithProgids"),
+            Some(TORRENT_PROGID),
+            "",
+        )?;
         // Capabilities: lists Membrane under Settings > Apps > Default apps.
         set(CAPABILITIES, Some("ApplicationName"), "Membrane")?;
-        set(CAPABILITIES, Some("ApplicationDescription"), "BitTorrent client")?;
-        set(&format!(r"{CAPABILITIES}\FileAssociations"), Some(".torrent"), TORRENT_PROGID)?;
-        set(&format!(r"{CAPABILITIES}\URLAssociations"), Some("magnet"), MAGNET_PROGID)?;
-        set(r"Software\RegisteredApplications", Some("Membrane"), CAPABILITIES)?;
+        set(
+            CAPABILITIES,
+            Some("ApplicationDescription"),
+            "BitTorrent client",
+        )?;
+        set(
+            &format!(r"{CAPABILITIES}\FileAssociations"),
+            Some(".torrent"),
+            TORRENT_PROGID,
+        )?;
+        set(
+            &format!(r"{CAPABILITIES}\URLAssociations"),
+            Some("magnet"),
+            MAGNET_PROGID,
+        )?;
+        set(
+            r"Software\RegisteredApplications",
+            Some("Membrane"),
+            CAPABILITIES,
+        )?;
         notify_shell();
         if current() == Handler::Membrane {
             return Ok(true);
@@ -149,18 +192,30 @@ mod imp {
 
     /// The app the user picked (`UserChoice`), else the class the system falls back to.
     fn chosen(user_choice: &str, fallback: &str) -> Option<String> {
-        get(HKEY_CURRENT_USER, user_choice, Some("ProgId"))
-            .or_else(|| get(HKEY_CURRENT_USER, &format!(r"Software\Classes\{fallback}"), None).map(|v| {
+        get(HKEY_CURRENT_USER, user_choice, Some("ProgId")).or_else(|| {
+            get(
+                HKEY_CURRENT_USER,
+                &format!(r"Software\Classes\{fallback}"),
+                None,
+            )
+            .map(|v| {
                 if fallback == "magnet" {
                     // The class itself handles links; who runs it is in its command.
-                    match get(HKEY_CURRENT_USER, r"Software\Classes\magnet\shell\open\command", None) {
-                        Some(cmd) if cmd.to_lowercase().contains("membrane") => MAGNET_PROGID.to_owned(),
+                    match get(
+                        HKEY_CURRENT_USER,
+                        r"Software\Classes\magnet\shell\open\command",
+                        None,
+                    ) {
+                        Some(cmd) if cmd.to_lowercase().contains("membrane") => {
+                            MAGNET_PROGID.to_owned()
+                        }
                         _ => v,
                     }
                 } else {
                     v
                 }
-            }))
+            })
+        })
     }
 
     pub fn current() -> Handler {
@@ -182,7 +237,14 @@ mod imp {
     fn notify_shell() {
         use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
         // SAFETY: documented way to say file associations changed; no pointers needed.
-        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
+        unsafe {
+            SHChangeNotify(
+                SHCNE_ASSOCCHANGED as i32,
+                SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
     }
 }
 
@@ -287,7 +349,11 @@ mod imp {
             if t.starts_with('[') {
                 if in_defaults {
                     // Before the blank lines that end the section.
-                    let blanks = out.iter().rev().take_while(|l: &&String| l.trim().is_empty()).count();
+                    let blanks = out
+                        .iter()
+                        .rev()
+                        .take_while(|l: &&String| l.trim().is_empty())
+                        .count();
                     let tail = out.split_off(out.len() - blanks);
                     for ty in TYPES {
                         out.push(format!("{ty}={DESKTOP};"));
@@ -299,7 +365,11 @@ mod imp {
                 out.push(line.to_owned());
                 continue;
             }
-            if in_defaults && TYPES.iter().any(|ty| t.split('=').next().map(str::trim) == Some(ty)) {
+            if in_defaults
+                && TYPES
+                    .iter()
+                    .any(|ty| t.split('=').next().map(str::trim) == Some(ty))
+            {
                 continue;
             }
             out.push(line.to_owned());
@@ -341,8 +411,15 @@ mod imp {
             let t = line.trim();
             if t.starts_with('[') {
                 in_defaults = t == "[Default Applications]";
-            } else if in_defaults && let Some((k, v)) = t.split_once('=') && k.trim() == ty {
-                return v.split(';').map(str::trim).find(|v| !v.is_empty()).map(str::to_owned);
+            } else if in_defaults
+                && let Some((k, v)) = t.split_once('=')
+                && k.trim() == ty
+            {
+                return v
+                    .split(';')
+                    .map(str::trim)
+                    .find(|v| !v.is_empty())
+                    .map(str::to_owned);
             }
         }
         None

@@ -62,7 +62,11 @@ fn read(fastresume: &Path) -> Option<Item> {
 
     let stopped = (r.int_of("paused") == Some(1) && r.int_of("auto_managed") != Some(1))
         || r.int_of("qBt-stopped") == Some(1);
-    let rate = |k: &str| r.int_of(k).filter(|&n| n > 0).and_then(|n| u32::try_from(n).ok());
+    let rate = |k: &str| {
+        r.int_of(k)
+            .filter(|&n| n > 0)
+            .and_then(|n| u32::try_from(n).ok())
+    };
     let mut labels: Vec<String> = r.str_of("qBt-category").into_iter().collect();
     labels.extend(
         r.get("qBt-tags")
@@ -148,7 +152,11 @@ fn read(fastresume: &Path) -> Option<Item> {
         .collect();
     if !skipped.is_empty() {
         let skipped_set: std::collections::HashSet<usize> = skipped.iter().copied().collect();
-        item.only_files = Some((0..t.files.len()).filter(|i| !skipped_set.contains(i)).collect());
+        item.only_files = Some(
+            (0..t.files.len())
+                .filter(|i| !skipped_set.contains(i))
+                .collect(),
+        );
         item.skipped_files = skipped
             .iter()
             .filter(|&&i| t.files.get(i).is_some_and(|f| !f.padding))
@@ -156,7 +164,12 @@ fn read(fastresume: &Path) -> Option<Item> {
     }
     let mapped: Vec<String> = r
         .get("mapped_files")
-        .map(|m| m.list().iter().map(|v| v.text().unwrap_or_default()).collect())
+        .map(|m| {
+            m.list()
+                .iter()
+                .map(|v| v.text().unwrap_or_default())
+                .collect()
+        })
         .unwrap_or_default();
     let mut actual = default_paths(&t);
     for (i, m) in mapped.iter().enumerate() {
@@ -223,7 +236,11 @@ mod tests {
             ("upload_rate_limit", Value::Int(50_000)),
             ("total_uploaded", Value::Int(1234)),
         ]);
-        std::fs::write(bt.join(format!("{}.fastresume", t.info_hash)), encode(&resume)).unwrap();
+        std::fs::write(
+            bt.join(format!("{}.fastresume", t.info_hash)),
+            encode(&resume),
+        )
+        .unwrap();
 
         let scan = scan(&bt);
         assert_eq!(scan.unreadable, 0);
@@ -233,7 +250,10 @@ mod tests {
         assert_eq!(it.root_folder.as_deref(), Some("Mirelle v3"));
         assert!(it.renamed.is_empty());
         assert_eq!(it.have.as_deref(), Some(&[0b1100_0000][..]));
-        assert!(it.progress > 0.99 * (2.0 * fixture::PIECE as f32) / (2.0 * fixture::PIECE as f32 + 100.0));
+        assert!(
+            it.progress
+                > 0.99 * (2.0 * fixture::PIECE as f32) / (2.0 * fixture::PIECE as f32 + 100.0)
+        );
         assert_eq!(it.state, State::Paused);
         assert!(!it.missing);
         assert_eq!(it.labels, ["Data", "big"]);
@@ -252,7 +272,11 @@ mod tests {
             ("save_path", s("/nowhere/at/all")),
             ("pieces", Value::Bytes(vec![1])),
         ]);
-        std::fs::write(tmp.join(format!("{}.fastresume", t.info_hash)), encode(&resume)).unwrap();
+        std::fs::write(
+            tmp.join(format!("{}.fastresume", t.info_hash)),
+            encode(&resume),
+        )
+        .unwrap();
         let it = &scan(&tmp).items[0];
         assert!(it.missing);
         assert_eq!(it.state, State::Seeding);

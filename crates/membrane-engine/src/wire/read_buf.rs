@@ -6,9 +6,9 @@ use std::{io::IoSliceMut, time::Duration};
 use crate::bt::peer_wire::{AsyncReadVectoredExt, BoxAsyncReadVectored};
 use crate::bt::{Error, Result};
 
+use super::msg::{DecodeError as MessageDeserializeError, Handshake, Message};
 use super::with_timeout;
 use futures::{FutureExt, TryFutureExt};
-use super::msg::{DecodeError as MessageDeserializeError, Handshake, Message};
 use tokio::io::AsyncReadExt;
 
 use super::bufpool::{BUFLEN, PooledBuf};

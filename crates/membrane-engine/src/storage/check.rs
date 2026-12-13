@@ -12,8 +12,8 @@ use crate::bt::{
     FileInfos,
     storage::check::{CheckContext, TorrentChecker},
 };
-use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
 use crate::meta::sha1::Sha1;
+use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
 
 /// Pieces sampled at most when checking saved progress, besides one per file.
 const SPOT_CHECKS: usize = 64;

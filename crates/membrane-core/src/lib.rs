@@ -17,7 +17,7 @@ use std::{
 
 use anyhow::Context;
 use membrane_engine::bt::{
-    ListenerMode, ListenerOptions, ManagedTorrent, TorrentStatsState, limits::LimitsConfig,
+    ListenerMode, ListenerOptions, Torrent, TorrentStatsState, limits::LimitsConfig,
 };
 use membrane_engine::session::{AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
 use tokio::{runtime::Runtime, task::AbortHandle};
@@ -27,8 +27,8 @@ mod memory;
 pub mod port;
 mod source;
 pub use detail::{
-    Cell, Crypto as PeerCrypto, Detail, File, Peer, Priority, Source as PeerSource, SourceCount, Sources, Tracker,
-    TrackerStatus, Want, tracker_error,
+    Cell, Crypto as PeerCrypto, Detail, File, Peer, Priority, Source as PeerSource, SourceCount,
+    Sources, Tracker, TrackerStatus, Want, tracker_error,
 };
 pub use memory::{Memory, give_back_free_memory, process_memory};
 pub use source::Source;
@@ -243,7 +243,10 @@ pub fn torrent_summary(bytes: &[u8]) -> anyhow::Result<TorrentSummary> {
         .collect();
     Ok(TorrentSummary {
         info_hash,
-        name: info.name().map(|n| n.into_owned()).unwrap_or_else(|| "torrent-content".into()),
+        name: info
+            .name()
+            .map(|n| n.into_owned())
+            .unwrap_or_else(|| "torrent-content".into()),
         piece_length: lengths.default_piece_length(),
         piece_count: lengths.total_pieces(),
         total_bytes: lengths.total_length(),
@@ -254,7 +257,8 @@ pub fn torrent_summary(bytes: &[u8]) -> anyhow::Result<TorrentSummary> {
 /// Writes another app's bitfield as this torrent's fast-resume file, unless the torrent is
 /// already in the list (its own file must not be touched) or the length is wrong.
 fn seed_fast_resume(session: &Session, dir: &std::path::Path, torrent: &[u8], have: &[u8]) {
-    let Ok(t) = membrane_engine::meta::torrent_from_bytes(&bytes::Bytes::copy_from_slice(torrent)) else {
+    let Ok(t) = membrane_engine::meta::torrent_from_bytes(&bytes::Bytes::copy_from_slice(torrent))
+    else {
         return;
     };
     if session.get(t.info_hash.into()).is_some() {
@@ -430,7 +434,10 @@ impl Engine {
         let session = rt.block_on(async {
             let mut so = SessionOptions {
                 membrane_store: store.map(|s| {
-                    Arc::new(s) as Arc<dyn membrane_engine::bt::session_persistence::SessionPersistenceStore>
+                    Arc::new(s)
+                        as Arc<
+                            dyn membrane_engine::bt::session_persistence::SessionPersistenceStore,
+                        >
                 }),
                 // Fast resume keeps a bitfield of finished pieces next to the torrent list,
                 // so a restart only spot-checks a few pieces instead of hashing everything.
@@ -471,13 +478,17 @@ impl Engine {
             };
             // The DHT routing table goes in the state folder with everything else, which an
             // uninstall knows about.
-            so.dht = opts.enable_dht.then(|| membrane_engine::session::DhtSessionConfig {
-                persistence: opts.state_dir.as_ref().map(|d| membrane_engine::bt::dht::DhtPersistenceConfig {
-                    config_filename: Some(d.join("dht.json")),
+            so.dht = opts
+                .enable_dht
+                .then(|| membrane_engine::session::DhtSessionConfig {
+                    persistence: opts.state_dir.as_ref().map(|d| {
+                        membrane_engine::bt::dht::DhtPersistenceConfig {
+                            config_filename: Some(d.join("dht.json")),
+                            ..Default::default()
+                        }
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            });
+                });
             Session::new_with_opts(opts.download_dir.clone(), so).await
         })?;
 
@@ -514,7 +525,10 @@ impl Engine {
 
     /// Change the speed caps (bytes per second, `None` for no cap). Applies at once.
     pub fn set_limits(&self, down: Option<NonZeroU32>, up: Option<NonZeroU32>) {
-        self.session.traffic.set_limits(LimitsConfig { download_bps: down, upload_bps: up });
+        self.session.traffic.set_limits(LimitsConfig {
+            download_bps: down,
+            upload_bps: up,
+        });
     }
 
     /// Saved torrents are still coming back after the start (in the background, so the
@@ -577,7 +591,9 @@ impl Engine {
         let mut list = self.pending.lock().unwrap();
         let task = self.rt.spawn(async move {
             let result = async {
-                if let (Some(have), Source::Bytes(b), Some(dir)) = (&req.have_pieces, &req.source, &state_dir) {
+                if let (Some(have), Source::Bytes(b), Some(dir)) =
+                    (&req.have_pieces, &req.source, &state_dir)
+                {
                     seed_fast_resume(&session, dir, b, have);
                 }
                 let add = req.source.to_add_torrent()?;
@@ -725,9 +741,9 @@ impl Engine {
             self.rt.spawn(async move {
                 // A torrent paused during its check is still "initializing".
                 let can_start = t.with_state(|s| match s {
-                    membrane_engine::bt::ManagedTorrentState::Paused(_)
-                    | membrane_engine::bt::ManagedTorrentState::Error(_) => true,
-                    membrane_engine::bt::ManagedTorrentState::Initializing(_) => t.is_paused(),
+                    membrane_engine::bt::TorrentState::Paused(_)
+                    | membrane_engine::bt::TorrentState::Error(_) => true,
+                    membrane_engine::bt::TorrentState::Checking(_) => t.is_paused(),
                     _ => false,
                 });
                 if !can_start {
@@ -777,7 +793,14 @@ impl Engine {
     pub fn detail(&self, id: usize, want: Want) -> Option<Detail> {
         let t = self.torrents(&[id]).pop()?;
         let high = t.shared().membrane.high_priority_files();
-        Some(detail::build(&self.session, id, &t, want, &self.peer_speeds, &high))
+        Some(detail::build(
+            &self.session,
+            id,
+            &t,
+            want,
+            &self.peer_speeds,
+            &high,
+        ))
     }
 
     /// The folder a torrent's files are saved in (for multi-file torrents, usually the
@@ -793,7 +816,10 @@ impl Engine {
         let folder = t.output_folder().to_owned();
         let files = file_paths(&t).ok()?;
         match file {
-            Some(i) => files.into_iter().find(|(k, _)| *k == i).map(|(_, rel)| folder.join(rel)),
+            Some(i) => files
+                .into_iter()
+                .find(|(k, _)| *k == i)
+                .map(|(_, rel)| folder.join(rel)),
             None if files.len() == 1 => Some(folder.join(&files[0].1)),
             None => Some(folder),
         }
@@ -902,13 +928,16 @@ impl Engine {
         if let Some(t) = self.torrents(&[id]).pop() {
             t.membrane_set_sequential(on);
             let session = self.session.clone();
-            self.rt.spawn(async move { session.membrane_save(&t).await });
+            self.rt
+                .spawn(async move { session.membrane_save(&t).await });
         }
     }
 
     /// Whether a torrent downloads its pieces in order.
     pub fn sequential(&self, id: usize) -> bool {
-        self.torrents(&[id]).pop().is_some_and(|t| t.membrane_sequential())
+        self.torrents(&[id])
+            .pop()
+            .is_some_and(|t| t.membrane_sequential())
     }
 
     /// A torrent's own speed caps (bytes per second, `None` for none), on top of the
@@ -966,22 +995,26 @@ impl Engine {
             .flatten();
         let session = self.session.clone();
         self.rt.spawn(async move {
-            let result = session.membrane_change_files(&t, move |from, renamed| {
-                let (src, dst) = (from.join(&rel), from.join(&new_rel));
-                if src.exists()
-                    && let Err(e) = std::fs::rename(&src, &dst)
-                {
-                    return (from, Err(e).with_context(|| format!("renaming {}", src.display())));
-                }
-                // Back to the torrent's own name: no entry needed.
-                if original.as_ref() == Some(&new_rel) {
-                    renamed.remove(&file);
-                } else {
-                    renamed.insert(file, new_rel);
-                }
-                (from, Ok(()))
-            })
-            .await;
+            let result = session
+                .membrane_change_files(&t, move |from, renamed| {
+                    let (src, dst) = (from.join(&rel), from.join(&new_rel));
+                    if src.exists()
+                        && let Err(e) = std::fs::rename(&src, &dst)
+                    {
+                        return (
+                            from,
+                            Err(e).with_context(|| format!("renaming {}", src.display())),
+                        );
+                    }
+                    // Back to the torrent's own name: no entry needed.
+                    if original.as_ref() == Some(&new_rel) {
+                        renamed.remove(&file);
+                    } else {
+                        renamed.insert(file, new_rel);
+                    }
+                    (from, Ok(()))
+                })
+                .await;
             done(result);
         });
     }
@@ -1069,7 +1102,7 @@ impl Engine {
         });
     }
 
-    fn torrents(&self, ids: &[usize]) -> Vec<Arc<ManagedTorrent>> {
+    fn torrents(&self, ids: &[usize]) -> Vec<Arc<Torrent>> {
         ids.iter()
             .filter(|&&id| id < PENDING_ID_BASE)
             .filter_map(|&id| self.session.get(id.into()))
@@ -1142,7 +1175,7 @@ impl Drop for Engine {
     }
 }
 
-async fn relocate(session: &Arc<Session>, t: Arc<ManagedTorrent>, to: PathBuf) -> anyhow::Result<PathBuf> {
+async fn relocate(session: &Arc<Session>, t: Arc<Torrent>, to: PathBuf) -> anyhow::Result<PathBuf> {
     if t.output_folder() == to {
         return Ok(to);
     }
@@ -1163,14 +1196,22 @@ async fn relocate(session: &Arc<Session>, t: Arc<ManagedTorrent>, to: PathBuf) -
 
 /// Every file of a torrent as (index, path inside its folder), padding left out and
 /// renamed files under their new names.
-fn file_paths(t: &ManagedTorrent) -> anyhow::Result<Vec<(usize, PathBuf)>> {
+fn file_paths(t: &Torrent) -> anyhow::Result<Vec<(usize, PathBuf)>> {
     let renamed = t.shared().membrane_renamed_files();
     t.with_metadata(|m| {
         m.info
             .iter_file_details()
             .enumerate()
             .filter(|(_, f)| !f.attrs().padding)
-            .map(|(i, f)| (i, renamed.get(&i).cloned().unwrap_or_else(|| f.filename.to_pathbuf())))
+            .map(|(i, f)| {
+                (
+                    i,
+                    renamed
+                        .get(&i)
+                        .cloned()
+                        .unwrap_or_else(|| f.filename.to_pathbuf()),
+                )
+            })
             .collect()
     })
     .context("the torrent has no file list yet")
@@ -1181,7 +1222,9 @@ fn check_file_name(name: &str) -> anyhow::Result<()> {
     if name.is_empty() || name == "." || name == ".." {
         anyhow::bail!("the name is empty");
     }
-    if let Some(c) = name.chars().find(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()) {
+    if let Some(c) = name.chars().find(|c| {
+        matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+    }) {
         anyhow::bail!("a file name can't contain {c}");
     }
     if name.ends_with(' ') || name.ends_with('.') {
@@ -1212,7 +1255,11 @@ pub struct CreateRequest {
 /// Move `files` (paths inside the torrent) from one folder to another, then remove the
 /// folders left empty. Rename where possible, else copy and delete (another drive).
 /// On failure, files already moved are put back.
-fn move_files(from: &std::path::Path, to: &std::path::Path, files: &[PathBuf]) -> anyhow::Result<()> {
+fn move_files(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    files: &[PathBuf],
+) -> anyhow::Result<()> {
     let mut done: Vec<&PathBuf> = Vec::new();
     let one = |src: &std::path::Path, dst: &std::path::Path| -> std::io::Result<()> {
         if let Some(dir) = dst.parent() {
@@ -1243,7 +1290,12 @@ fn move_files(from: &std::path::Path, to: &std::path::Path, files: &[PathBuf]) -
     // Empty folders the torrent made, deepest first; the folder itself last.
     let mut dirs: Vec<PathBuf> = files
         .iter()
-        .flat_map(|f| f.ancestors().skip(1).map(|a| from.join(a)).collect::<Vec<_>>())
+        .flat_map(|f| {
+            f.ancestors()
+                .skip(1)
+                .map(|a| from.join(a))
+                .collect::<Vec<_>>()
+        })
         .collect();
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     dirs.dedup();
@@ -1253,7 +1305,7 @@ fn move_files(from: &std::path::Path, to: &std::path::Path, files: &[PathBuf]) -
     Ok(())
 }
 
-fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
+fn row(id: usize, t: &Torrent) -> TorrentRow {
     let stats = t.stats();
     let name = t
         .name()
@@ -1305,7 +1357,10 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
             .with_metadata(|m| match m.info.is_multi_file() {
                 true => Shape::Folder,
                 false => Shape::File(
-                    m.file_infos.first().map(|f| f.relative_filename.to_string_lossy().into_owned()).unwrap_or_default(),
+                    m.file_infos
+                        .first()
+                        .map(|f| f.relative_filename.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
                 ),
             })
             .unwrap_or_default(),
@@ -1365,7 +1420,11 @@ mod tests {
         std::fs::create_dir_all(from.join("disc 1")).unwrap();
         std::fs::write(from.join("disc 1/a.flac"), b"aaa").unwrap();
         std::fs::write(from.join("notes.txt"), b"n").unwrap();
-        let files = vec!["disc 1/a.flac".into(), "notes.txt".into(), "skipped.bin".into()];
+        let files = vec![
+            "disc 1/a.flac".into(),
+            "notes.txt".into(),
+            "skipped.bin".into(),
+        ];
         super::move_files(&from, &to, &files).unwrap();
         assert_eq!(std::fs::read(to.join("disc 1/a.flac")).unwrap(), b"aaa");
         assert!(to.join("notes.txt").exists());
@@ -1384,7 +1443,9 @@ mod tests {
             "Files missing"
         );
         assert_eq!(
-            friendly_error("fatal error: files changed: \"/x/Starfall/a.flac\" was changed by another program"),
+            friendly_error(
+                "fatal error: files changed: \"/x/Starfall/a.flac\" was changed by another program"
+            ),
             "Files changed by another program"
         );
         assert_eq!(

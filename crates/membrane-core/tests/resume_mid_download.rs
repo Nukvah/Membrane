@@ -8,9 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_engine::bt::{CreateTorrentOptions, ListenerMode, ListenerOptions, limits::LimitsConfig, storage::StorageFactoryExt};
-use membrane_engine::session::{Session, SessionOptions};
 use membrane_core::{Engine, EngineOptions, Status, TorrentRow};
+use membrane_engine::bt::{
+    CreateTorrentOptions, ListenerMode, ListenerOptions, limits::LimitsConfig,
+    storage::StorageFactoryExt,
+};
+use membrane_engine::session::{Session, SessionOptions};
 
 const SIZE: usize = 12 * 1024 * 1024;
 const SEED_PORT: u16 = 17251;

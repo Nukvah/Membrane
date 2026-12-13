@@ -119,7 +119,11 @@ impl Lengths {
     }
 
     pub const fn piece_length(&self, index: ValidPieceIndex) -> u32 {
-        if index.0 == self.last_piece_id { self.last_piece_length } else { self.piece_length }
+        if index.0 == self.last_piece_id {
+            self.last_piece_length
+        } else {
+            self.piece_length
+        }
     }
     pub const fn piece_offset(&self, index: ValidPieceIndex) -> u64 {
         index.0 as u64 * self.piece_length as u64
@@ -143,7 +147,10 @@ impl Lengths {
         let l = *self;
         (0..self.total_pieces()).map(move |i| {
             let piece_index = ValidPieceIndex(i);
-            PieceInfo { piece_index, len: l.piece_length(piece_index) }
+            PieceInfo {
+                piece_index,
+                len: l.piece_length(piece_index),
+            }
         })
     }
 
@@ -158,7 +165,10 @@ impl Lengths {
         first..end.div_ceil(self.piece_length as u64) as u32
     }
 
-    pub fn iter_chunk_infos(&self, index: ValidPieceIndex) -> impl DoubleEndedIterator<Item = ChunkInfo> + 'static {
+    pub fn iter_chunk_infos(
+        &self,
+        index: ValidPieceIndex,
+    ) -> impl DoubleEndedIterator<Item = ChunkInfo> + 'static {
         let len = self.piece_length(index);
         let first = index.0 * self.chunks_per_piece;
         (0..len.div_ceil(CHUNK_SIZE)).map(move |i| {

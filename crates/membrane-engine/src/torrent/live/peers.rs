@@ -77,7 +77,8 @@ pub(crate) struct PeerCountersAtomic {
 impl PeerCountersAtomic {
     pub(crate) fn on_piece_completed(&self, piece_len: u64, elapsed: Duration) {
         let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-        self.total_piece_download_ms.fetch_add(ms, Ordering::Release);
+        self.total_piece_download_ms
+            .fetch_add(ms, Ordering::Release);
         self.downloaded_and_checked_pieces
             .fetch_add(1, Ordering::Release);
         self.downloaded_and_checked_bytes
@@ -520,7 +521,12 @@ impl PeerStates {
         Some(p)
     }
 
-    pub fn update_bitfield(&self, addr: SocketAddr, bitfield: BF, total_pieces: usize) -> Option<()> {
+    pub fn update_bitfield(
+        &self,
+        addr: SocketAddr,
+        bitfield: BF,
+        total_pieces: usize,
+    ) -> Option<()> {
         self.with_live_mut(addr, "bitfield", |live| {
             if let Some(a) = &self.availability {
                 a.remove(&live.bitfield);
@@ -542,7 +548,10 @@ impl PeerStates {
 
     /// Moves a queued peer to connecting. `None` when it connected to us while it waited
     /// in the queue, so it is live (or connecting) already.
-    pub fn mark_peer_connecting(&self, addr: SocketAddr) -> crate::bt::Result<Option<(PeerRx, PeerTx)>> {
+    pub fn mark_peer_connecting(
+        &self,
+        addr: SocketAddr,
+    ) -> crate::bt::Result<Option<(PeerRx, PeerTx)>> {
         self.with_peer_mut(addr, "connecting", |p| p.start_connecting(self))
             .ok_or(Error::BugPeerNotFound)
     }
@@ -598,10 +607,14 @@ mod tests {
         assert_eq!(live_seeders(&peers), 0);
         peers.update_bitfield(addr, bits(0), TOTAL_PIECES).unwrap();
         assert_eq!(live_seeders(&peers), 0);
-        peers.update_bitfield(addr, bits(0xff), TOTAL_PIECES).unwrap();
+        peers
+            .update_bitfield(addr, bits(0xff), TOTAL_PIECES)
+            .unwrap();
         assert_eq!(live_seeders(&peers), 1);
         // Not counted twice.
-        peers.update_bitfield(addr, bits(0xff), TOTAL_PIECES).unwrap();
+        peers
+            .update_bitfield(addr, bits(0xff), TOTAL_PIECES)
+            .unwrap();
         assert_eq!(live_seeders(&peers), 1);
         peers.drop_peer(addr).unwrap();
         assert_eq!(live_seeders(&peers), 0);
@@ -628,7 +641,9 @@ mod tests {
     fn seeder_is_uncounted_when_peer_leaves_live_state() {
         let peers = table();
         let (addr, _rx) = add_live_peer(&peers, "127.0.0.1:1234");
-        peers.update_bitfield(addr, bits(0xff), TOTAL_PIECES).unwrap();
+        peers
+            .update_bitfield(addr, bits(0xff), TOTAL_PIECES)
+            .unwrap();
         assert_eq!(live_seeders(&peers), 1);
         peers
             .with_peer_mut(addr, "test", |p| p.set_not_needed(&peers))
@@ -666,7 +681,9 @@ mod tests {
         let peers = table();
         let (tx, _rx) = unbounded_channel();
         let addr: SocketAddr = "127.0.0.1:1236".parse().unwrap();
-        peers.add_incoming(addr, tx.clone(), ConnectionKind::Utp).unwrap();
+        peers
+            .add_incoming(addr, tx.clone(), ConnectionKind::Utp)
+            .unwrap();
         let s = peers.stats();
         assert_eq!((s.seen, s.live, s.live_utp), (1, 1, 1));
         assert!(peers.add_incoming(addr, tx, ConnectionKind::Utp).is_err());

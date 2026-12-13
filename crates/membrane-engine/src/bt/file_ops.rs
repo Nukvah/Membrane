@@ -1,10 +1,10 @@
 // Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 use std::marker::PhantomData;
 
-use anyhow::Context;
-use crate::meta::{ChunkInfo, ValidPieceIndex};
 use crate::meta::sha1::Sha1;
+use crate::meta::{ChunkInfo, ValidPieceIndex};
 use crate::wire::msg::{Piece, Split};
+use anyhow::Context;
 use tracing::{trace, warn};
 
 use crate::bt::{
@@ -110,10 +110,7 @@ impl<'a> FileOps<'a> {
             absolute_offset = 0;
         }
 
-        match self
-            .torrent
-            .compare_hash(piece_index.get(), h.finish())
-        {
+        match self.torrent.compare_hash(piece_index.get(), h.finish()) {
             Some(true) => {
                 trace!("piece={} hash matches", piece_index);
                 Ok(true)
@@ -211,7 +208,9 @@ impl<'a> FileOps<'a> {
                 to_write,
                 absolute_offset
             );
-            let [x, y] = data.take(to_write).context("bug: block shorter than counted")?;
+            let [x, y] = data
+                .take(to_write)
+                .context("bug: block shorter than counted")?;
             let slices = [std::io::IoSlice::new(x), std::io::IoSlice::new(y)];
             if !file_info.attrs.padding {
                 let written = self
@@ -241,12 +240,12 @@ mod tests {
     use std::{io::IoSlice, path::Path};
 
     use crate::meta::{CHUNK_SIZE, TorrentInfo};
-    use parking_lot::Mutex;
     use crate::wire::msg::Piece;
+    use parking_lot::Mutex;
 
     use super::FileOps;
     use crate::bt::{
-        ManagedTorrentShared, TorrentMetadata, storage::TorrentStorage, type_aliases::FileInfos,
+        TorrentMetadata, TorrentShared, storage::TorrentStorage, type_aliases::FileInfos,
     };
 
     /// Remembers which files each read and write touched, and how many bytes.
@@ -254,7 +253,7 @@ mod tests {
     struct Recorder(Mutex<Vec<(usize, usize)>>);
 
     impl TorrentStorage for Recorder {
-        fn init(&mut self, _: &ManagedTorrentShared, _: &TorrentMetadata) -> anyhow::Result<()> {
+        fn init(&mut self, _: &TorrentShared, _: &TorrentMetadata) -> anyhow::Result<()> {
             Ok(())
         }
         fn pread_exact(&self, file_id: usize, _: u64, buf: &mut [u8]) -> anyhow::Result<()> {
@@ -291,10 +290,7 @@ mod tests {
 
     /// Two files of one piece (two blocks) each: "Starfall/a.bin" ends exactly where the
     /// second piece and "Starfall/b.bin" start.
-    fn two_files() -> (
-        TorrentInfo,
-        FileInfos,
-    ) {
+    fn two_files() -> (TorrentInfo, FileInfos) {
         let piece = CHUNK_SIZE * 2;
         let info = [
             format!(

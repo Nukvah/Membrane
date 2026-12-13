@@ -25,8 +25,8 @@ use crate::bt::peer_wire::{
     WireConnect, WireCrypto, WireHandler, WirePeer, WriterRequest,
 };
 use crate::bt::{Error, Result};
-use anyhow::{Context, bail};
 use crate::meta::{Id20, ValidPieceIndex};
+use anyhow::{Context, bail};
 use tokio::io::AsyncReadExt;
 
 pub use crypto::Encryption;

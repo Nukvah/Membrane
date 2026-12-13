@@ -133,7 +133,9 @@ impl TorrentInfo {
         if v.dict().is_none() {
             return Err(MetaError::NotADict);
         }
-        let piece_length = v.int_of::<u32>("piece length").ok_or(MetaError::Missing("piece length"))?;
+        let piece_length = v
+            .int_of::<u32>("piece length")
+            .ok_or(MetaError::Missing("piece length"))?;
         let pieces = v.bytes_of("pieces").ok_or(MetaError::Missing("pieces"))?;
         let name = v.bytes_of("name");
         let private = v.get("private").and_then(Value::int) == Some(1);
@@ -143,8 +145,15 @@ impl TorrentInfo {
         let attrs = |d: &Value| FileDetailsAttrs::parse(d.bytes_of("attr").unwrap_or_default());
         let multi_file = match (v.get("length"), v.get("files")) {
             (Some(len), None) => {
-                let len = len.int().and_then(|n| u64::try_from(n).ok()).ok_or(MetaError::BadField("length"))?;
-                files.push(FileEntry { len, parts: 0..0, attrs: attrs(&v) });
+                let len = len
+                    .int()
+                    .and_then(|n| u64::try_from(n).ok())
+                    .ok_or(MetaError::BadField("length"))?;
+                files.push(FileEntry {
+                    len,
+                    parts: 0..0,
+                    attrs: attrs(&v),
+                });
                 false
             }
             (None, Some(list)) => {
@@ -153,19 +162,34 @@ impl TorrentInfo {
                     return Err(MetaError::NoFiles);
                 }
                 for f in list {
-                    let len = f.int_of::<u64>("length").ok_or(MetaError::BadField("files.length"))?;
-                    let path = f.get("path").and_then(Value::list).ok_or(MetaError::BadField("files.path"))?;
+                    let len = f
+                        .int_of::<u64>("length")
+                        .ok_or(MetaError::BadField("files.length"))?;
+                    let path = f
+                        .get("path")
+                        .and_then(Value::list)
+                        .ok_or(MetaError::BadField("files.path"))?;
                     let start = parts.len() as u32;
                     for p in path {
-                        parts.push(span(&raw, p.bytes().ok_or(MetaError::BadField("files.path"))?));
+                        parts.push(span(
+                            &raw,
+                            p.bytes().ok_or(MetaError::BadField("files.path"))?,
+                        ));
                     }
-                    files.push(FileEntry { len, parts: start..parts.len() as u32, attrs: attrs(f) });
+                    files.push(FileEntry {
+                        len,
+                        parts: start..parts.len() as u32,
+                        attrs: attrs(f),
+                    });
                 }
                 true
             }
             _ => return Err(MetaError::BothSingleAndMulti),
         };
-        let total: u64 = files.iter().try_fold(0u64, |a, f| a.checked_add(f.len)).ok_or(MetaError::TooManyPieces)?;
+        let total: u64 = files
+            .iter()
+            .try_fold(0u64, |a, f| a.checked_add(f.len))
+            .ok_or(MetaError::TooManyPieces)?;
         let lengths = Lengths::new(total, piece_length)?;
         // Extra hashes are ignored, like libtorrent does; too few can't work.
         if !pieces.len().is_multiple_of(20) || pieces.len() < lengths.total_pieces() as usize * 20 {
@@ -241,10 +265,16 @@ impl TorrentInfo {
     }
 
     pub fn name(&self) -> Option<Cow<'_, str>> {
-        self.name.as_ref().map(|n| self.encoding.decode(self.bytes(n)).0).filter(|n| !n.is_empty())
+        self.name
+            .as_ref()
+            .map(|n| self.encoding.decode(self.bytes(n)).0)
+            .filter(|n| !n.is_empty())
     }
 
-    pub fn name_or_else<'a, D: Into<Cow<'a, str>>>(&'a self, default: impl Fn() -> D) -> Cow<'a, str> {
+    pub fn name_or_else<'a, D: Into<Cow<'a, str>>>(
+        &'a self,
+        default: impl Fn() -> D,
+    ) -> Cow<'a, str> {
         self.name().unwrap_or_else(|| default().into())
     }
 
@@ -273,7 +303,13 @@ impl TorrentInfo {
 
     /// Always at least one file.
     pub fn iter_file_details(&self) -> impl Iterator<Item = FileDetails<'_>> {
-        self.files.iter().map(move |f| FileDetails { filename: FileName { info: self, entry: f }, len: f.len })
+        self.files.iter().map(move |f| FileDetails {
+            filename: FileName {
+                info: self,
+                entry: f,
+            },
+            len: f.len,
+        })
     }
 
     pub fn iter_file_lengths(&self) -> impl Iterator<Item = u64> + '_ {
@@ -285,7 +321,11 @@ impl TorrentInfo {
         self.iter_file_details().scan(0u64, move |at, details| {
             let offset = *at;
             *at += details.len;
-            Some(FileDetailsExt { pieces: self.lengths.iter_pieces_within_offset(offset, details.len), details, offset })
+            Some(FileDetailsExt {
+                pieces: self.lengths.iter_pieces_within_offset(offset, details.len),
+                details,
+                offset,
+            })
         })
     }
 }
@@ -325,10 +365,15 @@ pub struct FileName<'a> {
 impl<'a> FileName<'a> {
     pub fn iter_components_bytes(&self) -> impl Iterator<Item = &'a [u8]> + use<'a> {
         let info = self.info;
-        let single = (!info.multi_file)
-            .then(|| info.name.as_ref().map_or(&b"torrent-content"[..], |n| info.bytes(n)));
+        let single = (!info.multi_file).then(|| {
+            info.name
+                .as_ref()
+                .map_or(&b"torrent-content"[..], |n| info.bytes(n))
+        });
         let parts = &info.parts[self.entry.parts.start as usize..self.entry.parts.end as usize];
-        single.into_iter().chain(parts.iter().map(move |p| info.bytes(p)))
+        single
+            .into_iter()
+            .chain(parts.iter().map(move |p| info.bytes(p)))
     }
 
     /// Decoded with the torrent's detected encoding; bad bytes become U+FFFD.
@@ -393,7 +438,11 @@ mod tests {
         assert_eq!(t.trackers, [Bytes::from_static(b"http://tracker.example")]);
         assert_eq!(t.info.name().as_deref(), Some("Starfall.iso"));
         assert!(!t.info.is_multi_file() && !t.info.private());
-        let files: Vec<_> = t.info.iter_file_details().map(|f| (f.filename.to_vec(), f.len)).collect();
+        let files: Vec<_> = t
+            .info
+            .iter_file_details()
+            .map(|f| (f.filename.to_vec(), f.len))
+            .collect();
         assert_eq!(files, [(vec!["Starfall.iso".to_string()], 40000)]);
         assert_eq!(t.info.lengths().total_pieces(), 2);
         assert_eq!(t.info.compare_hash(1, [7; 20]), Some(true));
@@ -413,7 +462,18 @@ mod tests {
         let t = torrent_from_bytes(&file(top, &i, "\n")).unwrap();
         assert_eq!(t.trackers.len(), 2);
         assert!(t.info.is_multi_file() && t.info.private());
-        let f: Vec<_> = t.info.iter_file_details_ext().map(|f| (f.details.filename.to_pathbuf(), f.offset, f.pieces, f.details.attrs().padding)).collect();
+        let f: Vec<_> = t
+            .info
+            .iter_file_details_ext()
+            .map(|f| {
+                (
+                    f.details.filename.to_pathbuf(),
+                    f.offset,
+                    f.pieces,
+                    f.details.attrs().padding,
+                )
+            })
+            .collect();
         assert_eq!(f[0], (PathBuf::from("a").join("x.bin"), 0, 0..1, false));
         assert!(f[1].3);
         assert_eq!(f[2], (PathBuf::from("y.bin"), 32768, 1..2, false));
@@ -437,11 +497,21 @@ mod tests {
 
     #[test]
     fn refuses_broken_ones() {
-        let bad = |body: &str, total| TorrentInfo::from_bytes(info(body, total).into()).unwrap_err().to_string();
+        let bad = |body: &str, total| {
+            TorrentInfo::from_bytes(info(body, total).into())
+                .unwrap_err()
+                .to_string()
+        };
         assert!(bad("5:filesld6:lengthi1e4:pathl2:..eee4:name1:x", 1).contains("traversal"));
         let e = bad("5:filesld6:lengthi1e4:pathl3:a/beee4:name1:x", 1);
         assert!(e.contains("separator"), "{e}");
-        assert!(bad("5:filesld6:lengthi1e4:pathl1:aeed6:lengthi1e4:pathl1:aeee4:name1:x", 2).contains("duplicate"));
+        assert!(
+            bad(
+                "5:filesld6:lengthi1e4:pathl1:aeed6:lengthi1e4:pathl1:aeee4:name1:x",
+                2
+            )
+            .contains("duplicate")
+        );
         assert!(bad("5:filesle4:name1:x", 1).contains("no files"));
         assert!(bad("5:filesld6:lengthi1e4:pathleee4:name1:x", 1).contains("no name"));
         assert!(bad("6:lengthi0e4:name1:x", 1).contains("0 length"));

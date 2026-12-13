@@ -37,22 +37,30 @@ pub struct Guard {
 impl Guard {
     /// A guard that keeps nothing (`--no-state`): every start is on its own.
     pub fn none() -> Self {
-        Self { _lock: None, listener: None, token: String::new() }
+        Self {
+            _lock: None,
+            listener: None,
+            token: String::new(),
+        }
     }
 
     /// Call `on_message` (on a background thread) with the arguments of every later start.
     /// No arguments means "show the window".
     pub fn listen(&mut self, on_message: impl Fn(Vec<String>) + Send + 'static) {
-        let Some(listener) = self.listener.take() else { return };
+        let Some(listener) = self.listener.take() else {
+            return;
+        };
         let token = self.token.clone();
-        let spawned = std::thread::Builder::new().name("instance".into()).spawn(move || {
-            for stream in listener.incoming().flatten() {
-                match read_message(stream, &token) {
-                    Some(args) => on_message(args),
-                    None => tracing::info!("ignored a message on the instance port"),
+        let spawned = std::thread::Builder::new()
+            .name("instance".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    match read_message(stream, &token) {
+                        Some(args) => on_message(args),
+                        None => tracing::info!("ignored a message on the instance port"),
+                    }
                 }
-            }
-        });
+            });
         if let Err(e) = spawned {
             tracing::warn!("instance listener: {e}");
         }
@@ -87,13 +95,20 @@ pub fn claim(state: &Path, args: &[String], quiet: bool) -> anyhow::Result<Claim
     let port = listener.local_addr()?.port();
     let token = random_token();
     write_private(&state.join("instance"), &format!("{port} {token}\n"))?;
-    Ok(Claim::First(Guard { _lock: Some(lock), listener: Some(listener), token }))
+    Ok(Claim::First(Guard {
+        _lock: Some(lock),
+        listener: Some(listener),
+        token,
+    }))
 }
 
 /// Ask the Membrane running for `state` to quit and wait until it has let go of the folder
 /// (an installer replacing the program needs it gone). `Ok(false)`: none was running.
 pub fn quit_running(state: &Path, wait: Duration) -> anyhow::Result<bool> {
-    let Ok(lock) = File::options().write(true).open(state.join("instance.lock")) else {
+    let Ok(lock) = File::options()
+        .write(true)
+        .open(state.join("instance.lock"))
+    else {
         return Ok(false);
     };
     if lock.try_lock().is_ok() {
@@ -118,7 +133,12 @@ pub fn quit_running(state: &Path, wait: Duration) -> anyhow::Result<bool> {
 /// Started by the updater (`--after-update`): wait, up to `wait`, for the old Membrane to let
 /// go of `state`, so this start becomes the first instance instead of handing over to it.
 pub fn wait_until_free(state: &Path, wait: Duration) {
-    let Ok(lock) = File::options().write(true).open(state.join("instance.lock")) else { return };
+    let Ok(lock) = File::options()
+        .write(true)
+        .open(state.join("instance.lock"))
+    else {
+        return;
+    };
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
         if lock.try_lock().is_ok() {
@@ -171,7 +191,10 @@ fn read_message(mut stream: TcpStream, token: &str) -> Option<Vec<String>> {
     if lines.next()?.ok()? != token {
         return None;
     }
-    let args: Vec<String> = lines.map_while(Result::ok).filter(|l| !l.is_empty()).collect();
+    let args: Vec<String> = lines
+        .map_while(Result::ok)
+        .filter(|l| !l.is_empty())
+        .collect();
     let _ = stream.write_all(b"ok\n");
     Some(args)
 }
@@ -198,7 +221,12 @@ fn random_token() -> String {
     for i in 0..2u64 {
         let mut h = std::hash::RandomState::new().build_hasher();
         h.write_u64(i);
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
+        );
         h.write_u32(std::process::id());
         out.push_str(&format!("{:016x}", h.finish()));
     }
@@ -237,13 +265,22 @@ mod tests {
     fn second_start_hands_over_its_arguments() {
         let dir = std::env::temp_dir().join(format!("membrane-instance-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let Claim::First(mut guard) = claim(&dir, &[], false).unwrap() else { panic!("first") };
+        let Claim::First(mut guard) = claim(&dir, &[], false).unwrap() else {
+            panic!("first")
+        };
         let (tx, rx) = mpsc::channel();
         guard.listen(move |args| tx.send(args).unwrap());
 
-        let magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Starfall".to_owned();
-        assert!(matches!(claim(&dir, std::slice::from_ref(&magnet), false).unwrap(), Claim::Handed));
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![magnet]);
+        let magnet =
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Starfall".to_owned();
+        assert!(matches!(
+            claim(&dir, std::slice::from_ref(&magnet), false).unwrap(),
+            Claim::Handed
+        ));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            vec![magnet]
+        );
         assert!(matches!(claim(&dir, &[], false).unwrap(), Claim::Handed));
         assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_empty());
 
@@ -257,8 +294,12 @@ mod tests {
 
         // --quit hands over the quit message and waits for the lock.
         let dir2 = dir.clone();
-        let quitter = std::thread::spawn(move || quit_running(&dir2, Duration::from_secs(5)).unwrap());
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![QUIT.to_owned()]);
+        let quitter =
+            std::thread::spawn(move || quit_running(&dir2, Duration::from_secs(5)).unwrap());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            vec![QUIT.to_owned()]
+        );
         drop(guard);
         assert!(quitter.join().unwrap());
         assert!(!quit_running(&dir, Duration::from_secs(1)).unwrap());

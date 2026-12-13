@@ -50,9 +50,9 @@ mod tree_model;
 mod update;
 mod update_view;
 mod usage;
-mod welcome;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland_drop;
+mod welcome;
 mod window_state;
 
 use std::{
@@ -100,7 +100,8 @@ fn main() -> anyhow::Result<()> {
 
     raise_open_file_limit();
     // How long each part of the start takes, in the log (RUST_LOG=membrane=info, the default).
-    let step = |what: &str| tracing::info!("start: {what} at {} ms", launched.elapsed().as_millis());
+    let step =
+        |what: &str| tracing::info!("start: {what} at {} ms", launched.elapsed().as_millis());
 
     let mut dir: Option<PathBuf> = None;
     let mut state: Option<PathBuf> = paths::state_dir();
@@ -190,7 +191,10 @@ fn main() -> anyhow::Result<()> {
                     .collect()
             })
             .unwrap_or_default(),
-        env_limits: (env_limit("MEMBRANE_DOWN_LIMIT"), env_limit("MEMBRANE_UP_LIMIT")),
+        env_limits: (
+            env_limit("MEMBRANE_DOWN_LIMIT"),
+            env_limit("MEMBRANE_UP_LIMIT"),
+        ),
     };
     let engine = Rc::new(Engine::start(base.options(&store.settings))?);
     // Saved torrents come back in the background; the log says when they're all in.
@@ -280,8 +284,10 @@ fn main() -> anyhow::Result<()> {
     update_view::push_settings(&app, &ui);
     app.detail.attach(&ui);
     app.import.attach(&ui);
-    ui.global::<SettingsData>().set_controllers(ModelRc::from(app.controllers_model.clone()));
-    ui.global::<SettingsData>().set_remotes(ModelRc::from(app.remotes_model.clone()));
+    ui.global::<SettingsData>()
+        .set_controllers(ModelRc::from(app.controllers_model.clone()));
+    ui.global::<SettingsData>()
+        .set_remotes(ModelRc::from(app.remotes_model.clone()));
     ui.set_side_computers(ModelRc::from(app.computers_model.clone()));
     ui.set_torrents(ModelRc::from(app.rows_model.clone()));
     ui.set_side_statuses(ModelRc::from(app.statuses_model.clone()));
@@ -486,7 +492,11 @@ fn wire(ui: &AppWindow) {
             if app.viewing.is_some() {
                 return;
             }
-            if let Some(path) = app.list.focused().and_then(|r| app.engine().local_path(r.id, None)) {
+            if let Some(path) = app
+                .list
+                .focused()
+                .and_then(|r| app.engine().local_path(r.id, None))
+            {
                 open::reveal(&path);
             }
         })
@@ -529,7 +539,10 @@ fn wire(ui: &AppWindow) {
         with_app(move |app, ui| {
             let ids = std::mem::take(&mut app.remove_ids);
             if app.viewing.is_some() {
-                app.send_viewed("/api/remove", serde_json::json!({ "ids": ids, "delete_files": delete }));
+                app.send_viewed(
+                    "/api/remove",
+                    serde_json::json!({ "ids": ids, "delete_files": delete }),
+                );
             } else {
                 app.remove_torrents(&ids, delete);
             }
@@ -579,7 +592,10 @@ fn wire(ui: &AppWindow) {
     ui.on_add_browse_folder(|| with_app(|app, ui| app.browse_folder(ui)));
     ui.on_add_pick_favorite(|i| {
         with_app(move |app, ui| {
-            if let Some(p) = usize::try_from(i).ok().and_then(|i| app.favorites.list.get(i)) {
+            if let Some(p) = usize::try_from(i)
+                .ok()
+                .and_then(|i| app.favorites.list.get(i))
+            {
                 ui.set_add_save_dir(p.display().to_string().into());
                 app.push_add(ui);
             }
@@ -623,12 +639,24 @@ fn wire_detail(ui: &AppWindow) {
         app.detail.push_sorts(&ui.global::<DetailData>());
         app.push_detail(ui);
     }
-    d.on_tracker_sort_pick(|k| with_app(move |app, ui| resort(ui, app, |v| v.sort_trackers(k.max(0) as usize))));
-    d.on_tracker_sort_order(|desc| with_app(move |app, ui| resort(ui, app, |v| v.tracker_sort.desc = desc)));
-    d.on_peer_sort_pick(|k| with_app(move |app, ui| resort(ui, app, |v| v.sort_peers(k.max(0) as usize))));
-    d.on_peer_sort_order(|desc| with_app(move |app, ui| resort(ui, app, |v| v.peer_sort.desc = desc)));
-    d.on_file_sort_pick(|k| with_app(move |app, ui| resort(ui, app, |v| v.sort_files(Some(k.max(0) as usize), None))));
-    d.on_file_sort_order(|desc| with_app(move |app, ui| resort(ui, app, |v| v.sort_files(None, Some(desc)))));
+    d.on_tracker_sort_pick(|k| {
+        with_app(move |app, ui| resort(ui, app, |v| v.sort_trackers(k.max(0) as usize)))
+    });
+    d.on_tracker_sort_order(|desc| {
+        with_app(move |app, ui| resort(ui, app, |v| v.tracker_sort.desc = desc))
+    });
+    d.on_peer_sort_pick(|k| {
+        with_app(move |app, ui| resort(ui, app, |v| v.sort_peers(k.max(0) as usize)))
+    });
+    d.on_peer_sort_order(|desc| {
+        with_app(move |app, ui| resort(ui, app, |v| v.peer_sort.desc = desc))
+    });
+    d.on_file_sort_pick(|k| {
+        with_app(move |app, ui| resort(ui, app, |v| v.sort_files(Some(k.max(0) as usize), None)))
+    });
+    d.on_file_sort_order(|desc| {
+        with_app(move |app, ui| resort(ui, app, |v| v.sort_files(None, Some(desc))))
+    });
     d.on_short_names_changed(|on| {
         with_app(move |app, _ui| {
             app.settings.settings.app.short_file_names = on;
@@ -657,15 +685,25 @@ fn wire_detail(ui: &AppWindow) {
         })
     });
     d.on_file_expand(|line| {
-        with_app(move |app, ui| app.detail.expand(line.max(0) as usize, &ui.global::<DetailData>()))
+        with_app(move |app, ui| {
+            app.detail
+                .expand(line.max(0) as usize, &ui.global::<DetailData>())
+        })
     });
     d.on_file_search(|q| {
-        with_app(move |app, ui| app.detail.search_files(q.as_str(), &ui.global::<DetailData>()))
+        with_app(move |app, ui| {
+            app.detail
+                .search_files(q.as_str(), &ui.global::<DetailData>())
+        })
     });
     d.on_file_open(|line| {
         with_app(move |app, ui| {
-            let Some((id, file)) = app.detail.file_at(line.max(0) as usize) else { return };
-            let Some(path) = app.engine().local_path(id, Some(file)) else { return };
+            let Some((id, file)) = app.detail.file_at(line.max(0) as usize) else {
+                return;
+            };
+            let Some(path) = app.engine().local_path(id, Some(file)) else {
+                return;
+            };
             if !open::open(&path) {
                 app.notice(ui, "That file isn't on disk yet.".into());
             }
@@ -750,7 +788,9 @@ impl EngineBase {
     fn folder(&self, s: &Settings) -> PathBuf {
         self.cli_dir
             .clone()
-            .or_else(|| (!s.downloads.folder.as_os_str().is_empty()).then(|| s.downloads.folder.clone()))
+            .or_else(|| {
+                (!s.downloads.folder.as_os_str().is_empty()).then(|| s.downloads.folder.clone())
+            })
             .unwrap_or_else(paths::default_download_dir)
     }
 
@@ -785,7 +825,16 @@ impl EngineBase {
 fn engine_key(
     base: &EngineBase,
     s: &Settings,
-) -> (PathBuf, u16, bool, bool, settings::Encryption, bool, u32, u32) {
+) -> (
+    PathBuf,
+    u16,
+    bool,
+    bool,
+    settings::Encryption,
+    bool,
+    u32,
+    u32,
+) {
     (
         base.folder(s),
         s.network.port,
@@ -911,7 +960,8 @@ impl App {
         let rows = self.engine().snapshot();
         let rows = self.tick(ui, rows);
         self.local_mut().set_rows(rows);
-        self.detail.record_speeds(self.stash.as_ref().unwrap_or(&self.list).all());
+        self.detail
+            .record_speeds(self.stash.as_ref().unwrap_or(&self.list).all());
         self.push_tray();
         if self.remote_retry.is_some_and(|t| Instant::now() >= t) {
             self.sync_remote();
@@ -949,7 +999,8 @@ impl App {
         let up: f64 = rows.iter().map(|r| r.up_speed).sum();
         let cap = &self.settings.settings.cap;
         // The sidebar's totals are those of the computer shown.
-        let (shown_down, shown_up, used, cap_bytes, free) = match (&self.viewing, &self.remote_view) {
+        let (shown_down, shown_up, used, cap_bytes, free) = match (&self.viewing, &self.remote_view)
+        {
             (Some(_), Some(r)) => (r.down, r.up, r.month_used, r.month_cap, r.free_space),
             (Some(_), None) => (0.0, 0.0, 0, 0, None),
             _ => (
@@ -983,7 +1034,14 @@ impl App {
     fn push_stats(&mut self, ui: &AppWindow) {
         let today = chrono::Local::now().date_naive();
         let rows = self.stash.as_ref().unwrap_or(&self.list).all();
-        self.stats.push(ui, &self.usage, &self.settings.settings, rows, &self.meta, today);
+        self.stats.push(
+            ui,
+            &self.usage,
+            &self.settings.settings,
+            rows,
+            &self.meta,
+            today,
+        );
     }
 
     fn set_priority(&mut self, ui: &AppWindow, line: usize, p: Priority) {
@@ -1005,18 +1063,26 @@ impl App {
         self.detail.limits = self.detail_limits();
         let engine = self.engine().clone();
         // Details come from this computer's engine: none for another Membrane's torrents.
-        let focused = if self.viewing.is_some() { None } else { self.list.focused() };
+        let focused = if self.viewing.is_some() {
+            None
+        } else {
+            self.list.focused()
+        };
         self.detail.refresh(&engine, focused, ui);
     }
 
     /// Limits of the torrent shown below the list: its own or the global one, whichever
     /// is lower.
     fn detail_limits(&self) -> (Option<f64>, Option<f64>) {
-        let Some(r) = self.list.focused() else { return (None, None) };
+        let Some(r) = self.list.focused() else {
+            return (None, None);
+        };
         let m = self.meta.get(&r.info_hash);
         let own = (
-            m.and_then(|m| m.down_limit).and_then(settings::Rate::bytes_per_sec),
-            m.and_then(|m| m.up_limit).and_then(settings::Rate::bytes_per_sec),
+            m.and_then(|m| m.down_limit)
+                .and_then(settings::Rate::bytes_per_sec),
+            m.and_then(|m| m.up_limit)
+                .and_then(settings::Rate::bytes_per_sec),
         );
         let lower = |a: Option<NonZeroU32>, b: Option<NonZeroU32>| match (a, b) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -1048,7 +1114,9 @@ impl App {
             })
             // Errors only while there are some (or it is the current filter).
             .filter(|it| {
-                it.key != list::ERRORS as i32 || it.count > 0 || self.list.filter == Filter::Status(list::ERRORS)
+                it.key != list::ERRORS as i32
+                    || it.count > 0
+                    || self.list.filter == Filter::Status(list::ERRORS)
             })
             .collect();
         let labels = paths::favorite_labels(&self.favorites.list);
@@ -1065,10 +1133,19 @@ impl App {
             })
             .collect();
         let (key, title) = match &self.list.filter {
-            Filter::Status(i) => (*i, FILTERS.get(*i).copied().unwrap_or(FILTERS[0]).to_string()),
+            Filter::Status(i) => (
+                *i,
+                FILTERS.get(*i).copied().unwrap_or(FILTERS[0]).to_string(),
+            ),
             Filter::Folder(f) => {
                 let i = self.favorites.list.iter().position(|x| x == f).unwrap_or(0);
-                (list::FOLDER_KEY + i, folders.get(i).map(|it| it.label.to_string()).unwrap_or_default())
+                (
+                    list::FOLDER_KEY + i,
+                    folders
+                        .get(i)
+                        .map(|it| it.label.to_string())
+                        .unwrap_or_default(),
+                )
             }
         };
         sync_model(&self.statuses_model, statuses);
@@ -1134,7 +1211,12 @@ impl App {
             .list
             .all()
             .iter()
-            .filter(|r| matches!(r.status, Status::Downloading | Status::Stalled | Status::Checking))
+            .filter(|r| {
+                matches!(
+                    r.status,
+                    Status::Downloading | Status::Stalled | Status::Checking
+                )
+            })
             .count();
         let picked: Vec<(String, bool)> = self
             .list
@@ -1155,8 +1237,13 @@ impl App {
 
     /// Pause pressed: they leave the queue too, and stay paused.
     fn pause_ids(&mut self, ids: &[usize]) {
-        let hashes: Vec<String> =
-            self.local().all().iter().filter(|r| ids.contains(&r.id)).map(|r| r.info_hash.clone()).collect();
+        let hashes: Vec<String> = self
+            .local()
+            .all()
+            .iter()
+            .filter(|r| ids.contains(&r.id))
+            .map(|r| r.info_hash.clone())
+            .collect();
         for h in &hashes {
             self.meta.set_queued(h, false);
             self.meta.set_forced(h, false);
@@ -1166,8 +1253,13 @@ impl App {
     }
 
     fn remove_torrents(&mut self, ids: &[usize], delete_files: bool) {
-        let hashes: Vec<String> =
-            self.local().all().iter().filter(|r| ids.contains(&r.id)).map(|r| r.info_hash.clone()).collect();
+        let hashes: Vec<String> = self
+            .local()
+            .all()
+            .iter()
+            .filter(|r| ids.contains(&r.id))
+            .map(|r| r.info_hash.clone())
+            .collect();
         for h in &hashes {
             self.meta.forget(h);
         }
@@ -1306,7 +1398,13 @@ impl App {
         };
         // Adding to another Membrane: it uses its own folder and takes every file.
         let (hint, is_error) = match self.viewed() {
-            Some((m, _)) if !is_error => (format!("Adds to {}, in its own download folder, with every file.", m.name), false),
+            Some((m, _)) if !is_error => (
+                format!(
+                    "Adds to {}, in its own download folder, with every file.",
+                    m.name
+                ),
+                false,
+            ),
             _ => (hint, is_error),
         };
         ui.set_add_hint(hint.into());
@@ -1330,7 +1428,11 @@ impl App {
             match &a.preview {
                 Some(p) => {
                     let size: u64 = p.files.iter().map(|f| f.len).sum();
-                    let files = if p.files.len() == 1 { "1 file".to_owned() } else { format!("{} files", p.files.len()) };
+                    let files = if p.files.len() == 1 {
+                        "1 file".to_owned()
+                    } else {
+                        format!("{} files", p.files.len())
+                    };
                     format!("{} · {} · {files}", p.name, format::size(size))
                 }
                 None => String::new(),
@@ -1354,12 +1456,20 @@ impl App {
         sync_model(&self.favorites_model, favorites);
         ui.set_add_save_dir_starred(self.favorites.contains(&save_dir));
         let disk = paths::disk_space(&save_dir);
-        ui.set_add_free_space(disk.map(|d| format::size(d.0)).unwrap_or_else(|| "–".into()).into());
+        ui.set_add_free_space(
+            disk.map(|d| format::size(d.0))
+                .unwrap_or_else(|| "–".into())
+                .into(),
+        );
         ui.set_add_disk_size(disk.map(|d| format::size(d.1)).unwrap_or_default().into());
         let (used, picked) = match disk {
             Some((free, all)) if all > 0 => (
                 (all.saturating_sub(free)) as f32 / all as f32,
-                if a.preview.is_some() { selected as f32 / all as f32 } else { 0.0 },
+                if a.preview.is_some() {
+                    selected as f32 / all as f32
+                } else {
+                    0.0
+                },
             ),
             _ => (0.0, 0.0),
         };
@@ -1675,7 +1785,12 @@ fn to_item(r: &TorrentRow, selected: bool, icon: Option<slint::Image>) -> Torren
         },
         eta: when(r).into(),
         peers: if live {
-            format!("{} {}", r.peers_live, if r.peers_live == 1 { "peer" } else { "peers" }).into()
+            format!(
+                "{} {}",
+                r.peers_live,
+                if r.peers_live == 1 { "peer" } else { "peers" }
+            )
+            .into()
         } else {
             "".into()
         },
@@ -1757,12 +1872,17 @@ impl App {
             let ids = ids_of(&rows, &ended.paused_by_cap);
             if !ids.is_empty() {
                 engine.resume(&ids);
-                self.notice(ui, "New month: the data cap starts again, paused torrents resumed.".into());
+                self.notice(
+                    ui,
+                    "New month: the data cap starts again, paused torrents resumed.".into(),
+                );
             }
         }
         self.usage.count(today, engine.transferred());
 
-        let (added, finished) = self.meta.observe(&rows, unix, |r| finished_time(&engine, r));
+        let (added, finished) = self
+            .meta
+            .observe(&rows, unix, |r| finished_time(&engine, r));
         self.usage.note(added, finished);
 
         // Finished downloads: notify, and move out of the unfinished folder.
@@ -1782,16 +1902,28 @@ impl App {
                 {
                     notify::send("Download finished", &r.name);
                 }
-            } else if matches!(r.status, Status::Downloading | Status::Stalled | Status::Fetching) {
+            } else if matches!(
+                r.status,
+                Status::Downloading | Status::Stalled | Status::Fetching
+            ) {
                 self.downloading.insert(r.id);
             }
         }
-        self.downloading.retain(|id| rows.iter().any(|r| r.id == *id));
+        self.downloading
+            .retain(|id| rows.iter().any(|r| r.id == *id));
         if !self.meta.staged.is_empty() {
-            let candidates: Vec<usize> = done.iter().copied().filter(|id| !self.moving.contains(id)).collect();
+            let candidates: Vec<usize> = done
+                .iter()
+                .copied()
+                .filter(|id| !self.moving.contains(id))
+                .collect();
             for id in candidates {
-                let Some(from) = engine.output_folder(id) else { continue };
-                let Some(to) = self.meta.staged.get(&from).cloned() else { continue };
+                let Some(from) = engine.output_folder(id) else {
+                    continue;
+                };
+                let Some(to) = self.meta.staged.get(&from).cloned() else {
+                    continue;
+                };
                 self.moving.insert(id);
                 engine.relocate(id, to, move |result| {
                     with_app_later(move |app, ui| {
@@ -1800,10 +1932,10 @@ impl App {
                         // Single files share the unfinished folder itself: keep the entry
                         // while another torrent still downloads there.
                         let engine = app.engine().clone();
-                        let shared = engine
-                            .snapshot()
-                            .iter()
-                            .any(|r| r.id != id && engine.output_folder(r.id).as_deref() == Some(from.as_path()));
+                        let shared = engine.snapshot().iter().any(|r| {
+                            r.id != id
+                                && engine.output_folder(r.id).as_deref() == Some(from.as_path())
+                        });
                         if !shared {
                             app.meta.unstage(&from);
                         }
@@ -1836,11 +1968,11 @@ impl App {
             Default::default()
         } else {
             self.queue.step(
-            &rows,
-            &mut self.meta,
-            s.connections.active_downloads,
-            hold,
-            Instant::now(),
+                &rows,
+                &mut self.meta,
+                s.connections.active_downloads,
+                hold,
+                Instant::now(),
             )
         };
         if !step.pause.is_empty() {
@@ -1860,7 +1992,10 @@ impl App {
                     SeedAction::Remove => {
                         engine.remove(&[r.id], false);
                         self.meta.forget(&r.info_hash);
-                        self.notice(ui, format!("Seeding goal reached, removed from the list: {}", r.name));
+                        self.notice(
+                            ui,
+                            format!("Seeding goal reached, removed from the list: {}", r.name),
+                        );
                     }
                 }
             }
@@ -1935,14 +2070,18 @@ impl App {
                 CapAction::Pause => {
                     let live: Vec<&TorrentRow> = rows
                         .iter()
-                        .filter(|r| !r.pending && !matches!(r.status, Status::Paused | Status::Error))
+                        .filter(|r| {
+                            !r.pending && !matches!(r.status, Status::Paused | Status::Error)
+                        })
                         .collect();
                     month.paused_by_cap = live.iter().map(|r| r.info_hash.clone()).collect();
                     let ids: Vec<usize> = live.iter().map(|r| r.id).collect();
                     self.engine().pause(&ids);
                     format!("Data cap reached ({of}). All torrents paused until {next}.")
                 }
-                CapAction::Slow => format!("Data cap reached ({of}). Speeds held to 1 MB/s until {next}."),
+                CapAction::Slow => {
+                    format!("Data cap reached ({of}). Speeds held to 1 MB/s until {next}.")
+                }
                 CapAction::Notify => format!("Data cap reached: {of} this month."),
             };
             self.usage.mark();
@@ -1974,7 +2113,10 @@ impl App {
     /// Torrents come back from the saved session without a full check.
     fn restart_engine(&mut self, ui: &AppWindow) {
         tracing::info!("restarting the engine for new network settings");
-        self.usage.count(chrono::Local::now().date_naive(), self.engine().transferred());
+        self.usage.count(
+            chrono::Local::now().date_naive(),
+            self.engine().transferred(),
+        );
         let opts = self.base.options(&self.settings.settings);
         // Make sure nothing else holds the engine, so it shuts down (and frees the port)
         // before the new one starts.
@@ -1985,7 +2127,10 @@ impl App {
             Ok(e) => self.engine = Some(Rc::new(e)),
             Err(e) => {
                 tracing::warn!("restarting the engine: {e:#}");
-                self.notice(ui, format!("Could not start with the new network settings: {e:#}"));
+                self.notice(
+                    ui,
+                    format!("Could not start with the new network settings: {e:#}"),
+                );
                 // Fall back to what worked before.
                 let mut opts = self.base.options(&self.settings.settings);
                 opts.listen_port = None;
@@ -2017,14 +2162,20 @@ impl App {
         if let Some(id) = &self.identity {
             return Ok(id.clone());
         }
-        let id = std::sync::Arc::new(remote::link::Identity::load_or_create(self.state.as_deref())?);
+        let id = std::sync::Arc::new(remote::link::Identity::load_or_create(
+            self.state.as_deref(),
+        )?);
         self.identity = Some(id.clone());
         Ok(id)
     }
 
     fn computer_name(&self) -> String {
         let n = &self.settings.settings.remote.computer_name;
-        if n.is_empty() { remote::link::system_name() } else { n.clone() }
+        if n.is_empty() {
+            remote::link::system_name()
+        } else {
+            n.clone()
+        }
     }
 
     fn controller_prints(&self) -> Vec<remote::link::Fingerprint> {
@@ -2070,11 +2221,15 @@ impl App {
                 },
                 Err(e) => {
                     tracing::warn!("linked: {e:#}");
-                    self.remote_problem = format!("Could not make this computer's certificate: {e}");
+                    self.remote_problem =
+                        format!("Could not make this computer's certificate: {e}");
                     return;
                 }
             },
-            _ => remote::Kind::Web { password: r.web_password.clone(), local_only: r.local_only },
+            _ => remote::Kind::Web {
+                password: r.web_password.clone(),
+                local_only: r.local_only,
+            },
         };
         let send = |cmd| with_app_later(move |app, ui| app.remote_command(ui, cmd));
         match remote::Server::start(wanted.1, kind, send) {
@@ -2087,7 +2242,10 @@ impl App {
             Err(e) => {
                 tracing::warn!("remote on port {}: {e}", wanted.1);
                 self.remote_problem = if e.kind() == std::io::ErrorKind::AddrInUse {
-                    format!("Port {} is used by another program: pick another one", wanted.1)
+                    format!(
+                        "Port {} is used by another program: pick another one",
+                        wanted.1
+                    )
                 } else {
                     format!("Could not open port {}: {e}", wanted.1)
                 };
@@ -2103,7 +2261,10 @@ impl App {
         let totals = remote::Totals {
             month_used: self.usage.month.used(cap.count_uploads),
             month_cap: if cap.on { cap.bytes() } else { 0 },
-            free_space: self.engine.as_ref().and_then(|e| paths::free_space(e.download_dir())),
+            free_space: self
+                .engine
+                .as_ref()
+                .and_then(|e| paths::free_space(e.download_dir())),
         };
         server.set_state(remote::state_json(self.local().all(), totals));
     }
@@ -2116,14 +2277,19 @@ impl App {
         match cmd {
             remote::Command::Pause(ids) => self.pause_ids(&ids),
             remote::Command::Resume(ids) => self.resume_ids(&ids),
-            remote::Command::Remove { ids, delete_files } => self.remove_torrents(&ids, delete_files),
+            remote::Command::Remove { ids, delete_files } => {
+                self.remove_torrents(&ids, delete_files)
+            }
             remote::Command::Add { source, paused } => {
                 let req = self.prepare(AddRequest {
                     paused: paused.unwrap_or(!self.settings.settings.downloads.start_now),
                     ..AddRequest::new(source)
                 });
                 self.engine().add_with(req);
-                let from = if self.remote_kind.is_some_and(|k| k.0 == settings::RemoteMode::Linked) {
+                let from = if self
+                    .remote_kind
+                    .is_some_and(|k| k.0 == settings::RemoteMode::Linked)
+                {
                     "a linked Membrane"
                 } else {
                     "the web interface"
@@ -2136,7 +2302,11 @@ impl App {
                 let list = &mut self.settings.settings.remote.controllers;
                 list.retain(|c| c.fingerprint != fp);
                 list.push(settings::Controller {
-                    name: if name.is_empty() { "Membrane".into() } else { name.clone() },
+                    name: if name.is_empty() {
+                        "Membrane".into()
+                    } else {
+                        name.clone()
+                    },
                     fingerprint: fp,
                     paired: chrono::Utc::now().timestamp(),
                 });
@@ -2144,12 +2314,19 @@ impl App {
                 self.pairing = None;
                 self.sync_remote();
                 self.push_remote(ui);
-                self.notice(ui, format!("Paired with {name}. It can control this Membrane now."));
+                self.notice(
+                    ui,
+                    format!("Paired with {name}. It can control this Membrane now."),
+                );
             }
             remote::Command::PairingFailed => {
                 self.pairing = None;
                 self.push_remote(ui);
-                self.notice(ui, "The pairing code was typed wrong too many times. Show a new one to try again.".into());
+                self.notice(
+                    ui,
+                    "The pairing code was typed wrong too many times. Show a new one to try again."
+                        .into(),
+                );
             }
         }
     }
@@ -2174,7 +2351,16 @@ impl App {
         d.set_web_has_password(!r.web_password.is_empty());
         d.set_web_state(if web { state } else { 1 });
         d.set_web_state_label(if web { label } else { "Off" }.into());
-        d.set_web_note(if web && running { "Open it in a browser on the same network".to_owned() } else if web { note.clone() } else { String::new() }.into());
+        d.set_web_note(
+            if web && running {
+                "Open it in a browser on the same network".to_owned()
+            } else if web {
+                note.clone()
+            } else {
+                String::new()
+            }
+            .into(),
+        );
 
         d.set_system_name(remote::link::system_name().into());
         d.set_link_address(format!("{host}:{}", r.link_port).into());
@@ -2182,7 +2368,14 @@ impl App {
         d.set_link_state(if linked { state } else { 1 });
         d.set_link_state_label(if linked { label } else { "Off" }.into());
         d.set_link_note(
-            if linked && running { "Type it on the other computer when pairing".to_owned() } else if linked { note } else { String::new() }.into(),
+            if linked && running {
+                "Type it on the other computer when pairing".to_owned()
+            } else if linked {
+                note
+            } else {
+                String::new()
+            }
+            .into(),
         );
         let today = chrono::Local::now().date_naive();
         let rows: Vec<ControllerRow> = r
@@ -2208,14 +2401,18 @@ impl App {
             .remotes
             .iter()
             .map(|m| {
-                let seen = remote::link::parse_fingerprint(&m.fingerprint).and_then(|fp| self.remote_seen.get(&fp));
+                let seen = remote::link::parse_fingerprint(&m.fingerprint)
+                    .and_then(|fp| self.remote_seen.get(&fp));
                 let state = match seen {
                     Some((true, true)) => "online",
                     Some((true, false)) => "no longer lets this one control it",
                     Some((false, _)) => "not reachable now",
                     None => "checking…",
                 };
-                ControllerRow { name: m.name.as_str().into(), note: format!("{} · {state}", m.address).into() }
+                ControllerRow {
+                    name: m.name.as_str().into(),
+                    note: format!("{} · {state}", m.address).into(),
+                }
             })
             .collect();
         sync_model(&self.remotes_model, remotes);
@@ -2240,8 +2437,12 @@ impl App {
                 let left = until.saturating_duration_since(Instant::now()).as_secs();
                 d.set_pairing_code(remote::link::show_code(code).into());
                 d.set_pairing_note(
-                    format!("Type it on the other computer, with this one's address · {}:{:02} left", left / 60, left % 60)
-                        .into(),
+                    format!(
+                        "Type it on the other computer, with this one's address · {}:{:02} left",
+                        left / 60,
+                        left % 60
+                    )
+                    .into(),
                 );
             }
             None => {
@@ -2275,7 +2476,10 @@ impl App {
         self.settings.save();
         self.sync_remote();
         self.push_remote(ui);
-        self.notice(ui, format!("{} can no longer control this Membrane.", gone.name));
+        self.notice(
+            ui,
+            format!("{} can no longer control this Membrane.", gone.name),
+        );
     }
 
     // ---- Controlling another Membrane ----
@@ -2284,7 +2488,10 @@ impl App {
     /// Membrane for now.
     pub(crate) fn local_only(&mut self, ui: &AppWindow) -> bool {
         if self.viewing.is_some() {
-            self.notice(ui, "Only Pause, Resume, Remove and Add work on another computer for now.".into());
+            self.notice(
+                ui,
+                "Only Pause, Resume, Remove and Add work on another computer for now.".into(),
+            );
             return false;
         }
         true
@@ -2343,7 +2550,13 @@ impl App {
     fn view_computer(&mut self, ui: &AppWindow, which: Option<remote::link::Fingerprint>) {
         let which = which.filter(|fp| {
             self.linked_on()
-                && self.settings.settings.remote.remotes.iter().any(|r| remote::link::parse_fingerprint(&r.fingerprint) == Some(*fp))
+                && self
+                    .settings
+                    .settings
+                    .remote
+                    .remotes
+                    .iter()
+                    .any(|r| remote::link::parse_fingerprint(&r.fingerprint) == Some(*fp))
         });
         if which != self.viewing {
             match (self.viewing.is_some(), which.is_some()) {
@@ -2368,7 +2581,9 @@ impl App {
     }
 
     fn send_viewed(&mut self, path: &'static str, body: serde_json::Value) {
-        let Some((_, target)) = self.viewed() else { return };
+        let Some((_, target)) = self.viewed() else {
+            return;
+        };
         if let Some(c) = self.controller() {
             c.send(target, "POST", path, Some(body));
         }
@@ -2376,7 +2591,9 @@ impl App {
 
     /// Add to the Membrane shown: a link as it is, a file's contents.
     fn add_to_viewed(&mut self, ui: &AppWindow, source: Source, paused: bool) {
-        let Some((r, target)) = self.viewed() else { return };
+        let Some((r, target)) = self.viewed() else {
+            return;
+        };
         let name = r.name.clone();
         let bytes = match &source {
             Source::Link(link) => {
@@ -2404,7 +2621,14 @@ impl App {
 
     fn probe_remotes(&mut self) {
         self.last_probe = Some(Instant::now());
-        let targets: Vec<_> = self.settings.settings.remote.remotes.iter().filter_map(Self::target_of).collect();
+        let targets: Vec<_> = self
+            .settings
+            .settings
+            .remote
+            .remotes
+            .iter()
+            .filter_map(Self::target_of)
+            .collect();
         if let Some(c) = self.controller() {
             c.probe(targets);
         }
@@ -2419,7 +2643,9 @@ impl App {
                     return;
                 }
                 let parsed = result.and_then(|json| {
-                    remote::Remote::parse(&json).ok_or_else(|| format!("{} sent a list this Membrane can't read.", target.address))
+                    remote::Remote::parse(&json).ok_or_else(|| {
+                        format!("{} sent a list this Membrane can't read.", target.address)
+                    })
                 });
                 match parsed {
                     Ok(state) => {
@@ -2430,7 +2656,11 @@ impl App {
                     }
                     Err(problem) => {
                         // An old list would look live: show why it's gone instead.
-                        let (_, paired) = self.remote_seen.get(&target.fingerprint).copied().unwrap_or((false, true));
+                        let (_, paired) = self
+                            .remote_seen
+                            .get(&target.fingerprint)
+                            .copied()
+                            .unwrap_or((false, true));
                         self.list.set_rows(Vec::new());
                         self.remote_view = None;
                         self.view_problem = problem;
@@ -2440,12 +2670,24 @@ impl App {
                 self.push_computers(ui);
                 self.refresh(ui);
             }
-            Event::Probed { target, reachable, paired, name } => {
-                self.remote_seen.insert(target.fingerprint, (reachable, paired || !reachable));
+            Event::Probed {
+                target,
+                reachable,
+                paired,
+                name,
+            } => {
+                self.remote_seen
+                    .insert(target.fingerprint, (reachable, paired || !reachable));
                 // It may have been renamed there.
                 if let Some(name) = name.filter(|n| !n.is_empty()) {
                     let fp = remote::link::hex(&target.fingerprint);
-                    if let Some(r) = self.settings.settings.remote.remotes.iter_mut().find(|r| r.fingerprint == fp)
+                    if let Some(r) = self
+                        .settings
+                        .settings
+                        .remote
+                        .remotes
+                        .iter_mut()
+                        .find(|r| r.fingerprint == fp)
                         && r.name != name
                     {
                         r.name = name;
@@ -2462,10 +2704,15 @@ impl App {
                         let hex = remote::link::hex(&fp);
                         let list = &mut self.settings.settings.remote.remotes;
                         list.retain(|r| r.fingerprint != hex);
-                        list.push(settings::RemoteMembrane { name: name.clone(), address, fingerprint: hex });
+                        list.push(settings::RemoteMembrane {
+                            name: name.clone(),
+                            address,
+                            fingerprint: hex,
+                        });
                         self.settings.save();
                         self.remote_seen.insert(fp, (true, true));
-                        self.pair_note = format!("Paired with {name}. Pick it in the sidebar to control it.");
+                        self.pair_note =
+                            format!("Paired with {name}. Pick it in the sidebar to control it.");
                         let d = ui.global::<SettingsData>();
                         d.set_pair_address(SharedString::new());
                         d.set_pair_code(SharedString::new());
@@ -2482,7 +2729,9 @@ impl App {
                     .remote
                     .remotes
                     .iter()
-                    .find(|r| remote::link::parse_fingerprint(&r.fingerprint) == Some(target.fingerprint))
+                    .find(|r| {
+                        remote::link::parse_fingerprint(&r.fingerprint) == Some(target.fingerprint)
+                    })
                     .map_or(target.address.clone(), |r| r.name.clone());
                 self.notice(ui, format!("{name}: {message}"));
             }
@@ -2532,9 +2781,14 @@ impl App {
         let r = &self.settings.settings.remote;
         let mut items = Vec::new();
         if self.linked_on() && !r.remotes.is_empty() {
-            items.push(SideComputer { label: self.computer_name().into(), key: -1, state: 0 });
+            items.push(SideComputer {
+                label: self.computer_name().into(),
+                key: -1,
+                state: 0,
+            });
             for (i, m) in r.remotes.iter().enumerate() {
-                let seen = remote::link::parse_fingerprint(&m.fingerprint).and_then(|fp| self.remote_seen.get(&fp));
+                let seen = remote::link::parse_fingerprint(&m.fingerprint)
+                    .and_then(|fp| self.remote_seen.get(&fp));
                 items.push(SideComputer {
                     label: m.name.as_str().into(),
                     key: i as i32,
@@ -2549,16 +2803,25 @@ impl App {
         sync_model(&self.computers_model, items);
         let current = self
             .viewing
-            .and_then(|fp| r.remotes.iter().position(|m| remote::link::parse_fingerprint(&m.fingerprint) == Some(fp)))
+            .and_then(|fp| {
+                r.remotes
+                    .iter()
+                    .position(|m| remote::link::parse_fingerprint(&m.fingerprint) == Some(fp))
+            })
             .map_or(-1, |i| i as i32);
         ui.set_computer(current);
         let (shown, note) = match self.viewed() {
-            Some((m, _)) if !self.view_problem.is_empty() => (m.name.clone(), self.view_problem.clone()),
-            Some((m, _)) if self.remote_view.is_none() => (m.name.clone(), format!("Connecting to {}…", m.name)),
+            Some((m, _)) if !self.view_problem.is_empty() => {
+                (m.name.clone(), self.view_problem.clone())
+            }
+            Some((m, _)) if self.remote_view.is_none() => {
+                (m.name.clone(), format!("Connecting to {}…", m.name))
+            }
             Some((m, _)) => (m.name.clone(), String::new()),
             None => (String::new(), String::new()),
         };
-        ui.global::<DetailData>().set_elsewhere(shown.clone().into());
+        ui.global::<DetailData>()
+            .set_elsewhere(shown.clone().into());
         ui.set_remote_name(shown.into());
         ui.set_list_note(note.into());
     }
@@ -2587,13 +2850,14 @@ impl App {
             _ => settings_view::theme_value(self.settings.settings.app.theme),
         };
         ui.global::<Tokens>().set_theme(theme);
-        ui.global::<DetailData>().set_short_names(self.settings.settings.app.short_file_names);
-
+        ui.global::<DetailData>()
+            .set_short_names(self.settings.settings.app.short_file_names);
     }
 
     fn push_settings(&mut self, ui: &AppWindow) {
         let folder = self.base.folder(&self.settings.settings);
-        self.settings_view.push(ui, &self.settings.settings, &folder);
+        self.settings_view
+            .push(ui, &self.settings.settings, &folder);
         let d = ui.global::<SettingsData>();
         d.set_tray_note(
             if self.tray_failed {
@@ -2607,11 +2871,16 @@ impl App {
             self.settings
                 .path
                 .as_ref()
-                .map_or("memory only (--no-state)".into(), |p| p.display().to_string())
+                .map_or("memory only (--no-state)".into(), |p| {
+                    p.display().to_string()
+                })
                 .into(),
         );
         d.set_state_folder(
-            self.state.as_ref().map_or(String::new(), |p| p.display().to_string()).into(),
+            self.state
+                .as_ref()
+                .map_or(String::new(), |p| p.display().to_string())
+                .into(),
         );
         self.push_remote(ui);
         self.push_skip_note(ui);
@@ -2621,20 +2890,36 @@ impl App {
     fn push_live(&self, ui: &AppWindow, down: f64, up: f64) {
         let now = chrono::Local::now();
         let s = &self.settings.settings;
-        self.settings_view.push_usage(ui, s, &self.usage.month, now.date_naive());
+        self.settings_view
+            .push_usage(ui, s, &self.usage.month, now.date_naive());
         let d = ui.global::<SettingsData>();
         d.set_down_now(format::speed(down).into());
         d.set_up_now(format::speed(up).into());
         d.set_sched_active(rules::schedule_active(&s.schedule, now.naive_local()));
         let st = self.engine().port_status();
         let (state, label, note) = if st.port == 0 {
-            (2, "Not listening", "No free port found: peers can't connect to you".to_owned())
+            (
+                2,
+                "Not listening",
+                "No free port found: peers can't connect to you".to_owned(),
+            )
         } else if st.reached {
-            (0, "Open", format!("TCP and uTP on {} · peers on the internet reach you", st.port))
+            (
+                0,
+                "Open",
+                format!(
+                    "TCP and uTP on {} · peers on the internet reach you",
+                    st.port
+                ),
+            )
         } else if st.moved {
             (2, "Moved", self.port_note.clone())
         } else {
-            (1, "Listening", format!("TCP and uTP on {} · open once a peer connects in", st.port))
+            (
+                1,
+                "Listening",
+                format!("TCP and uTP on {} · open once a peer connects in", st.port),
+            )
         };
         d.set_port_state(state);
         d.set_port_label(label.into());
@@ -2666,7 +2951,10 @@ impl App {
             self.notice(ui, format!("Could not change opening at login: {e}"));
             new.app.open_at_login = old.app.open_at_login;
         }
-        if new.cap.value != old.cap.value || new.cap.unit != old.cap.unit || new.cap.on != old.cap.on {
+        if new.cap.value != old.cap.value
+            || new.cap.unit != old.cap.unit
+            || new.cap.on != old.cap.on
+        {
             // A new cap gets its own 80 % warning.
             self.usage.month.warned = false;
             self.usage.mark();
@@ -2735,7 +3023,12 @@ impl App {
 impl App {
     /// Info hashes of the torrents Membrane has.
     fn import_hashes(&self) -> HashSet<String> {
-        self.engine().snapshot().into_iter().map(|r| r.info_hash).filter(|h| !h.is_empty()).collect()
+        self.engine()
+            .snapshot()
+            .into_iter()
+            .map(|r| r.info_hash)
+            .filter(|h| !h.is_empty())
+            .collect()
     }
 
     fn push_import(&mut self, ui: &AppWindow) {
@@ -2790,7 +3083,10 @@ impl App {
                     }
                     None => app.notice(
                         ui,
-                        format!("No qBittorrent or Transmission torrents in {}", dir.display()),
+                        format!(
+                            "No qBittorrent or Transmission torrents in {}",
+                            dir.display()
+                        ),
                     ),
                 }
             });
@@ -2827,7 +3123,14 @@ impl App {
             }
         }
         let mut job = import_view::Job {
-            outcome: import_view::Outcome { client, added: 0, paused: 0, checked: 0, magnets: 0, skipped },
+            outcome: import_view::Outcome {
+                client,
+                added: 0,
+                paused: 0,
+                checked: 0,
+                magnets: 0,
+                skipped,
+            },
             total: 0,
             done: 0,
             waiting: HashMap::new(),
@@ -2854,7 +3157,11 @@ impl App {
                 .filter(|h| opts.trust && !it.missing && h.iter().any(|&b| b != 0));
             let checked = !magnet && have.is_none();
             let keep_paused = opts.keep_paused && it.paused();
-            let root_folder = if magnet { source.magnet_name() } else { it.root_folder.clone() };
+            let root_folder = if magnet {
+                source.magnet_name()
+            } else {
+                it.root_folder.clone()
+            };
             let req = AddRequest {
                 save_dir: Some(it.save_dir.clone()),
                 root_folder,
@@ -2880,7 +3187,9 @@ impl App {
                 if opts.keep_limits {
                     m.down_limit = m.down_limit.or(it.down_limit.map(rate));
                     m.up_limit = m.up_limit.or(it.up_limit.map(rate));
-                    if m.seeding.is_none() && (it.ratio_limit.is_some() || it.seeding_minutes.is_some()) {
+                    if m.seeding.is_none()
+                        && (it.ratio_limit.is_some() || it.seeding_minutes.is_some())
+                    {
                         m.seeding = Some(settings::Seeding {
                             ratio: it.ratio_limit.unwrap_or(0.0),
                             days: it.seeding_minutes.map_or(0.0, |m| m as f64 / 1440.0),
@@ -2902,7 +3211,8 @@ impl App {
                 self.engine().add_with(req);
             } else {
                 adds.push((it.info_hash.clone(), req));
-                job.waiting.insert(it.info_hash.clone(), (it, keep_paused, checked));
+                job.waiting
+                    .insert(it.info_hash.clone(), (it, keep_paused, checked));
             }
         }
         self.meta.save();
@@ -2954,7 +3264,14 @@ impl App {
             ui.invoke_focus_list();
         }
         if job.hidden && ui.get_view() != 1 {
-            self.notice(ui, format!("Imported {} from {}", import_view::plural(o.added, "torrent"), o.client.name()));
+            self.notice(
+                ui,
+                format!(
+                    "Imported {} from {}",
+                    import_view::plural(o.added, "torrent"),
+                    o.client.name()
+                ),
+            );
         }
         self.import.show_outcome(ui, &o);
         self.push_import(ui);
@@ -2976,19 +3293,24 @@ impl App {
         self.logo_scale = scale;
         let (size, px) = icon::rgba(icon::Kind::App, (44.0 * scale).ceil() as u32);
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
-        ui.global::<Tokens>().set_logo(slint::Image::from_rgba8(buf));
+        ui.global::<Tokens>()
+            .set_logo(slint::Image::from_rgba8(buf));
         let (size, px) = icon::rgba(icon::Kind::TrayBlack, (18.0 * scale).ceil() as u32);
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
-        ui.global::<Tokens>().set_mark(slint::Image::from_rgba8(buf));
+        ui.global::<Tokens>()
+            .set_mark(slint::Image::from_rgba8(buf));
         let (size, px) = icon::rgba(icon::Kind::TrayBlack, (64.0 * scale).ceil() as u32);
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
-        ui.global::<Tokens>().set_mark_large(slint::Image::from_rgba8(buf));
+        ui.global::<Tokens>()
+            .set_mark_large(slint::Image::from_rgba8(buf));
         let (size, px) = icon::rgba(icon::Kind::TrayWhite, (18.0 * scale).ceil() as u32);
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
-        ui.global::<Tokens>().set_mark_white(slint::Image::from_rgba8(buf));
+        ui.global::<Tokens>()
+            .set_mark_white(slint::Image::from_rgba8(buf));
         let (size, px) = icon::rgba(icon::Kind::TrayWhite, (64.0 * scale).ceil() as u32);
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
-        ui.global::<Tokens>().set_mark_large_white(slint::Image::from_rgba8(buf));
+        ui.global::<Tokens>()
+            .set_mark_large_white(slint::Image::from_rgba8(buf));
     }
 
     /// Tray icon on while "Close to tray" is on, if the desktop has a tray.
@@ -3001,7 +3323,8 @@ impl App {
         if self.tray.is_some() || self.tray_failed {
             return;
         }
-        let on_event: tray::OnEvent = std::sync::Arc::new(|ev| with_app_later(move |app, ui| app.tray_event(ui, ev)));
+        let on_event: tray::OnEvent =
+            std::sync::Arc::new(|ev| with_app_later(move |app, ui| app.tray_event(ui, ev)));
         self.tray = tray::Tray::start(on_event);
         self.tray_failed = self.tray.is_none();
         self.push_tray();
@@ -3012,8 +3335,14 @@ impl App {
         let rows = self.stash.as_ref().unwrap_or(&self.list).all();
         let down: f64 = rows.iter().map(|r| r.down_speed).sum();
         let up: f64 = rows.iter().map(|r| r.up_speed).sum();
-        let count = |f: fn(Status) -> bool| rows.iter().filter(|r| !r.pending && f(r.status)).count();
-        let downloading = count(|s| matches!(s, Status::Downloading | Status::Stalled | Status::Fetching | Status::Checking));
+        let count =
+            |f: fn(Status) -> bool| rows.iter().filter(|r| !r.pending && f(r.status)).count();
+        let downloading = count(|s| {
+            matches!(
+                s,
+                Status::Downloading | Status::Stalled | Status::Fetching | Status::Checking
+            )
+        });
         let seeding = count(|s| s == Status::Seeding);
         let mut counts = Vec::new();
         if downloading > 0 {
@@ -3039,7 +3368,13 @@ impl App {
         match ev {
             tray::TrayEvent::Show => self.show_window(ui),
             tray::TrayEvent::PauseAll => {
-                let rows: Vec<(usize, String)> = self.local().all().iter().filter(|r| !r.pending).map(|r| (r.id, r.info_hash.clone())).collect();
+                let rows: Vec<(usize, String)> = self
+                    .local()
+                    .all()
+                    .iter()
+                    .filter(|r| !r.pending)
+                    .map(|r| (r.id, r.info_hash.clone()))
+                    .collect();
                 for (_, h) in &rows {
                     self.meta.set_queued(h, false);
                     self.meta.set_forced(h, false);
@@ -3171,12 +3506,19 @@ impl App {
 
     fn use_membrane_for_links(&mut self, ui: &AppWindow) {
         match handlers::register() {
-            Ok(true) => self.notice(ui, "Magnet links and .torrent files now open in Membrane.".into()),
+            Ok(true) => self.notice(
+                ui,
+                "Magnet links and .torrent files now open in Membrane.".into(),
+            ),
             Ok(false) => self.notice(
                 ui,
-                "Pick Membrane for MAGNET and .torrent in the Default apps window that opened.".into(),
+                "Pick Membrane for MAGNET and .torrent in the Default apps window that opened."
+                    .into(),
             ),
-            Err(e) => self.notice(ui, format!("Could not set Membrane as the app for magnet links: {e}")),
+            Err(e) => self.notice(
+                ui,
+                format!("Could not set Membrane as the app for magnet links: {e}"),
+            ),
         }
         self.handler = handlers::current();
         self.push_handler(ui);
@@ -3205,7 +3547,9 @@ fn wire_settings(ui: &AppWindow) {
     d.on_set_web_password(|text| with_app(move |app, ui| app.set_web_password(ui, &text)));
     d.on_show_pairing_code(|| with_app(|app, ui| app.show_pairing_code(ui)));
     d.on_cancel_pairing(|| with_app(|app, ui| app.cancel_pairing(ui)));
-    d.on_forget_controller(|i| with_app(move |app, ui| app.forget_controller(ui, i.max(0) as usize)));
+    d.on_forget_controller(|i| {
+        with_app(move |app, ui| app.forget_controller(ui, i.max(0) as usize))
+    });
     d.on_pair_remote(|| with_app(|app, ui| app.pair_remote(ui)));
     d.on_forget_remote(|i| with_app(move |app, ui| app.forget_remote(ui, i.max(0) as usize)));
     ui.on_pick_computer(|key| {
@@ -3283,7 +3627,11 @@ fn wire_import(ui: &AppWindow) {
     d.on_check_again(|| with_app(|app, ui| app.import_opened(ui)));
     d.on_pick_source(|i| {
         with_app(move |app, ui| {
-            let c = if i == 0 { import::Client::Qbit } else { import::Client::Transmission };
+            let c = if i == 0 {
+                import::Client::Qbit
+            } else {
+                import::Client::Transmission
+            };
             let todo = app.import.pick_client(c);
             app.import_scan(ui, todo);
         })
@@ -3328,7 +3676,8 @@ fn wire_import(ui: &AppWindow) {
     });
     d.on_option_changed(|| {
         with_app(|app, ui| {
-            app.import.set_include_missing(ui.global::<ImportData>().get_include_missing());
+            app.import
+                .set_include_missing(ui.global::<ImportData>().get_include_missing());
             app.push_import(ui);
         })
     });
@@ -3398,7 +3747,10 @@ fn next_month_name() -> String {
 }
 
 fn file_row(l: &Line, icons: &file_icons::SharedIcons) -> FileRow {
-    let icon = icons.try_borrow_mut().ok().and_then(|mut i| i.for_line(&l.name, l.folder));
+    let icon = icons
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut i| i.for_line(&l.name, l.folder));
     FileRow {
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
@@ -3429,7 +3781,10 @@ fn raise_open_file_limit() {
     #[cfg(unix)]
     // SAFETY: getrlimit/setrlimit with a valid, initialised struct.
     unsafe {
-        let mut r = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let mut r = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         if libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) == 0 && r.rlim_cur < r.rlim_max {
             r.rlim_cur = r.rlim_max;
             if libc::setrlimit(libc::RLIMIT_NOFILE, &r) != 0 {

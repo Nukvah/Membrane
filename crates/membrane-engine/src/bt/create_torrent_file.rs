@@ -186,7 +186,10 @@ async fn create_torrent_raw<'a>(
         info.int(1)?;
     }
     info.end()?;
-    Ok(CreateTorrentRawResult { info, output_folder })
+    Ok(CreateTorrentRawResult {
+        info,
+        output_folder,
+    })
 }
 
 #[derive(Debug)]
@@ -247,8 +250,13 @@ pub async fn create_torrent<'a>(
     t.raw(&res.info)?;
     t.end()?;
     let bytes = Bytes::from(t);
-    let torrent = crate::meta::torrent_from_bytes(&bytes).context("the new torrent doesn't read back")?;
-    Ok(CreateTorrentResult { torrent, bytes, output_folder: res.output_folder })
+    let torrent =
+        crate::meta::torrent_from_bytes(&bytes).context("the new torrent doesn't read back")?;
+    Ok(CreateTorrentResult {
+        torrent,
+        bytes,
+        output_folder: res.output_folder,
+    })
 }
 
 #[cfg(test)]
@@ -284,7 +292,9 @@ mod tests {
         let back = crate::meta::torrent_from_bytes(&bytes).unwrap();
         assert_eq!(back.info_hash, t.info_hash());
         let n = back.info.lengths().total_pieces();
-        (0..n).flat_map(|i| back.info.get_hash(i).unwrap().to_vec()).collect()
+        (0..n)
+            .flat_map(|i| back.info.get_hash(i).unwrap().to_vec())
+            .collect()
     }
 
     // A file that ends exactly on a piece boundary got the hash of an empty extra piece:
