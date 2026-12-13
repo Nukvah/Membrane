@@ -7,7 +7,7 @@ in every bench scenario, not only beat the other clients. Every step below names
 it must improve and the ones it must not make worse. This document and the findings stay
 public, like the rest of `docs/engine`.
 
-**Status: plan, waiting for the owner's approval. Nothing is built yet.**
+**Status: in progress. Steps 1 to 8 are built; the swarm recording (6b) is next.**
 
 ## Where the engine stands
 
@@ -240,11 +240,37 @@ atomic values, so an upload request, a stats refresh or the detail view never wa
 loop. The old shared lock over the torrent's state is gone. Bench (gate, 2 runs per seed):
 every scenario the same as part 3, load test 14.4 MB.
 
-Still to come in step 6 (part 5): the rest of `bt/` except storage.
+**Part 5 (the rest of `bt/`).** Everything librqbit left in `bt/` except the files on disk
+and the sockets (step 10) is now Membrane's own:
+
+- The torrent itself (`torrent/`): checking, paused and live, moved between by one loop
+  under the torrent's lock instead of a function calling itself from inside the check task.
+  A check that ends after a recheck or removal replaced it is ignored; waiting for a check
+  wakes on the change instead of polling every 100 ms; the empty in-between state is gone.
+- The live torrent around the download loop: the handler that turns a peer's messages into
+  loop events, dialing and taking peers (one path for dialed, incoming and held-over
+  peers), the peer table, uploads (one task per torrent: torrent cap, then session cap, a
+  block read only for a peer still unchoked), and the speed and stats counters. Session-wide
+  stats that nothing read are gone.
+- The finished-pieces file (`store::have`): one writer task per torrent writes the newest
+  copy; a failed write deletes the file so the next start checks instead of trusting it.
+- File reads, writes and piece hashing walk the files with one helper; torrent creation
+  hashes all files in one blocking job.
+- The small glue: peer errors (`wire`), tasks and the blocking pool (`tasks`), vectored
+  reads (`wire::io`), file infos (`meta`), the identity peers see (`identity`). The traits
+  the parts plug in through moved next to their implementations (`choke`, `picker`,
+  `exchange`, `wire`, `tracker`, each in a `seam` module).
+
+Left in `bt/` (step 10): `storage`, `listen.rs`, `stream_connect.rs`. Three dependencies
+(`http`, `serde_with`, `serde_derive`) are gone with the code that used them.
+Bench (gate, 2 runs per seed): every scenario the same as part 4 (`rare` 42.9 s, `mixed`
+42.8, `slowtail` 12.0, `tft` 21.6, `start` 36.1, `startin` 36.1, `rough` 46.6, `many` 16.3,
+`seeder` 44.8 within its band), load test 13.7 MB. Interop with qBittorrent and Transmission
+passes with encryption allowed and required.
 
 ### 6b. Swarm recording
 
-**Status: plan, waiting for the owner's approval. Nothing is built yet.**
+**Status: plan approved, not built yet.**
 
 A hidden recording mode in Membrane, so the bench swarms can be built from real swarms instead
 of guessed ones. It is turned on during a normal download, so it costs no extra data. It
