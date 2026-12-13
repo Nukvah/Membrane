@@ -28,6 +28,13 @@ use std::{
 use membrane_core::{Engine, EngineOptions, process_memory};
 
 fn main() -> anyhow::Result<()> {
+    // MEMBRANE_TRACE=<filter> logs to stderr, for debugging a bench run.
+    if let Ok(filter) = std::env::var("MEMBRANE_TRACE") {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let mut args = std::env::args().skip(1);
     let dir = args.next().expect("DIR");
     let port: u16 = args.next().expect("PORT").parse()?;

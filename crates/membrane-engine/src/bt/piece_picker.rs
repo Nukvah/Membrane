@@ -31,6 +31,9 @@ pub enum Pick {
         piece: u32,
         from_peer: SocketAddr,
     },
+    /// Fetch the missing blocks of a piece another peer is fetching too, from its far end;
+    /// whichever block arrives first counts.
+    Help(u32),
     None,
 }
 
@@ -77,6 +80,15 @@ pub trait PiecePicker: Send + Sync {
     fn for_each_inflight(&self, f: &mut dyn FnMut(u32, &Inflight));
     /// All blocks of `piece` arrived: no longer in flight. How long it took, if it was.
     fn finish(&mut self, piece: u32) -> Option<Duration>;
+    /// The peers fetching a piece: its holder first, then its helpers.
+    fn fetchers(&self, piece: u32) -> Vec<SocketAddr>;
+    /// Stops `peer` helping with `piece`; whether it was.
+    fn stop_helping(&mut self, piece: u32, peer: SocketAddr) -> bool;
+    /// Blocks of `piece` came from more than one peer and it failed its check: fetch it
+    /// from one peer next time, so the bad one can be told.
+    fn single_source(&mut self, piece: u32);
+    /// The holder of `piece` lets go: its first helper takes over. Whether there was one.
+    fn promote_helper(&mut self, piece: u32) -> bool;
     /// `peer` is gone: the pieces it had in flight, to go back on the queue.
     fn release_peer(&mut self, peer: SocketAddr) -> Vec<u32>;
     /// The torrent stops: every piece in flight, to go back on the queue.

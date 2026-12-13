@@ -12,13 +12,15 @@
 //! 3. Queued pieces: the files to fetch first, one after the other, then the rest. Within
 //!    each, rarest first, among pieces fewer than [`PLENTY`] peers have; the rest, and
 //!    ties, in file order. In order mode each file strictly from its start.
-//! 4. Endgame, nothing queued: a piece held 2x longer than the asking peer takes per piece,
-//!    by a peer at least twice as slow, the one its holder would finish last.
+//! 4. Endgame, nothing queued: help with a piece in flight that the peer has, held by a
+//!    peer no faster, among those with the fewest helpers the one its holder would finish
+//!    last. The holder keeps the
+//!    piece; `bt` moves single blocks to a helper that would get them sooner.
 //!
 //! "Takes per piece" is a piece's length over the peer's current speed, as `bt` measures it;
 //! the picker remembers each peer's from its last pick, to judge holders.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -90,6 +92,10 @@ pub struct Picker {
     available: Arc<Availability>,
     /// Each peer's time per piece, as of its last pick.
     piece_times: HashMap<SocketAddr, Duration>,
+    /// Peers fetching a piece's blocks from its far end too (endgame).
+    helpers: HashMap<u32, Vec<SocketAddr>>,
+    /// Pieces that failed their check with blocks from several peers: no more helpers.
+    single: HashSet<u32>,
 }
 
 impl Picker {
@@ -98,7 +104,48 @@ impl Picker {
             inflight: HashMap::new(),
             available: Arc::new(Availability::new(pieces)),
             piece_times: HashMap::new(),
+            helpers: HashMap::new(),
+            single: HashSet::new(),
         }
+    }
+
+    /// Nothing queued for the asking peer: help with the piece in flight that it has and
+    /// whose holder would finish last, among those with the fewest helpers.
+    fn help(&mut self, req: &PickRequest<'_>) -> Option<Pick> {
+        // Only holders no faster than the asking peer (or of unknown speed): a faster
+        // one gets its blocks sooner anyway.
+        let slower = |i: &Inflight| match (req.peer_avg_time, self.piece_times.get(&i.peer)) {
+            (Some(mine), Some(theirs)) => *theirs >= mine,
+            _ => true,
+        };
+        let piece = self
+            .inflight
+            .iter()
+            .filter(|(p, i)| {
+                i.peer != req.peer
+                    && !self.single.contains(p)
+                    && (req.peer_has)(**p)
+                    && slower(i)
+            })
+            .map(|(p, i)| {
+                let held = i.started.elapsed();
+                let left = self
+                    .piece_times
+                    .get(&i.peer)
+                    .map_or(held, |t| t.saturating_sub(held));
+                let helpers = self
+                    .helpers
+                    .get(p)
+                    .map_or(0, |h| h.iter().filter(|x| **x != req.peer).count());
+                (*p, (std::cmp::Reverse(helpers), left, held))
+            })
+            .max_by_key(|(_, k)| *k)?
+            .0;
+        let h = self.helpers.entry(piece).or_default();
+        if !h.contains(&req.peer) {
+            h.push(req.peer);
+        }
+        Some(Pick::Help(piece))
     }
 
     fn reserve(&mut self, piece: u32, peer: SocketAddr) -> Pick {
@@ -115,6 +162,9 @@ impl Picker {
     fn take_over(&mut self, piece: u32, peer: SocketAddr) -> Option<Pick> {
         let info = self.inflight.get_mut(&piece)?;
         let from_peer = info.peer;
+        if let Some(h) = self.helpers.get_mut(&piece) {
+            h.retain(|p| *p != peer);
+        }
         *info = Inflight {
             peer,
             started: Instant::now(),
@@ -122,19 +172,15 @@ impl Picker {
         Some(Pick::Stolen { piece, from_peer })
     }
 
-    /// A piece another peer holds that the asking peer has and would get sooner: held for
-    /// `factor` times the asking peer's time per piece, by a peer at least twice as slow
-    /// (or of unknown speed), and, if `stuck`, for twice the holder's own time per piece and
-    /// at least [`STUCK_MIN`].
+    /// A piece whose holder looks stuck, that the asking peer has: held for 10x the asking
+    /// peer's time per piece and at least [`STUCK_MIN`], by a peer at least twice as slow (or
+    /// of unknown speed), and for twice the holder's own time per piece.
     /// Of those, the one its holder would finish last.
-    fn steal_slowest(&mut self, req: &PickRequest<'_>, factor: f64, stuck: bool) -> Option<Pick> {
+    fn steal_stuck(&mut self, req: &PickRequest<'_>) -> Option<Pick> {
         let mine = req.peer_avg_time?;
-        let mut least = mine.mul_f64(factor);
-        if stuck {
-            // A piece's time leaves out the wait behind the holder's queue of requests, which
-            // a small piece's time doesn't outweigh: not stuck before that wait is over.
-            least = least.max(STUCK_MIN);
-        }
+        // A piece's time leaves out the wait behind the holder's queue of requests, which
+        // a small piece's time doesn't outweigh: not stuck before that wait is over.
+        let least = mine.mul_f64(10.0).max(STUCK_MIN);
         let (piece, _) = self
             .inflight
             .iter()
@@ -143,7 +189,7 @@ impl Picker {
                 let held = i.started.elapsed();
                 let theirs = self.piece_times.get(&i.peer).copied();
                 let slower = theirs.is_none_or(|t| t >= mine * 2);
-                let late = !stuck || theirs.is_none_or(|t| held >= t * 2);
+                let late = theirs.is_none_or(|t| held >= t * 2);
                 // Time the holder still needs; unknown speed: as long as it has held it.
                 let left = theirs.map_or(held, |t| t.saturating_sub(held));
                 (held >= least && slower && late).then_some((*p, (left, held)))
@@ -224,13 +270,13 @@ impl PiecePicker for Picker {
         if let Some(t) = req.peer_avg_time {
             self.piece_times.insert(req.peer, t);
         }
-        if let Some(p) = self.steal_slowest(&req, 10.0, true) {
+        if let Some(p) = self.steal_stuck(&req) {
             return p;
         }
         if let Some(p) = self.best_queued(&req) {
             return self.reserve(p, req.peer);
         }
-        self.steal_slowest(&req, 2.0, false).unwrap_or(Pick::None)
+        self.help(&req).unwrap_or(Pick::None)
     }
 
     fn inflight(&self, piece: u32) -> Option<Inflight> {
@@ -244,24 +290,84 @@ impl PiecePicker for Picker {
     }
 
     fn finish(&mut self, piece: u32) -> Option<Duration> {
+        self.helpers.remove(&piece);
         Some(self.inflight.remove(&piece)?.started.elapsed())
+    }
+
+    fn fetchers(&self, piece: u32) -> Vec<SocketAddr> {
+        let mut v: Vec<SocketAddr> = self
+            .inflight
+            .get(&piece)
+            .map(|i| i.peer)
+            .into_iter()
+            .collect();
+        v.extend(self.helpers.get(&piece).into_iter().flatten());
+        v
+    }
+
+    fn stop_helping(&mut self, piece: u32, peer: SocketAddr) -> bool {
+        let Some(h) = self.helpers.get_mut(&piece) else {
+            return false;
+        };
+        let before = h.len();
+        h.retain(|p| *p != peer);
+        let was = h.len() != before;
+        if h.is_empty() {
+            self.helpers.remove(&piece);
+        }
+        was
+    }
+
+    fn promote_helper(&mut self, piece: u32) -> bool {
+        let Some(next) = self
+            .helpers
+            .get_mut(&piece)
+            .and_then(|h| (!h.is_empty()).then(|| h.remove(0)))
+        else {
+            return false;
+        };
+        if self.helpers.get(&piece).is_some_and(Vec::is_empty) {
+            self.helpers.remove(&piece);
+        }
+        match self.inflight.get_mut(&piece) {
+            Some(i) => {
+                i.peer = next;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn single_source(&mut self, piece: u32) {
+        self.helpers.remove(&piece);
+        self.single.insert(piece);
     }
 
     fn release_peer(&mut self, peer: SocketAddr) -> Vec<u32> {
         self.piece_times.remove(&peer);
-        let gone: Vec<u32> = self
+        self.helpers.retain(|_, h| {
+            h.retain(|p| *p != peer);
+            !h.is_empty()
+        });
+        let held: Vec<u32> = self
             .inflight
             .iter()
             .filter(|(_, i)| i.peer == peer)
             .map(|(p, _)| *p)
             .collect();
-        for p in &gone {
-            self.inflight.remove(p);
+        // A helper carries on as the holder; the piece stays in flight.
+        let mut gone = Vec::new();
+        for p in held {
+            if !self.promote_helper(p) {
+                self.inflight.remove(&p);
+                gone.push(p);
+            }
         }
         gone
     }
 
     fn release_all(&mut self) -> Vec<u32> {
+        self.helpers.clear();
         self.inflight.drain().map(|(p, _)| p).collect()
     }
 }
@@ -534,6 +640,61 @@ mod tests {
             t.pick_with(peer(3), fast, false, &|_| true),
             Pick::Reserved(1)
         );
+    }
+
+    #[test]
+    fn endgame_helps_the_piece_with_fewest_helpers() {
+        let mut t = Torrent::new(&[2]);
+        assert_eq!(t.reserved(peer(1), false), 0);
+        assert_eq!(t.reserved(peer(2), false), 1);
+        // Nothing queued: peer 3 helps, the holders keep their pieces.
+        let first = match t.pick(peer(3)) {
+            Pick::Help(p) => p,
+            p => panic!("expected help, got {p:?}"),
+        };
+        assert_eq!(t.picker.fetchers(first)[1], peer(3));
+        // Peer 4 goes to the other piece, which has no helper yet.
+        assert_eq!(t.pick(peer(4)), Pick::Help(1 - first));
+        assert_eq!(t.picker.inflight(0).unwrap().peer, peer(1));
+        assert_eq!(t.picker.inflight(1).unwrap().peer, peer(2));
+        // A holder never helps with its own piece.
+        assert_eq!(t.pick_with(peer(1), None, false, &|p| p == 0), Pick::None);
+    }
+
+    #[test]
+    fn a_faster_holder_gets_no_help() {
+        let mut t = Torrent::new(&[1]);
+        let fast = Some(Duration::from_secs(1));
+        let slow = Some(Duration::from_secs(3));
+        assert_eq!(t.pick_with(peer(1), fast, false, &|_| true), Pick::Reserved(0));
+        assert_eq!(t.pick_with(peer(2), slow, false, &|_| true), Pick::None);
+        // A peer as fast as the holder may help.
+        assert_eq!(t.pick_with(peer(3), fast, false, &|_| true), Pick::Help(0));
+    }
+
+    #[test]
+    fn a_helper_carries_on_when_the_holder_leaves() {
+        let mut t = Torrent::new(&[1]);
+        t.reserved(peer(1), false);
+        assert_eq!(t.pick(peer(2)), Pick::Help(0));
+        assert_eq!(t.pick(peer(3)), Pick::Help(0));
+        assert!(t.picker.release_peer(peer(1)).is_empty());
+        assert_eq!(t.picker.fetchers(0), [peer(2), peer(3)]);
+        assert!(t.picker.stop_helping(0, peer(3)));
+        assert!(!t.picker.stop_helping(0, peer(3)));
+        // The last fetcher gone: back on the queue.
+        assert_eq!(t.picker.release_peer(peer(2)), [0]);
+        assert!(t.picker.fetchers(0).is_empty());
+    }
+
+    #[test]
+    fn a_piece_bad_from_several_peers_gets_no_helpers() {
+        let mut t = Torrent::new(&[1]);
+        t.reserved(peer(1), false);
+        assert_eq!(t.pick(peer(2)), Pick::Help(0));
+        t.picker.single_source(0);
+        assert_eq!(t.picker.fetchers(0), [peer(1)]);
+        assert_eq!(t.pick(peer(3)), Pick::None);
     }
 
     #[test]

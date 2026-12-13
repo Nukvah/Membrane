@@ -33,6 +33,8 @@ pub enum AcquireResult {
         piece: ValidPieceIndex,
         from_peer: PeerHandle,
     },
+    /// Help another peer with a piece: fetch its missing blocks from the far end.
+    Help(ValidPieceIndex),
     /// No pieces are available for this peer.
     NoneAvailable,
 }
@@ -138,6 +140,10 @@ impl PieceTracker {
                 Some(piece) => AcquireResult::Stolen { piece, from_peer },
                 None => AcquireResult::NoneAvailable,
             },
+            Pick::Help(p) => match valid(p) {
+                Some(piece) => AcquireResult::Help(piece),
+                None => AcquireResult::NoneAvailable,
+            },
             Pick::None => AcquireResult::NoneAvailable,
         }
     }
@@ -178,11 +184,17 @@ impl PieceTracker {
     /// Gives one piece back to the queue if `peer` is fetching it (after the peer
     /// rejected or dropped our requests for it). Blocks already written are kept.
     pub fn release_piece_owned_by(&mut self, piece: ValidPieceIndex, peer: PeerHandle) -> bool {
+        if self.picker.stop_helping(piece.get(), peer) {
+            return false;
+        }
         if self
             .picker
             .inflight(piece.get())
             .is_none_or(|i| i.peer != peer)
         {
+            return false;
+        }
+        if self.picker.promote_helper(piece.get()) {
             return false;
         }
         self.picker.finish(piece.get());
@@ -192,9 +204,19 @@ impl PieceTracker {
 
     // === QUERIES ===
 
-    /// Get the inflight info for a piece, if it's currently being downloaded.
-    pub fn get_inflight(&self, piece: ValidPieceIndex) -> Option<Inflight> {
-        self.picker.inflight(piece.get())
+    /// Whether `peer` is fetching `piece`, as its holder or a helper.
+    pub fn is_fetching(&self, piece: ValidPieceIndex, peer: PeerHandle) -> bool {
+        self.picker.fetchers(piece.get()).contains(&peer)
+    }
+
+    /// The peers fetching `piece`: its holder first, then its helpers.
+    pub fn fetchers(&self, piece: ValidPieceIndex) -> Vec<PeerHandle> {
+        self.picker.fetchers(piece.get())
+    }
+
+    /// See [`PiecePicker::single_source`].
+    pub fn single_source(&mut self, piece: ValidPieceIndex) {
+        self.picker.single_source(piece.get())
     }
 
     /// Pieces being downloaded right now and who from.

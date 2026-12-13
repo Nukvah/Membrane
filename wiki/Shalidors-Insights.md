@@ -39,10 +39,10 @@ milestone; see the end.
 | seeder, first copy | 43 % (35 % before wave 3's swarm change) | under 3 % |
 | rough | 9 % | under 4 % |
 | seeder, every peer done | 8 % | under 5 % |
-| rare | 3 % | under 1 % |
-| mixed | 3 % | under 1 % |
-| start | 2 % | under 1 % |
-| slowtail | 2 % | under 1 % |
+| rare | 0.5 % (was 3 %, step 5) | under 1 % |
+| mixed | 0.5 % (was 3 %, step 5) | under 1 % |
+| start | 0.2 % | under 1 % |
+| slowtail | 0.3 % (was 2 %, step 5) | under 1 % |
 | many | 2 % | under 1 %, PSS no higher than now (14 MiB) |
 
 Memory: under load (2 torrents, about 200 peers, 2 MB/s) under 90 MB, idle under 30 MB, light
@@ -137,22 +137,37 @@ Bench: gate same as main on all 8 scenarios (2 runs per seed), load test 13.3 MB
 `many` PSS about 12.8 MiB (main 14.7). Interop with qBittorrent and Transmission passes with
 encryption allowed and required.
 
-### 5. Own piece state: blocks, not pieces
+### 5. Own piece state: blocks, not pieces (done)
 
-Today a piece belongs to one peer at a time; anacrolix asks several peers for blocks of one
-piece, which is the last 1-3 % in `rare` and `mixed`.
+Measured first: the bench now records when the client's line sits idle (`line_idle`). In
+`rare` and `mixed` the last 1-3 % was the line idle for about 1.3 s at the end while a few
+peers finished the last pieces at their own speed.
 
-- One block map per torrent: for every block, missing, asked of which peers (one or more),
-  received, written; for every piece, verified or not. Replaces `chunk_tracker.rs` and
-  `piece_tracker.rs`.
-- The picker hands out blocks: a peer takes the rarest piece's next free block, then the next
-  piece; several peers can share a piece; near the end a slow peer's blocks are asked of a
-  faster one too (cancelled at the first arrival).
-- Pieces with blocks from several peers that fail their hash: find who sent the bad block
-  (ask again from one peer, compare) instead of blaming all of them.
+- When nothing is queued, a peer **helps** with a piece another peer holds instead of taking
+  it over: it asks for the piece's blocks from the far end, while the holder works from the
+  start. Only holders no faster than the helper get help, the one that would finish last
+  first, spread over pieces (fewest helpers first).
+- A helper takes a block the holder (or another helper) asked for only if it would come at
+  least 2x sooner from the helper, judged by each peer's speed now and its queue; the other
+  request is cancelled. A block that still arrives after its cancel is kept if it comes first.
+- The first copy of a block to arrive is written; the other requests for it are cancelled. A
+  piece whose holder leaves stays with its first helper.
+- A piece with blocks from several peers that fails its check bans no one: it is fetched
+  again from one peer only, and a second failure then blames that peer.
+- The old endgame (take a whole piece from a peer 2x slower) is gone; taking over a stuck
+  piece (10x) stays.
 
-Must improve: `rare`, `mixed`, `slowtail` (the tail). Must not regress: `rough` (bad data),
-`start`, `many` (RAM: one byte or so per block).
+The block state stays in `chunk_tracker.rs` (one bit per block) and the picker (holder and
+helpers per piece): the single block map with one task owning it comes with step 6.
+
+Found on the way: blocks that moved between peers of about the same speed were thrown away
+when they arrived after their cancel, so in `tft` the same block could hop between three
+peers for seconds (26 s instead of 21.6). Hence the 2x rule and keeping late blocks.
+
+Bench (gate, 2 runs per seed, against main): `rare` 44.0 -> 42.9 s (gap 0.5 %), `mixed` 43.5 ->
+42.9 s (0.5 %), `slowtail` 12.2 -> 12.0 s (0.3 %), `start` 37.2 -> 36.1 s; `tft`, `rough`,
+`many` and `seeder` within noise. Load test 13.7 MB (main 15.3), `many` PSS about 13.5 MiB.
+Interop with qBittorrent and Transmission passes with encryption allowed and required.
 
 ### 6. Own torrent loop
 
@@ -171,6 +186,18 @@ pull requests.
 
 Must improve: `start` (incoming during metadata). Must not regress: everything else, and RAM
 under load under 90 MB.
+
+### 6b. Swarm recording
+
+A hidden, opt-in recording mode in Membrane (a switch, off by default), so the bench swarms can
+be built from real swarms instead of guessed ones. Turned on during a normal download, so it
+costs no extra data. It records swarm behaviour only: each peer's speed over time, peers
+coming and going, choke and unchoke timing, round trips, and how rare each piece is over time.
+Peers are random numbers in the recording; no addresses, client names, peer ids, file names
+or info hashes. The owner hands recordings back, and `swarmbench` gets scenarios fitted to
+them.
+
+Built on the own torrent loop (step 6), where every peer event passes through one place.
 
 ### 7. Upload under tit for tat
 
