@@ -6,6 +6,8 @@
 //! between states; `check.rs` checks the files on disk; `live/` runs a started torrent.
 
 pub mod check;
+pub(crate) mod file_ops;
+pub mod info;
 pub mod live;
 pub mod paused;
 mod start;
@@ -24,12 +26,12 @@ use parking_lot::RwLock;
 use tokio::sync::Notify;
 
 use crate::bt::Session;
-use crate::bt::membrane::{MembraneTorrentInfo, PeerSource, SwarmDetail};
 use crate::bt::storage::BoxStorageFactory;
 use crate::bt::stream_connect::StreamConnector;
 use crate::meta::{FileInfo, FileInfos, Id20, Lengths, TorrentInfo};
 use crate::session::TorrentId;
 use crate::tasks::BlockingSpawner;
+use crate::torrent::info::{MembraneTorrentInfo, PeerSource, SwarmDetail};
 use crate::traffic::LimitsConfig;
 
 pub use check::{CheckKind, CheckingTorrent};

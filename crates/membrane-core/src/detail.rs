@@ -9,11 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_engine::bt::{
-    Torrent,
-    membrane::{PeerSource, SwarmDetail, TrackerState},
-};
+use membrane_engine::bt::Torrent;
 use membrane_engine::session::Session;
+use membrane_engine::torrent::info::{PeerSource, SwarmDetail, TrackerState};
 
 /// Which parts to build. Each one costs a pass over something, so only ask for what is shown.
 #[derive(Debug, Clone, Copy, Default)]

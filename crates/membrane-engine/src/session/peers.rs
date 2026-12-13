@@ -4,8 +4,8 @@ use crate::torrent::PeerStream;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use crate::bt::Torrent;
-use crate::bt::trackers::TrackerStart;
 use crate::meta::Id20;
+use crate::tracker::TrackerStart;
 use futures::{Stream, StreamExt, stream::BoxStream};
 use tracing::{trace, warn};
 
@@ -29,8 +29,8 @@ pub(super) struct PeerRxTorrentInfo {
     pub(super) session: Arc<Session>,
 }
 
-impl crate::bt::trackers::TorrentStatsProvider for PeerRxTorrentInfo {
-    fn get(&self) -> crate::bt::trackers::TrackerStats {
+impl crate::tracker::TorrentStatsProvider for PeerRxTorrentInfo {
+    fn get(&self) -> crate::tracker::TrackerStats {
         let mt = self.session.with_torrents(|torrents| {
             for (_, mt) in torrents {
                 if mt.info_hash() == self.info_hash {
@@ -49,9 +49,9 @@ impl crate::bt::trackers::TorrentStatsProvider for PeerRxTorrentInfo {
         let stats = mt.stats();
 
         use crate::bt::TorrentStatsState as TS;
-        use crate::bt::trackers::TrackerStatsState as S;
+        use crate::tracker::TrackerStatsState as S;
 
-        crate::bt::trackers::TrackerStats {
+        crate::tracker::TrackerStats {
             downloaded_bytes: stats.progress_bytes,
             total_bytes: stats.total_bytes,
             uploaded_bytes: stats.uploaded_bytes,
@@ -73,7 +73,7 @@ pub(super) struct PeerRxFor {
     pub force_tracker_interval: Option<Duration>,
     pub initial_peers: Vec<SocketAddr>,
     pub is_private: bool,
-    pub membrane: Arc<crate::bt::membrane::MembraneTorrentInfo>,
+    pub membrane: Arc<crate::torrent::info::MembraneTorrentInfo>,
 }
 
 impl Session {
@@ -97,7 +97,7 @@ impl Session {
     /// One stream of peers for a torrent from the DHT, local discovery, its trackers and
     /// the peers it was given.
     pub(super) fn make_peer_rx(self: &Arc<Self>, of: PeerRxFor) -> Option<PeerStream> {
-        use crate::bt::membrane::PeerSource;
+        use crate::torrent::info::PeerSource;
         let PeerRxFor {
             info_hash,
             mut trackers,

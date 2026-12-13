@@ -9,12 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use membrane_engine::bt::trackers::{
+use membrane_engine::meta::Id20;
+use membrane_engine::tracker::SessionTrackersFactory;
+use membrane_engine::tracker::{
     TorrentStatsProvider, TrackerContext, TrackerReport, TrackerStart, TrackerState, TrackerStats,
     TrackerStatsState, Trackers, TrackersFactory,
 };
-use membrane_engine::meta::Id20;
-use membrane_engine::tracker::SessionTrackersFactory;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use url::Url;

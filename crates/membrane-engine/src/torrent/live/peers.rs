@@ -25,11 +25,11 @@ use tracing::debug;
 
 use crate::bt::{
     Error,
-    membrane::PeerSource,
     peer_wire::{WireCrypto, WriterRequest},
     piece_picker::PieceAvailability,
     stream_connect::ConnectionKind,
 };
+use crate::torrent::info::PeerSource;
 
 pub(crate) type PeerRx = UnboundedReceiver<WriterRequest>;
 pub(crate) type PeerTx = UnboundedSender<WriterRequest>;

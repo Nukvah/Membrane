@@ -9,28 +9,24 @@
 #![warn(clippy::cast_possible_truncation)]
 
 pub mod choke;
-pub(crate) mod create_torrent_file;
 pub mod exchange;
-pub(crate) mod file_ops;
 pub(crate) mod listen;
-pub mod membrane;
 pub mod peer_wire;
 pub mod piece_picker;
 
 pub mod storage;
 pub(crate) mod stream_connect;
-pub mod trackers;
 
 pub use crate::wire::{Error, Result};
 
 pub use crate::meta::FileInfos;
+pub use crate::meta::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub(crate) use crate::session::Session;
 pub use crate::torrent::{
     Torrent, TorrentHandle, TorrentMetadata, TorrentShared, TorrentState, TorrentStats,
     TorrentStatsState,
 };
 pub use crate::wire::PeerConnectionOptions;
-pub use create_torrent_file::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub use dht;
 pub use listen::{ListenerMode, ListenerOptions};
 pub use stream_connect::ConnectionOptions;

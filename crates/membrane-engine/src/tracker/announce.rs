@@ -12,11 +12,11 @@ use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::bt::trackers::{
+use crate::meta::Id20;
+use crate::tracker::{
     StopOnDrop, TorrentStatsProvider, TrackerReport, TrackerStart, TrackerState, TrackerStats,
     TrackerStatsState,
 };
-use crate::meta::Id20;
 use anyhow::{Context, bail};
 use backon::{ExponentialBuilder, Retryable};
 use futures::StreamExt;
@@ -234,7 +234,7 @@ impl Drop for StopAnnounce {
 }
 
 impl TrackerComms {
-    /// Starts announcing `start.trackers`; see [`crate::bt::trackers::Trackers::start`].
+    /// Starts announcing `start.trackers`; see [`crate::tracker::Trackers::start`].
     pub(super) fn start(
         start: TrackerStart,
         reqwest_client: reqwest::Client,
@@ -417,7 +417,7 @@ impl TrackerComms {
             port: self.announce_port,
             uploaded: stats.uploaded_bytes,
             downloaded: stats.downloaded_bytes,
-            left: stats.get_left_to_download_bytes(),
+            left: stats.left(),
             compact: true,
             no_peer_id: false,
             event: event.http(),
@@ -537,7 +537,7 @@ impl TrackerComms {
             info_hash: self.info_hash,
             peer_id: self.peer_id,
             downloaded: stats.downloaded_bytes,
-            left: stats.get_left_to_download_bytes(),
+            left: stats.left(),
             uploaded: stats.uploaded_bytes,
             event: event.udp(),
             key: self.key,

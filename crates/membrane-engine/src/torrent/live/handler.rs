@@ -18,13 +18,13 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace, warn};
 
 use crate::bt::{
-    membrane::PeerSource,
     peer_wire::{BoxFuture, WireHandler, WirePeerInfo, WriterRequest},
     storage::OutsideChange,
     stream_connect::ConnectionKind,
 };
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::tasks::spawn_with_cancel;
+use crate::torrent::info::PeerSource;
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
     UtMetadata, UtPex,
@@ -280,9 +280,7 @@ impl PeerHandler {
             .state
             .shared
             .spawner
-            .block_in_place_with_semaphore(|| {
-                self.state.file_ops().write_chunk(self.addr, &piece, &chunk)
-            })
+            .block_in_place_with_semaphore(|| self.state.file_ops().write_chunk(&piece, &chunk))
             .await;
         self.dl(DlEvent::Written {
             addr: self.addr,
@@ -536,9 +534,7 @@ impl WireHandler for PeerHandler {
                 .state
                 .shared
                 .spawner
-                .block_in_place_with_semaphore(|| {
-                    self.state.file_ops().read_chunk(self.addr, chunk, buf)
-                })
+                .block_in_place_with_semaphore(|| self.state.file_ops().read_chunk(chunk, buf))
                 .await;
             // A file another program deleted or changed stops the torrent, as a failed
             // write does, instead of failing peer by peer.

@@ -9,8 +9,8 @@ use std::{
 };
 
 use crate::bt::stream_connect::{StreamConnector, StreamConnectorArgs};
-use crate::bt::trackers::TrackerContext;
 use crate::tasks::BlockingSpawner;
+use crate::tracker::TrackerContext;
 use anyhow::Context;
 use dht::{DhtBuilder, DhtConfig, PersistentDht, dht_listen_addr};
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};

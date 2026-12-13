@@ -1,7 +1,6 @@
-// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
-//! Membrane additions: what the detail tabs show (pieces, peers, peer sources,
-//! trackers) and file priorities. Everything here is read on demand, about once a
-//! second and only for the torrent the user is looking at.
+//! What a torrent keeps across pauses (speed caps, file priorities, renames, the parts
+//! that run it) and what the detail tabs show of it (pieces, peers, peer sources). The
+//! detail is read on demand, about once a second, only for the torrent the user looks at.
 
 use std::{
     net::SocketAddr,
@@ -11,7 +10,7 @@ use std::{
     },
 };
 
-pub use crate::bt::trackers::{TrackerReport, TrackerState, TrackerStatus};
+pub use crate::tracker::{TrackerReport, TrackerState, TrackerStatus};
 
 /// Where a peer's address came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,11 +55,11 @@ pub struct MembraneTorrentInfo {
     /// This torrent's own speed caps and byte counts, on top of the session's. Kept here
     /// so they survive pauses (a new live state is made on every resume).
     pub(crate) traffic: Arc<dyn crate::traffic::Traffic>,
-    /// Makes the piece picker each time the torrent starts (membrane-engine).
+    /// Makes the piece picker each time the torrent starts.
     pub(crate) picker: Arc<dyn crate::bt::piece_picker::PiecePickerFactory>,
-    /// Makes the choker each time the torrent starts (membrane-engine).
+    /// Makes the choker each time the torrent starts.
     pub(crate) choker: Arc<dyn crate::bt::choke::ChokerFactory>,
-    /// Runs the peer connections (membrane-engine).
+    /// Runs the peer connections.
     pub(crate) wire: Arc<dyn crate::bt::peer_wire::PeerWire>,
     /// Download pieces in order (for watching a video while it downloads).
     pub(crate) sequential: AtomicBool,

@@ -1,10 +1,10 @@
-//! The detail-view snapshot of a live torrent (see `crate::bt::membrane`).
+//! The detail-view snapshot of a live torrent (see `crate::torrent::info`).
 //! A child module of `live`, so it can read the peer table directly.
 
 use std::sync::atomic::Ordering;
 
 use super::LiveTorrent;
-use crate::bt::membrane::{SwarmCell, SwarmDetail, SwarmPeer};
+use crate::torrent::info::{SwarmCell, SwarmDetail, SwarmPeer};
 
 impl LiveTorrent {
     /// Pieces grid, peers and peer sources, for a detail view.

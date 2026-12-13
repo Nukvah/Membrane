@@ -33,7 +33,6 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::trackers::Trackers;
 use crate::bt::{
     listen::ListenerOptions,
     storage::BoxStorageFactory,
@@ -44,6 +43,7 @@ use crate::store::SessionStore;
 use crate::tasks::BlockingSpawner;
 use crate::tasks::spawn_with_cancel;
 use crate::torrent::{TorrentHandle, TorrentMetadata};
+use crate::tracker::Trackers;
 use crate::traffic::{LimitsConfig, Traffic, TrafficFactory};
 use crate::wire::PeerConnectionOptions;
 use dht::{Dht, DhtPersistenceConfig};
@@ -197,7 +197,7 @@ pub struct SessionOptions {
     pub membrane_wire: Option<Arc<dyn crate::bt::peer_wire::PeerWire>>,
     /// Tracker announces and the Trackers tab report (membrane-engine's
     /// `tracker`). Required.
-    pub membrane_trackers: Option<Arc<dyn crate::bt::trackers::TrackersFactory>>,
+    pub membrane_trackers: Option<Arc<dyn crate::tracker::TrackersFactory>>,
     /// Fetches a magnet link's metadata from peers (membrane-engine's
     /// `exchange`). Required.
     pub membrane_metadata: Option<Arc<dyn crate::bt::exchange::MetadataFetcher>>,

@@ -8,9 +8,9 @@ use std::{
 };
 
 use crate::bt::storage::TorrentStorage;
-use crate::bt::trackers::TrackerStart;
 use crate::store::SavedTorrent;
 use crate::torrent::{TorrentHandle, TorrentState};
+use crate::tracker::TrackerStart;
 use anyhow::bail;
 use futures::StreamExt;
 use tracing::{debug_span, warn};
@@ -213,7 +213,7 @@ impl Session {
                             };
                             let _ = live.add_peer_if_not_seen(
                                 addr,
-                                crate::bt::membrane::PeerSource::Tracker,
+                                crate::torrent::info::PeerSource::Tracker,
                             );
                         }
                         Ok(None) => return Ok(()),

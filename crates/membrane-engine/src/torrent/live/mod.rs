@@ -35,10 +35,12 @@ use tokio::sync::{Notify, Semaphore, mpsc::unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, info, warn};
 
-use crate::bt::{Error, file_ops::FileOps, membrane::PeerSource, peer_wire::WriterRequest};
+use crate::bt::{Error, peer_wire::WriterRequest};
 use crate::meta::{Lengths, ValidPieceIndex};
 use crate::pieces::{PieceMap, Published, Totals, Verified};
 use crate::tasks::spawn_with_cancel;
+use crate::torrent::file_ops::FileOps;
+use crate::torrent::info::PeerSource;
 use crate::traffic::Traffic;
 
 use self::{

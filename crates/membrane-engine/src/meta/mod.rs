@@ -1,6 +1,7 @@
 //! What a torrent is: info hashes, .torrent files, magnet links, piece and block lengths,
 //! SHA-1 and peer ids.
 
+mod create;
 mod files;
 mod id;
 mod lengths;
@@ -8,6 +9,7 @@ mod magnet;
 pub mod sha1;
 mod torrent;
 
+pub use create::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub use files::{FileInfo, FileInfos};
 pub use id::Id20;
 pub use lengths::{CHUNK_SIZE, ChunkInfo, Lengths, PieceInfo, ValidPieceIndex};

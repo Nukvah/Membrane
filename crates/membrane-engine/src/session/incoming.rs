@@ -44,7 +44,7 @@ impl Session {
             .await?;
         let h = &accepted.handshake;
         trace!("received handshake from {addr}: {:?}", h);
-        if crate::bt::membrane::is_public_ip(addr.ip()) {
+        if crate::torrent::info::is_public_ip(addr.ip()) {
             self.membrane_incoming_public
                 .fetch_add(1, Ordering::Relaxed);
         }

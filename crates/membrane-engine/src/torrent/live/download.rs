@@ -1412,8 +1412,7 @@ fn block_hashes(state: &LiveTorrent, piece: ValidPieceIndex) -> Option<Vec<[u8; 
         .iter_chunk_infos(piece)
         .map(|c| {
             let buf = &mut buf[..c.size as usize];
-            ops.read_chunk(SocketAddr::from(([0, 0, 0, 0], 0)), &c, buf)
-                .ok()?;
+            ops.read_chunk(&c, buf).ok()?;
             Some(crate::meta::sha1::sha1(buf))
         })
         .collect()

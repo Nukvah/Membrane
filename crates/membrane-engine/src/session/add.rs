@@ -12,8 +12,7 @@ use std::{
 
 use crate::bencode::Encoder;
 use crate::bt::{
-    CreateTorrentOptions, Torrent, TorrentShared, create_torrent,
-    create_torrent_file::CreateTorrentResult,
+    CreateTorrentOptions, CreateTorrentResult, Torrent, TorrentShared, create_torrent,
     exchange::{MetadataFetch, MetadataFetched},
     storage::BoxStorageFactory,
 };
@@ -355,7 +354,7 @@ impl Session {
         } = add_res;
 
         let private = metadata.as_ref().is_some_and(|m| m.info.private());
-        let membrane_info = Arc::new(crate::bt::membrane::MembraneTorrentInfo::new(
+        let membrane_info = Arc::new(crate::torrent::info::MembraneTorrentInfo::new(
             self.membrane_traffic.create(opts.ratelimits),
             self.membrane_picker.clone(),
             self.membrane_choker.clone(),

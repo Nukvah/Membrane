@@ -1,10 +1,8 @@
-// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
-//! Tracker announces, behind traits.
+//! What the session sees of trackers.
 //!
 //! A [`Trackers`] announces a torrent to its trackers and hands out the peers they return,
-//! keeping a [`TrackerReport`] for the Trackers tab. The implementation is
-//! `membrane_engine::tracker`. A [`TrackersFactory`] makes it once per session, with the
-//! session's HTTP client (and its proxy) and cancellation token.
+//! keeping a [`TrackerReport`] for the Trackers tab. A [`TrackersFactory`] makes it once per
+//! session, with the session's HTTP client (and its proxy) and cancellation token.
 
 use std::collections::HashSet;
 use std::fmt::Debug;
@@ -16,9 +14,9 @@ use crate::meta::Id20;
 use futures::stream::BoxStream;
 use url::Url;
 
-use crate::bt::peer_wire::BoxFuture;
+use futures::future::BoxFuture;
 
-/// Where the torrent is, for the announce ("left", "downloaded", events).
+/// What the torrent is doing, for the announce's events.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum TrackerStatsState {
     #[default]
@@ -28,6 +26,7 @@ pub enum TrackerStatsState {
     Live,
 }
 
+/// The torrent's numbers an announce sends.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TrackerStats {
     pub uploaded_bytes: u64,
@@ -37,7 +36,8 @@ pub struct TrackerStats {
 }
 
 impl TrackerStats {
-    pub fn get_left_to_download_bytes(&self) -> u64 {
+    /// Bytes still to download ("left").
+    pub fn left(&self) -> u64 {
         self.total_bytes.saturating_sub(self.downloaded_bytes)
     }
 
@@ -86,8 +86,6 @@ pub struct TrackerContext {
 pub trait TrackersFactory: Send + Sync + Debug {
     fn create(&self, ctx: TrackerContext) -> BoxFuture<'_, anyhow::Result<Arc<dyn Trackers>>>;
 }
-
-// ---- What each tracker last answered, for the Trackers tab. ----
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrackerState {
