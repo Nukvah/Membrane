@@ -49,8 +49,7 @@ pub mod stats;
 
 use std::{
     borrow::Cow,
-    cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     net::{IpAddr, SocketAddr},
     num::NonZeroU32,
     sync::{
@@ -70,7 +69,7 @@ use crate::wire::msg::{
 };
 use tokio::sync::{
     Notify, OwnedSemaphorePermit, Semaphore,
-    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    mpsc::unbounded_channel,
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, debug_span, info, trace, warn};
@@ -210,15 +209,6 @@ pub struct TorrentStateLive {
     // Same, across all torrents of the session (if the session sets a total limit).
     global_peer_semaphore: Option<Arc<Semaphore>>,
 
-    // Dead peers waiting for their backoff to pass, ordered by when to retry them.
-    // One task drains this queue, instead of one sleeping task per dead peer
-    // (real swarms have thousands of unreachable peers, and each task cost ~2.5 KB).
-    reconnect_queue: Mutex<BinaryHeap<Reverse<(Instant, SocketAddr)>>>,
-    reconnect_notify: Notify,
-
-    // The queue for peer manager to connect to them.
-    peer_queue_tx: UnboundedSender<SocketAddr>,
-
     finished_notify: Notify,
 
     /// Where peer connections send what they hear (see `download`).
@@ -238,12 +228,10 @@ pub struct TorrentStateLive {
 
     ratelimit_upload_tx: tokio::sync::mpsc::UnboundedSender<(
         PeerHandle,
+        Arc<AtomicPeerCounters>,
         tokio::sync::mpsc::UnboundedSender<WriterRequest>,
         ChunkInfo,
     )>,
-    // Decides who we upload to (crate::bt::choke). Rounds run in task_choker.
-    membrane_choker: parking_lot::Mutex<Box<dyn crate::bt::choke::Choker>>,
-    membrane_choke_notify: Notify,
 
     // The torrent's own traffic is `shared.membrane.traffic`; this is the
     // session's, kept here so the hot paths don't upgrade a weak pointer per block.
@@ -270,7 +258,6 @@ impl TorrentStateLive {
         fatal_errors_tx: tokio::sync::oneshot::Sender<anyhow::Error>,
         cancellation_token: CancellationToken,
     ) -> anyhow::Result<Arc<Self>> {
-        let (peer_queue_tx, peer_queue_rx) = unbounded_channel();
         let (dl_tx, dl_rx) = unbounded_channel();
         let session = paused
             .shared
@@ -294,6 +281,7 @@ impl TorrentStateLive {
 
         let (ratelimit_upload_tx, ratelimit_upload_rx) = tokio::sync::mpsc::unbounded_channel::<(
             PeerHandle,
+            Arc<AtomicPeerCounters>,
             tokio::sync::mpsc::UnboundedSender<WriterRequest>,
             ChunkInfo,
         )>();
@@ -328,11 +316,8 @@ impl TorrentStateLive {
                 paused.shared.options.peer_limit.unwrap_or(128),
             )),
             global_peer_semaphore: session.global_peer_semaphore.clone(),
-            reconnect_queue: Mutex::new(BinaryHeap::new()),
-            reconnect_notify: Notify::new(),
             dl_tx,
             bad_data: Mutex::new(HashMap::new()),
-            peer_queue_tx,
             finished_notify: Notify::new(),
             down_speed_estimator,
             up_speed_estimator,
@@ -341,20 +326,12 @@ impl TorrentStateLive {
             session_stats,
             ratelimit_upload_tx,
             session_traffic,
-            membrane_choker: parking_lot::Mutex::new(paused.shared.membrane.choker.create()),
-            membrane_choke_notify: Notify::new(),
         });
 
         state.spawn(
             debug_span!(parent: state.shared.span.clone(), "download"),
             format!("[{}]download", state.shared.id),
             download::DownloadLoop::new(state.clone(), dl_rx).run(),
-        );
-
-        state.spawn(
-            debug_span!(parent: state.shared.span.clone(), "choker"),
-            format!("[{}]choker", state.shared.id),
-            state.clone().membrane_task_choker(),
         );
 
         state.spawn(
@@ -408,18 +385,6 @@ impl TorrentStateLive {
                     }
                 }
             },
-        );
-
-        state.spawn(
-            debug_span!(parent: state.shared.span.clone(), "peer_adder"),
-            format!("[{}]peer_adder", state.shared.id),
-            state.clone().task_peer_adder(peer_queue_rx),
-        );
-
-        state.spawn(
-            debug_span!(parent: state.shared.span.clone(), "reconnect_scheduler"),
-            format!("[{}]reconnect_scheduler", state.shared.id),
-            state.clone().task_reconnect_scheduler(),
         );
 
         state.spawn(
@@ -522,89 +487,100 @@ impl TorrentStateLive {
         Ok(AddIncomingPeerResult::Added)
     }
 
-    /// A full choke round every 10 s, and a round that only unchokes whenever a
-    /// peer becomes interested.
-    async fn membrane_task_choker(self: Arc<Self>) -> crate::bt::Result<()> {
-        const ROUND: Duration = Duration::from_secs(10);
-        let mut next_full = tokio::time::Instant::now();
-        loop {
-            let full = tokio::select! {
-                _ = tokio::time::sleep_until(next_full) => true,
-                _ = self.membrane_choke_notify.notified() => false,
-            };
-            if full {
-                next_full = tokio::time::Instant::now() + ROUND;
-            }
-            self.membrane_choke_round(full);
+    /// Takes over a connection a peer opened while the metadata was fetched.
+    pub(crate) fn add_held_peer(
+        self: &Arc<Self>,
+        held: crate::bt::exchange::HeldPeer,
+    ) -> anyhow::Result<()> {
+        use dashmap::mapref::entry::Entry;
+        if self.is_banned(held.addr.ip()) {
+            anyhow::bail!("{} sent bad data before, not taking it", held.addr);
         }
+        let permit = self
+            .try_acquire_peer_permit()
+            .context("limit of live peers reached")?;
+        let tx = held.writer.clone();
+        let counters = match self.peers.states.entry(held.addr) {
+            Entry::Occupied(mut occ) => {
+                let peer = occ.get_mut();
+                if peer
+                    .incoming_connection(held.peer_id, tx.clone(), &self.peers, held.kind)
+                    .is_err()
+                {
+                    anyhow::bail!("peer already active");
+                }
+                peer.stats.counters.clone()
+            }
+            Entry::Vacant(vac) => {
+                atomic_inc(&self.peers.stats.seen);
+                let peer = Peer::new_live_for_incoming_connection(
+                    *vac.key(),
+                    held.peer_id,
+                    tx.clone(),
+                    &self.peers,
+                    held.kind,
+                );
+                let counters = peer.stats.counters.clone();
+                vac.insert(peer);
+                counters
+            }
+        };
+        atomic_inc(&counters.incoming_connections);
+        let addr = held.addr;
+        let state = self.clone();
+        self.spawn(
+            debug_span!(parent: self.shared.span.clone(), "manage_held_peer", addr = %addr),
+            format!("[{}][addr={addr}]manage_held_peer", self.shared.id),
+            async move {
+                let handler = Arc::new(PeerHandler {
+                    addr,
+                    incoming: true,
+                    state: state.clone(),
+                    tx,
+                    counters,
+                    first_message_received: AtomicBool::new(false),
+                    cancel_token: state.cancellation_token.child_token(),
+                    client_name_and_version: state.shared.client_name_and_version().to_owned(),
+                });
+                let _token_guard = handler.cancel_token.clone().drop_guard();
+                let res = held
+                    .link
+                    .attach(handler.clone(), state.have_broadcast_tx.subscribe())
+                    .await;
+                match res {
+                    Ok(()) => handler.on_peer_died(None)?,
+                    Err(e) => {
+                        debug!("error managing peer: {:#}", e);
+                        handler.on_peer_died(Some(e))?
+                    }
+                }
+                drop(permit);
+                Ok(())
+            },
+        );
+        Ok(())
     }
 
-    fn membrane_choke_round(&self, full: bool) {
-        use crate::bt::choke::{ChokePeer, ChokeRound};
-        let peers: Vec<ChokePeer> = self
-            .peers
-            .states
-            .iter()
-            .filter_map(|e| {
-                let p = e.value();
-                let l = p.get_live()?;
-                Some(ChokePeer {
-                    addr: p.addr,
-                    interested: l.peer_interested,
-                    unchoked: !l.am_choking,
-                    downloaded: p.stats.counters.fetched_bytes.load(Ordering::Relaxed),
-                    uploaded: p.stats.counters.uploaded_bytes.load(Ordering::Relaxed),
-                })
-            })
-            .collect();
-        let full_now = self.peer_semaphore.available_permits() == 0
+    /// At the peer limit, with known peers waiting for a connection.
+    pub(crate) fn is_crowded(&self) -> bool {
+        let full = self.peer_semaphore.available_permits() == 0
             || self
                 .global_peer_semaphore
                 .as_ref()
                 .is_some_and(|s| s.available_permits() == 0);
-        let round = ChokeRound {
-            now: Instant::now(),
-            full,
-            seeding: self.is_finished(),
-            crowded: full_now && self.peers.stats.queued.load(Ordering::Relaxed) > 0,
-        };
-        let decision = self.membrane_choker.lock().round(round, &peers);
-        if let Some(addr) = decision.drop {
-            debug!(
-                ?addr,
-                "dropping a peer that gives and takes nothing, to make room"
-            );
-            self.peers.with_live(addr, |l| {
-                let _ = l.tx.send(WriterRequest::Disconnect(Ok(())));
-            });
-        }
-        let unchoke: HashSet<SocketAddr> = decision.unchoke.into_iter().collect();
-        for p in peers {
-            let want = unchoke.contains(&p.addr);
-            if want == p.unchoked {
-                continue;
-            }
-            self.peers.with_live_mut(p.addr, "choke round", |l| {
-                l.am_choking = !want;
-                let msg = if want {
-                    Message::Unchoke
-                } else {
-                    Message::Choke
-                };
-                let _ = l.tx.send(WriterRequest::Message(msg));
-            });
-        }
+        full && self.peers.stats.queued.load(Ordering::Relaxed) > 0
     }
 
     async fn task_upload_scheduler(
         self: Arc<Self>,
         mut rx: tokio::sync::mpsc::UnboundedReceiver<(
             PeerHandle,
+            Arc<AtomicPeerCounters>,
             tokio::sync::mpsc::UnboundedSender<WriterRequest>,
             ChunkInfo,
         )>,
     ) -> crate::bt::Result<()> {
-        while let Some((addr, tx, ci)) = rx.recv().await {
+        while let Some((addr, counters, tx, ci)) = rx.recv().await {
             let len = NonZeroU32::new(ci.size).unwrap();
             tokio::select! {
                 _ = tx.closed() => {
@@ -622,14 +598,12 @@ impl TorrentStateLive {
             }
             // Choked while it waited for its turn: its requests are dropped,
             // or rejected with the fast extension.
-            match self.peers.with_live(addr, |l| (l.am_choking, l.fast)) {
-                None | Some((true, false)) => continue,
-                Some((true, true)) => {
+            if !counters.unchoked.load(Ordering::Relaxed) {
+                if self.peers.with_live(addr, |l| l.fast).unwrap_or(false) {
                     let reject = Request::new(ci.piece_index.get(), ci.offset, ci.size);
                     let _ = tx.send(WriterRequest::Message(Message::Reject(reject)));
-                    continue;
                 }
-                Some((false, _)) => {}
+                continue;
             }
             let _ = tx.send(WriterRequest::ReadChunkRequest(ci));
         }
@@ -666,7 +640,7 @@ impl TorrentStateLive {
             peer_id: self.shared.peer_id,
             options,
         };
-        let handler_ref = &&handler;
+        let handler_ref = &handler;
         let res = self
             .shared
             .membrane
@@ -734,7 +708,7 @@ impl TorrentStateLive {
             peer_id: state.shared.peer_id,
             options,
         };
-        let handler_ref = &&handler;
+        let handler_ref = &handler;
         let conn_manager = state
             .shared
             .membrane
@@ -779,115 +753,6 @@ impl TorrentStateLive {
             _torrent: torrent,
             _global: global,
         })
-    }
-
-    async fn acquire_peer_permit(&self) -> crate::bt::Result<PeerPermit> {
-        let torrent = self.peer_semaphore.clone().acquire_owned().await?;
-        let global = match &self.global_peer_semaphore {
-            Some(g) => Some(g.clone().acquire_owned().await?),
-            None => None,
-        };
-        Ok(PeerPermit {
-            _torrent: torrent,
-            _global: global,
-        })
-    }
-
-    fn schedule_reconnect(&self, addr: SocketAddr, after: Duration) {
-        self.reconnect_queue
-            .lock()
-            .push(Reverse((Instant::now() + after, addr)));
-        self.reconnect_notify.notify_one();
-    }
-
-    /// Moves dead peers back to the connect queue once their backoff has passed.
-    async fn task_reconnect_scheduler(self: Arc<Self>) -> crate::bt::Result<()> {
-        loop {
-            let next = self
-                .reconnect_queue
-                .lock()
-                .peek()
-                .map(|Reverse((at, _))| *at);
-            match next {
-                None => self.reconnect_notify.notified().await,
-                Some(at) => {
-                    tokio::select! {
-                        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(at)) => {}
-                        _ = self.reconnect_notify.notified() => continue,
-                    }
-                }
-            }
-
-            let now = Instant::now();
-            loop {
-                let addr = {
-                    let mut q = self.reconnect_queue.lock();
-                    match q.peek() {
-                        Some(Reverse((at, _))) if *at <= now => q.pop().map(|Reverse((_, a))| a),
-                        _ => None,
-                    }
-                };
-                let Some(handle) = addr else { break };
-                let should_requeue = self
-                    .peers
-                    .with_peer_mut(handle, "dead_to_queued", |peer| match peer.get_state() {
-                        PeerState::Dead => {
-                            peer.set_state(PeerState::Queued, &self.peers);
-                            true
-                        }
-                        // Peer reconnected (e.g. via incoming connection) while we were
-                        // waiting, or isn't needed any more.
-                        PeerState::Live(_)
-                        | PeerState::Connecting(_)
-                        | PeerState::Queued
-                        | PeerState::NotNeeded => false,
-                    })
-                    .unwrap_or(false);
-                if should_requeue {
-                    self.peer_queue_tx
-                        .send(handle)
-                        .ok()
-                        .ok_or(Error::TorrentIsNotLive)?;
-                }
-            }
-        }
-    }
-
-    async fn task_peer_adder(
-        self: Arc<Self>,
-        mut peer_queue_rx: UnboundedReceiver<SocketAddr>,
-    ) -> crate::bt::Result<()> {
-        let state = self;
-        loop {
-            let addr = peer_queue_rx.recv().await.ok_or(Error::TorrentIsNotLive)?;
-            let session = state
-                .shared
-                .session
-                .upgrade()
-                .ok_or(Error::SessionDestroyed)?;
-
-            if session.ipv4_only && addr.is_ipv6() {
-                debug!(?addr, "skipping ipv6 peer (ipv4_only=true)");
-                continue;
-            }
-
-            if addr.port() == 0 {
-                debug!(?addr, "skipping peer with port 0");
-                continue;
-            }
-
-            if state.is_banned(addr.ip()) {
-                debug!(?addr, "skipping peer that sent bad data");
-                continue;
-            }
-
-            let permit = state.acquire_peer_permit().await?;
-            state.spawn(
-                debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
-                format!("[{}][addr={addr}]manage_peer", state.shared.id),
-                state.clone().task_manage_outgoing_peer(addr, permit),
-            );
-        }
     }
 
     pub fn torrent(&self) -> &ManagedTorrentShared {
@@ -977,8 +842,8 @@ impl TorrentStateLive {
             None => return Ok(false),
         };
 
-        self.peer_queue_tx
-            .send(addr)
+        self.dl_tx
+            .send(DlEvent::Connect { addr })
             .ok()
             .ok_or(Error::TorrentIsNotLive)?;
         Ok(true)
@@ -1142,7 +1007,7 @@ impl TorrentStateLive {
             .states
             .iter_mut()
             .filter_map(|mut p| p.value_mut().reconnect_not_needed_peer(&self.peers))
-            .map(|socket_addr| self.peer_queue_tx.send(socket_addr))
+            .map(|addr| self.dl_tx.send(DlEvent::Connect { addr }))
             .take_while(|r| r.is_ok())
             .last();
     }
@@ -1179,7 +1044,7 @@ struct PeerHandler {
     client_name_and_version: String,
 }
 
-impl WireHandler for &'_ PeerHandler {
+impl WireHandler for PeerHandler {
     fn on_connected(&self, connection_time: Duration) {
         self.counters
             .outgoing_connections
@@ -1246,7 +1111,10 @@ impl WireHandler for &'_ PeerHandler {
                 Message::Have(h) => self.on_have(h),
                 Message::NotInterested => {
                     // Frees its upload slot (see crate::bt::choke).
-                    self.state.peers.mark_peer_interested(self.addr, false);
+                    self.dl(DlEvent::Interest {
+                        addr: self.addr,
+                        interested: false,
+                    });
                 }
                 Message::Cancel(_) => {
                     trace!("received \"cancel\", but we don't process it yet")
@@ -1469,7 +1337,7 @@ impl WireHandler for &'_ PeerHandler {
 }
 
 impl PeerHandler {
-    fn on_peer_died(self, error: Option<crate::bt::Error>) -> crate::bt::Result<()> {
+    fn on_peer_died(&self, error: Option<crate::bt::Error>) -> crate::bt::Result<()> {
         let peers = &self.state.peers;
         let handle = self.addr;
         let mut pe = match peers.states.get_mut(&handle) {
@@ -1550,7 +1418,10 @@ impl PeerHandler {
 
         if let Some(dur) = backoff {
             trace!(peer = ?handle, ?dur, "will retry peer");
-            self.state.schedule_reconnect(handle, dur);
+            self.dl(DlEvent::Reconnect {
+                addr: handle,
+                after: dur,
+            });
         } else {
             debug!("dropping peer, backoff exhausted");
             self.state.peers.drop_peer(handle);
@@ -1562,23 +1433,16 @@ impl PeerHandler {
         // A choked peer's requests are dropped (BEP 3), not an error: it may have
         // sent them before our choke reached it.
         // With the fast extension it gets a reject instead.
-        match self
-            .state
-            .peers
-            .with_live(self.addr, |l| (l.am_choking, l.fast))
-        {
-            None | Some((true, false)) => {
-                trace!("request from a peer we choke, ignoring");
-                return Ok(());
-            }
-            Some((true, true)) => {
+        if !self.counters.unchoked.load(Ordering::Relaxed) {
+            if self.state.peers.with_live(self.addr, |l| l.fast).unwrap_or(false) {
                 trace!("request from a peer we choke, rejecting");
                 let _ = self
                     .tx
                     .send(WriterRequest::Message(Message::Reject(request)));
-                return Ok(());
+            } else {
+                trace!("request from a peer we choke, ignoring");
             }
-            Some((false, _)) => {}
+            return Ok(());
         }
         let piece_index = match self.state.lengths.validate_piece_index(request.index) {
             Some(p) => p,
@@ -1618,7 +1482,7 @@ impl PeerHandler {
 
         self.state
             .ratelimit_upload_tx
-            .send((self.addr, self.tx.clone(), chunk_info))?;
+            .send((self.addr, self.counters.clone(), self.tx.clone(), chunk_info))?;
         Ok(())
     }
 
@@ -1737,9 +1601,10 @@ impl PeerHandler {
 
     fn on_peer_interested(&self) {
         trace!("peer is interested");
-        self.state.peers.mark_peer_interested(self.addr, true);
-        // Unchoke it now if there is a free slot.
-        self.state.membrane_choke_notify.notify_one();
+        self.dl(DlEvent::Interest {
+            addr: self.addr,
+            interested: true,
+        });
     }
 
     fn on_i_am_unchoked(&self) {

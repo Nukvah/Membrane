@@ -7,6 +7,7 @@ use std::{
 };
 
 use crate::bt::{
+    exchange::IncomingPeer,
     listen::Accept,
     stream_connect::ConnectionKind,
     torrent_state::TorrentStateLive,
@@ -26,20 +27,21 @@ impl Session {
         kind: ConnectionKind,
         reader: BoxAsyncReadVectored,
         writer: BoxAsyncWrite,
-    ) -> anyhow::Result<(Arc<TorrentStateLive>, CheckedIncomingConnection)> {
+    ) -> anyhow::Result<Option<(Arc<TorrentStateLive>, CheckedIncomingConnection)>> {
         let rwtimeout = self
             .peer_opts
             .read_write_timeout
             .unwrap_or_else(|| Duration::from_secs(10));
 
         // The handshake, encrypted or not, is read by the wire (see `peer_wire`).
-        let hashes: Vec<Id20> = self
+        let mut hashes: Vec<Id20> = self
             .db
             .read()
             .torrents
             .values()
             .map(|t| t.info_hash())
             .collect();
+        hashes.extend(self.membrane_fetching.lock().keys().copied());
         let accepted = self
             .membrane_wire
             .accept(reader, writer, hashes, rwtimeout)
@@ -55,28 +57,43 @@ impl Session {
             bail!("seems like we are connecting to ourselves, ignoring");
         }
 
-        let (id, torrent) = self
+        let found = self
             .db
             .read()
             .torrents
             .iter()
             .find(|(_, t)| t.info_hash() == h.info_hash)
-            .map(|(id, t)| (*id, t.clone()))
-            .with_context(|| format!("didn't find a matching torrent {:?}", h.info_hash))?;
+            .map(|(id, t)| (*id, t.clone()));
+        let Some((id, torrent)) = found else {
+            // A magnet link still fetching its metadata.
+            let info_hash = h.info_hash;
+            let fetch = self.membrane_fetching.lock().get(&info_hash).cloned();
+            let fetch =
+                fetch.with_context(|| format!("didn't find a matching torrent {info_hash:?}"))?;
+            fetch
+                .send(IncomingPeer {
+                    addr,
+                    kind,
+                    accepted,
+                })
+                .ok()
+                .context("the metadata fetch just ended")?;
+            return Ok(None);
+        };
 
         let live = torrent
             .live_wait_initializing(Duration::from_secs(5))
             .await
             .with_context(|| format!("torrent {id} is not live, ignoring connection"))?;
 
-        Ok((
+        Ok(Some((
             live,
             CheckedIncomingConnection {
                 addr,
                 kind,
                 accepted,
             },
-        ))
+        )))
     }
 
     pub(super) async fn task_listener<A: Accept>(
@@ -114,10 +131,16 @@ impl Session {
                         }
                     }
                 },
-                Some(Ok((live, checked))) = futs.next(), if !futs.is_empty() => {
-                    let (addr, kind) = (checked.addr, checked.kind);
-                    if let Err(e) = live.add_incoming_peer(checked) {
-                        warn!(?addr, ?kind, "error handing over incoming connection: {e:#}");
+                // Every result is taken here: a pattern that didn't match would switch this
+                // branch off until the next connection came in, and the checked connections
+                // behind it would wait unanswered.
+                Some(done) = futs.next(), if !futs.is_empty() => {
+                    // Errors are logged above; `None` went to a metadata fetch.
+                    if let Ok(Some((live, checked))) = done {
+                        let (addr, kind) = (checked.addr, checked.kind);
+                        if let Err(e) = live.add_incoming_peer(checked) {
+                            warn!(?addr, ?kind, "error handing over incoming connection: {e:#}");
+                        }
                     }
                 },
                 else => continue

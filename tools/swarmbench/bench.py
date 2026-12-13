@@ -339,8 +339,11 @@ MANY = 40
 def start_swarm(scenario, seed, work: Path, i=0):
     """Starts one swarmbench; returns the process, the .torrent and the magnet link."""
     # From a magnet link the client connects out: some clients take no incoming peers before
-    # they have the metadata.
+    # they have the metadata. `startin` is the same swarm with the peers connecting in, as
+    # peers behind a router do.
     listen = ["--listen"] if scenario == "start" else []
+    if scenario == "startin":
+        scenario = "start"
     swarm = subprocess.Popen(
         [str(target_dir(None) / "release/swarmbench"), "run", scenario, "--dir", str(work / f"swarm{i}"),
          "--seed", str(seed + 1000 * i), "--tracker-port", str(TRACKER_PORT + i),
@@ -384,7 +387,7 @@ def run_once(client_cls, scenario, seed, out: Path, args):
         else:
             swarms = [start_swarm(scenario, seed, work)]
             _, torrent, magnet = swarms[0]
-            sources = [magnet if scenario == "start" else torrent]
+            sources = [magnet if scenario in ("start", "startin") else torrent]
     except Exception:
         for sw, _, _ in swarms:
             sw.kill()
@@ -406,6 +409,7 @@ def run_once(client_cls, scenario, seed, out: Path, args):
                 sw.kill()
     results = [json.loads((work / f"swarm{i}/result.json").read_text()) for i in range(len(swarms))]
     result = combine(results) if scenario == "many" else results[0]
+    result["scenario"] = scenario
     if scenario != "many" and result.get("t0_unix"):
         # From the client's launch, not its first handshake (which starts the swarm's clock).
         hs = result["t0_unix"] - launched
@@ -447,6 +451,7 @@ EXTRA = {
     "slowtail": ["t90_s"],
     "tft": ["client_up_mib", "tft_unchoked_share"],
     "start": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
+    "startin": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
     "rough": ["t90_s", "bad_mib", "bad_mib_after_first"],
     "many": ["t50_s", "swarms_done"],
     "seeder": ["copy_s", "client_up_at_copy_mib", "peers_median_done_s", "peers_all_done_s", "gap_all_pct",
@@ -467,7 +472,7 @@ def med(rows, key):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--clients", default="membrane,qbittorrent,libtorrent,rtorrent,aria2,anacrolix")
-    ap.add_argument("--scenarios", default="rare,mixed,slowtail,tft,start,rough,many,seeder")
+    ap.add_argument("--scenarios", default="rare,mixed,slowtail,tft,start,startin,rough,many,seeder")
     ap.add_argument("--seeds", default="1,2,3")
     ap.add_argument("--out", type=Path, default=Path("/tmp/swarmbench-out"))
     ap.add_argument("--work", default=None, help="where downloads go (default: system temp)")

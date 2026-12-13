@@ -198,6 +198,32 @@ peer up. Bench (gate, 2 runs per seed): every scenario the same as step 5 (`rare
 `mixed` 42.9, `slowtail` 12.0, `tft` 21.8, `start` 36.1, `rough` 46.6, `many` 16.3, `seeder`
 45.9 within its band), load test 14.0 MB. Interop with qBittorrent and Transmission passes.
 
+**Part 2 (incoming peers for magnet links).** Peers that connect to us for a magnet link whose
+metadata is still being fetched were refused (the session only knew torrents already added).
+They are now asked for the metadata like the peers we dial, and their connections are kept
+and handed to the torrent once it starts: what they said meanwhile (handshakes, which pieces
+they have, choking, interest) is replayed to it. A peer behind a router can't be dialed back,
+and one that is let go may not connect again for minutes.
+
+Found on the way: when one incoming connection was refused (any reason), the listener stopped
+answering the other connections being checked until the next connection arrived, so peers
+waited up to their own timeout for our handshake. Fixed.
+
+New bench scenario `startin`: the `start` swarm, but the peers only connect in. Before: never
+finished. Now 0.1 % from the best (first block 0.28 s from launch, of which 0.2 s is waiting
+for our first announce to bring the peers).
+
+**Part 3 (choking and dialing in the loop).** The torrent loop now also runs the choke
+rounds (each peer's interest and whether we unchoke it live there; the upload side reads the
+decision from the peer's counters) and dials peers: new ones as connection slots free up,
+failed ones again after their backoff. The choker task, the peer adder, the reconnect
+scheduler and their locks, queues and notifications are gone. Bench (gate, 2 runs per seed):
+every scenario the same; `rough`, the noisiest, checked again with 8 runs each against part
+1 (median 47.3 s both). Load test 14.2 MB.
+
+Still to come in step 6 (part 4): the piece state as the loop's own block map instead of
+`chunk_tracker`/`piece_tracker` under a lock, and the rest of `bt/` except storage.
+
 ### 6b. Swarm recording
 
 A hidden, opt-in recording mode in Membrane (a switch, off by default), so the bench swarms can

@@ -3,6 +3,7 @@
 //! `MetadataFetcher` and `PeerExchange`.
 
 pub mod metadata;
+mod held;
 pub mod pex;
 
 pub use metadata::Metadata;

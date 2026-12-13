@@ -32,7 +32,7 @@ import bench  # noqa: E402
 
 ROOT = bench.ROOT
 BASELINE = ROOT / "docs/engine/baseline.json"
-SCENARIOS = "rare,mixed,slowtail,tft,start,rough,many,seeder"
+SCENARIOS = "rare,mixed,slowtail,tft,start,startin,rough,many,seeder"
 # The smallest band, whatever the measured spread: 2 % of the time, and 0.3 s.
 MIN_BAND_PCT = 2.0
 MIN_BAND_S = 0.3

@@ -11,11 +11,14 @@
 //! A finished piece is checked off this task, and the result comes back
 //! ([`DlEvent::Checked`]).
 //!
+//! It also decides who we upload to (the choke rounds) and when to dial peers.
+//!
 //! The piece state is published in `TorrentStateLive`'s lock, which this task writes and
 //! the rest (the detail view, uploads, pausing) only reads.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap, HashSet, VecDeque},
     num::NonZeroU32,
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
@@ -36,6 +39,7 @@ use crate::wire::msg::{Message, Request};
 
 use super::{
     TorrentStateLive, TorrentStateLocked,
+    peer::PeerState,
     peer::{PeerTx, stats::atomic::PeerCountersAtomic},
 };
 
@@ -57,6 +61,8 @@ pub(crate) enum DlEvent {
     Have { addr: PeerHandle, piece: u32 },
     Choked { addr: PeerHandle },
     Unchoked { addr: PeerHandle },
+    /// It wants pieces from us, or no more.
+    Interest { addr: PeerHandle, interested: bool },
     /// It won't send a block we asked for (fast extension).
     Reject { addr: PeerHandle, chunk: ChunkInfo },
     /// Its extension handshake said how many requests it takes.
@@ -81,6 +87,10 @@ pub(crate) enum DlEvent {
     },
     /// Which pieces we want changed (files picked, order): look for work again.
     Refresh,
+    /// A peer to dial, new or not needed before.
+    Connect { addr: PeerHandle },
+    /// A peer whose connection failed: dial it again after its backoff.
+    Reconnect { addr: PeerHandle, after: Duration },
 }
 
 /// How long a peer with nothing to fetch waits before looking for a slow piece to take over.
@@ -89,6 +99,8 @@ const RETRY_TAKE_OVER: Duration = Duration::from_millis(250);
 const HELP_RETRY: Duration = Duration::from_millis(50);
 /// How often idle peers are looked at, and the paced requests sent.
 const TICK: Duration = Duration::from_millis(25);
+/// How often a full choke round runs (see `crate::bt::choke`).
+const CHOKE_ROUND: Duration = Duration::from_secs(10);
 /// How often finished torrents look for peers to drop.
 const HOUSEKEEPING: Duration = Duration::from_secs(1);
 
@@ -196,6 +208,10 @@ struct DlPeer {
     fast: bool,
     /// We told it we are interested.
     interested: bool,
+    /// It told us it is interested.
+    peer_interested: bool,
+    /// We let it download from us (published in `counters.unchoked` for the upload side).
+    unchoked: bool,
     /// Blocks asked of it, not yet come.
     requests: HashSet<ChunkInfo>,
     /// Blocks that may still come after we cancelled them; such a block is no error.
@@ -287,18 +303,27 @@ pub(crate) struct DownloadLoop {
     /// Requests booked under a speed cap, sent when their time comes.
     paced: VecDeque<(tokio::time::Instant, PeerHandle, ChunkInfo)>,
     finished: bool,
+    choker: Box<dyn crate::bt::choke::Choker>,
+    /// Peers to dial, in order, as connection slots free up.
+    dial: VecDeque<PeerHandle>,
+    /// Failed peers waiting out their backoff, soonest first. Kept here rather than one
+    /// sleeping task per peer: real swarms have thousands of unreachable peers.
+    reconnects: BinaryHeap<Reverse<(Instant, PeerHandle)>>,
 }
 
 impl DownloadLoop {
     pub(crate) fn new(state: Arc<TorrentStateLive>, rx: UnboundedReceiver<DlEvent>) -> Self {
         Self {
-            state,
+            state: state.clone(),
             rx,
             peers: HashMap::new(),
             writing: HashSet::new(),
             writers: HashMap::new(),
             paced: VecDeque::new(),
             finished: false,
+            choker: state.shared.membrane.choker.create(),
+            dial: VecDeque::new(),
+            reconnects: BinaryHeap::new(),
         }
     }
 
@@ -308,6 +333,8 @@ impl DownloadLoop {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut housekeeping = tokio::time::interval(HOUSEKEEPING);
         housekeeping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut choke = tokio::time::interval(CHOKE_ROUND);
+        choke.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 ev = self.rx.recv() => {
@@ -320,6 +347,7 @@ impl DownloadLoop {
                 }
                 _ = tick.tick() => self.on_tick()?,
                 _ = housekeeping.tick() => self.on_housekeeping(),
+                _ = choke.tick() => self.choke_round(true),
             }
         }
     }
@@ -334,6 +362,7 @@ impl DownloadLoop {
             } => {
                 let max = self.state.max_request_window();
                 counters.asked.store(0, Ordering::Relaxed);
+                counters.unchoked.store(false, Ordering::Relaxed);
                 self.peers.insert(
                     addr,
                     DlPeer {
@@ -344,6 +373,8 @@ impl DownloadLoop {
                         choked: true,
                         fast,
                         interested: false,
+                        peer_interested: false,
+                        unchoked: false,
                         requests: HashSet::new(),
                         late: 0,
                         flow: Flow::new(max),
@@ -389,6 +420,7 @@ impl DownloadLoop {
                 }
             }
             DlEvent::Choked { addr } => self.on_choked(addr)?,
+            DlEvent::Interest { addr, interested } => self.on_interest(addr, interested),
             DlEvent::Unchoked { addr } => {
                 if let Some(p) = self.peers.get_mut(&addr) {
                     p.choked = false;
@@ -420,6 +452,13 @@ impl DownloadLoop {
                 result,
                 elapsed,
             } => self.on_checked(piece, result, elapsed)?,
+            DlEvent::Connect { addr } => {
+                self.dial.push_back(addr);
+                self.dial_queued();
+            }
+            DlEvent::Reconnect { addr, after } => {
+                self.reconnects.push(Reverse((Instant::now() + after, addr)));
+            }
             DlEvent::Refresh => {
                 self.finished = self.state.is_finished();
                 self.wake_idle();
@@ -432,7 +471,66 @@ impl DownloadLoop {
         Ok(())
     }
 
+    /// Dials queued peers while there are connection slots (the torrent's and the session's).
+    fn dial_queued(&mut self) {
+        let Some(session) = self.state.shared.session.upgrade() else {
+            return;
+        };
+        while let Some(&addr) = self.dial.front() {
+            if (session.ipv4_only && addr.is_ipv6()) || addr.port() == 0 {
+                trace!(?addr, "not dialing");
+                self.dial.pop_front();
+                continue;
+            }
+            if self.state.is_banned(addr.ip()) {
+                debug!(?addr, "skipping peer that sent bad data");
+                self.dial.pop_front();
+                continue;
+            }
+            let Some(permit) = self.state.try_acquire_peer_permit() else {
+                return;
+            };
+            self.dial.pop_front();
+            let state = &self.state;
+            state.spawn(
+                tracing::debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
+                format!("[{}][addr={addr}]manage_peer", state.shared.id),
+                state.clone().task_manage_outgoing_peer(addr, permit),
+            );
+        }
+    }
+
+    /// Failed peers whose backoff has passed go back to the dial queue, unless they came
+    /// back (connected to us) or aren't needed any more.
+    fn requeue_due(&mut self) {
+        let now = Instant::now();
+        while let Some(Reverse((at, _))) = self.reconnects.peek() {
+            if *at > now {
+                break;
+            }
+            let Some(Reverse((_, addr))) = self.reconnects.pop() else {
+                break;
+            };
+            let requeue = self
+                .state
+                .peers
+                .with_peer_mut(addr, "dead_to_queued", |peer| match peer.get_state() {
+                    PeerState::Dead => {
+                        peer.set_state(PeerState::Queued, &self.state.peers);
+                        true
+                    }
+                    _ => false,
+                })
+                .unwrap_or(false);
+            if requeue {
+                self.dial.push_back(addr);
+            }
+        }
+    }
+
     fn on_tick(&mut self) -> crate::bt::Result<()> {
+        self.requeue_due();
+        self.dial_queued();
         // Paced requests whose time has come.
         let now = tokio::time::Instant::now();
         while let Some(&(at, addr, chunk)) = self.paced.front() {
@@ -473,14 +571,61 @@ impl DownloadLoop {
         }
         let total = self.state.lengths.total_pieces() as usize;
         for (addr, p) in &self.peers {
-            if self
-                .state
-                .peers
-                .is_peer_not_interested_and_has_full_torrent(*addr, total)
-            {
+            if !p.peer_interested && p.known && p.bitfield.count_ones() == total {
                 debug!(?addr, "nothing left to do, neither of us is interested");
                 let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
             }
+        }
+    }
+
+    fn on_interest(&mut self, addr: PeerHandle, interested: bool) {
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return;
+        };
+        let became = interested && !p.peer_interested;
+        p.peer_interested = interested;
+        // Unchoke it now if there is a free slot.
+        if became {
+            self.choke_round(false);
+        }
+    }
+
+    /// Who we upload to: the choker decides, we send the chokes and unchokes.
+    fn choke_round(&mut self, full: bool) {
+        use crate::bt::choke::{ChokePeer, ChokeRound};
+        let peers: Vec<ChokePeer> = self
+            .peers
+            .iter()
+            .map(|(addr, p)| ChokePeer {
+                addr: *addr,
+                interested: p.peer_interested,
+                unchoked: p.unchoked,
+                downloaded: p.counters.fetched_bytes.load(Ordering::Relaxed),
+                uploaded: p.counters.uploaded_bytes.load(Ordering::Relaxed),
+            })
+            .collect();
+        let round = ChokeRound {
+            now: Instant::now(),
+            full,
+            seeding: self.finished,
+            crowded: self.state.is_crowded(),
+        };
+        let decision = self.choker.round(round, &peers);
+        if let Some(addr) = decision.drop
+            && let Some(p) = self.peers.get(&addr)
+        {
+            debug!(?addr, "dropping a peer that gives and takes nothing, to make room");
+            let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
+        }
+        let unchoke: HashSet<PeerHandle> = decision.unchoke.into_iter().collect();
+        for (addr, p) in &mut self.peers {
+            let want = unchoke.contains(addr);
+            if want == p.unchoked {
+                continue;
+            }
+            p.unchoked = want;
+            p.counters.unchoked.store(want, Ordering::Relaxed);
+            p.send(if want { Message::Unchoke } else { Message::Choke });
         }
     }
 

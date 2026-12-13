@@ -17,8 +17,10 @@ use crate::wire::msg::UtPex;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::bt::peer_wire::{
-    BoxFuture, PeerConnectionOptions, PeerWire, WireConnect, WriterRequest,
+    Accepted, BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect,
+    WireHandler, WriterRequest,
 };
+use crate::meta::ValidPieceIndex;
 
 /// Fetching one magnet link's metadata.
 pub struct MetadataFetch {
@@ -31,6 +33,38 @@ pub struct MetadataFetch {
     pub connect: Arc<dyn WireConnect>,
     /// What we call ourselves in the extension handshake.
     pub client_name: String,
+    /// Peers that connected to us for this info hash while it runs.
+    pub incoming: tokio::sync::mpsc::UnboundedReceiver<IncomingPeer>,
+}
+
+/// A connection that a peer opened to us while the metadata was fetched, kept open so the
+/// torrent can take it over: such a peer may be reachable no other way. Dropped without
+/// [`PeerLink::attach`], the connection closes.
+pub struct HeldPeer {
+    pub addr: SocketAddr,
+    pub kind: ConnectionKind,
+    pub peer_id: Id20,
+    /// Writes to the connection.
+    pub writer: UnboundedSender<WriterRequest>,
+    pub link: Box<dyn PeerLink>,
+}
+
+pub trait PeerLink: Send {
+    /// From now on the connection's messages go to `handler`, after what the peer said so
+    /// far (its handshakes, which pieces it has, its choking and interest). Resolves when
+    /// the connection ends.
+    fn attach(
+        self: Box<Self>,
+        handler: Arc<dyn WireHandler>,
+        haves: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
+    ) -> BoxFuture<'static, crate::bt::Result<()>>;
+}
+
+/// A peer that connected to us, its handshake read.
+pub struct IncomingPeer {
+    pub addr: SocketAddr,
+    pub kind: ConnectionKind,
+    pub accepted: Accepted,
 }
 
 pub enum MetadataFetched {
@@ -41,6 +75,8 @@ pub enum MetadataFetched {
         peers: BoxStream<'static, SocketAddr>,
         /// Peers already tried, so the torrent can try them for pieces.
         seen: Vec<SocketAddr>,
+        /// Peers that connected to us, still connected, for the torrent to take over.
+        held: Vec<HeldPeer>,
     },
     /// The peer stream ended before any peer gave it.
     NotFound,

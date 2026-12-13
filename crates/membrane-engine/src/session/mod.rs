@@ -123,6 +123,10 @@ pub struct Session {
     /// Handshakes read from incoming connections from public addresses.
     /// Any at all means the listening port is reachable from the internet.
     membrane_incoming_public: AtomicU64,
+    /// Magnet links whose metadata is being fetched: where peers that connect for them go.
+    pub(crate) membrane_fetching: parking_lot::Mutex<
+        HashMap<Id20, tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>>,
+    >,
     /// Saved torrents are still being added back after the start.
     pub(crate) membrane_restoring: std::sync::atomic::AtomicBool,
     /// Checks a torrent's files when it starts.
@@ -399,4 +403,6 @@ pub(crate) struct ResolveMagnetResult {
     pub metadata: TorrentMetadata,
     pub peer_rx: PeerStream,
     pub seen_peers: Vec<SocketAddr>,
+    /// Peers that connected to us during the fetch, for the torrent to take over.
+    pub held: Vec<crate::bt::exchange::HeldPeer>,
 }

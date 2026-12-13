@@ -36,7 +36,7 @@ use crate::bencode::Encoder;
 use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
 use parking_lot::RwLock;
 use tokio::sync::Notify;
-use tracing::{Instrument, debug_span, info, trace, warn};
+use tracing::{Instrument, debug, debug_span, info, trace, warn};
 
 use super::{ResolveMagnetResult, Session, TorrentId};
 
@@ -385,6 +385,7 @@ impl Session {
         };
 
         let mut seen_peers = Vec::new();
+        let mut held = Vec::new();
 
         let (metadata, peer_rx) = {
             match metadata {
@@ -406,6 +407,7 @@ impl Session {
                     // Add back seen_peers into the peer stream, as we consumed some peers
                     // while resolving the magnet.
                     seen_peers = resolved_magnet.seen_peers.clone();
+                    held = resolved_magnet.held;
                     let peer_rx = Some(
                         merge_streams(
                             resolved_magnet.peer_rx,
@@ -541,6 +543,9 @@ impl Session {
         managed_torrent
             .start(peer_rx, opts.paused)
             .context("error starting torrent")?;
+        if !held.is_empty() && !opts.paused {
+            self.spawn_handing_over(&managed_torrent, held);
+        }
 
         if let Some(name) = metadata.info.name() {
             info!(?name, "added torrent");
@@ -556,6 +561,8 @@ impl Session {
         trackers: &[url::Url],
         peer_opts: Option<PeerConnectionOptions>,
     ) -> anyhow::Result<ResolveMagnetResult> {
+        let (incoming_tx, incoming) = tokio::sync::mpsc::unbounded_channel();
+        let _fetching = Fetching::register(self, info_hash, incoming_tx);
         let fetched = self
             .membrane_metadata
             .fetch(MetadataFetch {
@@ -566,6 +573,7 @@ impl Session {
                 wire: self.membrane_wire.clone(),
                 connect: self.connector.clone(),
                 client_name: self.client_name_and_version.clone(),
+                incoming,
             })
             .await;
         match fetched {
@@ -573,6 +581,7 @@ impl Session {
                 info_bytes,
                 peers,
                 seen,
+                held,
             } => {
                 let torrent = torrent_file_from_info_bytes(info_bytes.as_ref(), trackers)?;
                 let info = TorrentInfo::from_bytes(info_bytes)
@@ -582,6 +591,7 @@ impl Session {
                     metadata: TorrentMetadata::new(info, torrent)?,
                     peer_rx: peers,
                     seen_peers: seen,
+                    held,
                 })
             }
             MetadataFetched::NotFound => {
@@ -629,6 +639,78 @@ impl Session {
             .context("error adding to session")?;
 
         Ok((torrent, handle))
+    }
+}
+
+impl Session {
+    /// Gives the torrent the peers that connected to us while its metadata was fetched,
+    /// once it is live (after its files are checked).
+    fn spawn_handing_over(
+        &self,
+        torrent: &ManagedTorrentHandle,
+        held: Vec<crate::bt::exchange::HeldPeer>,
+    ) {
+        /// Longer than a new torrent's check takes; the peers give up on a silent
+        /// connection after a couple of minutes.
+        const WAIT: Duration = Duration::from_secs(60);
+        let torrent = torrent.clone();
+        crate::bt::spawn_utils::spawn_with_cancel(
+            debug_span!(parent: torrent.shared.span.clone(), "hand_over_held_peers"),
+            "hand_over_held_peers",
+            self.cancellation_token.child_token(),
+            async move {
+                let Some(live) = torrent.live_wait_initializing(WAIT).await else {
+                    debug!(count = held.len(), "torrent not live, letting held peers go");
+                    return Ok(());
+                };
+                debug!(count = held.len(), "taking over held peers");
+                for peer in held {
+                    let addr = peer.addr;
+                    if let Err(e) = live.add_held_peer(peer) {
+                        debug!(?addr, "not taking held peer: {e:#}");
+                    }
+                }
+                Ok::<_, anyhow::Error>(())
+            },
+        );
+    }
+}
+
+/// Sends the peers that connect for an info hash to its metadata fetch, while it runs.
+struct Fetching<'a> {
+    session: &'a Session,
+    info_hash: Id20,
+    tx: tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>,
+}
+
+impl<'a> Fetching<'a> {
+    fn register(
+        session: &'a Session,
+        info_hash: Id20,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>,
+    ) -> Self {
+        session
+            .membrane_fetching
+            .lock()
+            .insert(info_hash, tx.clone());
+        Self {
+            session,
+            info_hash,
+            tx,
+        }
+    }
+}
+
+impl Drop for Fetching<'_> {
+    fn drop(&mut self) {
+        let mut fetching = self.session.membrane_fetching.lock();
+        // The same magnet link added twice at once: the later fetch keeps its place.
+        if fetching
+            .get(&self.info_hash)
+            .is_some_and(|tx| tx.same_channel(&self.tx))
+        {
+            fetching.remove(&self.info_hash);
+        }
     }
 }
 

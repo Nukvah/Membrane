@@ -206,6 +206,7 @@ impl Session {
                 client_name_and_version,
                 membrane_disable_pex: opts.disable_pex,
                 membrane_incoming_public: AtomicU64::new(0),
+                membrane_fetching: Default::default(),
                 membrane_restoring: Default::default(),
                 membrane_checker: opts
                     .membrane_checker
