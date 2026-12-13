@@ -14,10 +14,9 @@ use parking_lot::Mutex;
 use size_format::SizeFormatterBinary as SF;
 use tracing::{info, warn};
 
-use crate::bt::bitv::BitV;
-use crate::bt::bitv_factory::BitVFactory;
 use crate::bt::storage::check::{CheckContext, TorrentChecker};
 use crate::pieces::{PieceMap, selected_pieces};
+use crate::store::have::{BoxHaveBits, HaveStore};
 
 use super::{PausedTorrent, TorrentMetadata, TorrentShared};
 
@@ -118,7 +117,7 @@ impl CheckingTorrent {
     pub async fn check(&self) -> anyhow::Result<PausedTorrent> {
         let hash = self.shared.info_hash;
         let session = self.shared.session.upgrade().context("session is dead")?;
-        let saved = session.bitv_factory.clone();
+        let saved = session.have_store.clone();
         let checker = session.membrane_checker.clone();
         drop(session);
         let renamed = self.shared.membrane_renamed_files();
@@ -140,7 +139,7 @@ impl CheckingTorrent {
         // unplugged): stop with an error rather than quietly download it all again.
         // Resuming after that error checks everything.
         if let Some(h) = &have
-            && let Err(e) = checker.ensure_files_present(&cx, h.as_slice())
+            && let Err(e) = checker.ensure_files_present(&cx, h.bits())
         {
             if self.kind != CheckKind::AfterError {
                 return Err(e);
@@ -164,7 +163,7 @@ impl CheckingTorrent {
                     .block_in_place_with_semaphore(|| checker.full_check(&cx))
                     .await?;
                 saved
-                    .store_initial_check(hash, bits)
+                    .store_checked(hash, bits)
                     .await
                     .context("error saving the check's result")?
             }
@@ -197,13 +196,13 @@ impl CheckingTorrent {
         &self,
         checker: &dyn TorrentChecker,
         cx: &CheckContext<'_>,
-        saved: &dyn BitVFactory,
-        have: Box<dyn BitV>,
-    ) -> Option<Box<dyn BitV>> {
+        saved: &dyn HaveStore,
+        have: BoxHaveBits,
+    ) -> Option<BoxHaveBits> {
         let expected = self.metadata.lengths().piece_bitfield_bytes();
-        if have.as_bytes().len() != expected {
+        if have.bytes().len() != expected {
             warn!(
-                len = have.as_bytes().len(),
+                len = have.bytes().len(),
                 expected, "the saved pieces are for another size, checking everything"
             );
             return None;
@@ -211,7 +210,7 @@ impl CheckingTorrent {
         let good = self
             .shared
             .spawner
-            .block_in_place_with_semaphore(|| checker.spot_check(cx, have.as_slice()))
+            .block_in_place_with_semaphore(|| checker.spot_check(cx, have.bits()))
             .await;
         if !good {
             warn!(id = ?self.shared.id, "saved pieces failed the spot check, checking everything");
@@ -242,7 +241,7 @@ impl CheckingTorrent {
 }
 
 /// Deletes the saved finished pieces.
-async fn forget(saved: &dyn BitVFactory, t: &CheckingTorrent, why: &str) {
+async fn forget(saved: &dyn HaveStore, t: &CheckingTorrent, why: &str) {
     if let Err(e) = saved.clear(t.shared.info_hash).await {
         warn!(id = ?t.shared.id, "error clearing the saved pieces ({why}): {e:#}");
     }

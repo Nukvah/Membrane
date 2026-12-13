@@ -15,10 +15,10 @@ use std::{
 use membrane_engine::bt::{
     CreateTorrentOptions, ListenerMode, ListenerOptions, Torrent, TorrentMetadata, TorrentShared,
     TorrentState,
-    limits::LimitsConfig,
     storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
 };
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::traffic::LimitsConfig;
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()

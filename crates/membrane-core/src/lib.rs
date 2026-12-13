@@ -16,10 +16,9 @@ use std::{
 };
 
 use anyhow::Context;
-use membrane_engine::bt::{
-    ListenerMode, ListenerOptions, Torrent, TorrentStatsState, limits::LimitsConfig,
-};
+use membrane_engine::bt::{ListenerMode, ListenerOptions, Torrent, TorrentStatsState};
 use membrane_engine::session::{AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
+use membrane_engine::traffic::LimitsConfig;
 use tokio::{runtime::Runtime, task::AbortHandle};
 
 mod detail;
@@ -269,7 +268,7 @@ fn seed_fast_resume(session: &Session, dir: &std::path::Path, torrent: &[u8], ha
         tracing::warn!("imported bitfield has the wrong length, the files are checked instead");
         return;
     }
-    // Same name as the engine's FastResumeFolder.
+    // Same name as the engine's finished-pieces file (store::have).
     let path = dir.join(format!("{:?}.bitv", t.info_hash));
     let tmp = path.with_extension("bitv.tmp");
     if let Err(e) = std::fs::write(&tmp, have).and_then(|()| std::fs::rename(&tmp, &path)) {
@@ -433,12 +432,8 @@ impl Engine {
         }
         let session = rt.block_on(async {
             let mut so = SessionOptions {
-                membrane_store: store.map(|s| {
-                    Arc::new(s)
-                        as Arc<
-                            dyn membrane_engine::bt::session_persistence::SessionPersistenceStore,
-                        >
-                }),
+                membrane_store: store
+                    .map(|s| Arc::new(s) as Arc<dyn membrane_engine::store::SessionStore>),
                 // Fast resume keeps a bitfield of finished pieces next to the torrent list,
                 // so a restart only spot-checks a few pieces instead of hashing everything.
                 fastresume_folder: opts.state_dir.clone(),

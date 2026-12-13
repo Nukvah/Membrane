@@ -16,8 +16,8 @@ use anyhow::bail;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
 use parking_lot::Mutex;
 
-use crate::bt::bitv::BoxBitV;
 use crate::meta::{ChunkInfo, FileInfo, Lengths, ValidPieceIndex};
+use crate::store::have::BoxHaveBits;
 
 /// Bits in BitTorrent's order: piece 0 is the high bit of the first byte.
 pub type BS = BitSlice<u8, Msb0>;
@@ -100,8 +100,8 @@ pub(crate) struct Verified {
 /// The piece map. See the module docs.
 pub(crate) struct PieceMap {
     lengths: Lengths,
-    /// Verified pieces, saved to disk as they come (see `bt::bitv`).
-    have: BoxBitV,
+    /// Verified pieces, saved to disk as they come (see `store::have`).
+    have: BoxHaveBits,
     /// Pieces of the files the user picked.
     selected: Bits,
     /// Wanted, not had, and nobody fetching them: what the picker picks from.
@@ -121,29 +121,29 @@ pub(crate) struct PieceMap {
 
 impl PieceMap {
     pub(crate) fn new(
-        have: BoxBitV,
+        have: BoxHaveBits,
         selected: Bits,
         lengths: Lengths,
         files: &[FileInfo],
     ) -> anyhow::Result<Self> {
         let pieces = lengths.total_pieces() as usize;
-        if have.as_slice().len() < pieces || selected.len() < pieces {
+        if have.bits().len() < pieces || selected.len() < pieces {
             bail!(
                 "piece bitfields too short: have {}, selected {}, pieces {pieces}",
-                have.as_slice().len(),
+                have.bits().len(),
                 selected.len()
             );
         }
         let mut queued = zeros(pieces);
         for i in 0..pieces {
-            queued.set(i, selected[i] && !have.as_slice()[i]);
+            queued.set(i, selected[i] && !have.bits()[i]);
         }
         let per_file = files
             .iter()
             .map(|f| {
                 f.piece_range
                     .clone()
-                    .filter(|&p| have.as_slice()[p as usize])
+                    .filter(|&p| have.bits()[p as usize])
                     .map(|p| lengths.size_of_piece_in_file(p, f.offset_in_torrent, f.len))
                     .sum()
             })
@@ -161,8 +161,7 @@ impl PieceMap {
             unsaved: 0,
         };
         map.recount();
-        map.published
-            .set_bits(&map.published.have, map.have.as_slice());
+        map.published.set_bits(&map.published.have, map.have.bits());
         map.published
             .set_bits(&map.published.selected, &map.selected);
         map.publish_counts();
@@ -174,7 +173,7 @@ impl PieceMap {
     }
 
     pub(crate) fn have(&self) -> &BitSlice<u8, Msb0> {
-        self.have.as_slice()
+        self.have.bits()
     }
 
     pub(crate) fn queued(&self) -> &BitSlice<u8, Msb0> {
@@ -194,7 +193,7 @@ impl PieceMap {
     }
 
     fn has(&self, piece: u32) -> bool {
-        self.have.as_slice().get(piece as usize).is_some_and(|b| *b)
+        self.have.bits().get(piece as usize).is_some_and(|b| *b)
     }
 
     fn is_selected(&self, piece: u32) -> bool {
@@ -203,7 +202,7 @@ impl PieceMap {
 
     /// Whether `peer_has` has a piece we want and don't have.
     pub(crate) fn wants_any_of(&self, peer_has: &BitSlice<u8, Msb0>) -> bool {
-        let have = self.have.as_slice();
+        let have = self.have.bits();
         self.selected
             .iter_ones()
             .any(|i| !have[i] && peer_has.get(i).is_some_and(|b| *b))
@@ -232,7 +231,7 @@ impl PieceMap {
         self.partial.retain(|_, b| !b.all());
         self.taken.fill(false);
         for i in self.selected.iter_ones().collect::<Vec<_>>() {
-            if !self.have.as_slice()[i] {
+            if !self.have.bits()[i] {
                 self.queued.set(i, true);
             }
         }
@@ -291,7 +290,7 @@ impl PieceMap {
         let wanted = self.is_selected(i);
         let mut files_done = Vec::new();
         if !self.has(i) {
-            self.have.as_slice_mut().set(i as usize, true);
+            self.have.bits_mut().set(i as usize, true);
             self.published
                 .set_bit(&self.published.have, i as usize, true);
             let len = u64::from(self.lengths.piece_length(piece));
@@ -326,7 +325,7 @@ impl PieceMap {
     /// The user picked other files. Pieces being fetched or checked stay off the queue.
     pub(crate) fn select_files(&mut self, files: &[FileInfo], wanted: &HashSet<usize>) -> Totals {
         self.selected = selected_pieces(&self.lengths, files, |i| wanted.contains(&i));
-        let have = self.have.as_slice();
+        let have = self.have.bits();
         for i in 0..self.lengths.total_pieces() as usize {
             let queue = self.selected[i] && !have[i] && !self.taken[i];
             self.queued.set(i, queue);
@@ -344,14 +343,14 @@ impl PieceMap {
         if self.unsaved == 0 || (!force && self.unsaved < SAVE_EVERY) {
             return Ok(());
         }
-        self.have.flush(!force)?;
+        self.have.save()?;
         self.unsaved = 0;
         Ok(())
     }
 
     fn recount(&mut self) {
         let mut t = Totals::default();
-        let have = self.have.as_slice();
+        let have = self.have.bits();
         for p in self.lengths.iter_piece_infos() {
             let i = p.piece_index.get_usize();
             let len = u64::from(p.len);
@@ -495,7 +494,6 @@ impl Published {
 mod tests {
     use std::collections::HashSet;
 
-    use crate::bt::bitv::BitV;
     use crate::meta::FileInfo;
     use crate::meta::{CHUNK_SIZE, ChunkInfo, Lengths, ValidPieceIndex};
 
@@ -517,7 +515,7 @@ mod tests {
         let l = Lengths::new(u64::from(piece_len) * 3, piece_len).unwrap();
         let files = vec![file("Moonforge.bin", 0, 0..3, u64::from(piece_len) * 3)];
         let selected = selected_pieces(&l, &files, |_| true);
-        let m = PieceMap::new(zeros(3).into_dyn(), selected, l, &files).unwrap();
+        let m = PieceMap::new(Box::new(zeros(3)), selected, l, &files).unwrap();
         (m, files, l)
     }
 
@@ -666,7 +664,7 @@ mod tests {
             file("3", pl + 1, 1..3, pl),
         ];
         let mut m = PieceMap::new(
-            zeros(3).into_dyn(),
+            Box::new(zeros(3)),
             selected_pieces(&l, &files, |_| true),
             l,
             &files,
@@ -696,7 +694,7 @@ mod tests {
         have.set(0, true);
         have.set(2, true);
         let m = PieceMap::new(
-            have.into_dyn(),
+            Box::new(have),
             selected_pieces(&l, &files, |_| true),
             l,
             &files,

@@ -7,8 +7,9 @@ use std::{
     time::Duration,
 };
 
+use crate::bt::storage::TorrentStorage;
 use crate::bt::trackers::TrackerStart;
-use crate::bt::{session_persistence::SavedTorrent, storage::TorrentStorage};
+use crate::store::SavedTorrent;
 use crate::torrent::{TorrentHandle, TorrentState};
 use anyhow::bail;
 use futures::StreamExt;

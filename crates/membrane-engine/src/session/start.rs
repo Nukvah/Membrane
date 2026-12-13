@@ -8,11 +8,8 @@ use std::{
     },
 };
 
+use crate::bt::stream_connect::{StreamConnector, StreamConnectorArgs};
 use crate::bt::trackers::TrackerContext;
-use crate::bt::{
-    bitv_factory::{BitVFactory, FastResumeFolder, NonPersistentBitVFactory},
-    stream_connect::{StreamConnector, StreamConnectorArgs},
-};
 use crate::tasks::BlockingSpawner;
 use anyhow::Context;
 use dht::{DhtBuilder, DhtConfig, PersistentDht, dht_listen_addr};
@@ -99,10 +96,13 @@ impl Session {
             );
 
             let persistence = opts.membrane_store.take();
-            let bitv_factory: Arc<dyn BitVFactory> = match opts.fastresume_folder.take() {
-                Some(folder) => Arc::new(FastResumeFolder::new(folder, spawner.clone())),
-                None => Arc::new(NonPersistentBitVFactory {}),
-            };
+            let have_store: Arc<dyn crate::store::have::HaveStore> =
+                match opts.fastresume_folder.take() {
+                    Some(folder) => {
+                        Arc::new(crate::store::have::HaveFolder::new(folder, spawner.clone()))
+                    }
+                    None => Arc::new(crate::store::have::NoHaveStore),
+                };
 
             let client_name_and_version = opts
                 .client_name_and_version
@@ -167,7 +167,7 @@ impl Session {
                 .context("no peer exchange: set SessionOptions::membrane_pex")?;
             let session = Arc::new(Self {
                 persistence,
-                bitv_factory,
+                have_store,
                 peer_id,
                 dht,
                 peer_opts,
@@ -290,7 +290,7 @@ impl Session {
     }
 
     /// Add the saved torrents back. A failed one is skipped, the rest still come back.
-    async fn restore(self: &Arc<Self>, saved: Vec<crate::bt::session_persistence::SavedTorrent>) {
+    async fn restore(self: &Arc<Self>, saved: Vec<crate::store::SavedTorrent>) {
         let mut futs = FuturesUnordered::new();
         for st in saved {
             let span = debug_span!(parent: self.rs(), "add_torrent", info_hash=?st.info_hash);

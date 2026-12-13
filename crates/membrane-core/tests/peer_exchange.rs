@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use membrane_core::{Engine, EngineOptions, PeerSource, Status, Want};
 use membrane_engine::bt::{
-    CreateTorrentOptions, ListenerMode, ListenerOptions, limits::LimitsConfig,
-    storage::StorageFactoryExt,
+    CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt,
 };
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::traffic::LimitsConfig;
 
 const SIZE: usize = 4 * 1024 * 1024;
 const SEED_PORT: u16 = 17521;

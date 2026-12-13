@@ -98,7 +98,7 @@ impl Session {
                     .create(removed.shared(), &metadata)
             });
 
-        if let Err(e) = self.bitv_factory.clear(removed.info_hash()).await {
+        if let Err(e) = self.have_store.clear(removed.info_hash()).await {
             warn!(?id, "error removing the finished-pieces file: {e:#}");
         }
         if let Some(p) = self.persistence.as_ref() {

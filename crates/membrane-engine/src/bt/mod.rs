@@ -8,18 +8,14 @@
 
 #![warn(clippy::cast_possible_truncation)]
 
-pub(crate) mod bitv;
-pub mod bitv_factory;
 pub mod choke;
 pub(crate) mod create_torrent_file;
 pub mod exchange;
 pub(crate) mod file_ops;
-pub mod limits;
 pub(crate) mod listen;
 pub mod membrane;
 pub mod peer_wire;
 pub mod piece_picker;
-pub mod session_persistence;
 
 pub mod storage;
 pub(crate) mod stream_connect;

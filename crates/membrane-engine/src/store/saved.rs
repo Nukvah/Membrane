@@ -1,6 +1,5 @@
-// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
-//! The seam to Membrane's torrent store (`crate::store`): what
-//! the session saves of each torrent, and the calls it makes to save it.
+//! What the session saves of each torrent, and the calls it makes to save it. The
+//! session sees only [`SessionStore`]; [`super::TorrentStore`] is the implementation.
 
 use std::{collections::HashMap, path::PathBuf};
 
@@ -15,7 +14,7 @@ use crate::{
 };
 
 /// Everything kept of one torrent between runs, apart from its finished pieces (those
-/// are in its `.bitv` file, see `bitv_factory`).
+/// are in its `.bitv` file, see `store::have`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedTorrent {
     /// Its place in the list.
@@ -98,9 +97,9 @@ impl SavedTorrent {
     }
 }
 
-/// Saves the session's torrents (membrane-engine's `store::TorrentStore`).
+/// Saves the session's torrents.
 #[async_trait]
-pub trait SessionPersistenceStore: core::fmt::Debug + Send + Sync {
+pub trait SessionStore: core::fmt::Debug + Send + Sync {
     /// A list id no saved torrent has, and not handed out before.
     async fn next_id(&self) -> anyhow::Result<TorrentId>;
     /// Save a torrent, its `.torrent` file included. A new torrent, or one whose

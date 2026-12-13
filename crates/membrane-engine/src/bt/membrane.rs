@@ -55,7 +55,7 @@ pub struct MembraneTorrentInfo {
     pub(crate) high_priority_files: parking_lot::Mutex<Vec<usize>>,
     /// This torrent's own speed caps and byte counts, on top of the session's. Kept here
     /// so they survive pauses (a new live state is made on every resume).
-    pub(crate) traffic: Arc<dyn crate::bt::limits::Traffic>,
+    pub(crate) traffic: Arc<dyn crate::traffic::Traffic>,
     /// Makes the piece picker each time the torrent starts (membrane-engine).
     pub(crate) picker: Arc<dyn crate::bt::piece_picker::PiecePickerFactory>,
     /// Makes the choker each time the torrent starts (membrane-engine).
@@ -74,7 +74,7 @@ pub struct MembraneTorrentInfo {
 
 impl MembraneTorrentInfo {
     pub(crate) fn new(
-        traffic: Arc<dyn crate::bt::limits::Traffic>,
+        traffic: Arc<dyn crate::traffic::Traffic>,
         picker: Arc<dyn crate::bt::piece_picker::PiecePickerFactory>,
         choker: Arc<dyn crate::bt::choke::ChokerFactory>,
         wire: Arc<dyn crate::bt::peer_wire::PeerWire>,

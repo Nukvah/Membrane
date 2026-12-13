@@ -15,12 +15,12 @@ use crate::bt::{
     CreateTorrentOptions, Torrent, TorrentShared, create_torrent,
     create_torrent_file::CreateTorrentResult,
     exchange::{MetadataFetch, MetadataFetched},
-    limits::LimitsConfig,
-    session_persistence::SavedTorrent,
     storage::BoxStorageFactory,
 };
 use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
+use crate::store::SavedTorrent;
 use crate::torrent::{CheckKind, CheckingTorrent, TorrentHandle, TorrentMetadata, TorrentOptions};
+use crate::traffic::LimitsConfig;
 use crate::wire::PeerConnectionOptions;
 use anyhow::{Context, bail};
 use bytes::Bytes;

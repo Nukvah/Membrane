@@ -35,17 +35,16 @@ use std::{
 
 use crate::bt::trackers::Trackers;
 use crate::bt::{
-    bitv_factory::BitVFactory,
-    limits::{LimitsConfig, Traffic, TrafficFactory},
     listen::ListenerOptions,
-    session_persistence::SessionPersistenceStore,
     storage::BoxStorageFactory,
     stream_connect::{ConnectionKind, ConnectionOptions, StreamConnector},
 };
 use crate::meta::Id20;
+use crate::store::SessionStore;
 use crate::tasks::BlockingSpawner;
 use crate::tasks::spawn_with_cancel;
 use crate::torrent::{TorrentHandle, TorrentMetadata};
+use crate::traffic::{LimitsConfig, Traffic, TrafficFactory};
 use crate::wire::PeerConnectionOptions;
 use dht::{Dht, DhtPersistenceConfig};
 use librqbit_lsd::LocalServiceDiscovery;
@@ -89,7 +88,7 @@ pub struct Session {
     // Core state and services
     pub(crate) db: RwLock<SessionDatabase>,
     next_id: AtomicUsize,
-    pub(crate) bitv_factory: Arc<dyn BitVFactory>,
+    pub(crate) have_store: Arc<dyn crate::store::have::HaveStore>,
     spawner: BlockingSpawner,
 
     // Network
@@ -110,7 +109,7 @@ pub struct Session {
     output_folder: PathBuf,
     peer_opts: PeerConnectionOptions,
     default_storage_factory: Option<BoxStorageFactory>,
-    persistence: Option<Arc<dyn SessionPersistenceStore>>,
+    persistence: Option<Arc<dyn SessionStore>>,
     trackers: HashSet<url::Url>,
 
     lsd: Option<LocalServiceDiscovery>,
@@ -175,7 +174,7 @@ impl Default for DhtSessionConfig {
 pub struct SessionOptions {
     /// Saves the torrents so they come back on the next start
     /// (membrane-engine's `store`). `None`: nothing is kept.
-    pub membrane_store: Option<Arc<dyn SessionPersistenceStore>>,
+    pub membrane_store: Option<Arc<dyn SessionStore>>,
 
     /// The folder for each torrent's finished-pieces file (`<info hash>.bitv`),
     /// so a restart spot-checks a few pieces instead of hashing everything. `None`: every
