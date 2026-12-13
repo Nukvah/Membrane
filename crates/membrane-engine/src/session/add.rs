@@ -556,6 +556,8 @@ impl Session {
         trackers: &[url::Url],
         peer_opts: Option<PeerConnectionOptions>,
     ) -> anyhow::Result<ResolveMagnetResult> {
+        let (incoming_tx, incoming) = tokio::sync::mpsc::unbounded_channel();
+        let _fetching = Fetching::register(self, info_hash, incoming_tx);
         let fetched = self
             .membrane_metadata
             .fetch(MetadataFetch {
@@ -566,6 +568,7 @@ impl Session {
                 wire: self.membrane_wire.clone(),
                 connect: self.connector.clone(),
                 client_name: self.client_name_and_version.clone(),
+                incoming,
             })
             .await;
         match fetched {
@@ -629,6 +632,44 @@ impl Session {
             .context("error adding to session")?;
 
         Ok((torrent, handle))
+    }
+}
+
+/// Sends the peers that connect for an info hash to its metadata fetch, while it runs.
+struct Fetching<'a> {
+    session: &'a Session,
+    info_hash: Id20,
+    tx: tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>,
+}
+
+impl<'a> Fetching<'a> {
+    fn register(
+        session: &'a Session,
+        info_hash: Id20,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>,
+    ) -> Self {
+        session
+            .membrane_fetching
+            .lock()
+            .insert(info_hash, tx.clone());
+        Self {
+            session,
+            info_hash,
+            tx,
+        }
+    }
+}
+
+impl Drop for Fetching<'_> {
+    fn drop(&mut self) {
+        let mut fetching = self.session.membrane_fetching.lock();
+        // The same magnet link added twice at once: the later fetch keeps its place.
+        if fetching
+            .get(&self.info_hash)
+            .is_some_and(|tx| tx.same_channel(&self.tx))
+        {
+            fetching.remove(&self.info_hash);
+        }
     }
 }
 

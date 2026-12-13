@@ -1,6 +1,7 @@
 //! A magnet link's metadata from peers (BEP 9), from librqbit's `peer_info_reader` and
 //! `dht_utils`: each peer the DHT or a tracker finds is asked for the info dictionary, many
-//! at once, and the first whole copy whose SHA-1 matches the info hash wins.
+//! at once, and the first whole copy whose SHA-1 matches the info hash wins. Peers that
+//! connect to us for the info hash meanwhile are asked too.
 //!
 //! Changed from librqbit: a peer gets [`PEER_TIMEOUT`] to send it all (one that kept the
 //! connection alive without answering held its slot for good), a reject ends that peer at
@@ -12,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::bt::exchange::{MetadataFetch, MetadataFetched, MetadataFetcher};
+use crate::bt::exchange::{IncomingPeer, MetadataFetch, MetadataFetched, MetadataFetcher};
 use crate::bt::peer_wire::{
     BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect, WireHandler, WirePeer,
     WriterRequest,
@@ -60,12 +61,35 @@ async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
         wire,
         connect,
         client_name,
+        mut incoming,
     } = fetch;
     let slots = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
     let mut seen = HashSet::new();
     let mut tried = Vec::new();
     let mut attempts = FuturesUnordered::new();
+    let attempt = |addr: SocketAddr, incoming: Option<IncomingPeer>| {
+        let one = Attempt {
+            addr,
+            info_hash,
+            peer_id,
+            peer_opts,
+            wire: wire.clone(),
+            connect: connect.clone(),
+            client_name: client_name.clone(),
+            incoming,
+        };
+        let slots = slots.clone();
+        async move {
+            let _slot = slots.acquire_owned().await?;
+            tokio::time::timeout(PEER_TIMEOUT, one.run())
+                .instrument(debug_span!("metadata_from_peer", ?addr))
+                .await
+                .unwrap_or_else(|_| bail!("timed out"))
+                .with_context(|| format!("no metadata from {addr}"))
+        }
+    };
     let mut peers_ended = false;
+    let mut incoming_ended = false;
 
     loop {
         if peers_ended && attempts.is_empty() {
@@ -87,27 +111,18 @@ async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
                     Some(addr) => {
                         if seen.insert(addr) {
                             tried.push(addr);
-                            let one = Attempt {
-                                addr,
-                                info_hash,
-                                peer_id,
-                                peer_opts,
-                                wire: wire.clone(),
-                                connect: connect.clone(),
-                                client_name: client_name.clone(),
-                            };
-                            let slots = slots.clone();
-                            attempts.push(async move {
-                                let _slot = slots.acquire_owned().await?;
-                                tokio::time::timeout(PEER_TIMEOUT, one.run())
-                                    .instrument(debug_span!("metadata_from_peer", ?addr))
-                                    .await
-                                    .unwrap_or_else(|_| bail!("timed out"))
-                                    .with_context(|| format!("no metadata from {addr}"))
-                            });
+                            attempts.push(attempt(addr, None));
                         }
                     }
                     None => peers_ended = true,
+                }
+            }
+            next = incoming.recv(), if !incoming_ended => {
+                match next {
+                    // Asked even if we dialed it already: connecting in may be the only way
+                    // it can be reached. Its address (an outgoing port) isn't worth dialing.
+                    Some(peer) => attempts.push(attempt(peer.addr, Some(peer))),
+                    None => incoming_ended = true,
                 }
             }
         }
@@ -123,6 +138,8 @@ struct Attempt {
     wire: Arc<dyn PeerWire>,
     connect: Arc<dyn WireConnect>,
     client_name: String,
+    /// The connection, when the peer connected to us.
+    incoming: Option<IncomingPeer>,
 }
 
 impl Attempt {
@@ -144,9 +161,15 @@ impl Attempt {
             peer_id: self.peer_id,
             options: self.peer_opts,
         };
-        let connection = self
-            .wire
-            .outgoing(peer, &handler, &*self.connect, writer_rx, haves_rx);
+        let connection = match self.incoming {
+            Some(IncomingPeer { kind, accepted, .. }) => {
+                self.wire
+                    .incoming(peer, &handler, kind, accepted, writer_rx, haves_rx)
+            }
+            None => self
+                .wire
+                .outgoing(peer, &handler, &*self.connect, writer_rx, haves_rx),
+        };
         tokio::select! {
             result = result_rx => result.context("connection ended")?,
             ended = connection => match ended {

@@ -1,6 +1,6 @@
 {
  "about": "Membrane alone, swarmbench scenarios, written by tools/swarmbench/gate.py --save",
- "commit": "5fc3498",
+ "commit": "e1bff80",
  "date": "2026-12-13",
  "seeds": [
   1,
@@ -58,16 +58,16 @@
    "peak_pss_mib": 7.7
   },
   "start": {
-   "time_s": 36.09,
+   "time_s": 36.08,
    "per_seed_s": {
-    "1": 32.05,
+    "1": 32.09,
     "2": 38.56,
-    "3": 36.09
+    "3": 36.08
    },
    "band_s": 0.72,
    "gap_pct": 0.2,
    "best_possible_s": 32.03,
-   "peak_pss_mib": 7.1
+   "peak_pss_mib": 7.2
   },
   "rough": {
    "time_s": 46.32,
@@ -103,6 +103,18 @@
    "band_s": 3.49,
    "gap_pct": 39.3,
    "best_possible_s": 32.02,
+   "peak_pss_mib": 7.1
+  },
+  "startin": {
+   "time_s": 36.58,
+   "per_seed_s": {
+    "1": 32.55,
+    "2": 39.02,
+    "3": 36.58
+   },
+   "band_s": 0.73,
+   "gap_pct": 1.6,
+   "best_possible_s": 32.03,
    "peak_pss_mib": 7.1
   }
  },

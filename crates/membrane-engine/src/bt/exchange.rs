@@ -17,7 +17,8 @@ use crate::wire::msg::UtPex;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::bt::peer_wire::{
-    BoxFuture, PeerConnectionOptions, PeerWire, WireConnect, WriterRequest,
+    Accepted, BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect,
+    WriterRequest,
 };
 
 /// Fetching one magnet link's metadata.
@@ -31,6 +32,15 @@ pub struct MetadataFetch {
     pub connect: Arc<dyn WireConnect>,
     /// What we call ourselves in the extension handshake.
     pub client_name: String,
+    /// Peers that connected to us for this info hash while it runs.
+    pub incoming: tokio::sync::mpsc::UnboundedReceiver<IncomingPeer>,
+}
+
+/// A peer that connected to us, its handshake read.
+pub struct IncomingPeer {
+    pub addr: SocketAddr,
+    pub kind: ConnectionKind,
+    pub accepted: Accepted,
 }
 
 pub enum MetadataFetched {
