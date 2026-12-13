@@ -9,8 +9,8 @@ use std::{
 
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::bt::peer_wire::WriterRequest;
 use crate::meta::ChunkInfo;
+use crate::wire::WriterRequest;
 use crate::wire::msg::{Message, Request};
 
 use super::{

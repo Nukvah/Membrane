@@ -12,9 +12,11 @@ use anyhow::Context;
 use tokio::sync::{OwnedSemaphorePermit, mpsc::unbounded_channel};
 use tracing::{Instrument, debug, debug_span};
 
-use crate::bt::{Error, exchange::HeldPeer, peer_wire::WirePeer};
+use crate::exchange::HeldPeer;
 use crate::session::CheckedIncomingConnection;
+use crate::wire::Error;
 use crate::wire::PeerConnectionOptions;
+use crate::wire::WirePeer;
 
 use super::{LiveTorrent, handler::PeerHandler};
 

@@ -22,14 +22,14 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{Instrument, debug_span, trace};
 
 use super::metadata::Received;
-use crate::bt::exchange::{HeldPeer, IncomingPeer, PeerLink};
-use crate::bt::peer_wire::{
-    BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireHandler, WirePeer,
-    WirePeerInfo, WriterRequest,
-};
+use crate::exchange::{HeldPeer, IncomingPeer, PeerLink};
 use crate::meta::{ChunkInfo, Id20, ValidPieceIndex};
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, UtMetadata,
+};
+use crate::wire::{
+    BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireHandler, WirePeer,
+    WirePeerInfo, WriterRequest,
 };
 
 /// Haves noted before the torrent takes over; a peer that sends more is sending nonsense.

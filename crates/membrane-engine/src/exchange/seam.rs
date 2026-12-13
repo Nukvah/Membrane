@@ -16,11 +16,11 @@ use bytes::Bytes;
 use futures::stream::BoxStream;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::bt::peer_wire::{
+use crate::meta::ValidPieceIndex;
+use crate::wire::{
     Accepted, BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect, WireHandler,
     WriterRequest,
 };
-use crate::meta::ValidPieceIndex;
 
 /// Fetching one magnet link's metadata.
 pub struct MetadataFetch {

@@ -25,10 +25,10 @@ use bytes::Bytes;
 use parking_lot::RwLock;
 use tokio::sync::Notify;
 
-use crate::bt::Session;
 use crate::bt::storage::BoxStorageFactory;
 use crate::bt::stream_connect::StreamConnector;
 use crate::meta::{FileInfo, FileInfos, Id20, Lengths, TorrentInfo};
+use crate::session::Session;
 use crate::session::TorrentId;
 use crate::tasks::BlockingSpawner;
 use crate::torrent::info::{MembraneTorrentInfo, PeerSource, SwarmDetail};

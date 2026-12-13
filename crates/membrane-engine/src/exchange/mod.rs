@@ -2,6 +2,9 @@
 //! BEP 9) and peer lists ([`pex`], BEP 11). Plugs into `bt` through its
 //! `MetadataFetcher` and `PeerExchange`.
 
+pub mod seam;
+pub use seam::*;
+
 mod held;
 pub mod metadata;
 pub mod pex;

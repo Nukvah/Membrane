@@ -119,11 +119,11 @@ pub struct Session {
     /// The session's speed caps and byte counts (membrane-engine).
     pub traffic: Arc<dyn Traffic>,
     membrane_traffic: Arc<dyn TrafficFactory>,
-    membrane_picker: Arc<dyn crate::bt::piece_picker::PiecePickerFactory>,
-    membrane_choker: Arc<dyn crate::bt::choke::ChokerFactory>,
-    pub(crate) membrane_wire: Arc<dyn crate::bt::peer_wire::PeerWire>,
-    membrane_metadata: Arc<dyn crate::bt::exchange::MetadataFetcher>,
-    pub(crate) membrane_pex: Arc<dyn crate::bt::exchange::PeerExchange>,
+    membrane_picker: Arc<dyn crate::picker::PiecePickerFactory>,
+    membrane_choker: Arc<dyn crate::choke::ChokerFactory>,
+    pub(crate) membrane_wire: Arc<dyn crate::wire::PeerWire>,
+    membrane_metadata: Arc<dyn crate::exchange::MetadataFetcher>,
+    pub(crate) membrane_pex: Arc<dyn crate::exchange::PeerExchange>,
 
     // Monitoring / tracing / logging
     root_span: Option<tracing::Span>,
@@ -140,7 +140,7 @@ pub struct Session {
     membrane_incoming_public: AtomicU64,
     /// Magnet links whose metadata is being fetched: where peers that connect for them go.
     pub(crate) membrane_fetching: parking_lot::Mutex<
-        HashMap<Id20, tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>>,
+        HashMap<Id20, tokio::sync::mpsc::UnboundedSender<crate::exchange::IncomingPeer>>,
     >,
     /// Saved torrents are still being added back after the start.
     pub(crate) membrane_restoring: std::sync::atomic::AtomicBool,
@@ -188,21 +188,21 @@ pub struct SessionOptions {
     pub membrane_traffic: Option<Arc<dyn TrafficFactory>>,
 
     /// Picks the pieces to download (membrane-engine). Required.
-    pub membrane_picker: Option<Arc<dyn crate::bt::piece_picker::PiecePickerFactory>>,
+    pub membrane_picker: Option<Arc<dyn crate::picker::PiecePickerFactory>>,
 
     /// Decides which peers we upload to (membrane-engine). Required.
-    pub membrane_choker: Option<Arc<dyn crate::bt::choke::ChokerFactory>>,
+    pub membrane_choker: Option<Arc<dyn crate::choke::ChokerFactory>>,
     /// The peer connections themselves, with the Encryption setting
     /// (membrane-engine's `wire`). Required.
-    pub membrane_wire: Option<Arc<dyn crate::bt::peer_wire::PeerWire>>,
+    pub membrane_wire: Option<Arc<dyn crate::wire::PeerWire>>,
     /// Tracker announces and the Trackers tab report (membrane-engine's
     /// `tracker`). Required.
     pub membrane_trackers: Option<Arc<dyn crate::tracker::TrackersFactory>>,
     /// Fetches a magnet link's metadata from peers (membrane-engine's
     /// `exchange`). Required.
-    pub membrane_metadata: Option<Arc<dyn crate::bt::exchange::MetadataFetcher>>,
+    pub membrane_metadata: Option<Arc<dyn crate::exchange::MetadataFetcher>>,
     /// Peer exchange (membrane-engine's `exchange`). Required.
-    pub membrane_pex: Option<Arc<dyn crate::bt::exchange::PeerExchange>>,
+    pub membrane_pex: Option<Arc<dyn crate::exchange::PeerExchange>>,
 
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
@@ -298,7 +298,7 @@ pub(crate) struct CheckedIncomingConnection {
     pub kind: ConnectionKind,
     pub addr: SocketAddr,
     /// The streams, the handshake and what was read past it.
-    pub accepted: crate::bt::peer_wire::Accepted,
+    pub accepted: crate::wire::Accepted,
 }
 
 impl Session {
@@ -419,5 +419,5 @@ pub(crate) struct ResolveMagnetResult {
     pub peer_rx: PeerStream,
     pub seen_peers: Vec<SocketAddr>,
     /// Peers that connected to us during the fetch, for the torrent to take over.
-    pub held: Vec<crate::bt::exchange::HeldPeer>,
+    pub held: Vec<crate::exchange::HeldPeer>,
 }

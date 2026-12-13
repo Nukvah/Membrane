@@ -17,11 +17,7 @@ use anyhow::Context;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace, warn};
 
-use crate::bt::{
-    peer_wire::{BoxFuture, WireHandler, WirePeerInfo, WriterRequest},
-    storage::OutsideChange,
-    stream_connect::ConnectionKind,
-};
+use crate::bt::{storage::OutsideChange, stream_connect::ConnectionKind};
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::tasks::spawn_with_cancel;
 use crate::torrent::info::PeerSource;
@@ -29,6 +25,7 @@ use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
     UtMetadata, UtPex,
 };
+use crate::wire::{BoxFuture, WireHandler, WirePeerInfo, WriterRequest};
 
 use super::{
     LiveTorrent,

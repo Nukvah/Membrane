@@ -21,10 +21,9 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::{
-    TorrentMetadata, TorrentShared,
-    storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
-};
+use crate::bt::storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage};
+use crate::torrent::TorrentMetadata;
+use crate::torrent::TorrentShared;
 use anyhow::Context;
 
 use file::TorrentFile;

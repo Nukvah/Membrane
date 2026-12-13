@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use membrane_engine::bt::Magnet;
+use membrane_engine::meta::Magnet;
 use membrane_engine::session::AddTorrent;
 
 #[derive(Debug, Clone)]

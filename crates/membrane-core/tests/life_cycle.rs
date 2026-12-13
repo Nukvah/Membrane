@@ -13,11 +13,15 @@ use std::{
 };
 
 use membrane_engine::bt::{
-    CreateTorrentOptions, ListenerMode, ListenerOptions, Torrent, TorrentMetadata, TorrentShared,
-    TorrentState,
+    ListenerMode, ListenerOptions,
     storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
 };
+use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::torrent::Torrent;
+use membrane_engine::torrent::TorrentMetadata;
+use membrane_engine::torrent::TorrentShared;
+use membrane_engine::torrent::TorrentState;
 use membrane_engine::traffic::LimitsConfig;
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -102,7 +106,7 @@ fn resuming_during_the_check_of_a_paused_torrent_starts_it() {
     write_data(&file, 64 << 20);
     let rt = runtime();
     let torrent = rt.block_on(async {
-        membrane_engine::bt::create_torrent(
+        membrane_engine::meta::create_torrent(
             &file,
             CreateTorrentOptions {
                 piece_length: Some(256 * 1024),
@@ -384,7 +388,7 @@ fn a_torrent_paused_while_checking_shows_paused_and_resumes() {
     write_data(&file, 256 << 20);
     let rt = runtime();
     let torrent = rt.block_on(async {
-        membrane_engine::bt::create_torrent(
+        membrane_engine::meta::create_torrent(
             &file,
             CreateTorrentOptions {
                 piece_length: Some(1 << 20),

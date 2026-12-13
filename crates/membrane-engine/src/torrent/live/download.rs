@@ -30,13 +30,11 @@ use std::{
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 use tracing::{debug, error, info_span, trace, warn};
 
-use crate::bt::{
-    Error,
-    peer_wire::WriterRequest,
-    piece_picker::{Pick, PickRequest, PiecePicker},
-};
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
+use crate::picker::{Pick, PickRequest, PiecePicker};
 use crate::pieces::Written;
+use crate::wire::Error;
+use crate::wire::WriterRequest;
 use crate::wire::msg::{Message, Request};
 
 use super::{
@@ -133,7 +131,7 @@ const RETRY_TAKE_OVER: Duration = Duration::from_millis(250);
 const HELP_RETRY: Duration = Duration::from_millis(50);
 /// How often idle peers are looked at, and the paced requests sent.
 const TICK: Duration = Duration::from_millis(25);
-/// How often a full choke round runs (see `crate::bt::choke`).
+/// How often a full choke round runs (see `crate::choke`).
 const CHOKE_ROUND: Duration = Duration::from_secs(10);
 /// How often finished torrents look for peers to drop.
 const HOUSEKEEPING: Duration = Duration::from_secs(1);
@@ -343,7 +341,7 @@ pub(crate) struct DownloadLoop {
     /// Requests booked under a speed cap, sent when their time comes.
     paced: VecDeque<(tokio::time::Instant, SocketAddr, ChunkInfo)>,
     finished: bool,
-    choker: Box<dyn crate::bt::choke::Choker>,
+    choker: Box<dyn crate::choke::Choker>,
     /// Peers to dial, in order, as connection slots free up.
     dial: VecDeque<SocketAddr>,
     /// Failed peers waiting out their backoff, soonest first. Kept here rather than one
@@ -677,7 +675,7 @@ impl DownloadLoop {
 
     /// Who we upload to: the choker decides, we send the chokes and unchokes.
     fn choke_round(&mut self, full: bool) {
-        use crate::bt::choke::{ChokePeer, ChokeRound};
+        use crate::choke::{ChokePeer, ChokeRound};
         let peers: Vec<ChokePeer> = self
             .peers
             .iter()

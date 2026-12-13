@@ -20,15 +20,15 @@
 //! "Takes per piece" is a piece's length over the peer's current speed, as `bt` measures it;
 //! the picker remembers each peer's from its last pick, to judge holders.
 
+pub mod seam;
+pub use seam::*;
+
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::bt::piece_picker::{
-    Inflight, Pick, PickRequest, PieceAvailability, PiecePicker, PiecePickerFactory,
-};
 use bitvec::{order::Msb0, slice::BitSlice};
 
 /// In order mode, the earliest piece in flight is taken over from a peer that has had it at
@@ -382,8 +382,8 @@ impl PiecePickerFactory for PickerFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bt::FileInfos;
     use crate::meta::FileInfo;
+    use crate::meta::FileInfos;
     use bitvec::{boxed::BitBox, order::Msb0};
     use std::net::{IpAddr, Ipv4Addr};
 

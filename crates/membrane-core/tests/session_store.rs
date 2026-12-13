@@ -7,7 +7,8 @@ use std::{
     sync::Arc,
 };
 
-use membrane_engine::bt::{CreateTorrentOptions, storage::StorageFactoryExt};
+use membrane_engine::bt::storage::StorageFactoryExt;
+use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::TorrentIdOrHash;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 
@@ -72,7 +73,7 @@ async fn add_with(session: &Arc<Session>, base: &Path, trackers: Vec<String>) ->
     std::fs::create_dir_all(&data).unwrap();
     let file = data.join("Starfall.bin");
     std::fs::write(&file, vec![7u8; 256 * 1024]).unwrap();
-    let torrent = membrane_engine::bt::create_torrent(
+    let torrent = membrane_engine::meta::create_torrent(
         &file,
         CreateTorrentOptions {
             piece_length: Some(64 * 1024),

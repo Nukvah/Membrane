@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::bt::FileInfos;
+use crate::meta::FileInfos;
 
 /// A piece being downloaded, and by whom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

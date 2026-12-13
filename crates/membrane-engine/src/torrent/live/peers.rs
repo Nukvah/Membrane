@@ -23,13 +23,11 @@ use serde::Serialize;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
 
-use crate::bt::{
-    Error,
-    peer_wire::{WireCrypto, WriterRequest},
-    piece_picker::PieceAvailability,
-    stream_connect::ConnectionKind,
-};
+use crate::bt::stream_connect::ConnectionKind;
+use crate::picker::PieceAvailability;
 use crate::torrent::info::PeerSource;
+use crate::wire::Error;
+use crate::wire::{WireCrypto, WriterRequest};
 
 pub(crate) type PeerRx = UnboundedReceiver<WriterRequest>;
 pub(crate) type PeerTx = UnboundedSender<WriterRequest>;

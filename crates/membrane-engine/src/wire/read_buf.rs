@@ -3,7 +3,7 @@
 
 use std::{io::IoSliceMut, time::Duration};
 
-use crate::bt::peer_wire::{AsyncReadVectoredExt, BoxAsyncReadVectored};
+use crate::wire::{AsyncReadVectoredExt, BoxAsyncReadVectored};
 use crate::wire::{Error, Result};
 
 use super::msg::{DecodeError as MessageDeserializeError, Handshake, Message};
@@ -323,7 +323,7 @@ mod tests {
     use std::{net::Ipv4Addr, task::Poll, time::Duration};
     use tokio::io::{AsyncRead, AsyncWriteExt};
 
-    use crate::bt::peer_wire::{AsyncReadVectored, BoxAsyncReadVectored};
+    use crate::wire::{AsyncReadVectored, BoxAsyncReadVectored};
 
     fn setup_test_logging() {}
 

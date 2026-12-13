@@ -56,11 +56,11 @@ pub struct MembraneTorrentInfo {
     /// so they survive pauses (a new live state is made on every resume).
     pub(crate) traffic: Arc<dyn crate::traffic::Traffic>,
     /// Makes the piece picker each time the torrent starts.
-    pub(crate) picker: Arc<dyn crate::bt::piece_picker::PiecePickerFactory>,
+    pub(crate) picker: Arc<dyn crate::picker::PiecePickerFactory>,
     /// Makes the choker each time the torrent starts.
-    pub(crate) choker: Arc<dyn crate::bt::choke::ChokerFactory>,
+    pub(crate) choker: Arc<dyn crate::choke::ChokerFactory>,
     /// Runs the peer connections.
-    pub(crate) wire: Arc<dyn crate::bt::peer_wire::PeerWire>,
+    pub(crate) wire: Arc<dyn crate::wire::PeerWire>,
     /// Download pieces in order (for watching a video while it downloads).
     pub(crate) sequential: AtomicBool,
     /// Files the user renamed: file index → path inside the torrent's folder. Read by the
@@ -74,9 +74,9 @@ pub struct MembraneTorrentInfo {
 impl MembraneTorrentInfo {
     pub(crate) fn new(
         traffic: Arc<dyn crate::traffic::Traffic>,
-        picker: Arc<dyn crate::bt::piece_picker::PiecePickerFactory>,
-        choker: Arc<dyn crate::bt::choke::ChokerFactory>,
-        wire: Arc<dyn crate::bt::peer_wire::PeerWire>,
+        picker: Arc<dyn crate::picker::PiecePickerFactory>,
+        choker: Arc<dyn crate::choke::ChokerFactory>,
+        wire: Arc<dyn crate::wire::PeerWire>,
     ) -> Self {
         Self {
             tracker_report: Default::default(),
@@ -129,7 +129,7 @@ pub struct SwarmPeer {
     pub addr: SocketAddr,
     pub client: Option<String>,
     pub utp: bool,
-    pub crypto: crate::bt::peer_wire::WireCrypto,
+    pub crypto: crate::wire::WireCrypto,
     pub source: PeerSource,
     /// Bytes received from and sent to this peer since it was first seen.
     pub fetched_bytes: u64,

@@ -10,6 +10,9 @@
 //!
 //! It plugs into `bt` as a [`PeerWire`]; `bt` decides what the messages mean.
 
+pub mod seam;
+pub use seam::*;
+
 mod bufpool;
 mod client;
 mod conn;
@@ -34,10 +37,6 @@ pub struct PeerConnectionOptions {
 
 use std::time::Duration;
 
-use crate::bt::peer_wire::{
-    Accepted, BoxAsyncReadVectored, BoxAsyncWrite, BoxFuture, ConnectionKind, PeerWire,
-    WireConnect, WireCrypto, WireHandler, WirePeer, WriterRequest,
-};
 use crate::meta::{Id20, ValidPieceIndex};
 use anyhow::{Context, bail};
 use tokio::io::AsyncReadExt;

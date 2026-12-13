@@ -15,9 +15,8 @@
 
 use std::{io::Write, path::PathBuf};
 
-use membrane_engine::bt::{
-    CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt,
-};
+use membrane_engine::bt::{ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{Session, SessionOptions};
 
 const NAMES: [&str; 6] = [

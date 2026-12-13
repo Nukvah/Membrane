@@ -3,8 +3,8 @@
 use crate::torrent::PeerStream;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-use crate::bt::Torrent;
 use crate::meta::Id20;
+use crate::torrent::Torrent;
 use crate::tracker::TrackerStart;
 use futures::{Stream, StreamExt, stream::BoxStream};
 use tracing::{trace, warn};
@@ -48,7 +48,7 @@ impl crate::tracker::TorrentStatsProvider for PeerRxTorrentInfo {
         };
         let stats = mt.stats();
 
-        use crate::bt::TorrentStatsState as TS;
+        use crate::torrent::TorrentStatsState as TS;
         use crate::tracker::TrackerStatsState as S;
 
         crate::tracker::TrackerStats {

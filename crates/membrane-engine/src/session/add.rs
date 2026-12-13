@@ -11,13 +11,15 @@ use std::{
 };
 
 use crate::bencode::Encoder;
-use crate::bt::{
-    CreateTorrentOptions, CreateTorrentResult, Torrent, TorrentShared, create_torrent,
-    exchange::{MetadataFetch, MetadataFetched},
-    storage::BoxStorageFactory,
-};
+use crate::bt::storage::BoxStorageFactory;
+use crate::exchange::{MetadataFetch, MetadataFetched};
+use crate::meta::CreateTorrentOptions;
+use crate::meta::CreateTorrentResult;
+use crate::meta::create_torrent;
 use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
 use crate::store::SavedTorrent;
+use crate::torrent::Torrent;
+use crate::torrent::TorrentShared;
 use crate::torrent::{CheckKind, CheckingTorrent, TorrentHandle, TorrentMetadata, TorrentOptions};
 use crate::traffic::LimitsConfig;
 use crate::wire::PeerConnectionOptions;
@@ -626,11 +628,7 @@ impl Session {
 impl Session {
     /// Gives the torrent the peers that connected to us while its metadata was fetched,
     /// once it is live (after its files are checked).
-    fn spawn_handing_over(
-        &self,
-        torrent: &TorrentHandle,
-        held: Vec<crate::bt::exchange::HeldPeer>,
-    ) {
+    fn spawn_handing_over(&self, torrent: &TorrentHandle, held: Vec<crate::exchange::HeldPeer>) {
         /// Longer than a new torrent's check takes; the peers give up on a silent
         /// connection after a couple of minutes.
         const WAIT: Duration = Duration::from_secs(60);
@@ -664,14 +662,14 @@ impl Session {
 struct Fetching<'a> {
     session: &'a Session,
     info_hash: Id20,
-    tx: tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>,
+    tx: tokio::sync::mpsc::UnboundedSender<crate::exchange::IncomingPeer>,
 }
 
 impl<'a> Fetching<'a> {
     fn register(
         session: &'a Session,
         info_hash: Id20,
-        tx: tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::exchange::IncomingPeer>,
     ) -> Self {
         session
             .membrane_fetching

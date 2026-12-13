@@ -38,7 +38,7 @@ impl Session {
         async move {
             let peer_id = opts
                 .peer_id
-                .unwrap_or_else(|| crate::bt::peer_id_for(env!("CARGO_PKG_VERSION")));
+                .unwrap_or_else(|| crate::identity::peer_id_for(env!("CARGO_PKG_VERSION")));
             let token = opts.cancellation_token.take().unwrap_or_default();
 
             let listen_result = if let Some(listen_opts) = opts.listen.take() {
@@ -106,7 +106,7 @@ impl Session {
 
             let client_name_and_version = opts
                 .client_name_and_version
-                .unwrap_or_else(|| crate::bt::client_name_and_version().to_owned());
+                .unwrap_or_else(|| crate::identity::client_name_and_version().to_owned());
 
             let reqwest_client = reqwest::Client::builder()
                 .user_agent(&client_name_and_version)

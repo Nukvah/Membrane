@@ -19,6 +19,7 @@ pub mod bencode;
 pub mod bt;
 pub mod choke;
 pub mod exchange;
+pub mod identity;
 pub mod meta;
 pub mod picker;
 pub mod pieces;
@@ -30,3 +31,5 @@ pub mod torrent;
 pub mod tracker;
 pub mod traffic;
 pub mod wire;
+
+pub use dht;

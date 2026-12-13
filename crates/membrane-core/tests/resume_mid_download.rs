@@ -9,9 +9,8 @@ use std::{
 };
 
 use membrane_core::{Engine, EngineOptions, Status, TorrentRow};
-use membrane_engine::bt::{
-    CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt,
-};
+use membrane_engine::bt::{ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{Session, SessionOptions};
 use membrane_engine::traffic::LimitsConfig;
 

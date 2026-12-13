@@ -24,11 +24,12 @@
 //!   peers wait for a connection, at most one a minute, a peer connected for 2 minutes that
 //!   neither gave nor took a byte in the last minute. It is tried again later.
 
+pub mod seam;
+pub use seam::*;
+
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
-
-use crate::bt::choke::{ChokeDecision, ChokePeer, ChokeRound, Choker, ChokerFactory};
 
 /// Regular upload slots per torrent at least, besides the optimistic ones.
 pub const SLOTS: usize = 4;

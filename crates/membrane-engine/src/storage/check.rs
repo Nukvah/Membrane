@@ -8,10 +8,8 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::bt::{
-    FileInfos,
-    storage::check::{CheckContext, TorrentChecker},
-};
+use crate::bt::storage::check::{CheckContext, TorrentChecker};
+use crate::meta::FileInfos;
 use crate::meta::sha1::Sha1;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
 

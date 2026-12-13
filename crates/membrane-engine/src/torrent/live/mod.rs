@@ -35,13 +35,14 @@ use tokio::sync::{Notify, Semaphore, mpsc::unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, info, warn};
 
-use crate::bt::{Error, peer_wire::WriterRequest};
 use crate::meta::{Lengths, ValidPieceIndex};
 use crate::pieces::{PieceMap, Published, Totals, Verified};
 use crate::tasks::spawn_with_cancel;
 use crate::torrent::file_ops::FileOps;
 use crate::torrent::info::PeerSource;
 use crate::traffic::Traffic;
+use crate::wire::Error;
+use crate::wire::WriterRequest;
 
 use self::{
     download::DlEvent,
@@ -435,7 +436,7 @@ impl LiveTorrent {
     }
 }
 
-impl crate::bt::exchange::LivePeers for LiveTorrent {
+impl crate::exchange::LivePeers for LiveTorrent {
     fn live_peers(&self, out: &mut HashSet<SocketAddr>) {
         out.clear();
         out.extend(self.peers.live_outgoing_peers.read().iter().copied());

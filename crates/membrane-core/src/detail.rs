@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_engine::bt::Torrent;
 use membrane_engine::session::Session;
+use membrane_engine::torrent::Torrent;
 use membrane_engine::torrent::info::{PeerSource, SwarmDetail, TrackerState};
 
 /// Which parts to build. Each one costs a pass over something, so only ask for what is shown.
@@ -90,9 +90,9 @@ pub enum Crypto {
     Rc4,
 }
 
-impl From<membrane_engine::bt::peer_wire::WireCrypto> for Crypto {
-    fn from(c: membrane_engine::bt::peer_wire::WireCrypto) -> Self {
-        use membrane_engine::bt::peer_wire::WireCrypto as W;
+impl From<membrane_engine::wire::WireCrypto> for Crypto {
+    fn from(c: membrane_engine::wire::WireCrypto) -> Self {
+        use membrane_engine::wire::WireCrypto as W;
         match c {
             W::Plain => Crypto::Plain,
             W::Handshake => Crypto::Handshake,

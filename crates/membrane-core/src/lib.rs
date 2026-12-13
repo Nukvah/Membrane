@@ -16,8 +16,10 @@ use std::{
 };
 
 use anyhow::Context;
-use membrane_engine::bt::{ListenerMode, ListenerOptions, Torrent, TorrentStatsState};
+use membrane_engine::bt::{ListenerMode, ListenerOptions};
 use membrane_engine::session::{AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
+use membrane_engine::torrent::Torrent;
+use membrane_engine::torrent::TorrentStatsState;
 use membrane_engine::traffic::LimitsConfig;
 use tokio::{runtime::Runtime, task::AbortHandle};
 
@@ -465,8 +467,8 @@ impl Engine {
                 default_storage_factory: Some(
                     membrane_engine::bt::storage::StorageFactoryExt::boxed(storage),
                 ),
-                peer_id: Some(membrane_engine::bt::peer_id_for(&opts.client_version)),
-                client_name_and_version: Some(membrane_engine::bt::client_name_for(
+                peer_id: Some(membrane_engine::identity::peer_id_for(&opts.client_version)),
+                client_name_and_version: Some(membrane_engine::identity::client_name_for(
                     &opts.client_version,
                 )),
                 ..Default::default()
@@ -477,7 +479,7 @@ impl Engine {
                 .enable_dht
                 .then(|| membrane_engine::session::DhtSessionConfig {
                     persistence: opts.state_dir.as_ref().map(|d| {
-                        membrane_engine::bt::dht::DhtPersistenceConfig {
+                        membrane_engine::dht::DhtPersistenceConfig {
                             config_filename: Some(d.join("dht.json")),
                             ..Default::default()
                         }
@@ -736,9 +738,9 @@ impl Engine {
             self.rt.spawn(async move {
                 // A torrent paused during its check is still "initializing".
                 let can_start = t.with_state(|s| match s {
-                    membrane_engine::bt::TorrentState::Paused(_)
-                    | membrane_engine::bt::TorrentState::Error(_) => true,
-                    membrane_engine::bt::TorrentState::Checking(_) => t.is_paused(),
+                    membrane_engine::torrent::TorrentState::Paused(_)
+                    | membrane_engine::torrent::TorrentState::Error(_) => true,
+                    membrane_engine::torrent::TorrentState::Checking(_) => t.is_paused(),
                     _ => false,
                 });
                 if !can_start {
@@ -1027,7 +1029,7 @@ impl Engine {
         let task = self.rt.spawn(async move {
             let result = async {
                 let spawner = membrane_engine::tasks::BlockingSpawner::new(1);
-                let opts = membrane_engine::bt::CreateTorrentOptions {
+                let opts = membrane_engine::meta::CreateTorrentOptions {
                     name: req.name.as_deref(),
                     trackers: req.trackers.clone(),
                     piece_length: req.piece_length,
@@ -1035,7 +1037,7 @@ impl Engine {
                     comment: req.comment.as_deref(),
                     progress: Some(&progress),
                 };
-                let made = membrane_engine::bt::create_torrent(&req.path, opts, &spawner).await?;
+                let made = membrane_engine::meta::create_torrent(&req.path, opts, &spawner).await?;
                 let bytes = made.as_bytes()?;
                 tokio::fs::write(&req.save_to, &bytes)
                     .await

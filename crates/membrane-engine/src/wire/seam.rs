@@ -88,7 +88,7 @@ pub trait WireHandler: Send + Sync {
     /// Who the peer is and how the connection is encrypted; again when it learns more.
     fn membrane_peer_info(&self, _info: WirePeerInfo) {}
     fn client_name_and_version(&self) -> &str {
-        crate::bt::client_name_and_version()
+        crate::identity::client_name_and_version()
     }
 }
 

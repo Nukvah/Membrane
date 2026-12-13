@@ -8,7 +8,9 @@ use librqbit_utp::UtpSocketUdp;
 use serde::Serialize;
 use tracing::debug;
 
-use crate::bt::{Error, PeerConnectionOptions, Result};
+use crate::wire::Error;
+use crate::wire::PeerConnectionOptions;
+use crate::wire::Result;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub enum ConnectionKind {
