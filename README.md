@@ -16,98 +16,36 @@
 
 ## Features
 
-- **Add torrents** with the button (Ctrl+O), by pasting a magnet link or `.torrent` path anywhere
-  (Ctrl+V), or by dropping `.torrent` files on the window. Pick files, the save folder (with
-  favourites) and whether to start right away; magnets fetch their file list while the dialog is open.
-- **The list:** pause, resume and remove one or many torrents, filter (Downloading, Seeding, Paused,
-  Completed, Errors, starred folders), search by name and sort by size, progress, status, speed,
-  time left, peers, ratio, date added or name. Errors such as a full disk or a missing folder
-  show on the row. Everything is kept across restarts without rechecking every piece.
-- **Detail panel** for the selected torrent, with its speed over the last minute, progress,
-  peers, ratio and folder on top:
-  - **Overview:** live pieces map and the fastest peers.
-  - **Trackers:** status, seeds, leeches and next announce, errors in words; add a tracker.
-  - **Peers:** country flag, client, progress, speeds, uTP or TCP, encrypted or not.
-  - **Files:** tree with checkboxes, progress and priority, search, rename.
-- **Statistics:** what was downloaded and uploaded per day and month.
-- **Right-click menus** for torrents and files, per-torrent options, sequential download,
-  **create a torrent** and **export the .torrent**.
-- **Settings**, applied right away:
-  - **Speed & data:** a monthly data cap with usage per day and an action at the cap,
-    speed limits, scheduled limits, connection limits and a download queue.
-  - **General:** save folders, listening port, UPnP, DHT / peer exchange / local discovery,
-    connection encryption (off, allowed, required), seeding goals, open at login, notifications, theme (light, dark, follow the system).
-  - **Remote:** a web interface: a page any browser on your network (a phone, another
-    computer) can open with a password, to see the list, add, pause, resume and remove.
-    Or Linked: pair two Membranes with a one-time code, then pick the other computer in the
-    sidebar to see its list here and add, pause, resume and remove there, over an encrypted
-    connection.
-  - **Import:** bring torrents over from qBittorrent or Transmission with their folders,
-    file names, progress and labels, so finished data is reused instead of downloaded again.
-- **Desktop:** tray icon with speeds and Pause all, close to tray, one window that takes over
-  magnet links and `.torrent` files opened from elsewhere, and a handler for both.
+- Add torrents from the button, a pasted magnet link or `.torrent` path, or by dropping files
+  on the window; pick files and the save folder before it starts.
+- Filter, search and sort the list; a detail panel with a live pieces map, trackers, peers
+  and a file tree with priorities.
+- A monthly data cap, speed limits and schedules, a download queue and seeding goals.
+- A web interface for your phone, or link two Membranes to control one from the other.
+- Import torrents from qBittorrent or Transmission without downloading finished data again.
+- Tray icon, light and dark themes, and updates offered in the app.
 
-<p align="center">
-  <img src="docs/screenshots/settings-general.png" width="49%" alt="Settings, General">
-  <img src="docs/screenshots/settings-import.png" width="49%" alt="Settings, Import from qBittorrent">
-</p>
-
-## Status
-
-Pre-release: the app, the packages and Membrane's own engine are built, and v0.1 is close.
-What is left is in the [roadmap](docs/ROADMAP.md). Windows and Debian are the targets;
-Android may follow, macOS is not planned.
-
-The engine (`crates/membrane-engine`) grew out of [librqbit](https://github.com/ikatson/rqbit)
-(Apache-2.0); librqbit's DHT, uTP and UPnP crates are used as they are. The UI
-is [Slint](https://slint.dev) with its software renderer (`crates/membrane-app`); the design is
-in [docs/design](docs/design/README.md).
+The full list is on the [wiki](https://github.com/Nukvah/membrane/wiki/Features).
 
 ## Install
 
-Packages are on the [releases page](https://github.com/Nukvah/membrane/releases) once
-v0.1 is out (until then, from the **Packages** workflow under Actions).
+Get the newest package from the [releases page](https://github.com/Nukvah/membrane/releases/latest):
 
-- **Windows 10 and 11:** run `Membrane-0.1.1-setup-x64.exe`. It installs for your user only,
-  without administrator rights, and can make Membrane open magnet links and `.torrent` files.
-  The installer is not signed yet, so SmartScreen may warn: **More info › Run anyway**.
-  Uninstall from Settings › Apps; your downloads are kept, and your settings too unless you tick
-  the box to remove them.
-- **Debian 12 or later:** `sudo apt install ./membrane_0.1.1-1_amd64.deb`. Membrane appears in
-  the app menu and is offered for magnet links and `.torrent` files.
-  Remove with `sudo apt remove membrane` (settings in your home folder are kept).
+- **Windows 10 and 11:** run `Membrane-X.Y.Z-setup-x64.exe` (no administrator rights needed).
+- **Debian 12 or later:** `sudo apt install ./membrane_X.Y.Z-1_amd64.deb`
 
-How the packages are built: [packaging/README.md](packaging/README.md).
+More in [Install](https://github.com/Nukvah/membrane/wiki/Install).
 
-## Build and run
+## Documentation
 
-```sh
-cargo run --release -p membrane-app -- [--dir DOWNLOAD_DIR] [--state STATE_DIR | --no-state] [MAGNET | URL | FILE.torrent]...
-```
+The [wiki](https://github.com/Nukvah/membrane/wiki) has how to [build and run](https://github.com/Nukvah/membrane/wiki/Build-and-run) Membrane, the
+[development guide](https://github.com/Nukvah/membrane/wiki/Development), the [roadmap](https://github.com/Nukvah/membrane/wiki/Roadmap) and the
+[engine benchmark](https://github.com/Nukvah/membrane/wiki/Engine-race). Its pages come from the [`wiki/`](wiki) folder here.
+The design is in [docs/design](docs/design/README.md).
 
-On Linux the build needs the fontconfig and xkbcommon development packages
-(`libfontconfig-dev libxkbcommon-dev` on Debian). On Windows it needs the MSVC toolchain.
-
-| | Windows | Linux |
-|---|---|---|
-| Downloads (or the folder in Settings, or `--dir`) | `Downloads\Membrane` | `~/Downloads/Membrane` |
-| Settings | `%APPDATA%\Membrane\settings.toml` | `~/.config/membrane/settings.toml` |
-| Torrent list and progress | `%APPDATA%\Membrane` | `~/.local/share/membrane` |
-
-`--state` keeps everything in another folder; `--no-state` keeps nothing. `--quit` asks the
-running Membrane to quit and waits until it has.
-
-On Windows a release build has no console window. Started from a terminal it still writes its
-log there (after the prompt returns); `2> log.txt` sends it to a file.
-
-On Linux the file pickers use the desktop portal (`xdg-desktop-portal`, installed with GNOME, KDE
-and most desktops). Dropping `.torrent` files on the window works on Windows, X11 and
-Wayland; under Wayland a magnet link dragged from a browser can be dropped too.
-
-## Development
-
-Environment variables, the local test swarms, the interop tests with other clients and how
-memory is checked: [docs/development.md](docs/development.md).
+Membrane's engine (`crates/membrane-engine`) grew out of [librqbit](https://github.com/ikatson/rqbit)
+(Apache-2.0); librqbit's DHT, uTP and UPnP crates are used as they are. The UI is
+[Slint](https://slint.dev) with its software renderer (`crates/membrane-app`).
 
 ## Licences
 

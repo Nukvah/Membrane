@@ -1,10 +1,8 @@
-# Shalidor's Insights
-
 The milestone after v0.1.0: most of the rest of the engine rewrite, so that Membrane's engine
 is its own and not librqbit's, plus the bugs found around the release. No new features until
 the engine is all Membrane's (no BitTorrent v2, no redesign waves).
 
-The goal is the one in [race.md](race.md): come as close as possible to the theoretical best
+The goal is the one in [Engine race](Engine-race.md): come as close as possible to the theoretical best
 in every bench scenario, not only beat the other clients. Every step below names the scenarios
 it must improve and the ones it must not make worse. This document and the findings stay
 public, like the rest of `docs/engine`.
@@ -94,7 +92,7 @@ Bench: none expected to move; all must not regress.
 ### 2. Sharper bench (done)
 
 So the rest of the plan can be judged by numbers. Built as `tools/swarmbench/gate.py`; how it
-works and main's baseline are in [race.md](race.md#the-gate-gatepy).
+works and main's baseline are in [Engine race](Engine-race.md#the-gate-gatepy).
 
 - **A gate**: Membrane alone on every scenario, seeds 1-3, compared with
   `docs/engine/baseline.json`; better, worse or same per scenario, past a noise band measured
@@ -211,7 +209,7 @@ restore under 1 s for the 200). Must not regress: every scenario, `many` RAM.
 ### 11. Close the milestone
 
 - Bench: every scenario, seeds 1-5, against the v0.1.0 engine and the rivals; results into
-  `race.md`.
+  [Engine race](Engine-race.md).
 - One small real-swarm check on the owner's line (under 2 GB, asked first) that nothing broke
   and memory is where the bench says.
 - `bt/` and its librqbit licence notice removed if no derived code is left. If some is (DHT and

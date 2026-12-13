@@ -1,13 +1,11 @@
-# Membrane roadmap
-
 Desktop first: Windows and Debian. Android may come later; macOS is not a target. The memory
-budget and how it is checked are in [development.md](development.md#memory).
+budget and how it is checked are in [Development](Development.md#memory).
 
 ## Now: Shalidor's Insights
 
 v0.1.0 is out (2026-12-12). Until the engine is all Membrane's own, only bug fixes and the
 engine rewrite: no new features. The milestone covering most of what is left of librqbit, with
-the bench targets for each step, is [engine/shalidors-insights.md](engine/shalidors-insights.md).
+the bench targets for each step, is [Shalidor's Insights](Shalidors-Insights.md).
 
 ## Left over from v0.1
 
