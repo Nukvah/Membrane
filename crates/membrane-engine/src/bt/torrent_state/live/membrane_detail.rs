@@ -132,5 +132,7 @@ impl TorrentStateLive {
         let mut g = self.lock_write("membrane_set_file_order");
         g.file_priorities = order;
         g.membrane_first_files = first;
+        drop(g);
+        let _ = self.dl_tx.send(super::download::DlEvent::Refresh);
     }
 }

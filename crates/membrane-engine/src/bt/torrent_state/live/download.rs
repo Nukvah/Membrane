@@ -1,0 +1,1083 @@
+//! The download loop: one task per torrent decides what to ask of which peer.
+//!
+//! Peer connections only read and write their socket. What a peer tells us about its
+//! pieces and its choking, and every block it sends, comes here as a [`DlEvent`], in the
+//! order the peer sent it; this task alone changes the piece state (which blocks are
+//! written, which pieces are in flight and with whom) and sends the requests and cancels.
+//! Nothing a peer does waits on a lock another peer holds.
+//!
+//! A block's data stays with its connection: the connection asks here whether to write
+//! it ([`DlEvent::Block`]), writes it, and says when it is on disk ([`DlEvent::Written`]).
+//! A finished piece is checked off this task, and the result comes back
+//! ([`DlEvent::Checked`]).
+//!
+//! The piece state is published in `TorrentStateLive`'s lock, which this task writes and
+//! the rest (the detail view, uploads, pausing) only reads.
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    num::NonZeroU32,
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
+
+use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
+use tracing::{debug, error, info_span, trace, warn};
+
+use crate::bt::{
+    Error,
+    chunk_tracker::ChunkMarkingResult,
+    peer_connection::WriterRequest,
+    piece_tracker::{AcquireRequest, AcquireResult},
+    type_aliases::{BF, PeerHandle},
+};
+use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
+use crate::wire::msg::{Message, Request};
+
+use super::{
+    TorrentStateLive, TorrentStateLocked,
+    peer::{PeerTx, stats::atomic::PeerCountersAtomic},
+};
+
+/// What a peer connection tells the download loop.
+pub(crate) enum DlEvent {
+    /// The handshake is done.
+    PeerUp {
+        addr: PeerHandle,
+        tx: PeerTx,
+        counters: Arc<PeerCountersAtomic>,
+        /// Both sides offered the fast extension.
+        fast: bool,
+    },
+    /// The connection ended.
+    PeerGone { addr: PeerHandle },
+    /// Its pieces: a bitfield, "have all"/"have none", or an empty one when its first
+    /// message was something else (BEP 3 lets a peer with nothing send no bitfield).
+    Bitfield { addr: PeerHandle, bitfield: BF },
+    Have { addr: PeerHandle, piece: u32 },
+    Choked { addr: PeerHandle },
+    Unchoked { addr: PeerHandle },
+    /// It won't send a block we asked for (fast extension).
+    Reject { addr: PeerHandle, chunk: ChunkInfo },
+    /// Its extension handshake said how many requests it takes.
+    MaxWindow { addr: PeerHandle, max: usize },
+    /// A block came: write it? `Err` drops the peer (it sent what we never asked for).
+    Block {
+        addr: PeerHandle,
+        chunk: ChunkInfo,
+        reply: oneshot::Sender<Result<bool, &'static str>>,
+    },
+    /// The block it was told to write is written (or the write failed).
+    Written {
+        addr: PeerHandle,
+        chunk: ChunkInfo,
+        result: anyhow::Result<()>,
+    },
+    /// A piece's check is done. `elapsed`: from picking it to its last block.
+    Checked {
+        piece: ValidPieceIndex,
+        result: anyhow::Result<bool>,
+        elapsed: Duration,
+    },
+    /// Which pieces we want changed (files picked, order): look for work again.
+    Refresh,
+}
+
+/// How long a peer with nothing to fetch waits before looking for a slow piece to take over.
+const RETRY_TAKE_OVER: Duration = Duration::from_millis(250);
+/// A helper that found nothing to take over looks again this soon.
+const HELP_RETRY: Duration = Duration::from_millis(50);
+/// How often idle peers are looked at, and the paced requests sent.
+const TICK: Duration = Duration::from_millis(25);
+/// How often finished torrents look for peers to drop.
+const HOUSEKEEPING: Duration = Duration::from_secs(1);
+
+/// How many seconds of a peer's speed we keep asked for: enough to cover the round trip
+/// and keep the line full, little enough that a slow peer doesn't sit on pieces that faster
+/// peers could have fetched (libtorrent keeps 3 s).
+const REQUEST_QUEUE_SECS: f64 = 2.0;
+/// Requests a peer gets before we know its speed, and at least after.
+const START_REQUEST_WINDOW: usize = 16;
+const MIN_REQUEST_WINDOW: usize = 4;
+
+/// A helper's guess at its round trip, on top of its queue, when judging a hand-over.
+const HAND_OVER_RTT: f64 = 0.05;
+/// A block moves to a helper only if it would come at least this many times sooner from it:
+/// between peers of about the same speed it would move back and forth.
+const HAND_OVER_MARGIN: f64 = 2.0;
+/// A helper whose speed isn't known yet counts as getting a block this long from now.
+const HAND_OVER_UNKNOWN: f64 = 0.5;
+
+/// How fast a peer sends, and so how many requests it gets.
+struct Flow {
+    /// The most requests we keep asked for: ours, or the peer's (reqq) if lower.
+    max_window: usize,
+    window: usize,
+    /// Bytes a second this peer sends us, measured while it had requests.
+    rate: f64,
+    measure_start: Instant,
+    measure_bytes: u64,
+    last_block: Instant,
+}
+
+impl Flow {
+    fn new(max_window: usize) -> Self {
+        let now = Instant::now();
+        Self {
+            max_window,
+            window: START_REQUEST_WINDOW.min(max_window),
+            rate: 0.0,
+            measure_start: now,
+            measure_bytes: 0,
+            last_block: now,
+        }
+    }
+
+    /// A block came: updates the speed and the window.
+    fn on_block(&mut self, len: u32) {
+        let now = Instant::now();
+        // A pause with nothing asked for isn't the peer being slow.
+        if now.duration_since(self.last_block) > Duration::from_secs(2) {
+            self.measure_start = now;
+            self.measure_bytes = 0;
+        }
+        self.last_block = now;
+        self.measure_bytes += u64::from(len);
+        let secs = now.duration_since(self.measure_start).as_secs_f64();
+        if secs < 0.5 {
+            return;
+        }
+        let rate = self.measure_bytes as f64 / secs;
+        self.rate = if self.rate == 0.0 {
+            rate
+        } else {
+            0.6 * self.rate + 0.4 * rate
+        };
+        self.measure_start = now;
+        self.measure_bytes = 0;
+        // A float-to-int `as` saturates, and the clamp bounds it anyway.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let wanted = (self.rate * REQUEST_QUEUE_SECS / f64::from(CHUNK_SIZE)).ceil() as usize;
+        self.window = wanted.clamp(MIN_REQUEST_WINDOW, self.max_window.max(MIN_REQUEST_WINDOW));
+    }
+
+    /// Its speed now: one that has sent nothing for a while is slower than its last
+    /// measure says.
+    fn rate_now(&self, now: Instant) -> f64 {
+        let since = now.duration_since(self.last_block).as_secs_f64();
+        if since > 0.25 {
+            self.rate.min(f64::from(CHUNK_SIZE) / since)
+        } else {
+            self.rate
+        }
+    }
+}
+
+/// The piece a peer is working through.
+struct Cursor {
+    piece: ValidPieceIndex,
+    /// Helping its holder: from the far end, taking only blocks it gets sooner.
+    helping: bool,
+    chunks: Vec<ChunkInfo>,
+    next: usize,
+    /// Requests made for it.
+    asked: usize,
+}
+
+/// What the loop knows of one connected peer.
+struct DlPeer {
+    tx: PeerTx,
+    counters: Arc<PeerCountersAtomic>,
+    bitfield: BF,
+    /// Its bitfield (or first other message) came: we know what it has.
+    known: bool,
+    /// It chokes us.
+    choked: bool,
+    fast: bool,
+    /// We told it we are interested.
+    interested: bool,
+    /// Blocks asked of it, not yet come.
+    requests: HashSet<ChunkInfo>,
+    /// Blocks that may still come after we cancelled them; such a block is no error.
+    late: u32,
+    flow: Flow,
+    cursor: Option<Cursor>,
+    /// Nothing to fetch: look again then.
+    retry_at: Option<Instant>,
+}
+
+impl DlPeer {
+    fn send(&self, msg: Message<'static>) {
+        let _ = self.tx.send(WriterRequest::Message(msg));
+    }
+
+    fn set_requests_count(&self) {
+        self.counters.asked.store(
+            u32::try_from(self.requests.len()).unwrap_or(u32::MAX),
+            Ordering::Relaxed,
+        );
+    }
+
+    fn has(&self, piece: u32) -> bool {
+        self.bitfield.get(piece as usize).is_some_and(|b| *b)
+    }
+
+    /// Cancels one request; whether it was out.
+    fn cancel(&mut self, chunk: &ChunkInfo) -> bool {
+        if !self.requests.remove(chunk) {
+            return false;
+        }
+        self.send(Message::Cancel(Request::new(
+            chunk.piece_index.get(),
+            chunk.offset,
+            chunk.size,
+        )));
+        self.late = self.late.saturating_add(1);
+        self.set_requests_count();
+        true
+    }
+
+    /// Cancels every request for `piece`.
+    fn cancel_piece(&mut self, piece: ValidPieceIndex) {
+        let gone: Vec<ChunkInfo> = self
+            .requests
+            .iter()
+            .filter(|c| c.piece_index == piece)
+            .copied()
+            .collect();
+        for c in &gone {
+            self.cancel(c);
+        }
+        if self.cursor.as_ref().is_some_and(|c| c.piece == piece) {
+            self.cursor = None;
+        }
+    }
+
+    /// Our requests for `piece`, lowest offset first.
+    fn requests_for_piece(&self, piece: ValidPieceIndex) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .requests
+            .iter()
+            .filter(|r| r.piece_index == piece)
+            .map(|r| r.offset)
+            .collect();
+        v.sort_unstable();
+        v
+    }
+}
+
+/// Whether a helper asks for a block.
+enum HandOver {
+    /// Ask for the block.
+    Take,
+    /// Already coming from elsewhere, sooner.
+    Skip,
+    /// The holder gets this block, and the ones before it, sooner.
+    Stop,
+}
+
+pub(crate) struct DownloadLoop {
+    state: Arc<TorrentStateLive>,
+    rx: UnboundedReceiver<DlEvent>,
+    peers: HashMap<PeerHandle, DlPeer>,
+    /// Blocks being written now.
+    writing: HashSet<ChunkInfo>,
+    /// Who wrote blocks of each piece not yet checked.
+    writers: HashMap<ValidPieceIndex, Vec<PeerHandle>>,
+    /// Requests booked under a speed cap, sent when their time comes.
+    paced: VecDeque<(tokio::time::Instant, PeerHandle, ChunkInfo)>,
+    finished: bool,
+}
+
+impl DownloadLoop {
+    pub(crate) fn new(state: Arc<TorrentStateLive>, rx: UnboundedReceiver<DlEvent>) -> Self {
+        Self {
+            state,
+            rx,
+            peers: HashMap::new(),
+            writing: HashSet::new(),
+            writers: HashMap::new(),
+            paced: VecDeque::new(),
+            finished: false,
+        }
+    }
+
+    pub(crate) async fn run(mut self) -> crate::bt::Result<()> {
+        self.finished = self.state.is_finished();
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut housekeeping = tokio::time::interval(HOUSEKEEPING);
+        housekeeping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                ev = self.rx.recv() => {
+                    let Some(ev) = ev else { return Ok(()) };
+                    self.on_event(ev)?;
+                    // Take what else is waiting before looking at timers.
+                    while let Ok(ev) = self.rx.try_recv() {
+                        self.on_event(ev)?;
+                    }
+                }
+                _ = tick.tick() => self.on_tick()?,
+                _ = housekeeping.tick() => self.on_housekeeping(),
+            }
+        }
+    }
+
+    fn on_event(&mut self, ev: DlEvent) -> crate::bt::Result<()> {
+        match ev {
+            DlEvent::PeerUp {
+                addr,
+                tx,
+                counters,
+                fast,
+            } => {
+                let max = self.state.max_request_window();
+                counters.asked.store(0, Ordering::Relaxed);
+                self.peers.insert(
+                    addr,
+                    DlPeer {
+                        tx,
+                        counters,
+                        bitfield: BF::default(),
+                        known: false,
+                        choked: true,
+                        fast,
+                        interested: false,
+                        requests: HashSet::new(),
+                        late: 0,
+                        flow: Flow::new(max),
+                        cursor: None,
+                        retry_at: None,
+                    },
+                );
+            }
+            DlEvent::PeerGone { addr } => {
+                if let Some(p) = self.peers.remove(&addr) {
+                    p.counters.asked.store(0, Ordering::Relaxed);
+                    let released = self
+                        .state
+                        .lock_write("peer gone")
+                        .get_pieces_mut()?
+                        .release_pieces_owned_by(addr);
+                    if released > 0 || !p.requests.is_empty() {
+                        self.wake_idle();
+                    }
+                }
+            }
+            DlEvent::Bitfield { addr, bitfield } => {
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    p.bitfield = bitfield;
+                    p.known = true;
+                    self.fill(addr)?;
+                }
+            }
+            DlEvent::Have { addr, piece } => {
+                let total = self.state.lengths.total_pieces() as usize;
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    if p.bitfield.is_empty() {
+                        p.bitfield = super::make_piece_bitfield(&self.state.lengths);
+                    }
+                    if (piece as usize) < total {
+                        p.bitfield.set(piece as usize, true);
+                    }
+                    p.known = true;
+                    // A peer we wait on anyway learns nothing new from one more piece.
+                    if !p.interested || p.retry_at.is_some() || p.cursor.is_none() {
+                        self.fill(addr)?;
+                    }
+                }
+            }
+            DlEvent::Choked { addr } => self.on_choked(addr)?,
+            DlEvent::Unchoked { addr } => {
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    p.choked = false;
+                    self.fill(addr)?;
+                }
+            }
+            DlEvent::Reject { addr, chunk } => self.on_reject(addr, chunk)?,
+            DlEvent::MaxWindow { addr, max } => {
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    let max = max.min(self.state.max_request_window());
+                    p.flow.max_window = max;
+                    p.flow.window = p.flow.window.min(max);
+                }
+            }
+            DlEvent::Block { addr, chunk, reply } => {
+                let r = self.on_block(addr, &chunk)?;
+                let _ = reply.send(r);
+                if r.is_ok() {
+                    self.fill(addr)?;
+                }
+            }
+            DlEvent::Written {
+                addr,
+                chunk,
+                result,
+            } => self.on_written(addr, chunk, result)?,
+            DlEvent::Checked {
+                piece,
+                result,
+                elapsed,
+            } => self.on_checked(piece, result, elapsed)?,
+            DlEvent::Refresh => {
+                self.finished = self.state.is_finished();
+                self.wake_idle();
+                let addrs: Vec<PeerHandle> = self.peers.keys().copied().collect();
+                for a in addrs {
+                    self.fill(a)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn on_tick(&mut self) -> crate::bt::Result<()> {
+        // Paced requests whose time has come.
+        let now = tokio::time::Instant::now();
+        while let Some(&(at, addr, chunk)) = self.paced.front() {
+            if at > now {
+                break;
+            }
+            self.paced.pop_front();
+            if let Some(p) = self.peers.get(&addr)
+                && p.requests.contains(&chunk)
+            {
+                p.send(Message::Request(Request::new(
+                    chunk.piece_index.get(),
+                    chunk.offset,
+                    chunk.size,
+                )));
+            }
+        }
+        let now = Instant::now();
+        let due: Vec<PeerHandle> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| p.retry_at.is_some_and(|t| t <= now))
+            .map(|(a, _)| *a)
+            .collect();
+        for a in due {
+            if let Some(p) = self.peers.get_mut(&a) {
+                p.retry_at = None;
+            }
+            self.fill(a)?;
+        }
+        Ok(())
+    }
+
+    /// Finished: drop peers that neither need us nor have anything for us.
+    fn on_housekeeping(&mut self) {
+        if !self.finished {
+            return;
+        }
+        let total = self.state.lengths.total_pieces() as usize;
+        for (addr, p) in &self.peers {
+            if self
+                .state
+                .peers
+                .is_peer_not_interested_and_has_full_torrent(*addr, total)
+            {
+                debug!(?addr, "nothing left to do, neither of us is interested");
+                let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
+            }
+        }
+    }
+
+    /// Pieces became free: idle peers look again now.
+    fn wake_idle(&mut self) {
+        let now = Instant::now();
+        for p in self.peers.values_mut() {
+            if p.retry_at.is_some() {
+                p.retry_at = Some(now);
+            }
+        }
+    }
+
+    fn on_choked(&mut self, addr: PeerHandle) -> crate::bt::Result<()> {
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return Ok(());
+        };
+        p.choked = true;
+        // Without the fast extension a choke drops every request we made (BEP 3): give
+        // their pieces back now instead of waiting for another peer to take them over.
+        // With it, each request still gets its block or a reject.
+        if p.fast {
+            return Ok(());
+        }
+        let mut pieces: Vec<ValidPieceIndex> = p.requests.iter().map(|r| r.piece_index).collect();
+        pieces.sort_unstable_by_key(|p| p.get());
+        pieces.dedup();
+        p.late = p
+            .late
+            .saturating_add(u32::try_from(p.requests.len()).unwrap_or(u32::MAX));
+        p.requests.clear();
+        p.cursor = None;
+        p.set_requests_count();
+        if self.release(addr, &pieces)? {
+            self.wake_idle();
+        }
+        Ok(())
+    }
+
+    /// The peer won't send a block we asked for. The piece goes back to the queue, with
+    /// the rest of its requests to this peer cancelled, so that any peer can fetch what is
+    /// missing.
+    fn on_reject(&mut self, addr: PeerHandle, chunk: ChunkInfo) -> crate::bt::Result<()> {
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return Ok(());
+        };
+        if !p.requests.remove(&chunk) {
+            trace!(?chunk, "reject for a request we no longer wait on");
+            return Ok(());
+        }
+        p.set_requests_count();
+        p.cancel_piece(chunk.piece_index);
+        if self.release(addr, &[chunk.piece_index])? {
+            self.wake_idle();
+        }
+        self.fill(addr)
+    }
+
+    /// Gives pieces this peer was fetching back to the queue (or to a helper). Whether any
+    /// went back.
+    fn release(&mut self, addr: PeerHandle, pieces: &[ValidPieceIndex]) -> crate::bt::Result<bool> {
+        if pieces.is_empty() {
+            return Ok(false);
+        }
+        let mut g = self.state.lock_write("release pieces");
+        let p = g.get_pieces_mut()?;
+        let mut released = false;
+        for &piece in pieces {
+            released |= p.release_piece_owned_by(piece, addr);
+        }
+        Ok(released)
+    }
+
+    /// A block came from `addr`: whether its connection writes it.
+    fn on_block(
+        &mut self,
+        addr: PeerHandle,
+        chunk: &ChunkInfo,
+    ) -> crate::bt::Result<Result<bool, &'static str>> {
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return Ok(Ok(false));
+        };
+        // A block whose request we cancelled (handed to another peer) still counts if it
+        // comes first.
+        let late = if p.requests.remove(chunk) {
+            p.set_requests_count();
+            false
+        } else if p.late > 0 {
+            // Any block, not necessarily the one cancelled, but no more than we cancelled.
+            p.late -= 1;
+            true
+        } else {
+            return Ok(Err("peer sent us a block we did not ask for"));
+        };
+        p.flow.on_block(chunk.size);
+
+        let accept = {
+            let g = self.state.lock_read("block came");
+            let pieces = g.get_pieces()?;
+            let fetching = if late {
+                !pieces.fetchers(chunk.piece_index).is_empty()
+            } else {
+                pieces.is_fetching(chunk.piece_index, addr)
+            };
+            fetching
+                && !pieces.chunks().is_chunk_downloaded(chunk)
+                && !self.writing.contains(chunk)
+        };
+        if !accept {
+            trace!(?chunk, late, "block no longer needed");
+            return Ok(Ok(false));
+        }
+        self.writing.insert(*chunk);
+        // The other peers asked for it need not send it.
+        for (a, other) in &mut self.peers {
+            if *a != addr {
+                other.cancel(chunk);
+            }
+        }
+        Ok(Ok(true))
+    }
+
+    fn on_written(
+        &mut self,
+        addr: PeerHandle,
+        chunk: ChunkInfo,
+        result: anyhow::Result<()>,
+    ) -> crate::bt::Result<()> {
+        self.writing.remove(&chunk);
+        if let Err(e) = result {
+            error!(
+                id = self.state.shared.id,
+                info_hash = ?self.state.shared.info_hash,
+                "FATAL: error writing chunk to disk: {e:#}"
+            );
+            let _ = self.state.on_fatal_error(e);
+            return Err(Error::TorrentIsNotLive);
+        }
+        let piece = chunk.piece_index;
+        let w = self.writers.entry(piece).or_default();
+        if !w.contains(&addr) {
+            w.push(addr);
+        }
+        let took = {
+            let mut g = self.state.lock_write("block written");
+            let pieces = g.get_pieces_mut()?;
+            match pieces.mark_block_written(&chunk) {
+                ChunkMarkingResult::Completed => {
+                    trace!(piece = piece.get(), "piece done, will check it");
+                    // Out of flight, so no one takes it over while it is checked.
+                    Some(pieces.take_inflight(piece))
+                }
+                ChunkMarkingResult::PreviouslyCompleted | ChunkMarkingResult::NotCompleted => None,
+            }
+        };
+        let Some(time) = took else {
+            return Ok(());
+        };
+        // None of its blocks are needed from anyone now.
+        for p in self.peers.values_mut() {
+            p.cancel_piece(piece);
+        }
+        let state = self.state.clone();
+        let started = Instant::now();
+        let elapsed = time.unwrap_or_default();
+        self.state.spawn(
+            info_span!(parent: self.state.shared.span.clone(), "check_piece", piece = piece.get()),
+            format!("[{}]check_piece {}", self.state.shared.id, piece.get()),
+            async move {
+                let result = state
+                    .shared
+                    .spawner
+                    .block_in_place_with_semaphore(|| state.file_ops().check_piece(piece))
+                    .await;
+                trace!(piece = piece.get(), took = ?started.elapsed(), "checked");
+                let _ = state.dl_tx.send(DlEvent::Checked {
+                    piece,
+                    result,
+                    elapsed,
+                });
+                Ok(())
+            },
+        );
+        Ok(())
+    }
+
+    fn on_checked(
+        &mut self,
+        piece: ValidPieceIndex,
+        result: anyhow::Result<bool>,
+        elapsed: Duration,
+    ) -> crate::bt::Result<()> {
+        let writers = self.writers.remove(&piece).unwrap_or_default();
+        let index = piece.get();
+        match result {
+            Err(e) => {
+                // A piece that can't be read back goes back to the queue, and the torrent
+                // stops with the error, as on a failed write.
+                self.state
+                    .lock_write("check failed")
+                    .get_pieces_mut()?
+                    .mark_piece_hash_failed(piece);
+                error!(
+                    id = self.state.shared.id,
+                    info_hash = ?self.state.shared.info_hash,
+                    "FATAL: error reading piece={index} back to check it: {e:#}"
+                );
+                let _ = self
+                    .state
+                    .on_fatal_error(e.context(format!("error checking piece {index}")));
+                return Err(Error::TorrentIsNotLive);
+            }
+            Ok(true) => {
+                self.state
+                    .lock_write("piece checked")
+                    .get_pieces_mut()?
+                    .mark_piece_hash_ok(piece);
+                let piece_len = u64::from(self.state.lengths.piece_length(piece));
+                let stats = &self.state.stats;
+                // These count toward "is_finished", so the stronger ordering.
+                stats
+                    .downloaded_and_checked_bytes
+                    .fetch_add(piece_len, Ordering::Release);
+                stats
+                    .downloaded_and_checked_pieces
+                    .fetch_add(1, Ordering::Release);
+                stats.have_bytes.fetch_add(piece_len, Ordering::Relaxed);
+                #[allow(clippy::cast_possible_truncation)]
+                stats
+                    .total_piece_download_ms
+                    .fetch_add(elapsed.as_millis() as u64, Ordering::Relaxed);
+                if let Some(last) = writers.last()
+                    && let Some(p) = self.peers.get(last)
+                {
+                    p.counters.on_piece_completed(piece_len, elapsed);
+                }
+                for w in &writers {
+                    self.state.peers.reset_peer_backoff(*w);
+                }
+                trace!(piece = index, "successfully downloaded and verified");
+                self.state
+                    .on_piece_completed(piece)
+                    .map_err(|_| Error::TorrentIsNotLive)?;
+                self.state.transmit_haves(piece);
+                if !self.finished && self.state.is_finished() {
+                    self.finished = true;
+                    // Not interested in anyone any more.
+                    let addrs: Vec<PeerHandle> = self.peers.keys().copied().collect();
+                    for a in addrs {
+                        self.fill(a)?;
+                    }
+                }
+            }
+            Ok(false) if writers.len() > 1 => {
+                // Blocks from several peers: a failed check can't tell which was bad.
+                // Fetched again from one peer, which a second failure then blames.
+                warn!(
+                    id = self.state.shared.id,
+                    info_hash = ?self.state.shared.info_hash,
+                    "checksum for piece={index} from several peers did not validate"
+                );
+                let mut g = self.state.lock_write("mixed piece failed");
+                let pieces = g.get_pieces_mut()?;
+                pieces.mark_piece_hash_failed(piece);
+                pieces.single_source(piece);
+                drop(g);
+                self.wake_idle();
+            }
+            Ok(false) => {
+                let addr = writers.first().copied();
+                warn!(
+                    id = self.state.shared.id,
+                    info_hash = ?self.state.shared.info_hash,
+                    ?addr,
+                    "checksum for piece={index} did not validate, disconnecting peer"
+                );
+                self.state
+                    .lock_write("piece failed")
+                    .get_pieces_mut()?
+                    .mark_piece_hash_failed(piece);
+                if let Some(addr) = addr {
+                    self.state.on_bad_piece_from(addr.ip());
+                    if let Some(p) = self.peers.get(&addr) {
+                        let _ = p.tx.send(WriterRequest::Disconnect(Err(anyhow::anyhow!(
+                            "sent a piece that failed its check"
+                        ))));
+                    }
+                }
+                self.wake_idle();
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks `addr` for blocks until its window is full, picking pieces as needed, and
+    /// keeps our interest in it up to date.
+    fn fill(&mut self, addr: PeerHandle) -> crate::bt::Result<()> {
+        let Some(p) = self.peers.get(&addr) else {
+            return Ok(());
+        };
+        if !p.known {
+            return Ok(());
+        }
+        // Interested only in a peer that has a piece we need (BEP 3). Looked at again
+        // when it has nothing for us to pick.
+        if (!p.interested || self.finished) && !self.update_interest(addr)? {
+            return Ok(());
+        }
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return Ok(());
+        };
+        if p.choked {
+            return Ok(());
+        }
+        p.retry_at = None;
+        // A cap books each request; while some wait for their time, ask for no more.
+        if self.paced.iter().any(|(_, a, _)| *a == addr) {
+            return Ok(());
+        }
+
+        loop {
+            let Some(p) = self.peers.get_mut(&addr) else {
+                return Ok(());
+            };
+            if p.requests.len() >= p.flow.window {
+                return Ok(());
+            }
+            // The next block of the piece it works on, or the next piece.
+            let next = match &mut p.cursor {
+                Some(c) if c.next < c.chunks.len() => {
+                    c.next += 1;
+                    Some((c.piece, c.helping, c.chunks[c.next - 1]))
+                }
+                _ => None,
+            };
+            let Some((piece, helping, chunk)) = next else {
+                if !self.next_piece(addr)? {
+                    return Ok(());
+                }
+                continue;
+            };
+            {
+                let g = self.state.lock_read("next block");
+                let pieces = g.get_pieces()?;
+                // The piece may have been taken from us meanwhile (a faster peer took it
+                // over, the peer rejected a block, or it choked us).
+                if !pieces.is_fetching(piece, addr) {
+                    if let Some(p) = self.peers.get_mut(&addr) {
+                        p.cursor = None;
+                    }
+                    continue;
+                }
+                if pieces.chunks().is_chunk_downloaded(&chunk) || self.writing.contains(&chunk) {
+                    continue;
+                }
+            }
+            if helping {
+                match self.hand_over(addr, piece, &chunk) {
+                    HandOver::Take => {}
+                    HandOver::Skip => continue,
+                    HandOver::Stop => {
+                        if let Some(p) = self.peers.get_mut(&addr)
+                            && let Some(c) = &mut p.cursor
+                        {
+                            c.next = c.chunks.len();
+                        }
+                        continue;
+                    }
+                }
+            }
+            if self.peers.get(&addr).is_none_or(|p| p.requests.contains(&chunk)) {
+                continue;
+            }
+            let at = self.book(chunk.size);
+            let Some(p) = self.peers.get_mut(&addr) else {
+                return Ok(());
+            };
+            p.requests.insert(chunk);
+            p.set_requests_count();
+            if let Some(c) = &mut p.cursor {
+                c.asked += 1;
+            }
+            match at {
+                None => p.send(Message::Request(Request::new(
+                    piece.get(),
+                    chunk.offset,
+                    chunk.size,
+                ))),
+                Some(at) => {
+                    self.paced.push_back((at, addr, chunk));
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    /// Tells the peer whether we are interested: whether it has a piece we need. Returns
+    /// that.
+    fn update_interest(&mut self, addr: PeerHandle) -> crate::bt::Result<bool> {
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return Ok(false);
+        };
+        let wants = !self.finished
+            && self
+                .state
+                .lock_read("peer has wanted")
+                .get_chunks()?
+                .membrane_wants_any_of(&p.bitfield);
+        if wants != p.interested {
+            p.interested = wants;
+            p.send(if wants {
+                Message::Interested
+            } else {
+                Message::NotInterested
+            });
+        }
+        Ok(wants)
+    }
+
+    /// Books a request under the torrent's and the session's download caps: when it may
+    /// be sent, if not now.
+    fn book(&self, len: u32) -> Option<tokio::time::Instant> {
+        let len = NonZeroU32::new(len)?;
+        let a = self.state.shared.membrane.traffic.book_request(len);
+        let b = self
+            .state
+            .session_traffic
+            .as_ref()
+            .and_then(|s| s.book_request(len));
+        a.max(b)
+    }
+
+    /// Gives `addr` its next piece; false if there is none (it looks again later).
+    fn next_piece(&mut self, addr: PeerHandle) -> crate::bt::Result<bool> {
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return Ok(false);
+        };
+        // A helper that found nothing to take over stops helping for now, and looks again
+        // a little later (the holder's queue drains, or it slows down). Blocks still on
+        // their way from it keep it a helper, or they'd be dropped.
+        if let Some(c) = p.cursor.take()
+            && c.helping
+            && c.asked == 0
+        {
+            let piece = c.piece;
+            if p.requests_for_piece(piece).is_empty() {
+                self.release(addr, &[piece])?;
+            }
+            if let Some(p) = self.peers.get_mut(&addr) {
+                p.retry_at = Some(Instant::now() + HELP_RETRY);
+            }
+            return Ok(false);
+        }
+        let Some(p) = self.peers.get(&addr) else {
+            return Ok(false);
+        };
+        // How long this peer takes for a piece at the speed it sends now. The time from
+        // reserving a piece to finishing it would also count the wait behind its queue.
+        let peer_avg_time = if p.flow.rate > 0.0 {
+            Some(Duration::from_secs_f64(
+                f64::from(self.state.lengths.default_piece_length()) / p.flow.rate,
+            ))
+        } else {
+            p.counters.average_piece_download_time()
+        };
+        let writing = &self.writing;
+        let result = {
+            let mut g = self.state.lock_write("pick piece");
+            let TorrentStateLocked {
+                pieces,
+                file_priorities,
+                membrane_first_files,
+                ..
+            } = &mut **g;
+            let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
+            pieces.acquire_piece(AcquireRequest {
+                peer: addr,
+                peer_avg_time,
+                file_priorities,
+                first_files: *membrane_first_files,
+                file_infos: &self.state.metadata.file_infos,
+                peer_has_piece: |piece| p.has(piece.get()),
+                // A block of it being written would land after the takeover.
+                can_steal: |piece| !writing.iter().any(|c| c.piece_index == piece),
+                sequential: self.state.shared.membrane.sequential(),
+            })
+        };
+        let (piece, helping) = match result {
+            AcquireResult::Reserved(piece) => {
+                trace!(?addr, piece = piece.get(), "reserved piece");
+                (piece, false)
+            }
+            AcquireResult::Stolen { piece, from_peer } => {
+                debug!(?addr, piece = piece.get(), from = ?from_peer, "took over piece");
+                self.state.peers.on_steal(from_peer, addr);
+                if let Some(from) = self.peers.get_mut(&from_peer) {
+                    from.cancel_piece(piece);
+                }
+                (piece, false)
+            }
+            AcquireResult::Help(piece) => {
+                trace!(?addr, piece = piece.get(), "helping");
+                (piece, true)
+            }
+            AcquireResult::NoneAvailable => {
+                if !self.update_interest(addr)? {
+                    return Ok(false);
+                }
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    // Everything it has that we want is being fetched from others: one of
+                    // those pieces may soon be slow enough to take over, so look again soon.
+                    p.retry_at = Some(Instant::now() + RETRY_TAKE_OVER);
+                }
+                return Ok(false);
+            }
+        };
+        let mut chunks: Vec<ChunkInfo> = self.state.lengths.iter_chunk_infos(piece).collect();
+        // A helper starts from the far end, where the holder gets to last.
+        if helping {
+            chunks.reverse();
+        }
+        if let Some(p) = self.peers.get_mut(&addr) {
+            p.cursor = Some(Cursor {
+                piece,
+                helping,
+                chunks,
+                next: 0,
+                asked: 0,
+            });
+        }
+        Ok(true)
+    }
+
+    /// Whether `addr`, helping with `piece`, should ask for `chunk`; the requests of
+    /// fetchers that would get it later are cancelled.
+    fn hand_over(&mut self, addr: PeerHandle, piece: ValidPieceIndex, chunk: &ChunkInfo) -> HandOver {
+        let fetchers = match self.state.lock_read("hand over").get_pieces() {
+            Ok(p) => p.fetchers(piece),
+            Err(_) => return HandOver::Stop,
+        };
+        let Some((&holder, others)) = fetchers.split_first() else {
+            return HandOver::Stop;
+        };
+        if holder == addr || !others.contains(&addr) {
+            // Taken over by us, or no longer ours to help with.
+            return HandOver::Take;
+        }
+        let now = Instant::now();
+        let Some(me) = self.peers.get(&addr) else {
+            return HandOver::Stop;
+        };
+        // When our block would come: behind what we have asked for, at our speed.
+        let ours = if me.flow.rate > 0.0 {
+            (me.requests.len() as f64 + 1.0) * f64::from(CHUNK_SIZE) / me.flow.rate + HAND_OVER_RTT
+        } else {
+            HAND_OVER_UNKNOWN
+        };
+        // Each other fetcher that asked for this block: when it would come from it.
+        // The holder works from the start of the piece, helpers from the end.
+        let mut cancel = Vec::new();
+        for &f in &fetchers {
+            if f == addr {
+                continue;
+            }
+            let Some(other) = self.peers.get(&f) else {
+                continue;
+            };
+            let asked = other.requests_for_piece(piece);
+            let Some(i) = asked.iter().position(|o| *o == chunk.offset) else {
+                continue;
+            };
+            let rank = if f == holder { i } else { asked.len() - 1 - i };
+            let rate = other.flow.rate_now(now);
+            let theirs = if rate > 0.0 {
+                (rank as f64 + 1.0) * f64::from(CHUNK_SIZE) / rate
+            } else {
+                f64::INFINITY
+            };
+            trace!(piece = piece.get(), off = chunk.offset, rank, ours, theirs, %f, "hand over");
+            if theirs <= ours * HAND_OVER_MARGIN {
+                // Sooner from them. The holder gets to its earlier blocks sooner still: stop.
+                return if f == holder {
+                    HandOver::Stop
+                } else {
+                    HandOver::Skip
+                };
+            }
+            cancel.push(f);
+        }
+        for f in cancel {
+            if let Some(other) = self.peers.get_mut(&f) {
+                other.cancel(chunk);
+            }
+        }
+        HandOver::Take
+    }
+}
+
+/// Where a connection's events go.
+pub(crate) type DlTx = tokio::sync::mpsc::UnboundedSender<DlEvent>;

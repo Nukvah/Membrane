@@ -14,7 +14,6 @@
 use std::{collections::HashSet, time::Duration};
 
 use crate::meta::ValidPieceIndex;
-use crate::wire::msg::Piece;
 
 use crate::bt::{
     chunk_tracker::{ChunkMarkingResult, ChunkTracker},
@@ -226,13 +225,11 @@ impl PieceTracker {
 
     // === PASS-THROUGH METHODS ===
 
-    /// Mark a chunk as downloaded. Returns the result indicating if the piece is complete.
-    pub fn mark_chunk_downloaded(
-        &mut self,
-        piece: &Piece<'_>,
-    ) -> Option<ChunkMarkingResult> {
-        self.chunks.mark_chunk_downloaded(piece)
+    /// Marks a block written: whether that finished its piece.
+    pub fn mark_block_written(&mut self, chunk: &crate::meta::ChunkInfo) -> ChunkMarkingResult {
+        self.chunks.mark_block_written(chunk)
     }
+
 
     /// Update which files are selected for download.
     pub fn update_only_files(
@@ -274,7 +271,6 @@ mod tests {
     use std::{collections::HashSet, net::SocketAddr};
 
     use crate::meta::{CHUNK_SIZE, Lengths, ValidPieceIndex};
-    use crate::wire::msg::Piece;
 
     use super::{AcquireRequest, AcquireResult, PieceTracker};
     use crate::bt::{
@@ -325,9 +321,8 @@ mod tests {
     }
 
     fn block(pt: &mut PieceTracker, piece: ValidPieceIndex, n: u32) {
-        let data = vec![1u8; CHUNK_SIZE as usize];
-        pt.mark_chunk_downloaded(&Piece::from_data(piece.get(), n * CHUNK_SIZE, &data[..]))
-            .unwrap();
+        let l = *pt.chunks().get_lengths();
+        pt.mark_block_written(&chunk(&l, piece, n as usize));
     }
 
     fn queued(pt: &PieceTracker, piece: ValidPieceIndex) -> bool {

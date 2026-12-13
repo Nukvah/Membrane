@@ -18,11 +18,12 @@
 // - spawns new peers as they become known. It pulls them from a queue. The queue is filled in by DHT and torrent trackers.
 //   Also gets updated when peers are reconnecting after errors.
 //
-// Each peer has one main task "manage_peer". It's composed of 2 futures running as one task through tokio::select:
-// - "manage_peer" - this talks to the peer over network and calls callbacks on PeerHandler. The callbacks are not async,
-//   and are supposed to finish quickly (apart from writing to disk, which is accounted for as "spawn_blocking").
-// - "peer_chunk_requester" - this continuously sends requests for chunks to the peer.
-//   it may steal chunks/pieces from other peers.
+// Each peer has one task "manage_peer": it talks to the peer over the network and calls
+// callbacks on PeerHandler, which pass what the peer says on to the download loop
+// (`download`) and write the blocks the loop accepts.
+//
+// The download loop: one task that owns the piece state, decides what to ask of which
+// peer, and sends the requests (see download.rs).
 //
 // ## Peer lifecycle
 // State transitions:
@@ -40,6 +41,7 @@
 // > so don't lock them both at the same time at all, or at the worst lock them in the
 // > same order (peers one first, then the global one).
 
+pub(crate) mod download;
 mod membrane_detail;
 pub mod peer;
 pub mod peers;
@@ -61,7 +63,7 @@ use std::{
 use anyhow::Context;
 use crate::bt::{spawn_utils::spawn_with_cancel, speed_estimator::SpeedEstimator};
 use crate::meta::{CHUNK_SIZE, ChunkInfo, Id20, Lengths, ValidPieceIndex};
-use parking_lot::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
     UtMetadata, UtPex,
@@ -71,16 +73,16 @@ use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{Instrument, debug, debug_span, error, info, trace, warn};
+use tracing::{Instrument, debug, debug_span, info, trace, warn};
 
 use crate::bt::{
     Error,
-    chunk_tracker::{ChunkMarkingResult, ChunkTracker, HaveNeededSelected},
+    chunk_tracker::{ChunkTracker, HaveNeededSelected},
     file_ops::FileOps,
     limits::Traffic,
     peer_connection::{PeerConnectionOptions, WriterRequest},
     peer_wire::{BoxFuture, WireHandler, WirePeer},
-    piece_tracker::{AcquireRequest, AcquireResult, PieceTracker},
+    piece_tracker::PieceTracker,
     session_stats::SessionStats,
     storage::OutsideChange,
     stream_connect::ConnectionKind,
@@ -90,8 +92,9 @@ use crate::bt::{
 use crate::session::CheckedIncomingConnection;
 
 use self::{
+    download::DlEvent,
     peer::{
-        PeerRx, PeerState, PeerTx, RemoveInflightRequestResult,
+        PeerRx, PeerState, PeerTx,
         stats::atomic::PeerCountersAtomic as AtomicPeerCounters,
     },
     peers::PeerStates,
@@ -199,8 +202,6 @@ pub struct TorrentStateLive {
 
     pub(crate) files: FileStorage,
 
-    per_piece_locks: Vec<RwLock<()>>,
-
     stats: AtomicStats,
     lengths: Lengths,
 
@@ -219,7 +220,9 @@ pub struct TorrentStateLive {
     peer_queue_tx: UnboundedSender<SocketAddr>,
 
     finished_notify: Notify,
-    new_pieces_notify: Notify,
+
+    /// Where peer connections send what they hear (see `download`).
+    dl_tx: download::DlTx,
 
     /// Pieces that failed their hash check, per address of the peer that sent them; at
     /// [`BAD_DATA_BAN`] we take no more connections from that address.
@@ -268,6 +271,7 @@ impl TorrentStateLive {
         cancellation_token: CancellationToken,
     ) -> anyhow::Result<Arc<Self>> {
         let (peer_queue_tx, peer_queue_rx) = unbounded_channel();
+        let (dl_tx, dl_rx) = unbounded_channel();
         let session = paused
             .shared
             .session
@@ -326,7 +330,7 @@ impl TorrentStateLive {
             global_peer_semaphore: session.global_peer_semaphore.clone(),
             reconnect_queue: Mutex::new(BinaryHeap::new()),
             reconnect_notify: Notify::new(),
-            new_pieces_notify: Notify::new(),
+            dl_tx,
             bad_data: Mutex::new(HashMap::new()),
             peer_queue_tx,
             finished_notify: Notify::new(),
@@ -335,14 +339,17 @@ impl TorrentStateLive {
             cancellation_token,
             have_broadcast_tx,
             session_stats,
-            per_piece_locks: (0..lengths.total_pieces())
-                .map(|_| RwLock::new(()))
-                .collect(),
             ratelimit_upload_tx,
             session_traffic,
             membrane_choker: parking_lot::Mutex::new(paused.shared.membrane.choker.create()),
             membrane_choke_notify: Notify::new(),
         });
+
+        state.spawn(
+            debug_span!(parent: state.shared.span.clone(), "download"),
+            format!("[{}]download", state.shared.id),
+            download::DownloadLoop::new(state.clone(), dl_rx).run(),
+        );
 
         state.spawn(
             debug_span!(parent: state.shared.span.clone(), "choker"),
@@ -640,8 +647,6 @@ impl TorrentStateLive {
         let handler = PeerHandler {
             addr: checked_peer.addr,
             incoming: true,
-            on_bitfield_notify: Default::default(),
-            flow_control: Mutex::new(PeerFlowControl::new(self.max_request_window())),
             state: self.clone(),
             tx,
             counters,
@@ -662,19 +667,19 @@ impl TorrentStateLive {
             options,
         };
         let handler_ref = &&handler;
-        let requester = handler.task_peer_chunk_requester();
-
-        let res = tokio::select! {
-            r = requester => {r}
-            r = self.shared.membrane.wire.incoming(
+        let res = self
+            .shared
+            .membrane
+            .wire
+            .incoming(
                 peer,
                 handler_ref,
                 checked_peer.kind,
                 checked_peer.accepted,
                 rx,
-                self.have_broadcast_tx.subscribe()
-            ) => {r}
-        };
+                self.have_broadcast_tx.subscribe(),
+            )
+            .await;
 
         match res {
             // We disconnected the peer ourselves as we don't need it
@@ -709,8 +714,6 @@ impl TorrentStateLive {
         let handler = PeerHandler {
             addr,
             incoming: false,
-            on_bitfield_notify: Default::default(),
-            flow_control: Mutex::new(PeerFlowControl::new(state.max_request_window())),
             state: state.clone(),
             tx,
             counters,
@@ -732,9 +735,6 @@ impl TorrentStateLive {
             options,
         };
         let handler_ref = &&handler;
-        let requester = handler
-            .task_peer_chunk_requester()
-            .instrument(debug_span!("chunk_requester"));
         let conn_manager = state
             .shared
             .membrane
@@ -752,10 +752,7 @@ impl TorrentStateLive {
             .counters
             .outgoing_connection_attempts
             .fetch_add(1, Ordering::Relaxed);
-        let res = tokio::select! {
-            r = requester => {r}
-            r = conn_manager => {r}
-        };
+        let res = conn_manager.await;
 
         match res {
             // We disconnected the peer ourselves as we don't need it
@@ -1069,6 +1066,7 @@ impl TorrentStateLive {
         if !hns.finished() {
             self.reconnect_all_not_needed_peers();
         }
+        let _ = self.dl_tx.send(download::DlEvent::Refresh);
         Ok(())
     }
 
@@ -1160,123 +1158,15 @@ impl crate::bt::exchange::LivePeers for TorrentStateLive {
 
 const DEFAULT_PEER_REQUEST_WINDOW: usize = 500;
 
-/// What the chunk requester found when it went to ask for a block.
-enum AddRequest {
-    /// The block is now in flight with this peer: send the request.
-    Added,
-    /// The piece went to another peer or back to the queue meanwhile.
-    NotOurs,
-    /// Written already (a piece taken over, or resumed after a pause).
-    Written,
-    AlreadyRequested,
-}
-
-/// How long a peer with nothing to fetch waits before looking for a slow piece to take over.
 /// Pieces failing their hash check after which a peer's address is shut out. More than one,
 /// as a piece taken over from another peer mixes blocks from both.
 const BAD_DATA_BAN: u8 = 2;
-
-const RETRY_TAKE_OVER: Duration = Duration::from_millis(250);
-/// A helper that found nothing to take over looks again this soon.
-const HELP_RETRY: Duration = Duration::from_millis(50);
-
-/// How many seconds of a peer's speed we keep asked for: enough to cover the round trip
-/// and keep the line full, little enough that a slow peer doesn't sit on pieces that faster
-/// peers could have fetched (libtorrent keeps 3 s).
-const REQUEST_QUEUE_SECS: f64 = 2.0;
-/// A helper's guess at its round trip, on top of its queue, when judging a hand-over.
-const HAND_OVER_RTT: f64 = 0.05;
-/// A block moves to a helper only if it would come at least this many times sooner from it:
-/// between peers of about the same speed it would move back and forth.
-const HAND_OVER_MARGIN: f64 = 2.0;
-/// A helper whose speed isn't known yet counts as getting a block this long from now.
-const HAND_OVER_UNKNOWN: f64 = 0.5;
-
-enum HandOver {
-    /// Ask for the block.
-    Take,
-    /// Already coming from elsewhere.
-    Skip,
-    /// The holder gets this block, and the ones before it, sooner.
-    Stop,
-}
-/// Requests a peer gets before we know its speed, and at least after.
-const START_REQUEST_WINDOW: usize = 16;
-const MIN_REQUEST_WINDOW: usize = 4;
-
-struct PeerFlowControl {
-    i_am_choked: bool,
-    /// The most requests we keep asked for: ours, or the peer's (reqq) if lower.
-    max_window: usize,
-    request_window: usize,
-    /// Bytes a second this peer sends us, measured while it had requests.
-    rate: f64,
-    measure_start: Instant,
-    measure_bytes: u64,
-    last_block: Instant,
-}
-
-impl PeerFlowControl {
-    fn new(max_request_window: usize) -> Self {
-        let now = Instant::now();
-        Self {
-            i_am_choked: true,
-            max_window: max_request_window,
-            request_window: START_REQUEST_WINDOW.min(max_request_window),
-            rate: 0.0,
-            measure_start: now,
-            measure_bytes: 0,
-            last_block: now,
-        }
-    }
-
-    /// A block came: updates the speed and the window. True if the window grew.
-    fn on_block(&mut self, len: u32) -> bool {
-        let now = Instant::now();
-        // A pause with nothing asked for isn't the peer being slow.
-        if now.duration_since(self.last_block) > Duration::from_secs(2) {
-            self.measure_start = now;
-            self.measure_bytes = 0;
-        }
-        self.last_block = now;
-        self.measure_bytes += u64::from(len);
-        let secs = now.duration_since(self.measure_start).as_secs_f64();
-        if secs < 0.5 {
-            return false;
-        }
-        let rate = self.measure_bytes as f64 / secs;
-        self.rate = if self.rate == 0.0 {
-            rate
-        } else {
-            0.6 * self.rate + 0.4 * rate
-        };
-        self.measure_start = now;
-        self.measure_bytes = 0;
-        let old = self.request_window;
-        // A float-to-int `as` saturates, and the clamp bounds it anyway.
-        #[allow(clippy::cast_possible_truncation)]
-        let wanted = (self.rate * REQUEST_QUEUE_SECS / 16384.0).ceil() as usize;
-        self.request_window = wanted
-            .clamp(MIN_REQUEST_WINDOW, self.max_window.max(MIN_REQUEST_WINDOW));
-        self.request_window > old
-    }
-}
 
 // All peer state that would never be used by other actors should pe put here.
 // This state tracks a live peer.
 struct PeerHandler {
     state: Arc<TorrentStateLive>,
     counters: Arc<AtomicPeerCounters>,
-    // Semantically, we don't need a lock here, as this is only requested from
-    // one future (requester + manage_peer).
-    //
-    // However as PeerConnectionHandler takes &self everywhere, we need shared mutability.
-    // RefCell would do, but tokio is unhappy when we use it.
-    flow_control: Mutex<PeerFlowControl>,
-
-    // This is used to unpause chunk requester once the bitfield
-    // is received.
-    on_bitfield_notify: Notify,
 
     addr: SocketAddr,
     incoming: bool,
@@ -1305,14 +1195,19 @@ impl WireHandler for &'_ PeerHandler {
         message: Message<'a>,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
-            // The first message must be "bitfield", but if it's not sent,
-            // assume the bitfield is all zeroes and was sent.
-            if !matches!(
-                &message,
-                Message::Bitfield(..) | Message::HaveAll | Message::HaveNone
-            ) && !self.first_message_received.swap(true, Ordering::Relaxed)
+            // The first message should be the bitfield (or "have all"/"have none"). A peer
+            // with nothing may send none (BEP 3): then it has nothing yet.
+            let first = !self.first_message_received.swap(true, Ordering::Relaxed);
+            if first
+                && !matches!(
+                    &message,
+                    Message::Bitfield(..) | Message::HaveAll | Message::HaveNone
+                )
             {
-                self.on_bitfield_notify.notify_waiters();
+                self.dl(DlEvent::Bitfield {
+                    addr: self.addr,
+                    bitfield: make_piece_bitfield(&self.state.lengths),
+                });
             }
 
             match message {
@@ -1409,7 +1304,15 @@ impl WireHandler for &'_ PeerHandler {
     }
 
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()> {
+        // Our wire always offers the fast extension, so it is on when the peer offers it too.
+        let fast = handshake.supports_fast();
         self.state.set_peer_live(self.addr, handshake, ckind);
+        self.dl(DlEvent::PeerUp {
+            addr: self.addr,
+            tx: self.tx.clone(),
+            counters: self.counters.clone(),
+            fast,
+        });
         Ok(())
     }
 
@@ -1461,17 +1364,10 @@ impl WireHandler for &'_ PeerHandler {
         if let Some(reqq) = hs.reqq.and_then(|reqq| usize::try_from(reqq).ok())
             && reqq > 0
         {
-            let max_window = reqq.min(self.state.max_request_window());
-            let mut flow = self.lock_flow_control("update request window");
-            if flow.max_window != max_window {
-                debug!(
-                    reqq,
-                    max_window, "updated peer request window from extended handshake"
-                );
-                flow.max_window = max_window;
-                flow.request_window = flow.request_window.min(max_window);
-                self.notify_request_slots_changed();
-            }
+            self.dl(DlEvent::MaxWindow {
+                addr: self.addr,
+                max: reqq,
+            });
         }
 
         // Membrane-engine's peer exchange sends the lists.
@@ -1537,10 +1433,7 @@ impl WireHandler for &'_ PeerHandler {
     }
 
     fn membrane_awaiting_data(&self) -> bool {
-        self.state
-            .peers
-            .with_live(self.addr, |l| l.requested_inflight_count() > 0)
-            .unwrap_or(true)
+        self.counters.asked.load(Ordering::Relaxed) > 0
     }
 
     fn should_transmit_have(&self, id: ValidPieceIndex) -> bool {
@@ -1595,33 +1488,9 @@ impl PeerHandler {
 
         match prev {
             PeerState::Connecting(_) => {}
-            PeerState::Live(live) => {
-                let mut g = self.state.lock_write("mark_chunk_requests_canceled");
-
-                // Release all pieces owned by this peer, so none stays in flight for a
-                // dead peer.
-                let released = g.get_pieces_mut()?.release_pieces_owned_by(self.addr);
-                if released > 0 {
-                    trace!(
-                        "peer dead, released {} in-flight pieces back to queue",
-                        released
-                    );
-                }
-
-                // Also handle any active chunk-level inflight requests.
-                let mut had_inflight = false;
-                for req in live.inflight_requests() {
-                    had_inflight = true;
-                    trace!(
-                        "peer dead, marking chunk request cancelled, index={}, chunk={}",
-                        req.piece_index.get(),
-                        req.chunk_index
-                    );
-                }
-
-                if released > 0 || had_inflight {
-                    self.state.new_pieces_notify.notify_waiters();
-                }
+            PeerState::Live(_) => {
+                // Its pieces go back to the queue, or to a helper.
+                self.dl(DlEvent::PeerGone { addr: self.addr });
             }
             PeerState::NotNeeded => {
                 // Restore it as std::mem::take() replaced it above.
@@ -1687,88 +1556,6 @@ impl PeerHandler {
             self.state.peers.drop_peer(handle);
         };
         Ok(())
-    }
-
-    /// Acquire a piece for this peer: take over a stuck one, reserve a queued one, or
-    /// help with one in flight (then `true`).
-    ///
-    /// Returns the piece index to download, or None if no pieces are available.
-    fn acquire_next_piece(&self) -> crate::bt::Result<Option<(ValidPieceIndex, bool)>> {
-        if self.is_choked() {
-            debug!("we are choked, can't acquire piece");
-            return Ok(None);
-        }
-
-        // Steal info to process after releasing the peer lock
-        let mut steal_info: Option<(SocketAddr, ValidPieceIndex)> = None;
-        // How long this peer takes for a piece at the speed it sends now. The time from
-        // reserving a piece to finishing it would also count the wait behind its queue.
-        let rate = self.lock_flow_control("piece time").rate;
-        let peer_avg_time = if rate > 0.0 {
-            Some(Duration::from_secs_f64(
-                f64::from(self.state.lengths.default_piece_length()) / rate,
-            ))
-        } else {
-            self.counters.average_piece_download_time()
-        };
-
-        let result = self
-            .state
-            .peers
-            .with_live_mut(self.addr, "acquire_next_piece", |live| {
-                let mut g = self.state.lock_write("acquire_next_piece");
-
-                let bf = &live.bitfield;
-                // Extract references to disjoint fields
-                let TorrentStateLocked {
-                    pieces,
-                    file_priorities,
-                    membrane_first_files,
-                    ..
-                } = &mut **g;
-                let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
-                let result = pieces.acquire_piece(AcquireRequest {
-                    peer: self.addr,
-                    peer_avg_time,
-                    file_priorities,
-                    first_files: *membrane_first_files,
-                    file_infos: &self.state.metadata.file_infos,
-                    peer_has_piece: |p| bf.get(p.get() as usize).map(|v| *v) == Some(true),
-                    can_steal: |p| {
-                        self.state.per_piece_locks[p.get_usize()]
-                            .try_write()
-                            .is_some()
-                    },
-                    sequential: self.state.shared.membrane.sequential(),
-                });
-
-                match result {
-                    AcquireResult::Reserved(piece) => {
-                        trace!("reserved piece {}", piece);
-                        Ok(Some((piece, false)))
-                    }
-                    AcquireResult::Stolen { piece, from_peer } => {
-                        debug!("stole piece {} from {}", piece, from_peer);
-                        // Store steal info to process after releasing peer lock to avoid deadlock
-                        steal_info = Some((from_peer, piece));
-                        Ok(Some((piece, false)))
-                    }
-                    AcquireResult::Help(piece) => {
-                        trace!("helping with piece {}", piece);
-                        Ok(Some((piece, true)))
-                    }
-                    AcquireResult::NoneAvailable => Ok(None),
-                }
-            })
-            .transpose()
-            .map(|r| r.flatten());
-
-        // Process steal notification outside the peer lock to avoid deadlock
-        if let Some((from_peer, piece)) = steal_info {
-            self.state.peers.on_steal(from_peer, self.addr, piece);
-        }
-
-        result
     }
 
     fn on_download_request(&self, request: Request) -> anyhow::Result<()> {
@@ -1871,7 +1658,10 @@ impl PeerHandler {
                     debug!("peer has full torrent");
                 }
             });
-        self.on_bitfield_notify.notify_waiters();
+        self.dl(DlEvent::Have {
+            addr: self.addr,
+            piece: have,
+        });
     }
 
     fn on_bitfield(&self, bitfield: &[u8]) -> anyhow::Result<()> {
@@ -1906,10 +1696,13 @@ impl PeerHandler {
         {
             debug!("peer has full torrent");
         }
+        self.dl(DlEvent::Bitfield {
+            addr: self.addr,
+            bitfield: bf.clone(),
+        });
         self.state
             .peers
             .update_bitfield(self.addr, bf, self.state.lengths.total_pieces() as usize);
-        self.on_bitfield_notify.notify_waiters();
     }
 
     /// The peer won't send a block we asked for (fast extension). The piece goes
@@ -1926,392 +1719,20 @@ impl PeerHandler {
         else {
             anyhow::bail!("peer rejected a request we can't have made: {request:?}");
         };
-        // The piece goes back to the queue under the peer's lock, so the chunk requester
-        // can't ask for another block of it in between.
-        let released = self
-            .state
-            .peers
-            .with_live_mut(self.addr, "reject", |l| {
-                if !l.is_inflight(&chunk) {
-                    return None;
-                }
-                let _ = l.remove_inflight_request(&chunk);
-                l.cancel_inflight_requests_for_piece(piece);
-                Some(self.release_pieces(&[piece]))
-            })
-            .flatten();
-        match released {
-            // A reject answering one of our cancels.
-            None => trace!(?request, "reject for a request we no longer wait on"),
-            Some(true) => self.state.new_pieces_notify.notify_waiters(),
-            Some(false) => {}
-        }
+        self.dl(DlEvent::Reject {
+            addr: self.addr,
+            chunk,
+        });
         Ok(())
     }
 
-    /// Gives pieces this peer was fetching back to the queue. Whether any went;
-    /// the caller wakes the other peers then (`new_pieces_notify`). Called with the
-    /// peer's lock held, which comes before the state lock.
-    fn release_pieces(&self, pieces: &[ValidPieceIndex]) -> bool {
-        if pieces.is_empty() {
-            return false;
-        }
-        let mut g = self.state.lock_write("membrane_release_pieces");
-        let Ok(p) = g.get_pieces_mut() else {
-            return false;
-        };
-        let mut released = false;
-        for &piece in pieces {
-            released |= p.release_piece_owned_by(piece, self.addr);
-        }
-        released
-    }
-
-    async fn wait_for_any_notify(&self, notify: &Notify, check: impl Fn() -> bool) {
-        loop {
-            // To remove possibility of races, we first grab a token, then check
-            // if we need it, and only if so, await.
-            let notified = notify.notified();
-            if check() {
-                return;
-            }
-            notified.await;
-        }
-    }
-
-    async fn wait_for_bitfield(&self) {
-        self.wait_for_any_notify(&self.on_bitfield_notify, || {
-            self.state
-                .peers
-                .with_live(self.addr, |live| !live.bitfield.is_empty())
-                .unwrap_or_default()
-        })
-        .await;
-    }
-
-    async fn wait_for_request_slot(&self) {
-        loop {
-            let Some(notify) = self.request_slots_changed() else {
-                return;
-            };
-            let notified = notify.notified();
-            if self.can_send_request() {
-                return;
-            }
-            notified.await;
-        }
-    }
-
-    // The job of this is to request chunks and also to keep peer alive.
-    // The moment this ends, the peer is disconnected.
-    async fn task_peer_chunk_requester(&self) -> crate::bt::Result<()> {
-        let handle = self.addr;
-        self.wait_for_bitfield().await;
-
-        let mut interested = false;
-        let update_interest =
-            |h: &PeerHandler, new_value: bool, current: &mut bool| -> crate::bt::Result<()> {
-                if new_value != *current {
-                    h.tx.send(if new_value {
-                        WriterRequest::Message(Message::Interested)
-                    } else {
-                        WriterRequest::Message(Message::NotInterested)
-                    })
-                    .ok()
-                    .ok_or(Error::PeerTaskDead)?;
-                    *current = new_value;
-                }
-                Ok(())
-            };
-
-        loop {
-            // If we have full torrent, we don't need to request more pieces.
-            // However we might still need to seed them to the peer.
-            if self.state.is_finished() {
-                update_interest(self, false, &mut interested)?;
-                if self
-                    .state
-                    .peers
-                    .is_peer_not_interested_and_has_full_torrent(
-                        self.addr,
-                        self.state.lengths.total_pieces() as usize,
-                    )
-                {
-                    debug!("nothing left to do, neither of us is interested, disconnecting peer");
-                    self.tx
-                        .send(WriterRequest::Disconnect(Ok(())))
-                        .ok()
-                        .ok_or(Error::PeerTaskDead)?;
-                    // wait until the receiver gets the message so that it doesn't finish with an error.
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    return Ok(());
-                } else {
-                    // TODO: wait for a notification of interest, e.g. update of selected files or change
-                    // in peer interest.
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    continue;
-                }
-            }
-
-            // Interested only in a peer that has a piece we need (BEP 3).
-            // Checked while not interested, and when there is nothing to pick; its haves
-            // (and a bitfield) wake us.
-            if !interested {
-                let bitfield_notify = self.on_bitfield_notify.notified();
-                let new_piece_notify = self.state.new_pieces_notify.notified();
-                if !self.peer_has_wanted() {
-                    let _ = tokio::time::timeout(Duration::from_secs(5), async {
-                        tokio::select! {
-                            _ = bitfield_notify => {}
-                            _ = new_piece_notify => {}
-                        }
-                    })
-                    .await;
-                    continue;
-                }
-            }
-            update_interest(self, true, &mut interested)?;
-            self.wait_for_request_slot().await;
-
-            // Take over a stuck piece, reserve a queued one, or help with one in flight.
-            let new_piece_notify = self.state.new_pieces_notify.notified();
-            let (next, helping) = match self.acquire_next_piece()? {
-                Some(next) => next,
-                None => {
-                    debug!("no pieces to request");
-                    if !self.peer_has_wanted() {
-                        update_interest(self, false, &mut interested)?;
-                        continue;
-                    }
-                    // Everything it has that we want is being fetched from others: one of
-                    // those pieces may soon be slow enough to take over, so look again soon.
-                    match tokio::time::timeout(RETRY_TAKE_OVER, new_piece_notify).await {
-                        Ok(()) => debug!("woken up, new pieces might be available"),
-                        Err(_) => debug!("woken up by sleep timer"),
-                    }
-                    continue;
-                }
-            };
-
-            // A helper starts from the far end, where the holder gets to last.
-            let chunks: Vec<ChunkInfo> = if helping {
-                self.state.lengths.iter_chunk_infos(next).rev().collect()
-            } else {
-                self.state.lengths.iter_chunk_infos(next).collect()
-            };
-            let mut asked = 0usize;
-            for chunk in chunks {
-                // A piece taken over from another peer, or after a pause, may
-                // have blocks written already. Don't download them twice.
-                if self
-                    .state
-                    .lock_read("is_chunk_downloaded")
-                    .get_pieces()?
-                    .chunks()
-                    .is_chunk_downloaded(&chunk)
-                {
-                    continue;
-                }
-                let request = Request {
-                    index: next.get(),
-                    begin: chunk.offset,
-                    length: chunk.size,
-                };
-
-                self.wait_for_request_slot().await;
-
-                let len = NonZeroU32::new(request.length).unwrap();
-                self.state.shared.membrane.traffic.request(len).await;
-                if let Some(session) = &self.state.session_traffic {
-                    session.request(len).await;
-                }
-
-                self.wait_for_request_slot().await;
-
-                // A helper takes a block from the holder only if it would get it sooner:
-                // the holder keeps the blocks it gets to first.
-                if helping {
-                    match self.hand_over(next, &chunk)? {
-                        HandOver::Take => {}
-                        HandOver::Skip => continue,
-                        HandOver::Stop => break,
-                    }
-                }
-
-                // The piece may have been taken from us meanwhile (a faster peer
-                // took it over, the peer rejected a block, or it choked us). Then the rest
-                // of it is no longer ours to ask for. Checked under the peer's lock, which
-                // a takeover needs to cancel our requests, so none slips through.
-                let added = self
-                    .state
-                    .peers
-                    .with_live_mut(handle, "add chunk request", |live| {
-                        let g = self.state.lock_read("add chunk request");
-                        let pieces = g.get_pieces()?;
-                        Ok::<_, Error>(if !pieces.is_fetching(next, handle) {
-                            AddRequest::NotOurs
-                        } else if pieces.chunks().is_chunk_downloaded(&chunk) {
-                            AddRequest::Written
-                        } else if live.add_inflight_request(chunk) {
-                            AddRequest::Added
-                        } else {
-                            AddRequest::AlreadyRequested
-                        })
-                    });
-                match added.transpose()? {
-                    Some(AddRequest::Added) => asked += 1,
-                    Some(AddRequest::NotOurs) => {
-                        trace!(piece = next.get(), "piece no longer ours, picking another");
-                        break;
-                    }
-                    Some(AddRequest::Written) => continue,
-                    Some(AddRequest::AlreadyRequested) if helping => continue,
-                    Some(AddRequest::AlreadyRequested) => {
-                        // This request was already in-flight for this peer for this chunk.
-                        // This might happen in theory, but not very likely.
-                        //
-                        // Example:
-                        // someone stole a piece from us, and then died, the piece became "needed" again, and we reserved it
-                        // all before the piece request was processed by us.
-                        warn!(
-                            id = self.state.shared.id,
-                            info_hash = ?self.state.shared.info_hash,
-                            addr = ?self.addr,
-                            "we already requested {:?} previously",
-                            chunk
-                        );
-                        continue;
-                    }
-                    // peer died
-                    None => return Ok(()),
-                };
-
-                if self
-                    .tx
-                    .send(WriterRequest::Message(Message::Request(request)))
-                    .is_err()
-                {
-                    return Ok(());
-                }
-            }
-            // Nothing to take over from the holder yet: stop helping for now, and look
-            // again a little later (the holder's queue drains, or it slows down).
-            if helping && asked == 0 {
-                let new_piece_notify = self.state.new_pieces_notify.notified();
-                // Blocks still on their way from us keep us a helper, or they'd be dropped.
-                let _ = self.state.peers.with_live_mut(handle, "stop helping", |l| {
-                    l.requests_for_piece(next).is_empty() && self.release_pieces(&[next])
-                });
-                let _ = tokio::time::timeout(HELP_RETRY, new_piece_notify).await;
-            }
-        }
-    }
-
-    /// Whether this peer, helping with `piece`, should ask for `chunk`; if the holder has
-    /// asked for it but would get it later than we would, its request is cancelled.
-    fn hand_over(&self, piece: ValidPieceIndex, chunk: &ChunkInfo) -> crate::bt::Result<HandOver> {
-        let fetchers = {
-            let g = self.state.lock_read("hand_over");
-            let pieces = g.get_pieces()?;
-            if pieces.chunks().is_chunk_downloaded(chunk) {
-                return Ok(HandOver::Skip);
-            }
-            pieces.fetchers(piece)
-        };
-        let Some((&holder, others)) = fetchers.split_first() else {
-            return Ok(HandOver::Stop);
-        };
-        if holder == self.addr || !others.contains(&self.addr) {
-            // Taken over by us, or no longer ours to help with.
-            return Ok(HandOver::Take);
-        }
-        // When our block would come: behind what we have asked for, at our speed.
-        let (rate, queued) = {
-            let f = self.lock_flow_control("hand_over");
-            (f.rate, self.requested_inflight_count().unwrap_or(0))
-        };
-        let ours = if rate > 0.0 {
-            (queued as f64 + 1.0) * f64::from(CHUNK_SIZE) / rate + HAND_OVER_RTT
-        } else {
-            HAND_OVER_UNKNOWN
-        };
-        // Each other fetcher that asked for this block: when it would come from it.
-        // The holder works from the start of the piece, helpers from the end.
-        let mut cancel = Vec::new();
-        for &f in &fetchers {
-            if f == self.addr {
-                continue;
-            }
-            let Some(rank) = self.state.peers.with_live(f, |l| {
-                let asked = l.requests_for_piece(piece);
-                let i = asked.iter().position(|o| *o == chunk.offset)?;
-                Some(if f == holder { i } else { asked.len() - 1 - i })
-            }) else {
-                continue;
-            };
-            let Some(rank) = rank else { continue };
-            let their_rate = self.peer_rate_now(f);
-            let theirs = if their_rate > 0.0 {
-                (rank as f64 + 1.0) * f64::from(CHUNK_SIZE) / their_rate
-            } else {
-                f64::INFINITY
-            };
-            trace!(piece = piece.get(), off = chunk.offset, rank, ours, theirs, %f, "hand_over");
-            if theirs <= ours * HAND_OVER_MARGIN {
-                // Sooner from them. The holder gets to its earlier blocks sooner still: stop.
-                return Ok(if f == holder {
-                    HandOver::Stop
-                } else {
-                    HandOver::Skip
-                });
-            }
-            cancel.push(f);
-        }
-        for f in cancel {
-            self.state.peers.with_live_mut(f, "hand_over", |l| {
-                l.cancel_inflight_request(chunk);
-            });
-        }
-        Ok(HandOver::Take)
-    }
-
-    /// A peer's download speed now: one that has sent nothing for a while is slower
-    /// than its last measure says.
-    fn peer_rate_now(&self, addr: PeerHandle) -> f64 {
-        self.state
-            .peers
-            .with_peer(addr, |p| {
-                let c = &p.stats.counters;
-                let rate = c.rate_bps.load(Ordering::Relaxed) as f64;
-                let since = crate::bt::torrent_state::live::peer::stats::atomic::clock_ms()
-                    .saturating_sub(c.last_block_ms.load(Ordering::Relaxed))
-                    as f64
-                    / 1000.0;
-                if since > 0.25 {
-                    rate.min(f64::from(CHUNK_SIZE) / since)
-                } else {
-                    rate
-                }
-            })
-            .unwrap_or(0.0)
+    /// Passes an event to the download loop.
+    fn dl(&self, ev: DlEvent) {
+        let _ = self.state.dl_tx.send(ev);
     }
 
     fn on_i_am_choked(&self) {
-        self.lock_flow_control("i_am_choked = true").i_am_choked = true;
-        // Without the fast extension a choke drops every request we made
-        // (BEP 3): give their pieces back now instead of waiting for another peer to take
-        // them over. With it, each request still gets its block or a reject.
-        let released = self
-            .state
-            .peers
-            .with_live_mut(self.addr, "choked", |l| {
-                !l.fast && self.release_pieces(&l.membrane_forget_all())
-            })
-            .unwrap_or_default();
-        if released {
-            self.state.new_pieces_notify.notify_waiters();
-        }
-        self.notify_request_slots_changed();
+        self.dl(DlEvent::Choked { addr: self.addr });
     }
 
     fn on_peer_interested(&self) {
@@ -2323,8 +1744,7 @@ impl PeerHandler {
 
     fn on_i_am_unchoked(&self) {
         trace!("we are unchoked");
-        self.lock_flow_control("i_am_choked = false").i_am_choked = false;
-        self.notify_request_slots_changed();
+        self.dl(DlEvent::Unchoked { addr: self.addr });
     }
 
     async fn on_received_piece(&self, piece: Piece<'_>) -> anyhow::Result<()> {
@@ -2333,276 +1753,53 @@ impl PeerHandler {
             .lengths
             .validate_piece_index(piece.index)
             .with_context(|| format!("peer sent an invalid piece {}", piece.index))?;
-        let chunk_info = match self.state.lengths.chunk_info_from_received_data(
+        let Some(chunk) = self.state.lengths.chunk_info_from_received_data(
             piece_index,
             piece.begin,
             piece.len().try_into().context("bug")?,
-        ) {
-            Some(i) => i,
-            None => {
-                anyhow::bail!("peer sent us an invalid piece {:?}", piece,);
-            }
+        ) else {
+            anyhow::bail!("peer sent us an invalid piece {:?}", piece);
         };
 
         // Peer chunk/byte counters.
-        self.counters
-            .fetched_bytes
-            .fetch_add(piece.len() as u64, Ordering::Relaxed);
+        let len = piece.len() as u64;
+        self.counters.fetched_bytes.fetch_add(len, Ordering::Relaxed);
         self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
-        let (grew, rate) = {
-            let mut f = self.lock_flow_control("measure peer speed");
-            (
-                f.on_block(u32::try_from(piece.len()).unwrap_or(u32::MAX)),
-                f.rate,
-            )
-        };
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        self.counters.rate_bps.store(rate as u64, Ordering::Relaxed);
-        self.counters.last_block_ms.store(
-            crate::bt::torrent_state::live::peer::stats::atomic::clock_ms(),
-            Ordering::Relaxed,
-        );
-        if grew {
-            self.notify_request_slots_changed();
-        }
-
-        // A block whose request we cancelled (handed to another peer) still counts if it
-        // comes first: `late`.
-        let late = self
-            .state
-            .peers
-            .with_live_mut(self.addr, "inflight_requests.remove", |h| {
-                match h.remove_inflight_request(&chunk_info) {
-                    RemoveInflightRequestResult::Expected => Ok(false),
-                    RemoveInflightRequestResult::LateCanceled => {
-                        trace!(?piece, "block came after we cancelled it");
-                        Ok(true)
-                    }
-                    RemoveInflightRequestResult::Unexpected => anyhow::bail!(
-                        "peer sent us a piece we did not ask. Inflight requests: {:?}. Got: {:?}",
-                        h.inflight_requests_debug(),
-                        piece,
-                    ),
-                }
-            })
-            .context("peer not found")??;
-
-
         // This one is used to calculate download speed.
-        self.state
-            .stats
-            .fetched_bytes
-            .fetch_add(piece.len() as u64, Ordering::Relaxed);
+        self.state.stats.fetched_bytes.fetch_add(len, Ordering::Relaxed);
         self.state
             .session_stats
             .counters
             .fetched_bytes
-            .fetch_add(piece.len() as u64, Ordering::Relaxed);
+            .fetch_add(len, Ordering::Relaxed);
 
-        fn write_to_disk(
-            state: &TorrentStateLive,
-            addr: PeerHandle,
-            counters: &AtomicPeerCounters,
-            piece: &Piece<'_>,
-            chunk_info: &ChunkInfo,
-            late: bool,
-        ) -> anyhow::Result<()> {
-            let index = piece.index;
-
-            // One block of a piece at a time: its holder and helpers may both be sending,
-            // and a piece being checked must not change under the check.
-            let _ppl_guard = state
-                .per_piece_locks
-                .get(piece.index as usize)
-                .map(|l| l.write());
-            {
-                let g = state.lock_read("check_fetching");
-                let pieces = g.get_pieces()?;
-                let fetching = if late {
-                    !pieces.fetchers(chunk_info.piece_index).is_empty()
-                } else {
-                    pieces.is_fetching(chunk_info.piece_index, addr)
-                };
-                if !fetching {
-                    debug!(
-                        "piece {} is no longer ours to fetch (taken over or done), ignoring",
-                        chunk_info.piece_index
-                    );
-                    return Ok(());
-                }
-                if pieces.chunks().is_chunk_downloaded(chunk_info) {
-                    trace!(?chunk_info, "block already came from another peer");
-                    return Ok(());
-                }
-            }
-
-            match state.file_ops().write_chunk(addr, piece, chunk_info) {
-                Ok(()) => {}
-                Err(e) => {
-                    error!(
-                        id = state.shared.id,
-                        info_hash = ?state.shared.info_hash,
-                        "FATAL: error writing chunk to disk: {e:#}"
-                    );
-                    return state.on_fatal_error(e);
-                }
-            };
-
-            let (full_piece_download_time, others) = {
-                let mut g = state.lock_write("mark_chunk_downloaded");
-                let pieces = g.get_pieces_mut()?;
-                let others: Vec<PeerHandle> = pieces
-                    .fetchers(chunk_info.piece_index)
-                    .into_iter()
-                    .filter(|p| *p != addr)
-                    .collect();
-                let chunk_marking_result = pieces.mark_chunk_downloaded(piece);
-                trace!(?piece, chunk_marking_result=?chunk_marking_result);
-
-                match chunk_marking_result {
-                    Some(ChunkMarkingResult::Completed) => {
-                        trace!("piece={} done, will write and checksum", piece.index);
-                        // Remove from inflight to prevent others from stealing it during hash check.
-                        (pieces.take_inflight(chunk_info.piece_index), others)
-                    }
-                    Some(ChunkMarkingResult::PreviouslyCompleted) => {
-                        debug!("piece={} was done by someone else, ignoring", piece.index);
-                        return Ok(());
-                    }
-                    Some(ChunkMarkingResult::NotCompleted) => (None, others),
-                    None => {
-                        anyhow::bail!(
-                            "bogus data received: {:?}, cannot map this to a chunk, dropping peer",
-                            piece
-                        );
-                    }
-                }
-            };
-
-            // The other peers asked for this block need not send it; for a finished piece,
-            // none of its blocks.
-            let done = full_piece_download_time.is_some();
-            for other in &others {
-                state
-                    .peers
-                    .with_live_mut(*other, "cancel duplicate", |live| {
-                        if done {
-                            live.cancel_inflight_requests_for_piece(chunk_info.piece_index);
-                        } else {
-                            live.cancel_inflight_request(chunk_info);
-                        }
-                    });
-            }
-
-            let full_piece_download_time = match full_piece_download_time {
-                Some(t) => t,
-                None => return Ok(()),
-            };
-            // Blocks from more than one peer: a failed check can't tell which was bad.
-            let mixed = !others.is_empty();
-
-            // A piece that can't be read back for its check goes back to the
-            // queue, and the torrent stops with the error, as on a failed write.
-            let hash_ok = match state.file_ops().check_piece(chunk_info.piece_index) {
-                Ok(ok) => ok,
-                Err(e) => {
-                    state
-                        .lock_write("check_piece_failed")
-                        .get_pieces_mut()?
-                        .mark_piece_hash_failed(chunk_info.piece_index);
-                    error!(
-                        id = state.shared.id,
-                        info_hash = ?state.shared.info_hash,
-                        "FATAL: error reading piece={index} back to check it: {e:#}"
-                    );
-                    return state
-                        .on_fatal_error(e.context(format!("error checking piece {index}")));
-                }
-            };
-            match hash_ok {
-                true => {
-                    {
-                        let mut g = state.lock_write("mark_piece_downloaded");
-                        g.get_pieces_mut()?
-                            .mark_piece_hash_ok(chunk_info.piece_index);
-                    }
-
-                    // Global piece counters.
-                    let piece_len = state.lengths.piece_length(chunk_info.piece_index) as u64;
-                    state
-                        .stats
-                        .downloaded_and_checked_bytes
-                        // This counter is used to compute "is_finished", so using
-                        // stronger ordering.
-                        .fetch_add(piece_len, Ordering::Release);
-                    state
-                        .stats
-                        .downloaded_and_checked_pieces
-                        // This counter is used to compute "is_finished", so using
-                        // stronger ordering.
-                        .fetch_add(1, Ordering::Release);
-                    state
-                        .stats
-                        .have_bytes
-                        .fetch_add(piece_len, Ordering::Relaxed);
-                    #[allow(clippy::cast_possible_truncation)]
-                    state.stats.total_piece_download_ms.fetch_add(
-                        full_piece_download_time.as_millis() as u64,
-                        Ordering::Relaxed,
-                    );
-
-                    // Per-peer piece counters.
-                    counters.on_piece_completed(piece_len, full_piece_download_time);
-                    state.peers.reset_peer_backoff(addr);
-
-                    trace!(piece = index, "successfully downloaded and verified");
-
-                    state.on_piece_completed(chunk_info.piece_index)?;
-
-                    state.transmit_haves(chunk_info.piece_index);
-                }
-                false if mixed => {
-                    // Fetched again from one peer, which a second failure then blames.
-                    warn!(
-                        id = state.shared.id,
-                        info_hash = ?state.shared.info_hash,
-                        "checksum for piece={} from several peers did not validate", index
-                    );
-                    let mut g = state.lock_write("mark_piece_broken");
-                    let pieces = g.get_pieces_mut()?;
-                    pieces.mark_piece_hash_failed(chunk_info.piece_index);
-                    pieces.single_source(chunk_info.piece_index);
-                    drop(g);
-                    state.new_pieces_notify.notify_waiters();
-                }
-                false => {
-                    warn!(
-                        id = state.shared.id,
-                        info_hash = ?state.shared.info_hash,
-                        ?addr,
-                        "checksum for piece={} did not validate. disconnecting peer.", index
-                    );
-                    state
-                        .lock_write("mark_piece_broken")
-                        .get_pieces_mut()?
-                        .mark_piece_hash_failed(chunk_info.piece_index);
-                    state.on_bad_piece_from(addr.ip());
-                    state.new_pieces_notify.notify_waiters();
-                    anyhow::bail!("i am probably a bogus peer. dying.")
-                }
-            };
-            Ok(())
+        // The download loop says whether the block is still wanted, and from us.
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.dl(DlEvent::Block {
+            addr: self.addr,
+            chunk,
+            reply,
+        });
+        match answer.await {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => return Ok(()),
+            Ok(Err(e)) => anyhow::bail!("{e}: {chunk:?}"),
+            // The torrent stopped.
+            Err(_) => return Ok(()),
         }
-
-        self.state
+        let result = self
+            .state
             .shared
             .spawner
             .block_in_place_with_semaphore(|| {
-                write_to_disk(&self.state, self.addr, &self.counters, &piece, &chunk_info, late)
+                self.state.file_ops().write_chunk(self.addr, &piece, &chunk)
             })
-            .await
-            .with_context(|| format!("error processing received chunk {chunk_info:?}"))?;
-
+            .await;
+        self.dl(DlEvent::Written {
+            addr: self.addr,
+            chunk,
+            result,
+        });
         Ok(())
     }
 
@@ -2671,62 +1868,6 @@ impl PeerHandler {
                     error
                 })
                 .ok();
-        }
-    }
-
-    /// Whether the peer has a piece we still need.
-    fn peer_has_wanted(&self) -> bool {
-        self.state
-            .peers
-            .with_live(self.addr, |live| {
-                self.state
-                    .lock_read("peer_has_wanted")
-                    .get_chunks()
-                    .is_ok_and(|c| c.membrane_wants_any_of(&live.bitfield))
-            })
-            .unwrap_or(false)
-    }
-
-    fn is_choked(&self) -> bool {
-        self.lock_flow_control("is_choked").i_am_choked
-    }
-
-    fn requested_inflight_count(&self) -> Option<usize> {
-        self.state
-            .peers
-            .with_live(self.addr, |live| live.requested_inflight_count())
-    }
-
-    fn can_send_request(&self) -> bool {
-        let (i_am_choked, request_window) = {
-            let flow = self.lock_flow_control("can_send_request");
-            (flow.i_am_choked, flow.request_window)
-        };
-
-        if i_am_choked {
-            return false;
-        }
-
-        self.requested_inflight_count()
-            .is_some_and(|requested| requested < request_window)
-    }
-
-    fn lock_flow_control(
-        &self,
-        reason: &'static str,
-    ) -> TimedExistence<MutexGuard<'_, PeerFlowControl>> {
-        TimedExistence::new(timeit(reason, || self.flow_control.lock()), reason)
-    }
-
-    fn request_slots_changed(&self) -> Option<Arc<Notify>> {
-        self.state
-            .peers
-            .with_live(self.addr, |live| live.request_slots_changed())
-    }
-
-    fn notify_request_slots_changed(&self) {
-        if let Some(notify) = self.request_slots_changed() {
-            notify.notify_waiters();
         }
     }
 }
