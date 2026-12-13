@@ -27,7 +27,6 @@ Still from librqbit:
 | Sockets: listening and connecting, IPv4 and IPv6 | `bt/listen.rs`, `bt/stream_connect.rs`, `librqbit-dualstack-sockets` | 450 lines + crate |
 | Creating .torrent files | `bt/create_torrent_file.rs` | 330 lines |
 | Smaller glue: API names, errors, stats, spawn helpers | the rest of `bt/` | 1,900 lines |
-| Peer messages | `vendor/librqbit-peer-protocol` (patched) | crate |
 | Torrent files, info hashes, magnet links, lengths | `librqbit-core` | crate |
 | Bencode, byte buffers | `librqbit-bencode`, `librqbit-buffers`, `librqbit-clone-to-owned` | crates |
 | SHA-1 | `librqbit-sha1-wrapper` | crate |
@@ -106,18 +105,23 @@ works and main's baseline are in [race.md](race.md#the-gate-gatepy).
 - RAM in the gate: bench PSS past +10 %, and `--ram` runs `baseline.py`'s load test against
   the 90 MB budget.
 
-### 3. Own peer messages, bencode and buffers
+### 3. Own peer messages, bencode and buffers (done)
 
 The bottom layer first, since everything above uses it.
 
 - `wire::msg`: every peer message Membrane speaks (BEP 3, 6 fast extension, 10 extended
-  handshake, 9 metadata, 11 peer exchange), read straight from the connection's read buffer
-  without copying blocks, written straight into its write buffer.
-- An own bencode reader and writer (also used by the qBittorrent and Transmission import).
-- Drop `vendor/librqbit-peer-protocol`, `librqbit-bencode`, `librqbit-buffers`,
-  `librqbit-clone-to-owned`.
+  handshake, 9 metadata, 11 peer exchange), read straight from the connection's two-slice read
+  buffer without copying blocks, written straight into its write buffer.
+  `vendor/librqbit-peer-protocol` is gone.
+- `bencode.rs`: a zero-copy reader and a sorted-dict writer. Tracker replies and the extended
+  messages use it. The import keeps its own small reader in the app for now.
+- `bt/` no longer re-exports `librqbit-buffers` or `librqbit-clone-to-owned`. Their last direct
+  uses, and `librqbit-bencode`'s, are the torrent file types (`TorrentMetaV1Info<ByteBufOwned>`),
+  so they leave with step 4. `librqbit-core` and `librqbit-dht` still pull all three in.
 
-Bench: all must not regress; `many` PSS should drop (fewer copies per block).
+Bench: gate same as main on all 8 scenarios (2 runs per seed), load test 14.7 MB (main 15.3),
+`many` PSS about 13.5 MiB (main 14.7). Interop with qBittorrent 5.3 and Transmission 4.1
+passes with encryption off and required.
 
 ### 4. Own torrent and magnet types
 
