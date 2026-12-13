@@ -75,6 +75,9 @@ pub struct EngineOptions {
     /// The app's version, shown to peers and trackers as "Membrane 0.1.0" and in the
     /// peer id ("-MB0100-…").
     pub client_version: String,
+    /// Record the swarm of every torrent that downloads into this folder (hidden; see
+    /// `membrane_engine::record`). `None`: off.
+    pub record_swarm: Option<PathBuf>,
 }
 
 impl EngineOptions {
@@ -96,6 +99,7 @@ impl EngineOptions {
             preallocate: false,
             encryption: Encryption::Allowed,
             client_version: env!("CARGO_PKG_VERSION").to_owned(),
+            record_swarm: None,
         }
     }
 }
@@ -471,6 +475,7 @@ impl Engine {
                 client_name_and_version: Some(membrane_engine::identity::client_name_for(
                     &opts.client_version,
                 )),
+                record_swarm: opts.record_swarm.clone(),
                 ..Default::default()
             };
             // The DHT routing table goes in the state folder with everything else, which an

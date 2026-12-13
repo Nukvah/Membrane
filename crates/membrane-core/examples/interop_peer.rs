@@ -58,6 +58,8 @@ fn main() -> anyhow::Result<()> {
     opts.enable_pex = public;
     opts.enable_lsd = public;
     opts.upnp = false;
+    // MEMBRANE_RECORD=<dir>: record the swarm there (swarmbench dump reads it).
+    opts.record_swarm = std::env::var_os("MEMBRANE_RECORD").map(Into::into);
 
     let engine = Engine::start(opts)?;
     for s in &sources {

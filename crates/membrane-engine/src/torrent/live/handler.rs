@@ -110,9 +110,20 @@ impl PeerHandler {
             return Ok(());
         };
         match entry.value_mut().take_state(peers) {
-            PeerState::Connecting(_) => {}
+            PeerState::Connecting(_) => {
+                if let Some(e) = &error
+                    && self.state.recording.load(Ordering::Relaxed)
+                {
+                    self.dl(DlEvent::DialFailed {
+                        why: dial_failure(e),
+                    });
+                }
+            }
             // Its pieces go back to the queue, or to a helper.
-            PeerState::Live(_) => self.dl(DlEvent::PeerGone { addr }),
+            PeerState::Live(_) => self.dl(DlEvent::PeerGone {
+                addr,
+                why: why_left(error.as_ref()),
+            }),
             PeerState::NotNeeded => {
                 entry.value_mut().set_state(PeerState::NotNeeded, peers);
                 return Ok(());
@@ -441,6 +452,22 @@ impl WireHandler for PeerHandler {
     fn on_handshake(&self, handshake: Handshake, kind: ConnectionKind) -> anyhow::Result<()> {
         // Our wire always offers the fast extension: it is on when the peer offers it too.
         let fast = handshake.supports_fast();
+        let flags = {
+            use crate::record::format as f;
+            let mut flags = 0;
+            for (on, bit) in [
+                (matches!(kind, ConnectionKind::Utp), f::PEER_UTP),
+                (self.incoming, f::PEER_INCOMING),
+                (fast, f::PEER_FAST),
+                (handshake.supports_extended(), f::PEER_EXTENDED),
+                (handshake.reserved & 1 != 0, f::PEER_DHT),
+            ] {
+                if on {
+                    flags |= bit;
+                }
+            }
+            flags
+        };
         self.state.peers.with_peer_mut(self.addr, "live", |p| {
             p.connecting_to_live(&self.state.peers, kind);
             if let Some(l) = p.get_live_mut() {
@@ -452,6 +479,7 @@ impl WireHandler for PeerHandler {
             tx: self.tx.clone(),
             counters: self.counters.clone(),
             fast,
+            flags,
         });
         Ok(())
     }
@@ -570,4 +598,47 @@ impl WireHandler for PeerHandler {
     fn client_name_and_version(&self) -> &str {
         &self.client_name
     }
+}
+
+/// Who ended a live connection, for swarm recordings.
+fn why_left(error: Option<&crate::wire::Error>) -> u8 {
+    use crate::record::{LEFT_ERROR, LEFT_THEM, LEFT_TIMEOUT, LEFT_US};
+    use crate::wire::Error as E;
+    match error {
+        None | Some(E::Disconnect | E::DisconnectWithSource(_)) => LEFT_US,
+        Some(E::Timeout(_)) => LEFT_TIMEOUT,
+        Some(E::PeerDisconnected | E::PeerDisconnectedReadingHandshake) => LEFT_THEM,
+        Some(E::Write(e)) if io_closed(e) => LEFT_THEM,
+        Some(_) => LEFT_ERROR,
+    }
+}
+
+/// Why a dial failed, for swarm recordings.
+fn dial_failure(error: &crate::wire::Error) -> u8 {
+    use crate::record::{DIAL_HANDSHAKE, DIAL_OTHER, DIAL_REFUSED, DIAL_TIMEOUT};
+    use crate::wire::Error as E;
+    match error {
+        E::Timeout(_) => DIAL_TIMEOUT,
+        E::TcpConnect(_) | E::UtpConnect(_) | E::Connect { .. } => {
+            if format!("{error:#}").contains("timed out") {
+                DIAL_TIMEOUT
+            } else {
+                DIAL_REFUSED
+            }
+        }
+        E::WriteHandshake(_)
+        | E::ReadHandshake(_)
+        | E::DeserializeHandshake(_)
+        | E::PeerDisconnectedReadingHandshake
+        | E::WrongInfoHash => DIAL_HANDSHAKE,
+        _ => DIAL_OTHER,
+    }
+}
+
+fn io_closed(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind as K;
+    matches!(
+        e.kind(),
+        K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe | K::UnexpectedEof
+    )
 }

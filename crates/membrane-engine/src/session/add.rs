@@ -395,6 +395,9 @@ impl Session {
                     (metadata, peer_rx)
                 }
                 None => {
+                    membrane_info
+                        .from_magnet
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
                     let peer_rx = make_peer_rx().context(
                         "no known way to resolve peers (no DHT, no trackers, no initial_peers)",
                     )?;

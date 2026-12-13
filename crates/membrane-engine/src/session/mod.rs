@@ -132,6 +132,10 @@ pub struct Session {
     pub peer_limit: Option<usize>,
     /// Shared by all torrents: limits live peer connections across the session.
     pub(crate) global_peer_semaphore: Option<Arc<tokio::sync::Semaphore>>,
+    /// The session's peer limit, for swarm recordings.
+    pub(crate) membrane_peer_limit_total: Option<usize>,
+    /// Where swarm recordings go; `None`: not recording.
+    pub(crate) membrane_record_swarm: Option<PathBuf>,
     client_name_and_version: String,
     /// Peer exchange switched off.
     pub(crate) membrane_disable_pex: bool,
@@ -257,6 +261,10 @@ pub struct SessionOptions {
     /// Override the client name and version used in User-Agent headers and
     /// peer extended handshakes. Defaults to "Membrane X.Y.Z" (the engine crate's version).
     pub client_name_and_version: Option<String>,
+
+    /// Record the swarm of each torrent that downloads into this folder (see
+    /// `crate::record`). `None`: off.
+    pub record_swarm: Option<PathBuf>,
 }
 
 impl Default for SessionOptions {
@@ -290,6 +298,7 @@ impl Default for SessionOptions {
             disable_pex: false,
             ipv4_only: false,
             client_name_and_version: None,
+            record_swarm: None,
         }
     }
 }
@@ -320,6 +329,11 @@ impl Session {
     /// they cost data all the same).
     pub fn membrane_transferred(&self) -> (u64, u64) {
         self.traffic.transferred()
+    }
+
+    /// Local service discovery runs.
+    pub(crate) fn has_lsd(&self) -> bool {
+        self.lsd.is_some()
     }
 
     pub fn get_dht(&self) -> Option<&Dht> {

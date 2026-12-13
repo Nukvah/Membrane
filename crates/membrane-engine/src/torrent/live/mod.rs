@@ -113,6 +113,9 @@ pub struct LiveTorrent {
     /// The session's traffic (the torrent's own is `shared.membrane.traffic`), kept here so
     /// the hot paths don't upgrade a weak pointer per block.
     session_traffic: Option<Arc<dyn Traffic>>,
+    /// Its swarm is being recorded (`crate::record`): peer connections report failed
+    /// dials too.
+    recording: std::sync::atomic::AtomicBool,
 }
 
 impl LiveTorrent {
@@ -163,6 +166,7 @@ impl LiveTorrent {
             have_broadcast_tx: tokio::sync::broadcast::channel(128).0,
             upload_tx,
             session_traffic: Some(session.traffic.clone()),
+            recording: Default::default(),
         });
 
         state.spawn(
@@ -308,7 +312,10 @@ impl LiveTorrent {
             return Ok(false);
         }
         self.dl_tx
-            .send(DlEvent::Connect { addr })
+            .send(DlEvent::Connect {
+                addr,
+                source: Some(source),
+            })
             .map_err(|_| Error::TorrentIsNotLive)?;
         Ok(true)
     }
@@ -431,7 +438,7 @@ impl LiveTorrent {
             .filter_map(|mut p| p.value_mut().reconnect_not_needed_peer(&self.peers))
             .collect();
         for addr in addrs {
-            let _ = self.dl_tx.send(DlEvent::Connect { addr });
+            let _ = self.dl_tx.send(DlEvent::Connect { addr, source: None });
         }
     }
 }

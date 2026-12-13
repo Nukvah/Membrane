@@ -69,6 +69,8 @@ pub struct MembraneTorrentInfo {
     /// Its files are being moved or renamed (`Session::membrane_change_files`): it can't
     /// start until that is over.
     pub(crate) changing_files: AtomicBool,
+    /// Its metadata was fetched from peers (a magnet link) in this run.
+    pub(crate) from_magnet: AtomicBool,
 }
 
 impl MembraneTorrentInfo {
@@ -89,6 +91,7 @@ impl MembraneTorrentInfo {
             sequential: Default::default(),
             renamed: Default::default(),
             changing_files: Default::default(),
+            from_magnet: Default::default(),
         }
     }
 

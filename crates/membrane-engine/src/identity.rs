@@ -18,6 +18,11 @@ pub fn client_name_for(version: &str) -> String {
     format!("Membrane {version}")
 }
 
+/// The version in a name made by [`client_name_for`] ("Membrane 0.1.0" → "0.1.0").
+pub fn version_of(name: &str) -> String {
+    name.strip_prefix("Membrane ").unwrap_or(name).to_owned()
+}
+
 /// A fresh peer id for an app version like "0.1.0": "-MB0100-" and twelve random bytes.
 /// Each part above 35 shows as 35 (Z), the highest one version digit can hold.
 pub fn peer_id_for(version: &str) -> Id20 {

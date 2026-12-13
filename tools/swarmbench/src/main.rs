@@ -1,6 +1,7 @@
 //! A made-up swarm on localhost, to race torrent clients on the same terms.
 //!
 //!     swarmbench list
+//!     swarmbench dump RECORDING      (a swarm recording from `membrane --record-swarm`, as text)
 //!     swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen]
 //!                             [--client-dir DIR]
 //!
@@ -26,6 +27,7 @@
 
 #![recursion_limit = "256"]
 
+mod recording;
 mod data;
 mod scenario;
 
@@ -1332,6 +1334,10 @@ fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Some("dump") => {
+            let file = args.next().context("FILE")?;
+            recording::dump(std::path::Path::new(&file))
+        }
         Some("run") => {
             let name = args.next().context("SCENARIO")?;
             let (mut dir, mut seed, mut tport, mut pport, mut dial, mut cdir) =
@@ -1360,7 +1366,7 @@ fn main() -> anyhow::Result<()> {
         }
         _ => {
             eprintln!(
-                "usage: swarmbench list | swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen] [--client-dir DIR]"
+                "usage: swarmbench list | swarmbench dump RECORDING | swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen] [--client-dir DIR]"
             );
             std::process::exit(2);
         }
