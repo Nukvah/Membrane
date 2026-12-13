@@ -193,6 +193,8 @@ Section "un.Membrane" UnSecApp
 
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
+  ; The app id the notifications show under (crates/membrane-app/src/notify.rs).
+  DeleteRegKey HKCU "${CLASSES}\AppUserModelId\Membrane.Membrane"
 
   ; Links and files: only what points at this Membrane, so another client's setup stays.
   ReadRegStr $0 HKCU "${CLASSES}\magnet\shell\open\command" ""

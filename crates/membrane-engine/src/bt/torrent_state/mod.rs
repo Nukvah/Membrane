@@ -348,7 +348,7 @@ impl ManagedTorrent {
             metadata,
             only_files,
             files,
-            true,
+            initializing::CheckKind::Full,
         )));
         self.state_change_notify.notify_waiters();
         Ok(())
@@ -557,7 +557,7 @@ impl ManagedTorrent {
                         t.shared
                             .storage_factory
                             .create_and_init(t.shared(), &metadata)?,
-                        true,
+                        initializing::CheckKind::AfterError,
                     ));
                     g.state = ManagedTorrentState::Initializing(initializing.clone());
                     t.state_change_notify.notify_waiters();

@@ -1,5 +1,6 @@
 //! What a torrent finds when it starts again: saved progress it can trust, a file that
-//! was changed (its pieces are fetched again) and a file that is gone (it stops).
+//! was changed (its pieces are fetched again) and a file that is gone (it stops; resumed,
+//! it is checked from scratch).
 
 use std::{
     path::PathBuf,
@@ -117,6 +118,19 @@ fn saved_progress_changed_files_and_missing_files() {
     assert_eq!(row.error.as_deref(), Some("Files missing"), "{row:?}");
     // (Opening the storage leaves an empty file in its place.)
     assert_eq!(std::fs::metadata(&first).map_or(0, |m| m.len()), 0);
+
+    // Resumed anyway: the user wants it fetched again, so the full check runs and finds
+    // only the pieces wholly in the second file (no peers here to fetch the rest).
+    engine.resume(&[row.id]);
+    let row = wait_for(&engine, "the full check after resuming", 60, |r| {
+        !matches!(r.status, Status::Checking | Status::Queued | Status::Error)
+    });
+    let whole_in_second = (total / u64::from(PIECE)) - 700_001u64.div_ceil(u64::from(PIECE));
+    assert_eq!(
+        row.done_bytes,
+        whole_in_second * u64::from(PIECE) + total % u64::from(PIECE),
+        "{row:?}"
+    );
     drop(engine);
 
     let _ = std::fs::remove_dir_all(&base);
