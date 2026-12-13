@@ -57,6 +57,8 @@ pub(crate) enum DlEvent {
     Have { addr: PeerHandle, piece: u32 },
     Choked { addr: PeerHandle },
     Unchoked { addr: PeerHandle },
+    /// It wants pieces from us, or no more.
+    Interest { addr: PeerHandle, interested: bool },
     /// It won't send a block we asked for (fast extension).
     Reject { addr: PeerHandle, chunk: ChunkInfo },
     /// Its extension handshake said how many requests it takes.
@@ -89,6 +91,8 @@ const RETRY_TAKE_OVER: Duration = Duration::from_millis(250);
 const HELP_RETRY: Duration = Duration::from_millis(50);
 /// How often idle peers are looked at, and the paced requests sent.
 const TICK: Duration = Duration::from_millis(25);
+/// How often a full choke round runs (see `crate::bt::choke`).
+const CHOKE_ROUND: Duration = Duration::from_secs(10);
 /// How often finished torrents look for peers to drop.
 const HOUSEKEEPING: Duration = Duration::from_secs(1);
 
@@ -196,6 +200,10 @@ struct DlPeer {
     fast: bool,
     /// We told it we are interested.
     interested: bool,
+    /// It told us it is interested.
+    peer_interested: bool,
+    /// We let it download from us (published in `counters.unchoked` for the upload side).
+    unchoked: bool,
     /// Blocks asked of it, not yet come.
     requests: HashSet<ChunkInfo>,
     /// Blocks that may still come after we cancelled them; such a block is no error.
@@ -287,18 +295,20 @@ pub(crate) struct DownloadLoop {
     /// Requests booked under a speed cap, sent when their time comes.
     paced: VecDeque<(tokio::time::Instant, PeerHandle, ChunkInfo)>,
     finished: bool,
+    choker: Box<dyn crate::bt::choke::Choker>,
 }
 
 impl DownloadLoop {
     pub(crate) fn new(state: Arc<TorrentStateLive>, rx: UnboundedReceiver<DlEvent>) -> Self {
         Self {
-            state,
+            state: state.clone(),
             rx,
             peers: HashMap::new(),
             writing: HashSet::new(),
             writers: HashMap::new(),
             paced: VecDeque::new(),
             finished: false,
+            choker: state.shared.membrane.choker.create(),
         }
     }
 
@@ -308,6 +318,8 @@ impl DownloadLoop {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut housekeeping = tokio::time::interval(HOUSEKEEPING);
         housekeeping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut choke = tokio::time::interval(CHOKE_ROUND);
+        choke.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 ev = self.rx.recv() => {
@@ -320,6 +332,7 @@ impl DownloadLoop {
                 }
                 _ = tick.tick() => self.on_tick()?,
                 _ = housekeeping.tick() => self.on_housekeeping(),
+                _ = choke.tick() => self.choke_round(true),
             }
         }
     }
@@ -334,6 +347,7 @@ impl DownloadLoop {
             } => {
                 let max = self.state.max_request_window();
                 counters.asked.store(0, Ordering::Relaxed);
+                counters.unchoked.store(false, Ordering::Relaxed);
                 self.peers.insert(
                     addr,
                     DlPeer {
@@ -344,6 +358,8 @@ impl DownloadLoop {
                         choked: true,
                         fast,
                         interested: false,
+                        peer_interested: false,
+                        unchoked: false,
                         requests: HashSet::new(),
                         late: 0,
                         flow: Flow::new(max),
@@ -389,6 +405,7 @@ impl DownloadLoop {
                 }
             }
             DlEvent::Choked { addr } => self.on_choked(addr)?,
+            DlEvent::Interest { addr, interested } => self.on_interest(addr, interested),
             DlEvent::Unchoked { addr } => {
                 if let Some(p) = self.peers.get_mut(&addr) {
                     p.choked = false;
@@ -473,14 +490,61 @@ impl DownloadLoop {
         }
         let total = self.state.lengths.total_pieces() as usize;
         for (addr, p) in &self.peers {
-            if self
-                .state
-                .peers
-                .is_peer_not_interested_and_has_full_torrent(*addr, total)
-            {
+            if !p.peer_interested && p.known && p.bitfield.count_ones() == total {
                 debug!(?addr, "nothing left to do, neither of us is interested");
                 let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
             }
+        }
+    }
+
+    fn on_interest(&mut self, addr: PeerHandle, interested: bool) {
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return;
+        };
+        let became = interested && !p.peer_interested;
+        p.peer_interested = interested;
+        // Unchoke it now if there is a free slot.
+        if became {
+            self.choke_round(false);
+        }
+    }
+
+    /// Who we upload to: the choker decides, we send the chokes and unchokes.
+    fn choke_round(&mut self, full: bool) {
+        use crate::bt::choke::{ChokePeer, ChokeRound};
+        let peers: Vec<ChokePeer> = self
+            .peers
+            .iter()
+            .map(|(addr, p)| ChokePeer {
+                addr: *addr,
+                interested: p.peer_interested,
+                unchoked: p.unchoked,
+                downloaded: p.counters.fetched_bytes.load(Ordering::Relaxed),
+                uploaded: p.counters.uploaded_bytes.load(Ordering::Relaxed),
+            })
+            .collect();
+        let round = ChokeRound {
+            now: Instant::now(),
+            full,
+            seeding: self.finished,
+            crowded: self.state.is_crowded(),
+        };
+        let decision = self.choker.round(round, &peers);
+        if let Some(addr) = decision.drop
+            && let Some(p) = self.peers.get(&addr)
+        {
+            debug!(?addr, "dropping a peer that gives and takes nothing, to make room");
+            let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
+        }
+        let unchoke: HashSet<PeerHandle> = decision.unchoke.into_iter().collect();
+        for (addr, p) in &mut self.peers {
+            let want = unchoke.contains(addr);
+            if want == p.unchoked {
+                continue;
+            }
+            p.unchoked = want;
+            p.counters.unchoked.store(want, Ordering::Relaxed);
+            p.send(if want { Message::Unchoke } else { Message::Choke });
         }
     }
 

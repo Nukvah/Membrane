@@ -2,7 +2,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -26,6 +26,8 @@ pub(crate) struct PeerCountersAtomic {
     pub times_i_stole: AtomicU32,
     /// Blocks asked of it and not yet come (the download loop keeps this).
     pub asked: AtomicU32,
+    /// We let it download from us (the download loop decides).
+    pub unchoked: AtomicBool,
 }
 
 impl PeerCountersAtomic {

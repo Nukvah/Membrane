@@ -36,7 +36,7 @@ impl Peer {
         counters: &PeerStates,
         connection_kind: ConnectionKind,
     ) -> Self {
-        let state = PeerState::Live(LivePeerState::new(peer_id, tx, false, connection_kind));
+        let state = PeerState::Live(LivePeerState::new(peer_id, tx, connection_kind));
         for counter in [&counters.session_stats, &counters.stats] {
             counter.inc(&state);
         }
@@ -216,7 +216,7 @@ impl Peer {
         match self.take_state(counters) {
             PeerState::Queued | PeerState::Dead | PeerState::NotNeeded => {
                 self.set_state(
-                    PeerState::Live(LivePeerState::new(peer_id, tx, false, connection_kind)),
+                    PeerState::Live(LivePeerState::new(peer_id, tx, connection_kind)),
                     counters,
                 );
             }
@@ -237,7 +237,7 @@ impl Peer {
                 _ => unreachable!(),
             };
             self.set_state(
-                PeerState::Live(LivePeerState::new(peer_id, tx, false, conn_kind)),
+                PeerState::Live(LivePeerState::new(peer_id, tx, conn_kind)),
                 counters,
             );
             self.get_live_mut()
@@ -260,8 +260,6 @@ pub(crate) struct LivePeerState {
     pub client_name: Option<String>,
     pub crypto: crate::bt::peer_wire::WireCrypto,
 
-    pub peer_interested: bool,
-
     // This is used to track the pieces the peer has.
     pub bitfield: BF,
 
@@ -274,10 +272,6 @@ pub(crate) struct LivePeerState {
     // The main channel to send requests to peer.
     pub tx: PeerTx,
 
-    /// We don't let it download from us. Connections start choked; the choker
-    /// unchokes (see `crate::bt::choke`).
-    pub am_choking: bool,
-
     /// Both sides offered the fast extension (BEP 6). Every request we get is
     /// then answered, with its block or a reject; requests to us are not dropped silently.
     pub fast: bool,
@@ -289,19 +283,15 @@ impl LivePeerState {
     pub fn new(
         peer_id: Id20,
         tx: PeerTx,
-        initial_interested: bool,
         connection_kind: ConnectionKind,
     ) -> Self {
         LivePeerState {
             peer_id,
             client_name: None,
             crypto: Default::default(),
-            // Interested only once it says so; it then asks the choker for a slot.
-            peer_interested: initial_interested,
             bitfield: BF::default(),
             seeder: false,
             tx,
-            am_choking: true,
             fast: false,
             connection_kind,
         }
