@@ -11,7 +11,6 @@ use std::{
 use crate::bt::trackers::TrackerContext;
 use crate::bt::{
     bitv_factory::{BitVFactory, FastResumeFolder, NonPersistentBitVFactory},
-    session_stats::SessionStats,
     spawn_utils::BlockingSpawner,
     stream_connect::{StreamConnector, StreamConnectorArgs},
 };
@@ -184,7 +183,6 @@ impl Session {
                 reqwest_client,
                 connector: stream_connector,
                 root_span: opts.root_span,
-                stats: Arc::new(SessionStats::new()),
                 concurrent_initialize_semaphore: Arc::new(tokio::sync::Semaphore::new(
                     opts.concurrent_init_limit.unwrap_or(3),
                 )),
@@ -285,8 +283,6 @@ impl Session {
                     },
                 );
             }
-
-            session.start_speed_estimator_updater();
 
             Ok(session)
         }

@@ -40,7 +40,6 @@ use crate::bt::{
     listen::ListenerOptions,
     peer_connection::PeerConnectionOptions,
     session_persistence::SessionPersistenceStore,
-    session_stats::SessionStats,
     spawn_utils::BlockingSpawner,
     storage::BoxStorageFactory,
     stream_connect::{ConnectionKind, ConnectionOptions, StreamConnector},
@@ -110,7 +109,6 @@ pub struct Session {
     pub(crate) membrane_pex: Arc<dyn crate::bt::exchange::PeerExchange>,
 
     // Monitoring / tracing / logging
-    pub(crate) stats: Arc<SessionStats>,
     root_span: Option<tracing::Span>,
 
     pub ipv4_only: bool,

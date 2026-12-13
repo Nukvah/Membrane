@@ -1,4 +1,3 @@
-// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
 //! The detail-view snapshot of a live torrent (see `crate::bt::membrane`).
 //! A child module of `live`, so it can read the peer table directly.
 

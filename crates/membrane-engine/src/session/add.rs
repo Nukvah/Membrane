@@ -16,7 +16,6 @@ use crate::bt::{
     create_torrent_file::CreateTorrentResult,
     exchange::{MetadataFetch, MetadataFetched},
     limits::LimitsConfig,
-    merge_streams::merge_streams,
     peer_connection::PeerConnectionOptions,
     session_persistence::SavedTorrent,
     storage::BoxStorageFactory,
@@ -409,7 +408,7 @@ impl Session {
                     seen_peers = resolved_magnet.seen_peers.clone();
                     held = resolved_magnet.held;
                     let peer_rx = Some(
-                        merge_streams(
+                        futures::stream::select(
                             resolved_magnet.peer_rx,
                             futures::stream::iter(resolved_magnet.seen_peers),
                         )

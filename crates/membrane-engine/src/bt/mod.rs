@@ -8,8 +8,6 @@
 
 #![warn(clippy::cast_possible_truncation)]
 
-#[macro_use]
-pub(crate) mod stat_gen;
 
 pub mod api;
 pub(crate) mod api_error;
@@ -24,14 +22,11 @@ pub(crate) mod file_ops;
 pub mod limits;
 pub(crate) mod listen;
 pub mod membrane;
-pub(crate) mod merge_streams;
 pub(crate) mod peer_connection;
 pub mod peer_wire;
 pub mod piece_picker;
 pub mod session_persistence;
-pub mod session_stats;
 pub mod spawn_utils;
-pub mod speed_estimator;
 
 pub mod storage;
 pub(crate) mod stream_connect;

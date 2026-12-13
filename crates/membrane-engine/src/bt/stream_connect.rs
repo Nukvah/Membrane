@@ -51,25 +51,10 @@ pub(crate) struct StreamConnectorArgs {
     pub ipv4_only: bool,
 }
 
-gen_stats!(SingleStatAtomic SingleStatSnapshot, [
-    attempts u64,
-    successes u64,
-    errors u64
-], []);
-gen_stats!(PerFamilyAtomic PerFamilySnapshot, [], [
-    v4 SingleStatAtomic SingleStatSnapshot,
-    v6 SingleStatAtomic SingleStatSnapshot
-]);
-gen_stats!(ConnectStatsAtomic ConnectStatsSnapshot, [], [
-    tcp PerFamilyAtomic PerFamilySnapshot,
-    utp PerFamilyAtomic PerFamilySnapshot
-]);
-
 #[derive(Debug)]
 pub(crate) struct StreamConnector {
     enable_tcp: bool,
     utp_socket: Option<Arc<librqbit_utp::UtpSocketUdp>>,
-    stats: ConnectStatsAtomic,
     ipv4_only: bool,
 }
 
@@ -82,54 +67,22 @@ impl StreamConnector {
         Ok(Self {
             enable_tcp: config.enable_tcp,
             utp_socket: config.utp_socket,
-            stats: Default::default(),
             ipv4_only: config.ipv4_only,
         })
-    }
-
-    fn get_stat(&self, kind: ConnectionKind, is_v6: bool) -> &SingleStatAtomic {
-        let stat = match kind {
-            ConnectionKind::Tcp => &self.stats.tcp,
-            ConnectionKind::Utp => &self.stats.utp,
-        };
-        if is_v6 { &stat.v6 } else { &stat.v4 }
-    }
-
-    async fn with_stat<R, E>(
-        &self,
-        kind: ConnectionKind,
-        is_v6: bool,
-        fut: impl Future<Output = std::result::Result<R, E>>,
-    ) -> std::result::Result<R, E> {
-        let stat = self.get_stat(kind, is_v6);
-        stat.attempts(1);
-        fut.await
-            .inspect(|_| stat.successes(1))
-            .inspect_err(|_| stat.errors(1))
     }
 
     async fn tcp_connect(
         &self,
         addr: SocketAddr,
     ) -> librqbit_dualstack_sockets::Result<tokio::net::TcpStream> {
-        self.with_stat(
-            ConnectionKind::Tcp,
-            addr.is_ipv6(),
-            librqbit_dualstack_sockets::tcp_connect(
-                addr,
-                ConnectOpts {
-                    // Setting source port doesn't work with cloudflare warp on linux
-                    // source_port: self.tcp_source_port,
-                    source_port: None,
-                    bind_device: None,
-                },
-            ),
+        librqbit_dualstack_sockets::tcp_connect(
+            addr,
+            ConnectOpts {
+                source_port: None,
+                bind_device: None,
+            },
         )
         .await
-    }
-
-    pub fn stats(&self) -> &ConnectStatsAtomic {
-        &self.stats
     }
 
     pub async fn connect(
@@ -178,9 +131,7 @@ impl StreamConnector {
                 }
             }
 
-            let conn = self
-                .with_stat(ConnectionKind::Utp, addr.is_ipv6(), sock.connect(addr))
-                .await?;
+            let conn = sock.connect(addr).await?;
 
             debug!(?addr, "connected over uTP");
             Ok(Some(conn))

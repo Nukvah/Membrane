@@ -1261,10 +1261,10 @@ fn row(id: usize, t: &ManagedTorrent) -> TorrentRow {
 
     let (down, up, live, seen) = match &stats.live {
         Some(l) => (
-            l.download_speed.mbps * 1024.0 * 1024.0,
-            l.upload_speed.mbps * 1024.0 * 1024.0,
-            l.snapshot.peer_stats.live,
-            l.snapshot.peer_stats.seen,
+            l.download_bps as f64,
+            l.upload_bps as f64,
+            l.peers.live,
+            l.peers.seen,
         ),
         None => (0.0, 0.0, 0, 0),
     };

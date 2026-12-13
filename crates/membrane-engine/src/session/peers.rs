@@ -3,7 +3,7 @@
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use crate::bt::trackers::TrackerStart;
-use crate::bt::{ManagedTorrent, merge_streams::merge_streams, type_aliases::PeerStream};
+use crate::bt::{ManagedTorrent, type_aliases::PeerStream};
 use crate::meta::Id20;
 use futures::{Stream, StreamExt, stream::BoxStream};
 use tracing::{trace, warn};
@@ -17,7 +17,7 @@ pub(super) fn merge_two_optional_streams<T>(
     match (s1, s2) {
         (Some(s1), None) => Some(Box::pin(s1)),
         (None, Some(s2)) => Some(Box::pin(s2)),
-        (Some(s1), Some(s2)) => Some(Box::pin(merge_streams(s1, s2))),
+        (Some(s1), Some(s2)) => Some(Box::pin(futures::stream::select(s1, s2))),
         (None, None) => None,
     }
 }
@@ -47,7 +47,7 @@ impl crate::bt::trackers::TorrentStatsProvider for PeerRxTorrentInfo {
         };
         let stats = mt.stats();
 
-        use crate::bt::torrent_state::stats::TorrentStatsState as TS;
+        use crate::bt::TorrentStatsState as TS;
         use crate::bt::trackers::TrackerStatsState as S;
 
         crate::bt::trackers::TrackerStats {

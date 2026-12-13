@@ -40,8 +40,7 @@ use crate::wire::msg::{Message, Request};
 
 use super::{
     TorrentStateLive,
-    peer::PeerState,
-    peer::{PeerTx, stats::atomic::PeerCountersAtomic},
+    peers::{PeerCountersAtomic, PeerState, PeerTx},
 };
 
 /// What a peer connection tells the download loop.
@@ -536,7 +535,7 @@ impl DownloadLoop {
             state.spawn(
                 tracing::debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
                 format!("[{}][addr={addr}]manage_peer", state.shared.id),
-                state.clone().task_manage_outgoing_peer(addr, permit),
+                state.clone().dial_peer(addr, permit),
             );
         }
     }
@@ -924,19 +923,6 @@ impl DownloadLoop {
                     v
                 };
                 let piece_len = u64::from(self.state.lengths.piece_length(piece));
-                let stats = &self.state.stats;
-                // These count toward "is_finished", so the stronger ordering.
-                stats
-                    .downloaded_and_checked_bytes
-                    .fetch_add(piece_len, Ordering::Release);
-                stats
-                    .downloaded_and_checked_pieces
-                    .fetch_add(1, Ordering::Release);
-                stats.have_bytes.fetch_add(piece_len, Ordering::Relaxed);
-                #[allow(clippy::cast_possible_truncation)]
-                stats
-                    .total_piece_download_ms
-                    .fetch_add(elapsed.as_millis() as u64, Ordering::Relaxed);
                 if let Some(last) = writers.last()
                     && let Some(p) = self.peers.get(last)
                 {

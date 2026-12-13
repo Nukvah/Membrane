@@ -2,8 +2,6 @@
 pub mod initializing;
 pub mod live;
 pub mod paused;
-pub mod stats;
-pub mod utils;
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -42,7 +40,6 @@ use crate::bt::spawn_utils::BlockingSpawner;
 use crate::bt::storage::BoxStorageFactory;
 use crate::bt::storage::check::CheckPaused;
 use crate::bt::stream_connect::StreamConnector;
-use crate::bt::torrent_state::stats::LiveStats;
 use crate::bt::type_aliases::FileInfos;
 use crate::bt::type_aliases::PeerStream;
 use crate::session::TorrentId;
@@ -50,7 +47,7 @@ use crate::session::TorrentId;
 use initializing::TorrentStateInitializing;
 
 use self::paused::TorrentStatePaused;
-pub use self::stats::{TorrentStats, TorrentStatsState};
+pub use self::live::stats::{TorrentStats, TorrentStatsState};
 
 // State machine transitions.
 //
@@ -626,7 +623,7 @@ impl ManagedTorrent {
 
     /// Get stats.
     pub fn stats(&self) -> TorrentStats {
-        use stats::TorrentStatsState as S;
+        use TorrentStatsState as S;
         let mut resp = TorrentStats {
             total_bytes: self
                 .metadata
@@ -664,7 +661,7 @@ impl ManagedTorrent {
                 }
                 ManagedTorrentState::Live(l) => {
                     resp.state = S::Live;
-                    let live_stats = LiveStats::from(l.as_ref());
+                    let live_stats = l.live_stats();
                     let hns = l.totals();
                     resp.total_bytes = hns.total();
                     resp.progress_bytes = hns.progress();
