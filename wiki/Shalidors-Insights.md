@@ -234,15 +234,145 @@ Still to come in step 6 (part 4): the piece state as the loop's own block map in
 
 ### 6b. Swarm recording
 
-A hidden, opt-in recording mode in Membrane (a switch, off by default), so the bench swarms can
-be built from real swarms instead of guessed ones. Turned on during a normal download, so it
-costs no extra data. It records swarm behaviour only: each peer's speed over time, peers
-coming and going, choke and unchoke timing, round trips, and how rare each piece is over time.
-Peers are random numbers in the recording; no addresses, client names, peer ids, file names
-or info hashes. The owner hands recordings back, and `swarmbench` gets scenarios fitted to
-them.
+**Status: plan, waiting for the owner's approval. Nothing is built yet.**
 
-Built on the own torrent loop (step 6), where every peer event passes through one place.
+A hidden recording mode in Membrane, so the bench swarms can be built from real swarms instead
+of guessed ones. It is turned on during a normal download, so it costs no extra data. It
+records how the swarm behaves and nothing about who is in it or what is shared. The owner
+hands recordings back, and `swarmbench` replays them or builds scenarios fitted to them. This
+matters more the closer the engine gets to the best: the last few percent depend on how real
+peers behave, and the made-up swarms only hold what we guessed.
+
+It needs the own torrent loop (step 6, part 4): every peer event passes through that one task,
+so the recorder is one call per event there and touches nothing else.
+
+#### Turning it on
+
+- Hidden: nothing in the window or the settings. Start Membrane with `--record-swarm` (or set
+  `MEMBRANE_RECORD=1`); every torrent that downloads while it runs is recorded.
+- One file per torrent per run, in a `recordings` folder next to the log
+  (`%APPDATA%\Membrane\recordings` on Windows, `~/.local/share/membrane/recordings` on Debian),
+  named by a random number, not the torrent.
+- A recording ends when the torrent has finished and seeded 10 more minutes, when the torrent
+  is removed or paused, when Membrane exits, or at 20 MB. It is written out every 30 s, so a
+  crash loses at most that.
+- Off costs nothing (one check per event). On: under 0.5 MB of memory per recorded torrent
+  (the compressor's window), and no measurable CPU.
+
+#### What is recorded
+
+Two kinds of data: **events** when something happens (exact time, to the millisecond), and
+**samples** for things that flow all the time (speeds, round trips), which as events would be
+millions of lines.
+
+| what | how | why the bench needs it |
+|---|---|---|
+| A peer connects: where we heard of it (tracker, DHT, peer exchange, local, incoming), TCP or uTP, IPv4 or IPv6, which extensions it offers, how many requests it takes | event | where peers come from and how fast |
+| Its pieces at the start: all, none, or the exact set | event | rarity |
+| Each piece it gets later (HAVE), batched per peer per second | event | rarity over time, how fast other peers progress |
+| It chokes or unchokes us, becomes interested or not; we choke or unchoke it | event | choke timing, tit for tat |
+| It rejects a request, stalls (no block for 2x its usual time), sends a bad piece (and whether the blame was clear) | event | rough peers |
+| It leaves: who closed (it, us, timeout, error, ban) and how long it lived | event | churn |
+| Its download speed to us and our upload to it, every second, only when it changed by more than 6 % or 10 s passed; with a flag that says whether we kept it busy the whole second | sample | peer speeds |
+| Round trip from request to block: lowest and median over each 5 s | sample | round trips, jitter |
+| Failed connection attempts, counted per 10 s by reason (timeout, refused, handshake) | counts | how many peers are reachable |
+| Tracker replies: seeds and leechers it reports, peers it gave, interval (trackers are numbered, no addresses); DHT peers found per minute | event | swarm size beyond who we reached |
+| Our own side: each piece we finish, our speed caps and connection limits, pause/resume | event | to line up what we saw with what we did |
+
+The busy flag is what makes speeds usable: a peer that sent 50 KiB/s while we kept 20 requests
+in flight can do 50 KiB/s; one that sent 50 KiB/s while we only asked for a little may do much
+more. Without the flag the recording would copy our own picking back into the bench.
+
+Not recorded: the blocks we asked for and from whom (that is our engine's behaviour, which
+the bench produces itself, and it would be most of the file), and anything in the next section.
+
+#### Privacy
+
+- Peers are numbers 1, 2, 3… in the order we first see them, fresh for each recording. The
+  same address keeps its number within one recording (so a reconnect is seen as one), but the
+  address itself is never written, not even hashed.
+- Not written: IP addresses, ports, peer ids, client names and versions, the info hash, the
+  torrent's name, file names and sizes, tracker addresses, the date or the time of day
+  (times count from the start of the recording), the country or the network.
+- The torrent itself appears only as piece size and piece count, which the bench needs. That
+  alone could match a public torrent, so recordings stay private: they go from the owner
+  to the cloud session and are never committed. What goes into the public repo is the scenario
+  fitted from them (distributions and timelines, with no piece count of the real torrent).
+- `swarmbench dump <file>` turns a recording into plain text (one line per event), so the
+  owner can see exactly what is in it before sending.
+
+#### The format
+
+A small header, then one zstd stream of records.
+
+- Header: `MBSR`, format version, Membrane version, OS (Windows or Linux), piece size, piece
+  count, whether it started from a magnet link, whether incoming connections could reach us
+  (behind CGNAT they can't), the caps and connection limits.
+- A record: time since the last record in milliseconds (variable-length integer, usually one
+  byte), one byte for the kind, then its fields, all variable-length integers.
+- Speeds: one byte each, on a log scale in 3 % steps (1 KiB/s to beyond 10 GiB/s). The speed
+  measurement itself is noisier than that.
+- Piece sets: whichever is smallest of a bitfield, the list of pieces it has, or the list of
+  pieces it lacks (each as the distance from the previous one). Seeds and empty peers cost one
+  byte. A peer that reconnects is stored as the change from what we knew.
+- HAVEs: per peer per second, the count and the sorted pieces as distances.
+- Compression: zstd level 3 with a 256 KiB window, streamed and flushed every 30 s.
+
+#### Size
+
+Measured on made-up recordings written in this format (a simulator with realistic peer
+counts, churn and piece mixes; real swarms are smoother, so these lean high):
+
+| case | file |
+|---|---|
+| The test download: 795 MB image, 403 s at 2 MB/s, 99 peers at once (148 seen) | about 90 kB |
+| An hour of downloading, 7 GB in 4 MiB pieces, 100 peers, 720 seen | about 400 kB |
+| An hour of seeding to 100 leechers | about 480 kB |
+| A huge swarm: 500 peers at once, 3,500 seen, 16,000 pieces, one hour | about 5.6 MB |
+
+So a typical download is well under 1 MB. Most of the size is speed samples, HAVEs and the
+piece sets of the peers we meet. The budget: **1 MB per recorded hour, 20 MB per file.** A
+recording that runs over 1 MB in an hour switches to a lean mode for the rest of it: speeds
+every 5 s, round trips every 30 s, and while downloading, no HAVEs for pieces we already have
+(they don't change what we can fetch). The lean mode is written in the header, so the bench
+knows.
+
+#### How the bench uses it
+
+- `swarmbench replay <file>`: the recorded swarm as a scenario. Each recorded peer becomes a
+  bench peer that joins and leaves at its recorded times, starts with its recorded pieces and
+  gains pieces when it did, sends at its recorded speed when kept busy, answers with its
+  recorded round trips, and chokes us when it did. The real torrent is scaled to the bench
+  (pieces mapped to fewer pieces by rarity rank, time scaled with them) so a replay runs in a
+  minute or two, not the hour it took.
+- `swarmbench fit <file>`: the same swarm as distributions (speeds, round trips, lifetimes,
+  churn, choke patterns, how rarity changes) that a seeded scenario draws from, so a real
+  swarm becomes many repeatable variations. Fitted scenarios are what go into `gate.py` (as
+  `real-*`) and the public repo.
+- The best possible time of a replayed swarm is computed like the others, so a recording
+  gives a real gap to the best, not only a made-up one.
+- Our own side (finished pieces, speed) lets the replay check itself: Membrane on the replay
+  should land near what it did on the real line. If it doesn't, the replay misses something.
+
+#### What the owner's recordings can't show
+
+Behind CGNAT, peers can't reach us: every recorded peer is one we dialed, and we upload little.
+So recordings show download-side behaviour well (speeds, choking, churn, rarity, round trips)
+but say little about how peers answer our upload (tit for tat) or about incoming peers. The
+header marks it, and those parts of the bench stay made-up until a recording from a reachable
+line exists.
+
+#### Building it
+
+1. The recorder in the engine (behind the flag), the format, and `swarmbench dump`. Tested on
+   the bench: a recording of a made-up swarm, read back, holds what the swarm did.
+2. `swarmbench replay` and `fit`, checked on recordings of the made-up swarms first: replaying
+   `mixed` should give `mixed`'s times.
+3. The first real recording: a normal download on the owner's line with the flag on (no
+   extra data; any download the owner makes anyway). Then the first `real-*` scenario.
+
+Bench: the gate stays the same with recording off (it is off in the gate); with it on, no
+scenario may slow down past the noise band.
 
 ### 7. Upload under tit for tat
 
