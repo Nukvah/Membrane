@@ -20,7 +20,7 @@ Still from librqbit:
 | part | where | size |
 |---|---|---|
 | The running torrent: the download loop, peer tasks, which blocks are asked of whom, endgame | `bt/torrent_state` | 5,200 lines |
-| Which blocks and pieces we have and have queued | `bt/chunk_tracker.rs`, `bt/piece_tracker.rs` | 1,150 lines |
+| Which blocks and pieces we have and have queued (replaced in step 6) | `bt/chunk_tracker.rs`, `bt/piece_tracker.rs` | 1,150 lines |
 | Reading and writing pieces, hash checks, fast resume bitfields | `bt/file_ops.rs`, `bt/storage`, `bt/bitv*.rs` | 1,200 lines |
 | Sockets: listening and connecting, IPv4 and IPv6 | `bt/listen.rs`, `bt/stream_connect.rs`, `librqbit-dualstack-sockets` | 450 lines + crate |
 | Creating .torrent files | `bt/create_torrent_file.rs` | 330 lines |
@@ -229,8 +229,18 @@ fails, each block's SHA-1 is kept, and once the piece passes, the blocks that di
 peer that sent bad data, which is then treated like the sender of a whole bad piece. If no
 block differs, it says so: that would be a fault of ours, not a peer's.
 
-Still to come in step 6 (part 4): the piece state as the loop's own block map instead of
-`chunk_tracker`/`piece_tracker` under a lock, and the rest of `bt/` except storage.
+**Part 4 (the loop's own piece map).** The old chunk and piece trackers (1,150 lines from
+librqbit) are replaced by Membrane's piece map (`pieces.rs`): which pieces we have and want,
+which are queued or taken, and the written blocks of the pieces under way (kept only for
+those, not a bit for every block of the torrent). The download loop owns it together with the
+picker and the file order; pausing takes it back, and picking files changes it in place.
+Peers never lock it. What everyone else reads (our pieces for uploads and bitfields,
+progress, bytes per file, who sends which piece for the detail view) is published as plain
+atomic values, so an upload request, a stats refresh or the detail view never waits on the
+loop. The old shared lock over the torrent's state is gone. Bench (gate, 2 runs per seed):
+every scenario the same as part 3, load test 14.4 MB.
+
+Still to come in step 6 (part 5): the rest of `bt/` except storage.
 
 ### 6b. Swarm recording
 

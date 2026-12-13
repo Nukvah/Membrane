@@ -1,6 +1,6 @@
 //! Which piece a peer downloads next, behind an interface. The picker itself
 //! lives in membrane-engine (`picker`); the torrent keeps which pieces are had, queued and
-//! written ([`crate::bt::chunk_tracker::ChunkTracker`]) and asks the picker which queued
+//! written ([`crate::pieces::PieceMap`]) and asks the picker which queued
 //! piece to take, and from whom to take one over.
 //!
 //! Pieces are plain indices here; the torrent checks them before use.

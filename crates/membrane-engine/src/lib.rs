@@ -3,6 +3,7 @@
 //! - [`storage`]: the torrent's files on disk.
 //! - [`traffic`]: speed caps and byte counts.
 //! - [`picker`]: which piece a peer downloads next.
+//! - [`pieces`]: the piece map: which pieces we have and want, which blocks are written.
 //! - [`choke`]: which peers we upload to.
 //! - [`wire`]: the peer connections themselves, encrypted or not.
 //! - [`tracker`]: announces to HTTP and UDP trackers.
@@ -19,6 +20,7 @@ pub mod choke;
 pub mod exchange;
 pub mod meta;
 pub mod picker;
+pub mod pieces;
 pub mod session;
 pub mod storage;
 pub mod store;

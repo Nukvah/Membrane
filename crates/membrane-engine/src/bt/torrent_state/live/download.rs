@@ -13,8 +13,9 @@
 //!
 //! It also decides who we upload to (the choke rounds) and when to dial peers.
 //!
-//! The piece state is published in `TorrentStateLive`'s lock, which this task writes and
-//! the rest (the detail view, uploads, pausing) only reads.
+//! It owns the piece map (`crate::pieces`) and the picker. The map sits in
+//! `TorrentStateLive` so that pausing can take it back; nothing else changes it, and the
+//! rest of the engine (uploads, the detail view, stats) reads its published copy.
 
 use std::{
     cmp::Reverse,
@@ -29,16 +30,16 @@ use tracing::{debug, error, info_span, trace, warn};
 
 use crate::bt::{
     Error,
-    chunk_tracker::ChunkMarkingResult,
     peer_connection::WriterRequest,
-    piece_tracker::{AcquireRequest, AcquireResult},
-    type_aliases::{BF, PeerHandle},
+    piece_picker::{Pick, PickRequest, PiecePicker},
+    type_aliases::{BF, FilePriorities, PeerHandle},
 };
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
+use crate::pieces::Written;
 use crate::wire::msg::{Message, Request};
 
 use super::{
-    TorrentStateLive, TorrentStateLocked,
+    TorrentStateLive,
     peer::PeerState,
     peer::{PeerTx, stats::atomic::PeerCountersAtomic},
 };
@@ -87,8 +88,10 @@ pub(crate) enum DlEvent {
         elapsed: Duration,
         blocks: Option<Vec<[u8; 20]>>,
     },
-    /// Which pieces we want changed (files picked, order): look for work again.
+    /// Which pieces we want changed (files picked): look for work again.
     Refresh,
+    /// Files in download order, and how many of them go first.
+    FileOrder { order: FilePriorities, first: usize },
     /// A peer to dial, new or not needed before.
     Connect { addr: PeerHandle },
     /// A peer whose connection failed: dial it again after its backoff.
@@ -105,6 +108,8 @@ const TICK: Duration = Duration::from_millis(25);
 const CHOKE_ROUND: Duration = Duration::from_secs(10);
 /// How often finished torrents look for peers to drop.
 const HOUSEKEEPING: Duration = Duration::from_secs(1);
+/// How often the pieces in flight are published for the detail view, when they changed.
+const PUBLISH_INFLIGHT: Duration = Duration::from_millis(250);
 
 /// How many seconds of a peer's speed we keep asked for: enough to cover the round trip
 /// and keep the line full, little enough that a slow peer doesn't sit on pieces that faster
@@ -315,10 +320,23 @@ pub(crate) struct DownloadLoop {
     /// Failed peers waiting out their backoff, soonest first. Kept here rather than one
     /// sleeping task per peer: real swarms have thousands of unreachable peers.
     reconnects: BinaryHeap<Reverse<(Instant, PeerHandle)>>,
+    /// Which piece each peer fetches next, and who fetches what now.
+    picker: Box<dyn PiecePicker>,
+    /// Files in download order, and how many of them go first.
+    order: FilePriorities,
+    first_files: usize,
+    /// Pieces in flight changed since they were last published.
+    inflight_changed: bool,
+    inflight_published: Instant,
 }
 
 impl DownloadLoop {
-    pub(crate) fn new(state: Arc<TorrentStateLive>, rx: UnboundedReceiver<DlEvent>) -> Self {
+    pub(crate) fn new(
+        state: Arc<TorrentStateLive>,
+        rx: UnboundedReceiver<DlEvent>,
+        picker: Box<dyn PiecePicker>,
+        (order, first_files): (FilePriorities, usize),
+    ) -> Self {
         Self {
             state: state.clone(),
             rx,
@@ -331,6 +349,11 @@ impl DownloadLoop {
             choker: state.shared.membrane.choker.create(),
             dial: VecDeque::new(),
             reconnects: BinaryHeap::new(),
+            picker,
+            order,
+            first_files,
+            inflight_changed: false,
+            inflight_published: Instant::now(),
         }
     }
 
@@ -393,12 +416,17 @@ impl DownloadLoop {
             DlEvent::PeerGone { addr } => {
                 if let Some(p) = self.peers.remove(&addr) {
                     p.counters.asked.store(0, Ordering::Relaxed);
-                    let released = self
-                        .state
-                        .lock_write("peer gone")
-                        .get_pieces_mut()?
-                        .release_pieces_owned_by(addr);
-                    if released > 0 || !p.requests.is_empty() {
+                    let released = self.picker.release_peer(addr);
+                    if !released.is_empty() {
+                        self.inflight_changed = true;
+                        let mut map = self.state.pieces()?;
+                        for piece in &released {
+                            if let Some(piece) = self.state.lengths.validate_piece_index(*piece) {
+                                map.requeue(piece);
+                            }
+                        }
+                    }
+                    if !released.is_empty() || !p.requests.is_empty() {
                         self.wake_idle();
                     }
                 }
@@ -466,6 +494,11 @@ impl DownloadLoop {
             }
             DlEvent::Reconnect { addr, after } => {
                 self.reconnects.push(Reverse((Instant::now() + after, addr)));
+            }
+            DlEvent::FileOrder { order, first } => {
+                self.order = order;
+                self.first_files = first;
+                self.wake_idle();
             }
             DlEvent::Refresh => {
                 self.finished = self.state.is_finished();
@@ -537,6 +570,7 @@ impl DownloadLoop {
     }
 
     fn on_tick(&mut self) -> crate::bt::Result<()> {
+        self.publish_inflight();
         self.requeue_due();
         self.dial_queued();
         // Paced requests whose time has come.
@@ -570,6 +604,19 @@ impl DownloadLoop {
             self.fill(a)?;
         }
         Ok(())
+    }
+
+    /// Who fetches which piece, for the detail view.
+    fn publish_inflight(&mut self) {
+        if !self.inflight_changed || self.inflight_published.elapsed() < PUBLISH_INFLIGHT {
+            return;
+        }
+        let mut v = Vec::new();
+        self.picker
+            .for_each_inflight(&mut |piece, f| v.push((piece, f.peer)));
+        self.state.published.set_inflight(v);
+        self.inflight_changed = false;
+        self.inflight_published = Instant::now();
     }
 
     /// Finished: drop peers that neither need us nor have anything for us.
@@ -698,11 +745,21 @@ impl DownloadLoop {
         if pieces.is_empty() {
             return Ok(false);
         }
-        let mut g = self.state.lock_write("release pieces");
-        let p = g.get_pieces_mut()?;
+        let mut map = self.state.pieces()?;
         let mut released = false;
         for &piece in pieces {
-            released |= p.release_piece_owned_by(piece, addr);
+            let i = piece.get();
+            self.inflight_changed = true;
+            // A helper just stops; a holder hands the piece to its first helper, if any.
+            if self.picker.stop_helping(i, addr)
+                || self.picker.inflight(i).is_none_or(|f| f.peer != addr)
+                || self.picker.promote_helper(i)
+            {
+                continue;
+            }
+            self.picker.finish(i);
+            map.requeue(piece);
+            released = true;
         }
         Ok(released)
     }
@@ -731,16 +788,13 @@ impl DownloadLoop {
         p.flow.on_block(chunk.size);
 
         let accept = {
-            let g = self.state.lock_read("block came");
-            let pieces = g.get_pieces()?;
+            let fetchers = self.picker.fetchers(chunk.piece_index.get());
             let fetching = if late {
-                !pieces.fetchers(chunk.piece_index).is_empty()
+                !fetchers.is_empty()
             } else {
-                pieces.is_fetching(chunk.piece_index, addr)
+                fetchers.contains(&addr)
             };
-            fetching
-                && !pieces.chunks().is_chunk_downloaded(chunk)
-                && !self.writing.contains(chunk)
+            fetching && !self.writing.contains(chunk) && !self.state.pieces()?.is_written(chunk)
         };
         if !accept {
             trace!(?chunk, late, "block no longer needed");
@@ -779,17 +833,14 @@ impl DownloadLoop {
             w.resize(i + 1, None);
         }
         w[i] = Some(addr);
-        let took = {
-            let mut g = self.state.lock_write("block written");
-            let pieces = g.get_pieces_mut()?;
-            match pieces.mark_block_written(&chunk) {
-                ChunkMarkingResult::Completed => {
-                    trace!(piece = piece.get(), "piece done, will check it");
-                    // Out of flight, so no one takes it over while it is checked.
-                    Some(pieces.take_inflight(piece))
-                }
-                ChunkMarkingResult::PreviouslyCompleted | ChunkMarkingResult::NotCompleted => None,
+        let took = match self.state.pieces()?.block_written(&chunk) {
+            Written::Done => {
+                trace!(piece = piece.get(), "piece done, will check it");
+                // Out of flight, so no one takes it over while it is checked.
+                self.inflight_changed = true;
+                Some(self.picker.finish(piece.get()))
             }
+            Written::Part | Written::Before => None,
         };
         let Some(time) = took else {
             return Ok(());
@@ -853,10 +904,7 @@ impl DownloadLoop {
             Err(e) => {
                 // A piece that can't be read back goes back to the queue, and the torrent
                 // stops with the error, as on a failed write.
-                self.state
-                    .lock_write("check failed")
-                    .get_pieces_mut()?
-                    .mark_piece_hash_failed(piece);
+                self.state.pieces()?.piece_failed(piece);
                 error!(
                     id = self.state.shared.id,
                     info_hash = ?self.state.shared.info_hash,
@@ -868,10 +916,13 @@ impl DownloadLoop {
                 return Err(Error::TorrentIsNotLive);
             }
             Ok(true) => {
-                self.state
-                    .lock_write("piece checked")
-                    .get_pieces_mut()?
-                    .mark_piece_hash_ok(piece);
+                let verified = {
+                    let mut map = self.state.pieces()?;
+                    let v = map.piece_verified(piece, &self.state.metadata.file_infos);
+                    // Saved now and then, and at once when the download is done.
+                    self.state.save_bitv(&mut map, v.finished && v.wanted);
+                    v
+                };
                 let piece_len = u64::from(self.state.lengths.piece_length(piece));
                 let stats = &self.state.stats;
                 // These count toward "is_finished", so the stronger ordering.
@@ -898,9 +949,7 @@ impl DownloadLoop {
                     self.blame(index, &earlier, blocks.as_deref());
                 }
                 trace!(piece = index, "successfully downloaded and verified");
-                self.state
-                    .on_piece_completed(piece)
-                    .map_err(|_| Error::TorrentIsNotLive)?;
+                self.state.on_piece_verified(piece, &verified);
                 self.state.transmit_haves(piece);
                 if !self.finished && self.state.is_finished() {
                     self.finished = true;
@@ -929,11 +978,8 @@ impl DownloadLoop {
                         .collect();
                     self.suspects.insert(piece, noted);
                 }
-                let mut g = self.state.lock_write("mixed piece failed");
-                let pieces = g.get_pieces_mut()?;
-                pieces.mark_piece_hash_failed(piece);
-                pieces.single_source(piece);
-                drop(g);
+                self.state.pieces()?.piece_failed(piece);
+                self.picker.single_source(index);
                 self.wake_idle();
             }
             Ok(false) => {
@@ -944,10 +990,7 @@ impl DownloadLoop {
                     ?addr,
                     "checksum for piece={index} did not validate, disconnecting peer"
                 );
-                self.state
-                    .lock_write("piece failed")
-                    .get_pieces_mut()?
-                    .mark_piece_hash_failed(piece);
+                self.state.pieces()?.piece_failed(piece);
                 if let Some(addr) = addr {
                     self.state.on_bad_piece_from(addr.ip());
                     if let Some(p) = self.peers.get(&addr) {
@@ -1056,20 +1099,16 @@ impl DownloadLoop {
                 }
                 continue;
             };
-            {
-                let g = self.state.lock_read("next block");
-                let pieces = g.get_pieces()?;
-                // The piece may have been taken from us meanwhile (a faster peer took it
-                // over, the peer rejected a block, or it choked us).
-                if !pieces.is_fetching(piece, addr) {
-                    if let Some(p) = self.peers.get_mut(&addr) {
-                        p.cursor = None;
-                    }
-                    continue;
+            // The piece may have been taken from us meanwhile (a faster peer took it
+            // over, the peer rejected a block, or it choked us).
+            if !self.picker.fetchers(piece.get()).contains(&addr) {
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    p.cursor = None;
                 }
-                if pieces.chunks().is_chunk_downloaded(&chunk) || self.writing.contains(&chunk) {
-                    continue;
-                }
+                continue;
+            }
+            if self.writing.contains(&chunk) || self.state.pieces()?.is_written(&chunk) {
+                continue;
             }
             if helping {
                 match self.hand_over(addr, piece, &chunk) {
@@ -1117,12 +1156,7 @@ impl DownloadLoop {
         let Some(p) = self.peers.get_mut(&addr) else {
             return Ok(false);
         };
-        let wants = !self.finished
-            && self
-                .state
-                .lock_read("peer has wanted")
-                .get_chunks()?
-                .membrane_wants_any_of(&p.bitfield);
+        let wants = !self.finished && self.state.pieces()?.wants_any_of(&p.bitfield);
         if wants != p.interested {
             p.interested = wants;
             p.send(if wants {
@@ -1181,33 +1215,54 @@ impl DownloadLoop {
             p.counters.average_piece_download_time()
         };
         let writing = &self.writing;
-        let result = {
-            let mut g = self.state.lock_write("pick piece");
-            let TorrentStateLocked {
-                pieces,
-                file_priorities,
-                membrane_first_files,
-                ..
-            } = &mut **g;
-            let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
-            pieces.acquire_piece(AcquireRequest {
+        let lengths = self.state.lengths;
+        let pick = {
+            let mut map = self.state.pieces()?;
+            let pick = self.picker.pick(PickRequest {
                 peer: addr,
                 peer_avg_time,
-                file_priorities,
-                first_files: *membrane_first_files,
+                queued: map.queued(),
+                have: map.have(),
+                file_priorities: &self.order,
+                first_files: self.first_files,
                 file_infos: &self.state.metadata.file_infos,
-                peer_has_piece: |piece| p.has(piece.get()),
+                file_have_bytes: map.per_file(),
+                peer_has: &|piece| p.has(piece),
                 // A block of it being written would land after the takeover.
-                can_steal: |piece| !writing.iter().any(|c| c.piece_index == piece),
+                can_steal: &|piece| !writing.iter().any(|c| c.piece_index.get() == piece),
                 sequential: self.state.shared.membrane.sequential(),
-            })
+            });
+            let valid = |p: u32| lengths.validate_piece_index(p);
+            match pick {
+                Pick::Reserved(p) => match valid(p) {
+                    Some(piece) => {
+                        map.take(piece);
+                        Pick::Reserved(p)
+                    }
+                    None => Pick::None,
+                },
+                Pick::Stolen { piece, .. } | Pick::Help(piece) if valid(piece).is_none() => {
+                    Pick::None
+                }
+                other => other,
+            }
         };
-        let (piece, helping) = match result {
-            AcquireResult::Reserved(piece) => {
+        if !matches!(pick, Pick::None) {
+            self.inflight_changed = true;
+        }
+        let valid = |p: u32| lengths.validate_piece_index(p);
+        let (piece, helping) = match pick {
+            Pick::Reserved(piece) => {
+                let Some(piece) = valid(piece) else {
+                    return Ok(false);
+                };
                 trace!(?addr, piece = piece.get(), "reserved piece");
                 (piece, false)
             }
-            AcquireResult::Stolen { piece, from_peer } => {
+            Pick::Stolen { piece, from_peer } => {
+                let Some(piece) = valid(piece) else {
+                    return Ok(false);
+                };
                 debug!(?addr, piece = piece.get(), from = ?from_peer, "took over piece");
                 self.state.peers.on_steal(from_peer, addr);
                 if let Some(from) = self.peers.get_mut(&from_peer) {
@@ -1215,11 +1270,14 @@ impl DownloadLoop {
                 }
                 (piece, false)
             }
-            AcquireResult::Help(piece) => {
+            Pick::Help(piece) => {
+                let Some(piece) = valid(piece) else {
+                    return Ok(false);
+                };
                 trace!(?addr, piece = piece.get(), "helping");
                 (piece, true)
             }
-            AcquireResult::NoneAvailable => {
+            Pick::None => {
                 if !self.update_interest(addr)? {
                     return Ok(false);
                 }
@@ -1251,10 +1309,7 @@ impl DownloadLoop {
     /// Whether `addr`, helping with `piece`, should ask for `chunk`; the requests of
     /// fetchers that would get it later are cancelled.
     fn hand_over(&mut self, addr: PeerHandle, piece: ValidPieceIndex, chunk: &ChunkInfo) -> HandOver {
-        let fetchers = match self.state.lock_read("hand over").get_pieces() {
-            Ok(p) => p.fetchers(piece),
-            Err(_) => return HandOver::Stop,
-        };
+        let fetchers = self.picker.fetchers(piece.get());
         let Some((&holder, others)) = fetchers.split_first() else {
             return HandOver::Stop;
         };

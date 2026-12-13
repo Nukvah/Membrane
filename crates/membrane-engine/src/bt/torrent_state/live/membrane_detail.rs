@@ -14,9 +14,8 @@ impl TorrentStateLive {
     /// a big torrent puts a run of pieces in each cell, a small one spreads each
     /// piece over several cells, so the grid looks the same for any torrent.
     ///
-    /// Cost: one pass over every live peer's bitfield, then one over our own. The
-    /// peer table and the piece lock are never held at the same time, so this can't
-    /// deadlock with the download path, which takes them in the other order.
+    /// Cost: one pass over every live peer's bitfield, then one over our own (the
+    /// published copy, so the download loop is never held up).
     pub fn membrane_detail(&self, cells: usize, with_peers: bool) -> SwarmDetail {
         let total = self.lengths.total_pieces() as usize;
         let mut out = SwarmDetail {
@@ -66,33 +65,20 @@ impl TorrentStateLive {
             out.distributed_copies = min as f32 + above as f32 / total as f32;
         }
 
-        // Our pieces and who is sending what, copied out so the lock is held briefly.
-        let mut have = bitvec::vec::BitVec::<u8, bitvec::order::Msb0>::repeat(false, total);
-        let mut inflight: Vec<(u32, std::net::SocketAddr)> = Vec::new();
-        // The grid shows only pieces of the files being downloaded.
-        let mut selected = bitvec::vec::BitVec::<u8, bitvec::order::Msb0>::repeat(true, total);
-        {
-            let g = self.lock_read("membrane_detail");
-            if let Ok(pieces) = g.get_pieces() {
-                let bits = pieces.chunks().get_have_pieces().as_slice();
-                if let Some(bits) = bits.get(..total) {
-                    have.copy_from_bitslice(bits);
-                }
-                if let Some(bits) = pieces.chunks().membrane_selected().get(..total) {
-                    selected.copy_from_bitslice(bits);
-                }
-                pieces.for_each_inflight(&mut |piece, f| inflight.push((piece, f.peer)));
-            }
-        }
+        // Our pieces and who is sending what. The grid shows only pieces of the files
+        // being downloaded.
+        let have = self.published.have_bits();
+        let have = |p: usize| have.get(p).is_some_and(|b| *b);
+        let inflight = self.published.inflight();
         // Pieces shown, in torrent order. Nothing picked: show them all.
-        let mut shown: Vec<usize> = selected.iter_ones().collect();
+        let mut shown: Vec<usize> = self.published.selected_bits().iter_ones().collect();
         if shown.is_empty() {
             shown = (0..total).collect();
         }
         // Piece counts: never more than the torrent's pieces, which fit a u32.
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         out.total_pieces = count(shown.len());
-        out.have_pieces = count(shown.iter().filter(|&&p| have[p]).count());
+        out.have_pieces = count(shown.iter().filter(|&&p| have(p)).count());
         out.inflight_pieces = count(inflight.len());
         let from: std::collections::HashMap<usize, std::net::SocketAddr> =
             inflight.iter().map(|&(p, a)| (p as usize, a)).collect();
@@ -109,7 +95,7 @@ impl TorrentStateLive {
                 };
                 for &p in shown.get(lo..hi).unwrap_or(&[]) {
                     cell.pieces += 1;
-                    cell.have += u32::from(have[p]);
+                    cell.have += u32::from(have(p));
                     let a = avail[p] as u32;
                     cell.sum_peers += a;
                     cell.min_peers = cell.min_peers.min(a);
@@ -129,10 +115,8 @@ impl TorrentStateLive {
     /// Download the given files before all others.
     pub(crate) fn membrane_set_file_order(&self, high: &[usize]) {
         let (order, first) = super::membrane_file_order(&self.metadata.file_infos, high);
-        let mut g = self.lock_write("membrane_set_file_order");
-        g.file_priorities = order;
-        g.membrane_first_files = first;
-        drop(g);
-        let _ = self.dl_tx.send(super::download::DlEvent::Refresh);
+        let _ = self
+            .dl_tx
+            .send(super::download::DlEvent::FileOrder { order, first });
     }
 }
