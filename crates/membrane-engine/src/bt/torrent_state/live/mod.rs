@@ -59,15 +59,8 @@ use std::{
 };
 
 use anyhow::Context;
-use buffers::ByteBufOwned;
-use librqbit_core::{
-    constants::CHUNK_SIZE,
-    hash_id::Id20,
-    lengths::{ChunkInfo, Lengths, ValidPieceIndex},
-    spawn_utils::spawn_with_cancel,
-    speed_estimator::SpeedEstimator,
-    torrent_metainfo::ValidatedTorrentMetaV1Info,
-};
+use crate::bt::{spawn_utils::spawn_with_cancel, speed_estimator::SpeedEstimator};
+use crate::meta::{CHUNK_SIZE, ChunkInfo, Id20, Lengths, ValidPieceIndex};
 use parking_lot::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
@@ -904,7 +897,7 @@ impl TorrentStateLive {
         &self.shared
     }
 
-    pub fn info(&self) -> &ValidatedTorrentMetaV1Info<ByteBufOwned> {
+    pub fn info(&self) -> &crate::meta::TorrentInfo {
         &self.metadata.info
     }
     pub fn info_hash(&self) -> Id20 {
@@ -1348,7 +1341,7 @@ impl WireHandler for &'_ PeerHandler {
                 Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(
                     metadata_piece_id,
                 ))) => {
-                    if self.state.metadata.info.info().private {
+                    if self.state.metadata.info.private() {
                         warn!(
                             id = self.state.shared.id,
                             info_hash = ?self.state.shared.info_hash,
@@ -1363,7 +1356,7 @@ impl WireHandler for &'_ PeerHandler {
                     }
                 }
                 Message::Extended(ExtendedMessage::UtPex(pex)) => {
-                    if self.state.metadata.info.info().private {
+                    if self.state.metadata.info.private() {
                         warn!(
                             id = self.state.shared.id,
                             info_hash = ?self.state.shared.info_hash,
@@ -1549,7 +1542,7 @@ impl WireHandler for &'_ PeerHandler {
         &self,
         handshake: &mut ExtendedHandshake<'_>,
     ) -> anyhow::Result<()> {
-        let info_bytes = &self.state.metadata.info_bytes;
+        let info_bytes = self.state.metadata.info.raw_bytes();
         if !info_bytes.is_empty()
             && let Ok(len) = info_bytes.len().try_into()
         {
@@ -2446,7 +2439,7 @@ impl PeerHandler {
     }
 
     fn send_metadata_piece(&self, piece_id: u32) -> anyhow::Result<()> {
-        let data = &self.state.metadata.info_bytes;
+        let data = self.state.metadata.info.raw_bytes();
         let metadata_size = data.len();
         if metadata_size == 0 {
             anyhow::bail!("peer requested for info metadata but we don't have it")
@@ -2483,7 +2476,7 @@ impl PeerHandler {
 
     /// Peer exchange is off for private torrents and when the user turned it off.
     fn pex_allowed(&self) -> bool {
-        !self.state.metadata.info.info().private
+        !self.state.metadata.info.private()
             && !self
                 .state
                 .torrent()

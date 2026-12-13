@@ -21,10 +21,10 @@ use anyhow::{Context, bail};
 use bytes::Bytes;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use librqbit_core::constants::CHUNK_SIZE;
-use librqbit_core::hash_id::Id20;
-use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};
-use librqbit_sha1_wrapper::{ISha1, Sha1};
+use crate::meta::CHUNK_SIZE;
+use crate::meta::Id20;
+use crate::meta::{ChunkInfo, ValidPieceIndex};
+use crate::meta::sha1::Sha1;
 use parking_lot::Mutex;
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, UtMetadata, UtMetadataData,

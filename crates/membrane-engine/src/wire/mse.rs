@@ -36,7 +36,7 @@ use super::crypto::{Cipher, Encrypted, Encryption, StreamCipher};
 
 type CryptoRead<'a> = &'a mut (dyn AsyncRead + Unpin + Send);
 type CryptoWrite<'a> = &'a mut (dyn AsyncWrite + Unpin + Send);
-use librqbit_sha1_wrapper::{ISha1, Sha1};
+use crate::meta::sha1::Sha1;
 use num_bigint::BigUint;
 use rand::RngExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

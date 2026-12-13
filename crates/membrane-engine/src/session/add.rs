@@ -28,40 +28,26 @@ use crate::bt::{
 };
 use anyhow::{Context, bail};
 use arc_swap::ArcSwapOption;
-use bencode::bencode_serialize_to_writer;
-use buffers::{ByteBuf, ByteBufOwned};
 use bytes::Bytes;
-use clone_to_owned::CloneToOwned;
-use dht::Id20;
 use futures::{FutureExt, StreamExt, future::BoxFuture};
 use http::StatusCode;
 use itertools::Itertools;
-use librqbit_core::{
-    magnet::Magnet,
-    torrent_metainfo::{TorrentMetaV1Info, TorrentMetaV1Owned, ValidatedTorrentMetaV1Info},
-};
+use crate::bencode::Encoder;
+use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
 use parking_lot::RwLock;
-use serde::Serialize;
 use tokio::sync::Notify;
 use tracing::{Instrument, debug_span, info, trace, warn};
 
 use super::{ResolveMagnetResult, Session, TorrentId};
 
 pub(super) struct ParsedTorrentFile {
-    meta: TorrentMetaV1Owned,
+    meta: TorrentFile,
     torrent_bytes: Bytes,
 }
 
 pub(super) fn torrent_from_bytes(bytes: Bytes) -> anyhow::Result<ParsedTorrentFile> {
-    trace!(
-        "all fields in torrent: {:#?}",
-        bencode::dyn_from_bytes::<ByteBuf>(&bytes)
-    );
-    let parsed = librqbit_core::torrent_metainfo::torrent_from_bytes(&bytes)?;
-    Ok(ParsedTorrentFile {
-        meta: parsed.clone_to_owned(Some(&bytes)),
-        torrent_bytes: bytes,
-    })
+    let meta = crate::meta::torrent_from_bytes(&bytes)?;
+    Ok(ParsedTorrentFile { meta, torrent_bytes: bytes })
 }
 
 /// A 40 character hex string is a v1 info hash. Checking the length alone
@@ -91,7 +77,7 @@ pub(super) async fn torrent_from_url(
 }
 
 pub(super) fn compute_only_files(
-    info: &ValidatedTorrentMetaV1Info<ByteBufOwned>,
+    info: &crate::meta::TorrentInfo,
     only_files: Option<Vec<usize>>,
 ) -> anyhow::Result<Option<Vec<usize>>> {
     let Some(only_files) = only_files else {
@@ -157,7 +143,7 @@ pub struct AddTorrentOptions {
 
 pub struct ListOnlyResponse {
     pub info_hash: Id20,
-    pub info: ValidatedTorrentMetaV1Info<ByteBufOwned>,
+    pub info: crate::meta::TorrentInfo,
     pub only_files: Option<Vec<usize>>,
     pub output_folder: PathBuf,
     pub seen_peers: Vec<SocketAddr>,
@@ -200,21 +186,22 @@ pub(super) fn torrent_file_from_info_bytes(
     info_bytes: &[u8],
     trackers: &[url::Url],
 ) -> anyhow::Result<Bytes> {
-    #[derive(Serialize)]
-    struct Tmp<'a> {
-        announce: &'a str,
-        #[serde(rename = "announce-list")]
-        announce_list: &'a [&'a [url::Url]],
-        info: bencode::raw_value::RawValue<&'a [u8]>,
+    let mut w = Vec::with_capacity(info_bytes.len() + 128);
+    w.dict()?;
+    w.key("announce")?;
+    w.bytes(trackers.first().map_or("", |s| s.as_str()).as_bytes())?;
+    // All trackers in one tier.
+    w.key("announce-list")?;
+    w.list()?;
+    w.list()?;
+    for t in trackers {
+        w.bytes(t.as_str().as_bytes())?;
     }
-
-    let mut w = Vec::new();
-    let v = Tmp {
-        info: bencode::raw_value::RawValue(info_bytes),
-        announce: trackers.first().map(|s| s.as_str()).unwrap_or(""),
-        announce_list: &[trackers],
-    };
-    bencode_serialize_to_writer(&v, &mut w)?;
+    w.end()?;
+    w.end()?;
+    w.key("info")?;
+    w.raw(info_bytes)?;
+    w.end()?;
     Ok(w.into())
 }
 
@@ -282,7 +269,8 @@ impl Session {
 
                     let mut trackers = torrent
                         .meta
-                        .iter_announce()
+                        .trackers
+                        .iter()
                         .unique()
                         .filter_map(|tracker| match std::str::from_utf8(tracker.as_ref()) {
                             Ok(url) => Some(url.to_owned()),
@@ -298,11 +286,7 @@ impl Session {
 
                     InternalAddResult {
                         info_hash: torrent.meta.info_hash,
-                        metadata: Some(TorrentMetadata::new(
-                            torrent.meta.info.data.validate()?,
-                            torrent.torrent_bytes,
-                            torrent.meta.info.raw_bytes.0,
-                        )?),
+                        metadata: Some(TorrentMetadata::new(torrent.meta.info, torrent.torrent_bytes)?),
                         trackers: trackers
                             .iter()
                             .filter_map(|t| url::Url::parse(t).ok())
@@ -320,7 +304,7 @@ impl Session {
 
     pub(super) fn get_default_subfolder_for_torrent(
         &self,
-        info: &ValidatedTorrentMetaV1Info<ByteBufOwned>,
+        info: &crate::meta::TorrentInfo,
         magnet_name: Option<&str>,
     ) -> anyhow::Result<Option<PathBuf>> {
         let files = info
@@ -373,7 +357,7 @@ impl Session {
             name,
         } = add_res;
 
-        let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
+        let private = metadata.as_ref().is_some_and(|m| m.info.private());
         let membrane_info = Arc::new(crate::bt::membrane::MembraneTorrentInfo::new(
             self.membrane_traffic.create(opts.ratelimits),
             self.membrane_picker.clone(),
@@ -434,7 +418,7 @@ impl Session {
             }
         };
 
-        trace!("Torrent metadata: {:#?}", &metadata.info.info());
+        trace!("Torrent metadata: {:#?}", &metadata.info);
 
         let only_files = compute_only_files(&metadata.info, opts.only_files)?;
 
@@ -590,18 +574,12 @@ impl Session {
                 peers,
                 seen,
             } => {
-                let info = bencode::from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info_bytes)
-                    .map_err(|e| e.into_kind())
-                    .context("error decoding the metadata from peers")?
-                    .clone_to_owned(Some(&info_bytes));
+                let torrent = torrent_file_from_info_bytes(info_bytes.as_ref(), trackers)?;
+                let info = TorrentInfo::from_bytes(info_bytes)
+                    .context("error decoding the metadata from peers")?;
                 trace!(?info, "received metadata from peers");
-                let info = info.validate()?;
                 Ok(ResolveMagnetResult {
-                    metadata: TorrentMetadata::new(
-                        info,
-                        torrent_file_from_info_bytes(info_bytes.as_ref(), trackers)?,
-                        info_bytes,
-                    )?,
+                    metadata: TorrentMetadata::new(info, torrent)?,
                     peer_rx: peers,
                     seen_peers: seen,
                 })

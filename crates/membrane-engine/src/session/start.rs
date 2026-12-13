@@ -18,7 +18,6 @@ use crate::bt::{
 use anyhow::Context;
 use dht::{DhtBuilder, DhtConfig, PersistentDht, dht_listen_addr};
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
-use librqbit_core::{crate_version, peer_id::generate_azereus_style};
 use librqbit_lsd::{LocalServiceDiscovery, LocalServiceDiscoveryOptions};
 use parking_lot::RwLock;
 use tracing::{Instrument, debug_span, error, info, warn};
@@ -43,7 +42,7 @@ impl Session {
         async move {
             let peer_id = opts
                 .peer_id
-                .unwrap_or_else(|| generate_azereus_style(crate::bt::PEER_ID_CODE, crate_version!()));
+                .unwrap_or_else(|| crate::bt::peer_id_for(env!("CARGO_PKG_VERSION")));
             let token = opts.cancellation_token.take().unwrap_or_default();
 
             let listen_result = if let Some(listen_opts) = opts.listen.take() {

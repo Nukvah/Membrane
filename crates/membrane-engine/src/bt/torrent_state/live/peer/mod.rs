@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, atomic::Ordering};
 
-use librqbit_core::hash_id::Id20;
-use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};
+use crate::meta::Id20;
+use crate::meta::{ChunkInfo, ValidPieceIndex};
 use crate::wire::msg::{Message, Request};
 
 use tokio::sync::{

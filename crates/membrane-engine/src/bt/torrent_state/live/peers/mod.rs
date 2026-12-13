@@ -2,7 +2,7 @@
 use std::{collections::HashSet, net::SocketAddr, sync::Arc};
 
 use dashmap::DashMap;
-use librqbit_core::lengths::ValidPieceIndex;
+use crate::meta::ValidPieceIndex;
 use parking_lot::RwLock;
 
 use crate::bt::{
@@ -220,7 +220,7 @@ impl PeerStates {
 
 #[cfg(test)]
 mod tests {
-    use librqbit_core::hash_id::Id20;
+    use crate::meta::Id20;
 
     use super::*;
     use crate::bt::stream_connect::ConnectionKind;

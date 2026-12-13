@@ -315,7 +315,7 @@ impl ReadBuf {
 
 #[cfg(test)]
 mod tests {
-    use librqbit_core::constants::CHUNK_SIZE;
+    use crate::meta::CHUNK_SIZE;
     use crate::wire::msg::{
         ExtendedMessage, Handshake, MAX_MSG_LEN, Message, PeerExtendedMessageIds, Piece,
         UtMetadata, UtMetadataData,

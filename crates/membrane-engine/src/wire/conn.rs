@@ -16,11 +16,7 @@ use crate::bt::peer_wire::{
 };
 use crate::bt::{Error, Result};
 use futures::TryFutureExt;
-use librqbit_core::{
-    hash_id::Id20,
-    lengths::{ChunkInfo, ValidPieceIndex},
-    peer_id::try_decode_peer_id,
-};
+use crate::meta::{ChunkInfo, Id20, ValidPieceIndex, describe_peer_id};
 use parking_lot::RwLock;
 use super::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, PeerExtendedMessageIds, piece_preamble,
@@ -96,7 +92,7 @@ impl PeerConnection<'_> {
 
         trace!(
             "incoming connection: id={:?}",
-            try_decode_peer_id(incoming.handshake.peer_id)
+            describe_peer_id(&incoming.handshake.peer_id)
         );
 
         let mut write_buf = [0u8; HANDSHAKE_BUF];
@@ -231,7 +227,7 @@ impl PeerConnection<'_> {
             };
             trace!(
                 peer_id=?h.peer_id,
-                decoded_id=?try_decode_peer_id(h.peer_id),
+                decoded_id=?describe_peer_id(&h.peer_id),
                 "connected",
             );
             if h.info_hash != self.info_hash {

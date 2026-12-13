@@ -63,7 +63,7 @@ impl DiskBackedBitV {
             .with_context(|| format!("error opening {filename:?}"))?;
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DiskFlushRequest>();
-        librqbit_core::spawn_utils::spawn(
+        crate::bt::spawn_utils::spawn(
             debug_span!("diskbitv-flusher", ?filename),
             format!("DiskBackedBitV::flusher {filename:?}"),
             async move {

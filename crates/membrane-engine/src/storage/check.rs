@@ -13,7 +13,7 @@ use crate::bt::{
     storage::check::{CheckContext, TorrentChecker},
 };
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
-use librqbit_sha1_wrapper::{ISha1, Sha1};
+use crate::meta::sha1::Sha1;
 
 /// Pieces sampled at most when checking saved progress, besides one per file.
 const SPOT_CHECKS: usize = 64;
@@ -199,7 +199,6 @@ impl<'a> PieceReader<'a> {
         self.cx
             .metadata
             .info
-            .info()
             .compare_hash(piece as u32, hash.finish())
             .unwrap_or(false)
     }

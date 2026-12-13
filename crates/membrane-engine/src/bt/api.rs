@@ -3,7 +3,7 @@
 
 use std::{marker::PhantomData, str::FromStr};
 
-use dht::Id20;
+use crate::meta::Id20;
 use serde::{Deserialize, Serialize};
 
 use crate::session::TorrentId;

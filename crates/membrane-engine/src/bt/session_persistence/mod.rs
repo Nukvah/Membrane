@@ -6,8 +6,8 @@ use std::{collections::HashMap, path::PathBuf};
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use librqbit_core::Id20;
-use librqbit_core::magnet::Magnet;
+use crate::meta::Id20;
+use crate::meta::Magnet;
 
 use crate::{
     bt::torrent_state::ManagedTorrentHandle,

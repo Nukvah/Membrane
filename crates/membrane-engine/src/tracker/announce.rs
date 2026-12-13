@@ -20,7 +20,7 @@ use anyhow::{Context, bail};
 use backon::{ExponentialBuilder, Retryable};
 use futures::StreamExt;
 use futures::stream::{BoxStream, FuturesUnordered};
-use librqbit_core::hash_id::Id20;
+use crate::meta::Id20;
 use parking_lot::Mutex;
 use tracing::{Instrument, debug, debug_span, trace, trace_span};
 use url::Url;

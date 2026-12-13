@@ -57,3 +57,43 @@ impl BlockingSpawner {
         self.concurrent_block_in_place_semaphore.clone()
     }
 }
+
+/// Runs a task that logs its error, if it ends with one.
+#[track_caller]
+pub fn spawn<E: std::fmt::Display + Send + 'static>(
+    span: tracing::Span,
+    name: impl Into<std::borrow::Cow<'static, str>>,
+    fut: impl std::future::Future<Output = Result<(), E>> + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
+    use tracing::Instrument;
+    let name = name.into();
+    tokio::task::spawn(
+        async move {
+            tracing::trace!("started");
+            match fut.await {
+                Ok(()) => tracing::trace!("finished"),
+                Err(e) => tracing::error!("{name} finished with error: {e:#}"),
+            }
+        }
+        .instrument(span),
+    )
+}
+
+/// Like [`spawn`], and stops when `cancel` fires.
+#[track_caller]
+pub fn spawn_with_cancel<E: std::fmt::Display + Send + 'static>(
+    span: tracing::Span,
+    name: impl Into<std::borrow::Cow<'static, str>>,
+    cancel: tokio_util::sync::CancellationToken,
+    fut: impl std::future::Future<Output = Result<(), E>> + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
+    spawn(span, name, async move {
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                tracing::debug!("task cancelled");
+                Ok(())
+            }
+            r = fut => r,
+        }
+    })
+}

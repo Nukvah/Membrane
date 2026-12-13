@@ -47,8 +47,9 @@ use crate::bt::{
     torrent_state::{ManagedTorrentHandle, TorrentMetadata},
     type_aliases::PeerStream,
 };
-use dht::{Dht, DhtPersistenceConfig, Id20};
-use librqbit_core::spawn_utils::spawn_with_cancel;
+use crate::meta::Id20;
+use dht::{Dht, DhtPersistenceConfig};
+use crate::bt::spawn_utils::spawn_with_cancel;
 use librqbit_lsd::LocalServiceDiscovery;
 use parking_lot::RwLock;
 use tokio_util::sync::{CancellationToken, DropGuard};

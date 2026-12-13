@@ -79,7 +79,7 @@ pub enum ApiErrorKind {
     #[error(transparent)]
     OtherAnyhow(#[from] anyhow::Error),
     #[error(transparent)]
-    OtherCore(#[from] librqbit_core::Error),
+    OtherCore(#[from] crate::meta::MetaError),
     #[error(transparent)]
     OtherError(#[from] crate::bt::Error),
 }
@@ -143,8 +143,8 @@ impl From<crate::bt::Error> for ApiError {
     }
 }
 
-impl From<librqbit_core::Error> for ApiError {
-    fn from(e: librqbit_core::Error) -> Self {
+impl From<crate::meta::MetaError> for ApiError {
+    fn from(e: crate::meta::MetaError) -> Self {
         Self {
             status: Some(StatusCode::INTERNAL_SERVER_ERROR),
             kind: ApiErrorKind::OtherCore(e),

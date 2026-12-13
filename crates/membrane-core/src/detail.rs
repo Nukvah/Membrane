@@ -230,7 +230,7 @@ pub(crate) fn build(
         id,
         info_hash: t.info_hash().as_string(),
         save_path: save_path(t),
-        private: t.with_metadata(|m| m.info.info().private).unwrap_or(false),
+        private: t.with_metadata(|m| m.info.private()).unwrap_or(false),
         file_count: t
             .with_metadata(|m| m.info.iter_file_details().filter(|f| !f.attrs().padding).count())
             .unwrap_or(0),

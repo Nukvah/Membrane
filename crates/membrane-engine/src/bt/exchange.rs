@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use futures::stream::BoxStream;
-use librqbit_core::hash_id::Id20;
+use crate::meta::Id20;
 use crate::wire::msg::UtPex;
 use tokio::sync::mpsc::UnboundedSender;
 

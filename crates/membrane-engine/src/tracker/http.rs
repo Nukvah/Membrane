@@ -3,7 +3,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use librqbit_core::hash_id::Id20;
+use crate::meta::Id20;
 
 use crate::bencode::{self, Value};
 
