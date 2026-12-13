@@ -1,0 +1,27 @@
+# Publishes the wiki/ folder to the repository's GitHub wiki. README.md becomes the Home page,
+# links between pages become wiki links and links to other repository files become blob URLs.
+name: Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - wiki/**
+      - .github/workflows/wiki.yml
+  workflow_dispatch:
+
+concurrency:
+  group: wiki
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Andrew-Chen-Wang/github-wiki-action@v5
+        with:
+          disable-empty-commits: true

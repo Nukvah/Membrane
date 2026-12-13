@@ -1,5 +1,3 @@
-# The engine race
-
 Goal: come as close as possible to the theoretical best in every scenario; the other engines
 (libtorrent, anacrolix, rtorrent, aria2) show what is already done, not where to stop. Under
 the same speed cap, and get the rarest pieces before the few peers that have them leave.
