@@ -18,6 +18,8 @@ pub struct LimitsConfig {
 pub trait Traffic: Send + Sync + std::fmt::Debug {
     /// Wait until `len` more bytes may be asked of peers.
     fn request(&self, len: NonZeroU32) -> BoxFuture<'_, ()>;
+    /// Books `len` more bytes to ask of peers: when they may be asked, if not now.
+    fn book_request(&self, len: NonZeroU32) -> Option<tokio::time::Instant>;
     /// A block of `len` bytes came in (asked for or not): count it, and wait until it fits
     /// the download rate. Waiting here holds a fast peer back through TCP flow control.
     fn arrived(&self, len: NonZeroU32) -> BoxFuture<'_, ()>;

@@ -187,6 +187,17 @@ pull requests.
 Must improve: `start` (incoming during metadata). Must not regress: everything else, and RAM
 under load under 90 MB.
 
+**Part 1 (download loop).** One task per torrent now owns everything about downloading: each
+peer's request queue and speed, which piece each peer works on, the endgame helpers and
+hand-overs, which blocks are being written and the piece checks. Peer tasks send it what
+arrived (bitfield, have, choke, unchoke, reject, block) and it answers; it sends requests
+back through each peer's writer. Gone: the request task per peer, a lock per piece, the
+notifications peers waited on, and the shared per-peer queues the endgame had to read under
+locks. Requests under the speed cap are booked, not waited for, so one slow lane holds no
+peer up. Bench (gate, 2 runs per seed): every scenario the same as step 5 (`rare` 42.9 s,
+`mixed` 42.9, `slowtail` 12.0, `tft` 21.8, `start` 36.1, `rough` 46.6, `many` 16.3, `seeder`
+45.9 within its band), load test 14.0 MB. Interop with qBittorrent and Transmission passes.
+
 ### 6b. Swarm recording
 
 A hidden, opt-in recording mode in Membrane (a switch, off by default), so the bench swarms can

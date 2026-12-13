@@ -74,17 +74,20 @@ impl Lane {
         self.on.store(b.is_some(), Ordering::Relaxed);
     }
 
+    /// Books `len` bytes: the time to wait until, if any.
+    fn book(&self, len: NonZeroU32) -> Option<Instant> {
+        if !self.on.load(Ordering::Relaxed) {
+            return None;
+        }
+        let now = Instant::now();
+        self.bucket
+            .lock()
+            .as_mut()
+            .and_then(|b| b.book(len.get(), now))
+    }
+
     fn wait(&self, len: NonZeroU32) -> Wait<'static> {
-        let until = if self.on.load(Ordering::Relaxed) {
-            let now = Instant::now();
-            self.bucket
-                .lock()
-                .as_mut()
-                .and_then(|b| b.book(len.get(), now))
-        } else {
-            None
-        };
-        match until {
+        match self.book(len) {
             // A zero-sized future: boxing it doesn't allocate.
             None => Box::pin(std::future::ready(())),
             Some(t) => Box::pin(tokio::time::sleep_until(t)),
@@ -117,6 +120,10 @@ impl Meter {
 impl Traffic for Meter {
     fn request(&self, len: NonZeroU32) -> Wait<'_> {
         self.request.wait(len)
+    }
+
+    fn book_request(&self, len: NonZeroU32) -> Option<Instant> {
+        self.request.book(len)
     }
 
     fn arrived(&self, len: NonZeroU32) -> Wait<'_> {

@@ -2,7 +2,6 @@
 use std::{collections::HashSet, net::SocketAddr, sync::Arc};
 
 use dashmap::DashMap;
-use crate::meta::ValidPieceIndex;
 use parking_lot::RwLock;
 
 use crate::bt::{
@@ -197,12 +196,8 @@ impl PeerStates {
         });
     }
 
-    pub(crate) fn on_steal(
-        &self,
-        from_peer: SocketAddr,
-        to_peer: SocketAddr,
-        stolen_idx: ValidPieceIndex,
-    ) {
+    /// Counts a takeover; the download loop cancels the old holder's requests.
+    pub(crate) fn on_steal(&self, from_peer: SocketAddr, to_peer: SocketAddr) {
         self.with_peer(to_peer, |p| {
             atomic_inc(&p.stats.counters.times_i_stole);
         });
@@ -211,10 +206,6 @@ impl PeerStates {
         });
         self.stats.inc_steals();
         self.session_stats.inc_steals();
-
-        self.with_live_mut(from_peer, "send_cancellations", |live| {
-            live.cancel_inflight_requests_for_piece(stolen_idx);
-        });
     }
 }
 

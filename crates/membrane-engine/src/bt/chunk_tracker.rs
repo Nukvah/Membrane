@@ -3,8 +3,7 @@ use std::collections::HashSet;
 
 use anyhow::Context;
 use crate::meta::{ChunkInfo, Lengths, ValidPieceIndex};
-use crate::wire::msg::Piece;
-use tracing::{debug, trace};
+use tracing::debug;
 
 use crate::bt::{
     bitv::{BitV, BoxBitV},
@@ -342,31 +341,21 @@ impl ChunkTracker {
         self.hns.needed_bytes
     }
 
-    // return true if the whole piece is marked downloaded
-    pub fn mark_chunk_downloaded(
-        &mut self,
-        piece: &Piece<'_>,
-    ) -> Option<ChunkMarkingResult> {
-        let chunk_info = self.lengths.chunk_info_from_received_data(
-            self.lengths.validate_piece_index(piece.index)?,
-            piece.begin,
-            piece.len().try_into().unwrap(),
-        )?;
-        let chunk_range = self.lengths.chunk_range(chunk_info.piece_index);
-        let chunk_range = self.chunk_status.get_mut(chunk_range).unwrap();
-        if chunk_range.all() {
-            return Some(ChunkMarkingResult::PreviouslyCompleted);
+    /// Marks a block written: whether that finished its piece.
+    pub fn mark_block_written(&mut self, chunk: &ChunkInfo) -> ChunkMarkingResult {
+        let range = self.lengths.chunk_range(chunk.piece_index);
+        let Some(bits) = self.chunk_status.get_mut(range) else {
+            return ChunkMarkingResult::NotCompleted;
+        };
+        if bits.all() {
+            return ChunkMarkingResult::PreviouslyCompleted;
         }
-        chunk_range.set(chunk_info.chunk_index as usize, true);
-        trace!(
-            "piece={}, chunk_info={:?}, bits={:?}",
-            piece.index, chunk_info, chunk_range,
-        );
-
-        if chunk_range.all() {
-            return Some(ChunkMarkingResult::Completed);
+        bits.set(chunk.chunk_index as usize, true);
+        if bits.all() {
+            ChunkMarkingResult::Completed
+        } else {
+            ChunkMarkingResult::NotCompleted
         }
-        Some(ChunkMarkingResult::NotCompleted)
     }
 
     pub fn update_only_files(
