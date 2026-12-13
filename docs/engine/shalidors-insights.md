@@ -41,8 +41,8 @@ milestone; see the end.
 
 | scenario | Membrane now | target at the end |
 |---|---|---|
-| tft | 248 % | under 25 % |
-| seeder, first copy | 35 % | under 3 % |
+| tft | 1 % (was 248 %, wave 3 done) | under 25 % |
+| seeder, first copy | 43 % (35 % before wave 3's swarm change) | under 3 % |
 | rough | 9 % | under 4 % |
 | seeder, every peer done | 8 % | under 5 % |
 | rare | 3 % | under 1 % |
@@ -91,20 +91,20 @@ Bugs from the release, before any engine work, so v0.1.1 can ship while the rewr
 
 Bench: none expected to move; all must not regress.
 
-### 2. Sharper bench
+### 2. Sharper bench (done)
 
-So the rest of the plan can be judged by numbers.
+So the rest of the plan can be judged by numbers. Built as `tools/swarmbench/gate.py`; how it
+works and main's baseline are in [race.md](race.md#the-gate-gatepy).
 
-- **A gate**: `bench.py --gate` runs Membrane alone on every scenario, seeds 1-3, compares with
-  a saved result in `docs/engine/baseline.json`, and says which scenarios moved past the noise
-  band. Measure the noise band per scenario first (five runs of the same build).
-- **A truer best**: the best possible today is the line speed. Add what no client can avoid:
-  the first round trip, and hashing the last piece. Small, but at 1-3 % gaps it matters.
-- **The `tft` caveat**: model the upload queue like a modem's (a fixed buffer outside the
-  client) as a second variant, so the upload step is judged on both.
-- RAM in the gate: bench PSS and `baseline.py` load, flagged past +10 %.
-
-Bench: no engine change.
+- **A gate**: Membrane alone on every scenario, seeds 1-3, compared with
+  `docs/engine/baseline.json`; better, worse or same per scenario, past a noise band measured
+  per scenario (two runs of each seed).
+- **A truer best**: the line speed plus one round trip to the quickest peer there at the start.
+  Hashing the last piece is under a millisecond at these piece sizes, so it is left out.
+- **The `tft` caveat**: already handled by wave 3 (PR 95), whose peers hold only 8 KiB in
+  flight when the client's upload is capped, about what a home router queues.
+- RAM in the gate: bench PSS past +10 %, and `--ram` runs `baseline.py`'s load test against
+  the 90 MB budget.
 
 ### 3. Own peer messages, bencode and buffers
 

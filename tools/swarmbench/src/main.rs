@@ -1199,6 +1199,16 @@ async fn run(
             (c, p) => c.or(p),
         }
     };
+    // What no client can avoid on top: one round trip to the quickest peer there at the start
+    // before the first block arrives (the request out, the block back). Hashing the last piece
+    // is under a millisecond at these piece sizes and left out.
+    let first_rtt = sc
+        .peers
+        .iter()
+        .filter(|p| !p.watcher && p.join == 0.0)
+        .map(|p| p.rtt.as_secs_f64())
+        .reduce(f64::min)
+        .unwrap_or(0.0);
     let peers_done: Vec<f64> = wanting.iter().filter_map(|&i| s.peer_done[i]).collect();
     let mib = |b: u64| r2(b as f64 / 1048576.0);
     let result = json!({
@@ -1236,8 +1246,11 @@ async fn run(
         "tft_unchoked_share": if s.tft_checks > 0 { Some(r2(s.tft_unchoked as f64 / s.tft_checks as f64)) } else { None },
         "bad_mib": mib(s.bad_bytes),
         "bad_mib_after_first": mib(s.bad_bytes_after_first),
-        // Line speed, or all peers there from the start together if that is less.
-        "best_possible_s": best.map(|b| r2(size / b)),
+        // Line speed, or all peers there from the start together if that is less...
+        "best_line_s": best.map(|b| r2(size / b)),
+        // ...plus the first round trip.
+        "best_possible_s": best.map(|b| r2(size / b + first_rtt)),
+        "first_rtt_s": r2(first_rtt),
         // Client seeding: every wanting peer gets the whole torrent, from the client's upload
         // and all the peers' trading together, and not before the first copy is out.
         "best_peers_done_s": if sc.client_seeds {
