@@ -1,3 +1,10 @@
+membrane (0.1.1-1) unstable; urgency=medium
+
+  * Faster downloads from peers that trade: Membrane keeps them all sending.
+  * Resuming after a disk error no longer checks the whole torrent again.
+
+ -- Membrane contributors <noreply@github.com>  Sun, 13 Dec 2026 01:00:00 +0000
+
 membrane (0.1.0-1) unstable; urgency=medium
 
   * First release.

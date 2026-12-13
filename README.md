@@ -68,12 +68,12 @@ in [docs/design](docs/design/README.md).
 Packages are on the [releases page](https://github.com/Nukvah/membrane/releases) once
 v0.1 is out (until then, from the **Packages** workflow under Actions).
 
-- **Windows 10 and 11:** run `Membrane-0.1.0-setup-x64.exe`. It installs for your user only,
+- **Windows 10 and 11:** run `Membrane-0.1.1-setup-x64.exe`. It installs for your user only,
   without administrator rights, and can make Membrane open magnet links and `.torrent` files.
   The installer is not signed yet, so SmartScreen may warn: **More info › Run anyway**.
   Uninstall from Settings › Apps; your downloads are kept, and your settings too unless you tick
   the box to remove them.
-- **Debian 12 or later:** `sudo apt install ./membrane_0.1.0-1_amd64.deb`. Membrane appears in
+- **Debian 12 or later:** `sudo apt install ./membrane_0.1.1-1_amd64.deb`. Membrane appears in
   the app menu and is offered for magnet links and `.torrent` files.
   Remove with `sudo apt remove membrane` (settings in your home folder are kept).
 
