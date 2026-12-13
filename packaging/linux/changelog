@@ -1,3 +1,12 @@
+membrane (0.1.2-1) unstable; urgency=medium
+
+  * Magnet links keep the peers that connect while the torrent's details are fetched.
+  * The last pieces come from several peers at once.
+  * A peer that sends bad data is found and blocked.
+  * Most of the download engine is now Membrane's own.
+
+ -- Membrane contributors <noreply@github.com>  Sun, 13 Dec 2026 22:00:00 +0000
+
 membrane (0.1.1-1) unstable; urgency=medium
 
   * Faster downloads from peers that trade: Membrane keeps them all sending.
