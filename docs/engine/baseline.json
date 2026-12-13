@@ -1,6 +1,6 @@
 {
  "about": "Membrane alone, swarmbench scenarios, written by tools/swarmbench/gate.py --save",
- "commit": "a5bd578",
+ "commit": "5fc3498",
  "date": "2026-12-13",
  "seeds": [
   1,
@@ -10,101 +10,101 @@
  "repeat": 2,
  "scenarios": {
   "rare": {
-   "time_s": 44.01,
+   "time_s": 42.86,
    "per_seed_s": {
-    "1": 43.53,
-    "2": 44.12,
-    "3": 44.01
+    "1": 42.86,
+    "2": 42.79,
+    "3": 42.97
    },
-   "band_s": 0.96,
-   "gap_pct": 2.8,
+   "band_s": 0.86,
+   "gap_pct": 0.4,
    "best_possible_s": 42.69,
-   "peak_pss_mib": 7.6
+   "peak_pss_mib": 7.3
   },
   "mixed": {
-   "time_s": 43.52,
+   "time_s": 42.87,
    "per_seed_s": {
-    "1": 43.31,
-    "2": 44.02,
-    "3": 43.52
+    "1": 42.87,
+    "2": 42.86,
+    "3": 42.91
    },
-   "band_s": 0.87,
-   "gap_pct": 2.4,
+   "band_s": 0.86,
+   "gap_pct": 0.4,
    "best_possible_s": 42.68,
-   "peak_pss_mib": 8.1
+   "peak_pss_mib": 7.7
   },
   "slowtail": {
-   "time_s": 12.22,
+   "time_s": 12.02,
    "per_seed_s": {
-    "1": 12.22,
-    "2": 12.22,
-    "3": 12.22
+    "1": 12.02,
+    "2": 12.01,
+    "3": 12.02
    },
    "band_s": 0.3,
-   "gap_pct": 2.0,
+   "gap_pct": 0.3,
    "best_possible_s": 11.98,
-   "peak_pss_mib": 8.0
-  },
-  "tft": {
-   "time_s": 21.59,
-   "per_seed_s": {
-    "1": 21.59,
-    "2": 21.59,
-    "3": 21.57
-   },
-   "band_s": 0.43,
-   "gap_pct": 1.1,
-   "best_possible_s": 21.36,
    "peak_pss_mib": 7.9
   },
-  "start": {
-   "time_s": 37.21,
+  "tft": {
+   "time_s": 21.69,
    "per_seed_s": {
-    "1": 32.28,
-    "2": 39.35,
-    "3": 37.21
+    "1": 21.77,
+    "2": 21.69,
+    "3": 21.56
    },
-   "band_s": 0.74,
-   "gap_pct": 2.2,
+   "band_s": 0.43,
+   "gap_pct": 1.0,
+   "best_possible_s": 21.36,
+   "peak_pss_mib": 7.7
+  },
+  "start": {
+   "time_s": 36.09,
+   "per_seed_s": {
+    "1": 32.05,
+    "2": 38.56,
+    "3": 36.09
+   },
+   "band_s": 0.72,
+   "gap_pct": 0.2,
    "best_possible_s": 32.03,
-   "peak_pss_mib": 7.5
+   "peak_pss_mib": 7.1
   },
   "rough": {
-   "time_s": 46.54,
+   "time_s": 46.32,
    "per_seed_s": {
-    "1": 46.54,
-    "2": 50.02,
-    "3": 46.06
+    "1": 46.32,
+    "2": 47.28,
+    "3": 44.27
    },
-   "band_s": 3.5,
-   "gap_pct": 10.8,
+   "band_s": 0.93,
+   "gap_pct": 8.5,
    "best_possible_s": 42.69,
-   "peak_pss_mib": 7.4
+   "peak_pss_mib": 7.0
   },
   "many": {
-   "time_s": 16.25,
+   "time_s": 16.26,
    "per_seed_s": {
-    "1": 16.25,
-    "2": 16.25,
-    "3": 16.25
+    "1": 16.24,
+    "2": 16.26,
+    "3": 16.27
    },
    "band_s": 0.33,
    "gap_pct": 1.1,
    "best_possible_s": 16.07,
-   "peak_pss_mib": 14.7
+   "peak_pss_mib": 13.5
   },
   "seeder": {
-   "time_s": 45.46,
+   "time_s": 44.11,
    "per_seed_s": {
-    "1": 44.31,
-    "2": 46.22,
-    "3": 45.46
+    "1": 44.11,
+    "2": 44.1,
+    "3": 44.86
    },
-   "band_s": 3.98,
-   "gap_pct": 43.0,
+   "band_s": 3.49,
+   "gap_pct": 39.3,
    "best_possible_s": 32.02,
-   "peak_pss_mib": 7.5
+   "peak_pss_mib": 7.1
   }
  },
- "load_peak_pss_mb": 15.3
+ "load_peak_pss_mb": 14.2
 }
