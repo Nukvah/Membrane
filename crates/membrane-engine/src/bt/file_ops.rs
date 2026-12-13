@@ -1,5 +1,7 @@
 // Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
+use crate::meta::FileInfos;
 use std::marker::PhantomData;
+use std::net::SocketAddr;
 
 use crate::meta::sha1::Sha1;
 use crate::meta::{ChunkInfo, ValidPieceIndex};
@@ -7,11 +9,8 @@ use crate::wire::msg::{Piece, Split};
 use anyhow::Context;
 use tracing::{trace, warn};
 
-use crate::bt::{
-    file_info::FileInfo,
-    storage::TorrentStorage,
-    type_aliases::{FileInfos, PeerHandle},
-};
+use crate::bt::storage::TorrentStorage;
+use crate::meta::FileInfo;
 
 pub fn update_hash_from_file(
     file_id: usize,
@@ -134,7 +133,7 @@ impl<'a> FileOps<'a> {
 
     pub fn read_chunk(
         &self,
-        who_sent: PeerHandle,
+        who_sent: SocketAddr,
         chunk_info: &ChunkInfo,
         result_buf: &mut [u8],
     ) -> anyhow::Result<()> {
@@ -181,7 +180,7 @@ impl<'a> FileOps<'a> {
 
     pub fn write_chunk(
         &self,
-        who_sent: PeerHandle,
+        who_sent: SocketAddr,
         data: &Piece<'_>,
         chunk_info: &ChunkInfo,
     ) -> anyhow::Result<()> {
@@ -237,16 +236,13 @@ impl<'a> FileOps<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::IoSlice, path::Path};
-
-    use crate::meta::{CHUNK_SIZE, TorrentInfo};
+    use crate::meta::{CHUNK_SIZE, FileInfos, TorrentInfo};
     use crate::wire::msg::Piece;
     use parking_lot::Mutex;
+    use std::{io::IoSlice, path::Path};
 
     use super::FileOps;
-    use crate::bt::{
-        TorrentMetadata, TorrentShared, storage::TorrentStorage, type_aliases::FileInfos,
-    };
+    use crate::bt::{TorrentMetadata, TorrentShared, storage::TorrentStorage};
 
     /// Remembers which files each read and write touched, and how many bytes.
     #[derive(Default)]
@@ -305,7 +301,7 @@ mod tests {
         let info = TorrentInfo::from_bytes(info.into()).unwrap();
         let file_infos = info
             .iter_file_details_ext()
-            .map(|fd| crate::bt::file_info::FileInfo {
+            .map(|fd| crate::meta::FileInfo {
                 relative_filename: fd.details.filename.to_pathbuf(),
                 offset_in_torrent: fd.offset,
                 piece_range: fd.pieces,

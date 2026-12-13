@@ -2,17 +2,15 @@
 //! Where a torrent's finished pieces are kept between runs ("fast resume"): a bitfield
 //! per torrent, by info hash.
 
+use crate::pieces::BF;
 use std::path::PathBuf;
 
 use crate::meta::Id20;
 use anyhow::Context;
 use tracing::trace;
 
-use crate::bt::{
-    bitv::{BitV, DiskBackedBitV},
-    spawn_utils::BlockingSpawner,
-    type_aliases::BF,
-};
+use crate::bt::bitv::{BitV, DiskBackedBitV};
+use crate::tasks::BlockingSpawner;
 
 #[async_trait::async_trait]
 pub trait BitVFactory: Send + Sync {

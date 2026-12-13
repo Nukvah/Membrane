@@ -200,7 +200,7 @@ impl Session {
         };
         // Feed it into the running torrent until it stops; the next start includes it.
         let live = Arc::downgrade(&live);
-        crate::bt::spawn_utils::spawn(
+        crate::tasks::spawn(
             debug_span!(parent: handle.shared().span.clone(), "added_tracker"),
             "added_tracker",
             async move {

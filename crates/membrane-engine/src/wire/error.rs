@@ -1,6 +1,6 @@
-// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
-use crate::wire::msg::DecodeError as MessageDeserializeError;
-use tokio::sync::AcquireError;
+//! Why a peer connection (or a task of the torrent behind it) ended.
+
+use crate::wire::msg::{DecodeError, EncodeError};
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
@@ -20,74 +20,46 @@ pub enum Error {
     WrongInfoHash,
     #[error("connecting to ourselves")]
     ConnectingToOurselves,
-
     #[error("error writing handshake: {0:#}")]
     WriteHandshake(#[source] std::io::Error),
     #[error("error reading handshake: {0:#}")]
     ReadHandshake(#[source] std::io::Error),
+    #[error("error decoding handshake: {0:#}")]
+    DeserializeHandshake(#[source] DecodeError),
+    #[error("peer disconnected while reading handshake")]
+    PeerDisconnectedReadingHandshake,
 
     #[error("error writing: {0:#}")]
     Write(#[source] std::io::Error),
-
     #[error("timeout {0}")]
     Timeout(&'static str),
-
-    #[error("peer disconnected while reading handshake")]
-    PeerDisconnectedReadingHandshake,
     #[error("peer disconnected")]
     PeerDisconnected,
-
     #[error(transparent)]
-    ProtoSerialize(#[from] crate::wire::msg::EncodeError),
-
-    #[error("error deserializing handshake: {0:#}")]
-    DeserializeHandshake(#[source] MessageDeserializeError),
-    #[error("error deserializing message: {0:#}")]
-    Deserialize(
-        #[from]
-        #[source]
-        MessageDeserializeError,
-    ),
-
-    #[error(transparent)]
-    Anyhow(anyhow::Error),
-
-    #[error("error reading chunk: {0:#}")]
-    ReadChunk(#[source] anyhow::Error),
-
-    #[error("disconnect requested")]
-    Disconnect,
-
-    #[error("disconnecting peer, reason: {0:#}")]
-    DisconnectWithSource(#[source] anyhow::Error),
-
+    ProtoSerialize(#[from] EncodeError),
+    #[error("error decoding message: {0:#}")]
+    Deserialize(#[from] DecodeError),
     #[error("bug: make_contiguous() called on a contiguous buffer; start={start} len={len}")]
     BugReadBufMakeContiguous { start: u16, len: u16 },
-
     #[error("read buffer is full. need_additional_bytes={need_additional_bytes}")]
     ReadBufFull { need_additional_bytes: u16 },
 
+    #[error("error reading a block to send: {0:#}")]
+    ReadChunk(#[source] anyhow::Error),
+    #[error("disconnect requested")]
+    Disconnect,
+    #[error("disconnecting peer, reason: {0:#}")]
+    DisconnectWithSource(#[source] anyhow::Error),
     #[error("torrent is not live")]
     TorrentIsNotLive,
-
-    #[error("peer task is dead")]
-    PeerTaskDead,
-
-    #[error("semaphore closed")]
-    SemaphoreAcquireError(
-        #[from]
-        #[source]
-        AcquireError,
-    ),
-
     #[error("bug: peer not found")]
     BugPeerNotFound,
-
-    #[error("session is dead")]
-    SessionDestroyed,
-
+    #[error("semaphore closed")]
+    SemaphoreClosed(#[from] tokio::sync::AcquireError),
     #[error(transparent)]
-    Core(#[from] crate::meta::MetaError),
+    Meta(#[from] crate::meta::MetaError),
+    #[error(transparent)]
+    Anyhow(anyhow::Error),
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

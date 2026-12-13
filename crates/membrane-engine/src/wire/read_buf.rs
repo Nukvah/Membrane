@@ -4,7 +4,7 @@
 use std::{io::IoSliceMut, time::Duration};
 
 use crate::bt::peer_wire::{AsyncReadVectoredExt, BoxAsyncReadVectored};
-use crate::bt::{Error, Result};
+use crate::wire::{Error, Result};
 
 use super::msg::{DecodeError as MessageDeserializeError, Handshake, Message};
 use super::with_timeout;
@@ -464,7 +464,7 @@ mod tests {
         hs
     }
 
-    async fn read_handshake_written_as(chunks: Vec<Vec<u8>>) -> crate::bt::Result<Handshake> {
+    async fn read_handshake_written_as(chunks: Vec<Vec<u8>>) -> crate::wire::Result<Handshake> {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
@@ -514,7 +514,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, crate::bt::Error::PeerDisconnectedReadingHandshake),
+            matches!(err, crate::wire::Error::PeerDisconnectedReadingHandshake),
             "{err:?}"
         );
     }
@@ -648,7 +648,7 @@ mod tests {
                 rb.read_message(&mut src, Duration::ZERO, || false)
                     .await
                     .expect_err("expected error"),
-                crate::bt::Error::PeerDisconnected,
+                crate::wire::Error::PeerDisconnected,
             ));
         })
     }

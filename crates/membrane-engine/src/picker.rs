@@ -382,7 +382,8 @@ impl PiecePickerFactory for PickerFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bt::{FileInfos, file_info::FileInfo};
+    use crate::bt::FileInfos;
+    use crate::meta::FileInfo;
     use bitvec::{boxed::BitBox, order::Msb0};
     use std::net::{IpAddr, Ipv4Addr};
 

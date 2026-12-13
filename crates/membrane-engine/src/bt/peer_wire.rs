@@ -11,11 +11,10 @@ use std::{fmt::Debug, future::Future, net::SocketAddr, pin::Pin, time::Duration}
 use crate::meta::{ChunkInfo, Id20, ValidPieceIndex};
 use crate::wire::msg::{ExtendedHandshake, Handshake, Message, MetadataOut, PexOut};
 
-pub use crate::bt::{
-    peer_connection::PeerConnectionOptions,
-    stream_connect::ConnectionKind,
-    type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
-    vectored_traits::{AsyncReadVectored, AsyncReadVectoredExt, AsyncReadVectoredIntoCompat},
+pub use crate::bt::stream_connect::ConnectionKind;
+pub use crate::wire::PeerConnectionOptions;
+pub use crate::wire::io::{
+    AsyncReadVectored, AsyncReadVectoredExt, BoxAsyncReadVectored, BoxAsyncWrite,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -98,14 +97,14 @@ pub trait WireConnect: Send + Sync {
     fn connect(
         &self,
         addr: SocketAddr,
-    ) -> BoxFuture<'_, crate::bt::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>;
+    ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>;
 }
 
 impl WireConnect for crate::bt::stream_connect::StreamConnector {
     fn connect(
         &self,
         addr: SocketAddr,
-    ) -> BoxFuture<'_, crate::bt::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>
+    ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>
     {
         Box::pin(crate::bt::stream_connect::StreamConnector::connect(
             self, addr,
@@ -140,7 +139,7 @@ pub trait PeerWire: Send + Sync + Debug {
         connect: &'a dyn WireConnect,
         outgoing: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
         haves: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
-    ) -> BoxFuture<'a, crate::bt::Result<()>>;
+    ) -> BoxFuture<'a, crate::wire::Result<()>>;
 
     /// Reads the handshake of a new incoming connection (encrypted or not), for the session
     /// to find its torrent. `info_hashes` are our torrents.
@@ -161,5 +160,5 @@ pub trait PeerWire: Send + Sync + Debug {
         accepted: Accepted,
         outgoing: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
         haves: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
-    ) -> BoxFuture<'a, crate::bt::Result<()>>;
+    ) -> BoxFuture<'a, crate::wire::Result<()>>;
 }

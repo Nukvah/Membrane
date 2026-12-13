@@ -2,6 +2,8 @@
 //! after a spot check; without one (or when it fails) every piece is hashed. The hashing
 //! itself is the session's [`TorrentChecker`].
 
+use crate::torrent::FileStorage;
+use crate::torrent::PeerStream;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +17,6 @@ use tracing::{info, warn};
 use crate::bt::bitv::BitV;
 use crate::bt::bitv_factory::BitVFactory;
 use crate::bt::storage::check::{CheckContext, TorrentChecker};
-use crate::bt::type_aliases::{FileStorage, PeerStream};
 use crate::pieces::{PieceMap, selected_pieces};
 
 use super::{PausedTorrent, TorrentMetadata, TorrentShared};

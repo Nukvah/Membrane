@@ -10,7 +10,7 @@ use bytes::Bytes;
 use crate::bencode::Encoder;
 use crate::meta::{Id20, TorrentFile};
 
-use crate::bt::spawn_utils::BlockingSpawner;
+use crate::tasks::BlockingSpawner;
 
 #[derive(Debug, Clone, Default)]
 pub struct CreateTorrentOptions<'a> {
@@ -264,7 +264,7 @@ mod tests {
     use std::path::Path;
 
     use super::{CreateTorrentOptions, create_torrent};
-    use crate::bt::spawn_utils::BlockingSpawner;
+    use crate::tasks::BlockingSpawner;
 
     const PIECE: u32 = 32 * 1024;
 

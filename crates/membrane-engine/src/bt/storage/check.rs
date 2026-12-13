@@ -1,15 +1,14 @@
 //! Checking a torrent's files when it starts, behind a trait (`SessionOptions::membrane_checker`, required).
 
+use crate::pieces::BF;
+use crate::pieces::BS;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64},
 };
 
-use crate::bt::{
-    storage::TorrentStorage,
-    type_aliases::{BF, BS},
-};
+use crate::bt::storage::TorrentStorage;
 use crate::torrent::TorrentMetadata;
 
 /// What a check works on.

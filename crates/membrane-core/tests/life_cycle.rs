@@ -108,7 +108,7 @@ fn resuming_during_the_check_of_a_paused_torrent_starts_it() {
                 piece_length: Some(256 * 1024),
                 ..Default::default()
             },
-            &membrane_engine::bt::spawn_utils::BlockingSpawner::new(1),
+            &membrane_engine::tasks::BlockingSpawner::new(1),
         )
         .await
         .unwrap()
@@ -390,7 +390,7 @@ fn a_torrent_paused_while_checking_shows_paused_and_resumes() {
                 piece_length: Some(1 << 20),
                 ..Default::default()
             },
-            &membrane_engine::bt::spawn_utils::BlockingSpawner::new(1),
+            &membrane_engine::tasks::BlockingSpawner::new(1),
         )
         .await
         .unwrap()

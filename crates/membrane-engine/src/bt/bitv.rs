@@ -5,7 +5,7 @@ use anyhow::Context;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice, vec::BitVec};
 use tracing::debug_span;
 
-use crate::bt::spawn_utils::BlockingSpawner;
+use crate::tasks::BlockingSpawner;
 
 pub trait BitV: Send + Sync {
     fn as_slice(&self) -> &BitSlice<u8, Msb0>;
@@ -63,7 +63,7 @@ impl DiskBackedBitV {
             .with_context(|| format!("error opening {filename:?}"))?;
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DiskFlushRequest>();
-        crate::bt::spawn_utils::spawn(
+        crate::tasks::spawn(
             debug_span!("diskbitv-flusher", ?filename),
             format!("DiskBackedBitV::flusher {filename:?}"),
             async move {

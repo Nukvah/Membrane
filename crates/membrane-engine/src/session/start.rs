@@ -11,9 +11,9 @@ use std::{
 use crate::bt::trackers::TrackerContext;
 use crate::bt::{
     bitv_factory::{BitVFactory, FastResumeFolder, NonPersistentBitVFactory},
-    spawn_utils::BlockingSpawner,
     stream_connect::{StreamConnector, StreamConnectorArgs},
 };
+use crate::tasks::BlockingSpawner;
 use anyhow::Context;
 use dht::{DhtBuilder, DhtConfig, PersistentDht, dht_listen_addr};
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};

@@ -7,7 +7,8 @@ use std::{
     sync::Arc,
 };
 
-use membrane_engine::bt::{CreateTorrentOptions, api::TorrentIdOrHash, storage::StorageFactoryExt};
+use membrane_engine::bt::{CreateTorrentOptions, storage::StorageFactoryExt};
+use membrane_engine::session::TorrentIdOrHash;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -78,7 +79,7 @@ async fn add_with(session: &Arc<Session>, base: &Path, trackers: Vec<String>) ->
             trackers,
             ..Default::default()
         },
-        &membrane_engine::bt::spawn_utils::BlockingSpawner::new(1),
+        &membrane_engine::tasks::BlockingSpawner::new(1),
     )
     .await
     .unwrap();

@@ -18,6 +18,9 @@ pub mod peers;
 pub mod stats;
 mod upload;
 
+use crate::meta::FileInfos;
+use crate::pieces::BF;
+use crate::torrent::FileStorage;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -33,16 +36,11 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, info, warn};
 
 use crate::bt::{
-    Error,
-    file_ops::FileOps,
-    limits::Traffic,
-    membrane::PeerSource,
-    peer_wire::WriterRequest,
-    spawn_utils::spawn_with_cancel,
-    type_aliases::{BF, FileInfos, FilePriorities, FileStorage},
+    Error, file_ops::FileOps, limits::Traffic, membrane::PeerSource, peer_wire::WriterRequest,
 };
 use crate::meta::{Lengths, ValidPieceIndex};
 use crate::pieces::{PieceMap, Published, Totals, Verified};
+use crate::tasks::spawn_with_cancel;
 
 use self::{
     download::DlEvent,
@@ -54,7 +52,7 @@ use super::{TorrentMetadata, TorrentShared, paused::PausedTorrent};
 /// The order files are downloaded in: the files marked high priority first (in the order
 /// given), then the rest by name, since many torrents list their files in random order.
 /// Returns the order and how many go first.
-pub(crate) fn membrane_file_order(files: &FileInfos, high: &[usize]) -> (FilePriorities, usize) {
+pub(crate) fn membrane_file_order(files: &FileInfos, high: &[usize]) -> (Vec<usize>, usize) {
     let mut order: Vec<usize> = high.iter().copied().filter(|&i| i < files.len()).collect();
     let first = order.len();
     let mut rest: Vec<usize> = (0..files.len()).filter(|i| !order.contains(i)).collect();
@@ -189,7 +187,7 @@ impl LiveTorrent {
     }
 
     /// Samples the byte counts ten times a second for the speeds and the time left.
-    async fn measure_speed(state: std::sync::Weak<Self>) -> crate::bt::Result<()> {
+    async fn measure_speed(state: std::sync::Weak<Self>) -> crate::wire::Result<()> {
         while let Some(state) = state.upgrade() {
             let now = Instant::now();
             let fetched = state.stats.fetched_bytes.load(Ordering::Relaxed);
@@ -205,7 +203,7 @@ impl LiveTorrent {
 
     /// Closes idle file handles, and stops the torrent if another program deleted or
     /// changed one of its files.
-    async fn watch_files(state: std::sync::Weak<Self>) -> crate::bt::Result<()> {
+    async fn watch_files(state: std::sync::Weak<Self>) -> crate::wire::Result<()> {
         loop {
             tokio::time::sleep(FILE_IDLE_CHECK).await;
             let Some(state) = state.upgrade() else {
@@ -225,7 +223,7 @@ impl LiveTorrent {
         &self,
         span: tracing::Span,
         name: impl Into<Cow<'static, str>>,
-        fut: impl std::future::Future<Output = crate::bt::Result<()>> + Send + 'static,
+        fut: impl std::future::Future<Output = crate::wire::Result<()>> + Send + 'static,
     ) {
         spawn_with_cancel(span, name, self.cancellation_token.clone(), fut);
     }
@@ -257,7 +255,7 @@ impl LiveTorrent {
     }
 
     /// The piece map, for the download loop. `Err` once the torrent is paused.
-    pub(crate) fn pieces(&self) -> crate::bt::Result<MappedMutexGuard<'_, PieceMap>> {
+    pub(crate) fn pieces(&self) -> crate::wire::Result<MappedMutexGuard<'_, PieceMap>> {
         MutexGuard::try_map(self.pieces.lock(), Option::as_mut).map_err(|_| Error::TorrentIsNotLive)
     }
 
@@ -303,7 +301,7 @@ impl LiveTorrent {
         &self,
         addr: SocketAddr,
         source: PeerSource,
-    ) -> crate::bt::Result<bool> {
+    ) -> crate::wire::Result<bool> {
         if self.is_banned(addr.ip()) || self.peers.add_if_not_seen(addr, source).is_none() {
             return Ok(false);
         }

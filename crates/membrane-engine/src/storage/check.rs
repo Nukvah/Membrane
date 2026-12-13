@@ -206,7 +206,7 @@ impl<'a> PieceReader<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::bt::file_info::FileInfo;
+    use crate::meta::FileInfo;
     use bitvec::{bitvec, order::Msb0};
 
     use super::spot_check_pieces;

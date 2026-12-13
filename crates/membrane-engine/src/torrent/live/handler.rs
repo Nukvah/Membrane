@@ -2,6 +2,7 @@
 //! peer goes to the download loop as events, to the peer table (what it has, for the
 //! detail view and peer exchange), or to the upload queue.
 
+use crate::pieces::BF;
 use std::{
     net::SocketAddr,
     num::NonZeroU32,
@@ -19,12 +20,11 @@ use tracing::{debug, debug_span, trace, warn};
 use crate::bt::{
     membrane::PeerSource,
     peer_wire::{BoxFuture, WireHandler, WirePeerInfo, WriterRequest},
-    spawn_utils::spawn_with_cancel,
     storage::OutsideChange,
     stream_connect::ConnectionKind,
-    type_aliases::BF,
 };
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
+use crate::tasks::spawn_with_cancel;
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
     UtMetadata, UtPex,
@@ -98,7 +98,10 @@ impl PeerHandler {
 
     /// The connection ended, with `error` if it failed. Decides what becomes of the peer:
     /// kept for later, dialed again after its backoff, or forgotten.
-    pub(super) fn on_peer_died(&self, error: Option<crate::bt::Error>) -> crate::bt::Result<()> {
+    pub(super) fn on_peer_died(
+        &self,
+        error: Option<crate::wire::Error>,
+    ) -> crate::wire::Result<()> {
         let peers = &self.state.peers;
         let addr = self.addr;
         let Some(mut entry) = peers.states.get_mut(&addr) else {

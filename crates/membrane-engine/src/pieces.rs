@@ -16,8 +16,13 @@ use anyhow::bail;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
 use parking_lot::Mutex;
 
-use crate::bt::{bitv::BoxBitV, file_info::FileInfo};
-use crate::meta::{ChunkInfo, Lengths, ValidPieceIndex};
+use crate::bt::bitv::BoxBitV;
+use crate::meta::{ChunkInfo, FileInfo, Lengths, ValidPieceIndex};
+
+/// Bits in BitTorrent's order: piece 0 is the high bit of the first byte.
+pub type BS = BitSlice<u8, Msb0>;
+/// An owned [`BS`].
+pub type BF = BitBox<u8, Msb0>;
 
 /// Pieces or blocks, one bit each, in the wire's bit order.
 pub type Bits = BitBox<u8, Msb0>;
@@ -490,7 +495,8 @@ impl Published {
 mod tests {
     use std::collections::HashSet;
 
-    use crate::bt::{bitv::BitV, file_info::FileInfo};
+    use crate::bt::bitv::BitV;
+    use crate::meta::FileInfo;
     use crate::meta::{CHUNK_SIZE, ChunkInfo, Lengths, ValidPieceIndex};
 
     use super::{Bits, PieceMap, Totals, Written, selected_pieces, zeros};

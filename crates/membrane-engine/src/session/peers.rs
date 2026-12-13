@@ -1,9 +1,10 @@
 //! Where a torrent finds peers: DHT, trackers, local discovery and given addresses.
 
+use crate::torrent::PeerStream;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
+use crate::bt::Torrent;
 use crate::bt::trackers::TrackerStart;
-use crate::bt::{Torrent, type_aliases::PeerStream};
 use crate::meta::Id20;
 use futures::{Stream, StreamExt, stream::BoxStream};
 use tracing::{trace, warn};

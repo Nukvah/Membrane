@@ -17,8 +17,8 @@ use crate::bt::peer_wire::{
     Accepted, BoxAsyncReadVectored, BoxAsyncWrite, ConnectionKind, PeerConnectionOptions,
     WireConnect, WireCrypto, WireHandler, WirePeerInfo, WriterRequest,
 };
-use crate::bt::{Error, Result};
 use crate::meta::{ChunkInfo, Id20, ValidPieceIndex, describe_peer_id};
+use crate::wire::{Error, Result};
 use futures::TryFutureExt;
 use parking_lot::RwLock;
 use tokio::time::timeout;

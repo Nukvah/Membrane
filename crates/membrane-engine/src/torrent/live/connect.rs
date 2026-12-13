@@ -12,10 +12,9 @@ use anyhow::Context;
 use tokio::sync::{OwnedSemaphorePermit, mpsc::unbounded_channel};
 use tracing::{Instrument, debug, debug_span};
 
-use crate::bt::{
-    Error, exchange::HeldPeer, peer_connection::PeerConnectionOptions, peer_wire::WirePeer,
-};
+use crate::bt::{Error, exchange::HeldPeer, peer_wire::WirePeer};
 use crate::session::CheckedIncomingConnection;
+use crate::wire::PeerConnectionOptions;
 
 use super::{LiveTorrent, handler::PeerHandler};
 
@@ -66,9 +65,9 @@ impl LiveTorrent {
     /// `on_peer_died`'s, and its slot frees up. Its tasks (peer exchange) stop.
     fn peer_ended(
         handler: &PeerHandler,
-        error: Option<crate::bt::Error>,
+        error: Option<crate::wire::Error>,
         permit: PeerPermit,
-    ) -> crate::bt::Result<()> {
+    ) -> crate::wire::Result<()> {
         handler.cancel.cancel();
         if let Some(e) = &error {
             debug!("peer connection ended: {e:#}");
@@ -166,7 +165,7 @@ impl LiveTorrent {
         self: Arc<Self>,
         addr: SocketAddr,
         permit: PeerPermit,
-    ) -> crate::bt::Result<()> {
+    ) -> crate::wire::Result<()> {
         let Some((rx, tx)) = self.peers.mark_peer_connecting(addr)? else {
             debug!(
                 ?addr,

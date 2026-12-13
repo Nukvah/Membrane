@@ -1031,7 +1031,7 @@ impl Engine {
         let session = self.session.clone();
         let task = self.rt.spawn(async move {
             let result = async {
-                let spawner = membrane_engine::bt::spawn_utils::BlockingSpawner::new(1);
+                let spawner = membrane_engine::tasks::BlockingSpawner::new(1);
                 let opts = membrane_engine::bt::CreateTorrentOptions {
                     name: req.name.as_deref(),
                     trackers: req.trackers.clone(),

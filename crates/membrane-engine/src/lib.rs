@@ -25,6 +25,7 @@ pub mod pieces;
 pub mod session;
 pub mod storage;
 pub mod store;
+pub mod tasks;
 pub mod torrent;
 pub mod tracker;
 pub mod traffic;

@@ -5,13 +5,14 @@
 //!
 //! Pieces are plain indices here; the torrent checks them before use.
 
+use crate::pieces::BS;
 use std::{
     net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use crate::bt::{FileInfos, type_aliases::BS};
+use crate::bt::FileInfos;
 
 /// A piece being downloaded, and by whom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

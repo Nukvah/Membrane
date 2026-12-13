@@ -1,5 +1,6 @@
 //! Adding a torrent: from a .torrent file, a URL or a magnet link (its details from peers).
 
+use crate::torrent::PeerStream;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -11,23 +12,19 @@ use std::{
 
 use crate::bencode::Encoder;
 use crate::bt::{
-    ApiError, CreateTorrentOptions, Torrent, TorrentShared,
-    api_error::WithStatus,
-    create_torrent,
+    CreateTorrentOptions, Torrent, TorrentShared, create_torrent,
     create_torrent_file::CreateTorrentResult,
     exchange::{MetadataFetch, MetadataFetched},
     limits::LimitsConfig,
-    peer_connection::PeerConnectionOptions,
     session_persistence::SavedTorrent,
     storage::BoxStorageFactory,
-    type_aliases::PeerStream,
 };
 use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
 use crate::torrent::{CheckKind, CheckingTorrent, TorrentHandle, TorrentMetadata, TorrentOptions};
+use crate::wire::PeerConnectionOptions;
 use anyhow::{Context, bail};
 use bytes::Bytes;
 use futures::{FutureExt, StreamExt, future::BoxFuture};
-use http::StatusCode;
 use itertools::Itertools;
 use parking_lot::RwLock;
 use tracing::{Instrument, debug, debug_span, info, trace, warn};
@@ -595,17 +592,11 @@ impl Session {
         self: &Arc<Self>,
         path: &Path,
         opts: CreateTorrentOptions<'_>,
-    ) -> Result<(CreateTorrentResult, TorrentHandle), ApiError> {
+    ) -> anyhow::Result<(CreateTorrentResult, TorrentHandle)> {
         if !path.exists() {
-            return Err(ApiError::from((
-                StatusCode::BAD_REQUEST,
-                "path doesn't exist",
-            )));
+            bail!("path doesn't exist");
         }
-
-        let torrent = create_torrent(path, opts, &self.spawner)
-            .await
-            .with_status(StatusCode::BAD_REQUEST)?;
+        let torrent = create_torrent(path, opts, &self.spawner).await?;
 
         let bytes = torrent.as_bytes()?;
 
@@ -645,7 +636,7 @@ impl Session {
         /// connection after a couple of minutes.
         const WAIT: Duration = Duration::from_secs(60);
         let torrent = torrent.clone();
-        crate::bt::spawn_utils::spawn_with_cancel(
+        crate::tasks::spawn_with_cancel(
             debug_span!(parent: torrent.shared.span.clone(), "hand_over_held_peers"),
             "hand_over_held_peers",
             self.cancellation_token.child_token(),

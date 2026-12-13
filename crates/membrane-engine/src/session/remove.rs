@@ -2,7 +2,8 @@
 
 use std::{collections::HashSet, path::Path};
 
-use crate::bt::{FileInfos, api::TorrentIdOrHash, storage::TorrentStorage};
+use super::TorrentIdOrHash;
+use crate::bt::{FileInfos, storage::TorrentStorage};
 use crate::torrent::TorrentState;
 use anyhow::Context;
 use tracing::{debug, error, info, warn};

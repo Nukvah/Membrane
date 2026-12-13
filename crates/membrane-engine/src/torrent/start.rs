@@ -1,6 +1,7 @@
 //! Starting a torrent: from an error to a new check, from a check to paused, from paused
 //! to live, as far as the user's last ask (`Control::paused`) goes.
 
+use crate::torrent::PeerStream;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,9 +12,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace, warn};
 
 use crate::bt::Session;
-use crate::bt::spawn_utils::spawn_with_cancel;
 use crate::bt::storage::check::CheckPaused;
-use crate::bt::type_aliases::PeerStream;
+use crate::tasks::spawn_with_cancel;
 
 use super::{CheckKind, CheckingTorrent, Control, LiveTorrent, Torrent, TorrentState};
 

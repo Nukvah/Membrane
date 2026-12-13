@@ -5,6 +5,7 @@
 //! The table is shared (the detail view, peer exchange, connections); the download loop
 //! keeps each live peer's download side itself.
 
+use crate::pieces::BF;
 use std::{
     collections::HashSet,
     net::SocketAddr,
@@ -28,7 +29,6 @@ use crate::bt::{
     peer_wire::{WireCrypto, WriterRequest},
     piece_picker::PieceAvailability,
     stream_connect::ConnectionKind,
-    type_aliases::BF,
 };
 
 pub(crate) type PeerRx = UnboundedReceiver<WriterRequest>;
@@ -551,7 +551,7 @@ impl PeerStates {
     pub fn mark_peer_connecting(
         &self,
         addr: SocketAddr,
-    ) -> crate::bt::Result<Option<(PeerRx, PeerTx)>> {
+    ) -> crate::wire::Result<Option<(PeerRx, PeerTx)>> {
         self.with_peer_mut(addr, "connecting", |p| p.start_connecting(self))
             .ok_or(Error::BugPeerNotFound)
     }

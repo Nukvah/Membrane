@@ -57,7 +57,7 @@ pub trait PeerLink: Send {
         self: Box<Self>,
         handler: Arc<dyn WireHandler>,
         haves: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
-    ) -> BoxFuture<'static, crate::bt::Result<()>>;
+    ) -> BoxFuture<'static, crate::wire::Result<()>>;
 }
 
 /// A peer that connected to us, its handshake read.

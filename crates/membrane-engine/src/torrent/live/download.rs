@@ -17,6 +17,8 @@
 //! `LiveTorrent` so that pausing can take it back; nothing else changes it, and the
 //! rest of the engine (uploads, the detail view, stats) reads its published copy.
 
+use crate::pieces::BF;
+use std::net::SocketAddr;
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap, HashSet, VecDeque},
@@ -30,9 +32,8 @@ use tracing::{debug, error, info_span, trace, warn};
 
 use crate::bt::{
     Error,
-    peer_connection::WriterRequest,
+    peer_wire::WriterRequest,
     piece_picker::{Pick, PickRequest, PiecePicker},
-    type_aliases::{BF, FilePriorities, PeerHandle},
 };
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::pieces::Written;
@@ -47,7 +48,7 @@ use super::{
 pub(crate) enum DlEvent {
     /// The handshake is done.
     PeerUp {
-        addr: PeerHandle,
+        addr: SocketAddr,
         tx: PeerTx,
         counters: Arc<PeerCountersAtomic>,
         /// Both sides offered the fast extension.
@@ -55,48 +56,48 @@ pub(crate) enum DlEvent {
     },
     /// The connection ended.
     PeerGone {
-        addr: PeerHandle,
+        addr: SocketAddr,
     },
     /// Its pieces: a bitfield, "have all"/"have none", or an empty one when its first
     /// message was something else (BEP 3 lets a peer with nothing send no bitfield).
     Bitfield {
-        addr: PeerHandle,
+        addr: SocketAddr,
         bitfield: BF,
     },
     Have {
-        addr: PeerHandle,
+        addr: SocketAddr,
         piece: u32,
     },
     Choked {
-        addr: PeerHandle,
+        addr: SocketAddr,
     },
     Unchoked {
-        addr: PeerHandle,
+        addr: SocketAddr,
     },
     /// It wants pieces from us, or no more.
     Interest {
-        addr: PeerHandle,
+        addr: SocketAddr,
         interested: bool,
     },
     /// It won't send a block we asked for (fast extension).
     Reject {
-        addr: PeerHandle,
+        addr: SocketAddr,
         chunk: ChunkInfo,
     },
     /// Its extension handshake said how many requests it takes.
     MaxWindow {
-        addr: PeerHandle,
+        addr: SocketAddr,
         max: usize,
     },
     /// A block came: write it? `Err` drops the peer (it sent what we never asked for).
     Block {
-        addr: PeerHandle,
+        addr: SocketAddr,
         chunk: ChunkInfo,
         reply: oneshot::Sender<Result<bool, &'static str>>,
     },
     /// The block it was told to write is written (or the write failed).
     Written {
-        addr: PeerHandle,
+        addr: SocketAddr,
         chunk: ChunkInfo,
         result: anyhow::Result<()>,
     },
@@ -112,16 +113,16 @@ pub(crate) enum DlEvent {
     Refresh,
     /// Files in download order, and how many of them go first.
     FileOrder {
-        order: FilePriorities,
+        order: Vec<usize>,
         first: usize,
     },
     /// A peer to dial, new or not needed before.
     Connect {
-        addr: PeerHandle,
+        addr: SocketAddr,
     },
     /// A peer whose connection failed: dial it again after its backoff.
     Reconnect {
-        addr: PeerHandle,
+        addr: SocketAddr,
         after: Duration,
     },
 }
@@ -330,28 +331,28 @@ enum HandOver {
 pub(crate) struct DownloadLoop {
     state: Arc<LiveTorrent>,
     rx: UnboundedReceiver<DlEvent>,
-    peers: HashMap<PeerHandle, DlPeer>,
+    peers: HashMap<SocketAddr, DlPeer>,
     /// Blocks being written now.
     writing: HashSet<ChunkInfo>,
     /// Who wrote blocks of each piece not yet checked.
     /// Who wrote each block of each piece not yet checked.
-    writers: HashMap<ValidPieceIndex, Vec<Option<PeerHandle>>>,
+    writers: HashMap<ValidPieceIndex, Vec<Option<SocketAddr>>>,
     /// Pieces with blocks from several peers that failed their check: each block's writer
     /// and SHA-1 then. Once the piece passes, the blocks that differ tell who sent bad data.
     suspects: HashMap<ValidPieceIndex, Vec<WrittenBlock>>,
     /// Requests booked under a speed cap, sent when their time comes.
-    paced: VecDeque<(tokio::time::Instant, PeerHandle, ChunkInfo)>,
+    paced: VecDeque<(tokio::time::Instant, SocketAddr, ChunkInfo)>,
     finished: bool,
     choker: Box<dyn crate::bt::choke::Choker>,
     /// Peers to dial, in order, as connection slots free up.
-    dial: VecDeque<PeerHandle>,
+    dial: VecDeque<SocketAddr>,
     /// Failed peers waiting out their backoff, soonest first. Kept here rather than one
     /// sleeping task per peer: real swarms have thousands of unreachable peers.
-    reconnects: BinaryHeap<Reverse<(Instant, PeerHandle)>>,
+    reconnects: BinaryHeap<Reverse<(Instant, SocketAddr)>>,
     /// Which piece each peer fetches next, and who fetches what now.
     picker: Box<dyn PiecePicker>,
     /// Files in download order, and how many of them go first.
-    order: FilePriorities,
+    order: Vec<usize>,
     first_files: usize,
     /// Pieces in flight changed since they were last published.
     inflight_changed: bool,
@@ -363,7 +364,7 @@ impl DownloadLoop {
         state: Arc<LiveTorrent>,
         rx: UnboundedReceiver<DlEvent>,
         picker: Box<dyn PiecePicker>,
-        (order, first_files): (FilePriorities, usize),
+        (order, first_files): (Vec<usize>, usize),
     ) -> Self {
         Self {
             state: state.clone(),
@@ -385,7 +386,7 @@ impl DownloadLoop {
         }
     }
 
-    pub(crate) async fn run(mut self) -> crate::bt::Result<()> {
+    pub(crate) async fn run(mut self) -> crate::wire::Result<()> {
         self.finished = self.state.is_finished();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -410,7 +411,7 @@ impl DownloadLoop {
         }
     }
 
-    fn on_event(&mut self, ev: DlEvent) -> crate::bt::Result<()> {
+    fn on_event(&mut self, ev: DlEvent) -> crate::wire::Result<()> {
         match ev {
             DlEvent::PeerUp {
                 addr,
@@ -532,7 +533,7 @@ impl DownloadLoop {
             DlEvent::Refresh => {
                 self.finished = self.state.is_finished();
                 self.wake_idle();
-                let addrs: Vec<PeerHandle> = self.peers.keys().copied().collect();
+                let addrs: Vec<SocketAddr> = self.peers.keys().copied().collect();
                 for a in addrs {
                     self.fill(a)?;
                 }
@@ -598,7 +599,7 @@ impl DownloadLoop {
         }
     }
 
-    fn on_tick(&mut self) -> crate::bt::Result<()> {
+    fn on_tick(&mut self) -> crate::wire::Result<()> {
         self.publish_inflight();
         self.requeue_due();
         self.dial_queued();
@@ -620,7 +621,7 @@ impl DownloadLoop {
             }
         }
         let now = Instant::now();
-        let due: Vec<PeerHandle> = self
+        let due: Vec<SocketAddr> = self
             .peers
             .iter()
             .filter(|(_, p)| p.retry_at.is_some_and(|t| t <= now))
@@ -662,7 +663,7 @@ impl DownloadLoop {
         }
     }
 
-    fn on_interest(&mut self, addr: PeerHandle, interested: bool) {
+    fn on_interest(&mut self, addr: SocketAddr, interested: bool) {
         let Some(p) = self.peers.get_mut(&addr) else {
             return;
         };
@@ -704,7 +705,7 @@ impl DownloadLoop {
             );
             let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
         }
-        let unchoke: HashSet<PeerHandle> = decision.unchoke.into_iter().collect();
+        let unchoke: HashSet<SocketAddr> = decision.unchoke.into_iter().collect();
         for (addr, p) in &mut self.peers {
             let want = unchoke.contains(addr);
             if want == p.unchoked {
@@ -730,7 +731,7 @@ impl DownloadLoop {
         }
     }
 
-    fn on_choked(&mut self, addr: PeerHandle) -> crate::bt::Result<()> {
+    fn on_choked(&mut self, addr: SocketAddr) -> crate::wire::Result<()> {
         let Some(p) = self.peers.get_mut(&addr) else {
             return Ok(());
         };
@@ -759,7 +760,7 @@ impl DownloadLoop {
     /// The peer won't send a block we asked for. The piece goes back to the queue, with
     /// the rest of its requests to this peer cancelled, so that any peer can fetch what is
     /// missing.
-    fn on_reject(&mut self, addr: PeerHandle, chunk: ChunkInfo) -> crate::bt::Result<()> {
+    fn on_reject(&mut self, addr: SocketAddr, chunk: ChunkInfo) -> crate::wire::Result<()> {
         let Some(p) = self.peers.get_mut(&addr) else {
             return Ok(());
         };
@@ -777,7 +778,11 @@ impl DownloadLoop {
 
     /// Gives pieces this peer was fetching back to the queue (or to a helper). Whether any
     /// went back.
-    fn release(&mut self, addr: PeerHandle, pieces: &[ValidPieceIndex]) -> crate::bt::Result<bool> {
+    fn release(
+        &mut self,
+        addr: SocketAddr,
+        pieces: &[ValidPieceIndex],
+    ) -> crate::wire::Result<bool> {
         if pieces.is_empty() {
             return Ok(false);
         }
@@ -803,9 +808,9 @@ impl DownloadLoop {
     /// A block came from `addr`: whether its connection writes it.
     fn on_block(
         &mut self,
-        addr: PeerHandle,
+        addr: SocketAddr,
         chunk: &ChunkInfo,
-    ) -> crate::bt::Result<Result<bool, &'static str>> {
+    ) -> crate::wire::Result<Result<bool, &'static str>> {
         let Some(p) = self.peers.get_mut(&addr) else {
             return Ok(Ok(false));
         };
@@ -848,10 +853,10 @@ impl DownloadLoop {
 
     fn on_written(
         &mut self,
-        addr: PeerHandle,
+        addr: SocketAddr,
         chunk: ChunkInfo,
         result: anyhow::Result<()>,
-    ) -> crate::bt::Result<()> {
+    ) -> crate::wire::Result<()> {
         self.writing.remove(&chunk);
         if let Err(e) = result {
             error!(
@@ -926,10 +931,10 @@ impl DownloadLoop {
         result: anyhow::Result<bool>,
         elapsed: Duration,
         blocks: Option<Vec<[u8; 20]>>,
-    ) -> crate::bt::Result<()> {
+    ) -> crate::wire::Result<()> {
         let by_block = self.writers.remove(&piece).unwrap_or_default();
         // Each writer once, in the order they first wrote.
-        let mut writers: Vec<PeerHandle> = Vec::new();
+        let mut writers: Vec<SocketAddr> = Vec::new();
         for w in by_block.iter().flatten() {
             if !writers.contains(w) {
                 writers.push(*w);
@@ -977,7 +982,7 @@ impl DownloadLoop {
                 if !self.finished && self.state.is_finished() {
                     self.finished = true;
                     // Not interested in anyone any more.
-                    let addrs: Vec<PeerHandle> = self.peers.keys().copied().collect();
+                    let addrs: Vec<SocketAddr> = self.peers.keys().copied().collect();
                     for a in addrs {
                         self.fill(a)?;
                     }
@@ -1045,7 +1050,7 @@ impl DownloadLoop {
             );
             return;
         }
-        let mut blamed: Vec<PeerHandle> = Vec::new();
+        let mut blamed: Vec<SocketAddr> = Vec::new();
         for (_, who) in &bad {
             if let Some(w) = who
                 && !blamed.contains(w)
@@ -1072,7 +1077,7 @@ impl DownloadLoop {
 
     /// Asks `addr` for blocks until its window is full, picking pieces as needed, and
     /// keeps our interest in it up to date.
-    fn fill(&mut self, addr: PeerHandle) -> crate::bt::Result<()> {
+    fn fill(&mut self, addr: SocketAddr) -> crate::wire::Result<()> {
         let Some(p) = self.peers.get(&addr) else {
             return Ok(());
         };
@@ -1174,7 +1179,7 @@ impl DownloadLoop {
 
     /// Tells the peer whether we are interested: whether it has a piece we need. Returns
     /// that.
-    fn update_interest(&mut self, addr: PeerHandle) -> crate::bt::Result<bool> {
+    fn update_interest(&mut self, addr: SocketAddr) -> crate::wire::Result<bool> {
         let Some(p) = self.peers.get_mut(&addr) else {
             return Ok(false);
         };
@@ -1204,7 +1209,7 @@ impl DownloadLoop {
     }
 
     /// Gives `addr` its next piece; false if there is none (it looks again later).
-    fn next_piece(&mut self, addr: PeerHandle) -> crate::bt::Result<bool> {
+    fn next_piece(&mut self, addr: SocketAddr) -> crate::wire::Result<bool> {
         let Some(p) = self.peers.get_mut(&addr) else {
             return Ok(false);
         };
@@ -1332,7 +1337,7 @@ impl DownloadLoop {
     /// fetchers that would get it later are cancelled.
     fn hand_over(
         &mut self,
-        addr: PeerHandle,
+        addr: SocketAddr,
         piece: ValidPieceIndex,
         chunk: &ChunkInfo,
     ) -> HandOver {
@@ -1407,7 +1412,7 @@ fn block_hashes(state: &LiveTorrent, piece: ValidPieceIndex) -> Option<Vec<[u8; 
         .iter_chunk_infos(piece)
         .map(|c| {
             let buf = &mut buf[..c.size as usize];
-            ops.read_chunk(PeerHandle::from(([0, 0, 0, 0], 0)), &c, buf)
+            ops.read_chunk(SocketAddr::from(([0, 0, 0, 0], 0)), &c, buf)
                 .ok()?;
             Some(crate::meta::sha1::sha1(buf))
         })
@@ -1415,13 +1420,13 @@ fn block_hashes(state: &LiveTorrent, piece: ValidPieceIndex) -> Option<Vec<[u8; 
 }
 
 /// A block of a failed piece: who wrote it, and its SHA-1.
-type WrittenBlock = (Option<PeerHandle>, [u8; 20]);
+type WrittenBlock = (Option<SocketAddr>, [u8; 20]);
 
 /// The blocks of a failed copy that differ from the good one, with who wrote them.
 fn differing_blocks(
     earlier: &[WrittenBlock],
     good: &[[u8; 20]],
-) -> Vec<(usize, Option<PeerHandle>)> {
+) -> Vec<(usize, Option<SocketAddr>)> {
     earlier
         .iter()
         .zip(good)
@@ -1437,8 +1442,8 @@ mod tests {
 
     #[test]
     fn the_block_that_changed_names_its_sender() {
-        let starfall: PeerHandle = "10.0.0.1:6881".parse().unwrap();
-        let moonforge: PeerHandle = "10.0.0.2:6881".parse().unwrap();
+        let starfall: SocketAddr = "10.0.0.1:6881".parse().unwrap();
+        let moonforge: SocketAddr = "10.0.0.2:6881".parse().unwrap();
         let earlier = [
             (Some(starfall), [1; 20]),
             (Some(moonforge), [9; 20]),

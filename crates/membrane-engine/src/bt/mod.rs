@@ -8,46 +8,36 @@
 
 #![warn(clippy::cast_possible_truncation)]
 
-pub mod api;
-pub(crate) mod api_error;
 pub(crate) mod bitv;
 pub mod bitv_factory;
 pub mod choke;
 pub(crate) mod create_torrent_file;
-pub(crate) mod error;
 pub mod exchange;
-pub mod file_info;
 pub(crate) mod file_ops;
 pub mod limits;
 pub(crate) mod listen;
 pub mod membrane;
-pub(crate) mod peer_connection;
 pub mod peer_wire;
 pub mod piece_picker;
 pub mod session_persistence;
-pub mod spawn_utils;
 
 pub mod storage;
 pub(crate) mod stream_connect;
 pub mod trackers;
-pub(crate) mod type_aliases;
-pub mod vectored_traits;
 
-pub use error::{Error, Result};
+pub use crate::wire::{Error, Result};
 
+pub use crate::meta::FileInfos;
 pub(crate) use crate::session::Session;
 pub use crate::torrent::{
     Torrent, TorrentHandle, TorrentMetadata, TorrentShared, TorrentState, TorrentStats,
     TorrentStatsState,
 };
-pub use api_error::{ApiError, WithStatus, WithStatusError};
+pub use crate::wire::PeerConnectionOptions;
 pub use create_torrent_file::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub use dht;
 pub use listen::{ListenerMode, ListenerOptions};
-pub use peer_connection::PeerConnectionOptions;
-pub use spawn_utils::spawn as librqbit_spawn;
 pub use stream_connect::ConnectionOptions;
-pub use type_aliases::FileInfos;
 
 pub use crate::meta::{
     FileDetails, FileDetailsAttrs, Id20, Magnet, TorrentFile, TorrentInfo, generate_azureus_style,

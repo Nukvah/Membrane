@@ -1,17 +1,13 @@
 //! Peers that connect to us: which torrent they want, and the listeners.
 
+use crate::wire::io::{BoxAsyncReadVectored, BoxAsyncWrite};
 use std::{
     net::SocketAddr,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
-use crate::bt::{
-    exchange::IncomingPeer,
-    listen::Accept,
-    stream_connect::ConnectionKind,
-    type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
-};
+use crate::bt::{exchange::IncomingPeer, listen::Accept, stream_connect::ConnectionKind};
 use crate::meta::Id20;
 use crate::torrent::LiveTorrent;
 use anyhow::{Context, bail};

@@ -20,6 +20,7 @@ mod torrents;
 
 pub use add::{AddTorrent, AddTorrentOptions, AddTorrentResponse, ListOnlyResponse};
 
+use crate::torrent::PeerStream;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -32,22 +33,20 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::spawn_utils::spawn_with_cancel;
 use crate::bt::trackers::Trackers;
 use crate::bt::{
-    api::TorrentIdOrHash,
     bitv_factory::BitVFactory,
     limits::{LimitsConfig, Traffic, TrafficFactory},
     listen::ListenerOptions,
-    peer_connection::PeerConnectionOptions,
     session_persistence::SessionPersistenceStore,
-    spawn_utils::BlockingSpawner,
     storage::BoxStorageFactory,
     stream_connect::{ConnectionKind, ConnectionOptions, StreamConnector},
-    type_aliases::PeerStream,
 };
 use crate::meta::Id20;
+use crate::tasks::BlockingSpawner;
+use crate::tasks::spawn_with_cancel;
 use crate::torrent::{TorrentHandle, TorrentMetadata};
+use crate::wire::PeerConnectionOptions;
 use dht::{Dht, DhtPersistenceConfig};
 use librqbit_lsd::LocalServiceDiscovery;
 use parking_lot::RwLock;
@@ -55,6 +54,25 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::debug;
 
 pub type TorrentId = usize;
+
+/// A torrent named by its id in the list or by its info hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TorrentIdOrHash {
+    Id(TorrentId),
+    Hash(Id20),
+}
+
+impl From<TorrentId> for TorrentIdOrHash {
+    fn from(id: TorrentId) -> Self {
+        Self::Id(id)
+    }
+}
+
+impl From<Id20> for TorrentIdOrHash {
+    fn from(hash: Id20) -> Self {
+        Self::Hash(hash)
+    }
+}
 
 #[derive(Default)]
 pub struct SessionDatabase {

@@ -1,4 +1,5 @@
 // Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.
+use crate::wire::io::{BoxAsyncReadVectored, BoxAsyncWrite};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::bail;
@@ -7,10 +8,7 @@ use librqbit_utp::UtpSocketUdp;
 use serde::Serialize;
 use tracing::debug;
 
-use crate::bt::{
-    Error, PeerConnectionOptions, Result,
-    type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
-};
+use crate::bt::{Error, PeerConnectionOptions, Result};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub enum ConnectionKind {

@@ -1,9 +1,9 @@
 //! A checked torrent that isn't talking to peers: its files and piece map, ready to go live.
 
+use crate::torrent::FileStorage;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::bt::type_aliases::FileStorage;
 use crate::pieces::{PieceMap, Totals};
 
 use super::{TorrentMetadata, TorrentShared};

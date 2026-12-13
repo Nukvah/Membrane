@@ -33,7 +33,7 @@ pub(crate) type UploadTx = tokio::sync::mpsc::UnboundedSender<UploadRequest>;
 pub(super) async fn run(
     state: Arc<LiveTorrent>,
     mut rx: UnboundedReceiver<UploadRequest>,
-) -> crate::bt::Result<()> {
+) -> crate::wire::Result<()> {
     while let Some(r) = rx.recv().await {
         let Some(len) = NonZeroU32::new(r.chunk.size) else {
             continue;
