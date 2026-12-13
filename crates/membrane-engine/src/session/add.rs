@@ -528,7 +528,7 @@ impl Session {
                 metadata.clone(),
                 only_files.clone(),
                 storage,
-                false,
+                crate::bt::torrent_state::initializing::CheckKind::Saved,
             ));
             let handle = Arc::new(ManagedTorrent {
                 locked: RwLock::new(ManagedTorrentLocked {

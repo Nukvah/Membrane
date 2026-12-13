@@ -1248,7 +1248,10 @@ impl PeerFlowControl {
         self.measure_start = now;
         self.measure_bytes = 0;
         let old = self.request_window;
-        self.request_window = ((self.rate * REQUEST_QUEUE_SECS / 16384.0).ceil() as usize)
+        // A float-to-int `as` saturates, and the clamp bounds it anyway.
+        #[allow(clippy::cast_possible_truncation)]
+        let wanted = (self.rate * REQUEST_QUEUE_SECS / 16384.0).ceil() as usize;
+        self.request_window = wanted
             .clamp(MIN_REQUEST_WINDOW, self.max_window.max(MIN_REQUEST_WINDOW));
         self.request_window > old
     }
@@ -2223,7 +2226,7 @@ impl PeerHandler {
         self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
         if self
             .lock_flow_control("measure peer speed")
-            .on_block(piece.len() as u32)
+            .on_block(u32::try_from(piece.len()).unwrap_or(u32::MAX))
         {
             self.notify_request_slots_changed();
         }

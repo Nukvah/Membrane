@@ -22,6 +22,19 @@ use crate::bt::{
 
 use super::{ManagedTorrentShared, TorrentMetadata, paused::TorrentStatePaused};
 
+/// How a check starts out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckKind {
+    /// A normal start: trust the saved pieces after a spot check.
+    Saved,
+    /// Resuming a torrent stopped by an error (a write failing on a full disk, files gone):
+    /// the saved pieces still count if their files are there and pass the spot check, so a
+    /// passing error doesn't cost a full check of a big torrent. Files gone: full check.
+    AfterError,
+    /// The user asked for a recheck: every piece from scratch.
+    Full,
+}
+
 pub struct TorrentStateInitializing {
     pub(crate) files: FileStorage,
     pub(crate) shared: Arc<ManagedTorrentShared>,
@@ -30,7 +43,7 @@ pub struct TorrentStateInitializing {
     pub(crate) checked_bytes: AtomicU64,
     pause_requested: AtomicBool,
     check_running: AtomicBool,
-    previously_errored: bool,
+    kind: CheckKind,
     /// The peers of a start asked for while the check ran, used when it ends.
     pub(crate) pending_peer_rx: parking_lot::Mutex<Option<crate::bt::type_aliases::PeerStream>>,
 }
@@ -41,7 +54,7 @@ impl TorrentStateInitializing {
         metadata: Arc<TorrentMetadata>,
         only_files: Option<Vec<usize>>,
         files: FileStorage,
-        previously_errored: bool,
+        kind: CheckKind,
     ) -> Self {
         Self {
             shared,
@@ -51,7 +64,7 @@ impl TorrentStateInitializing {
             checked_bytes: AtomicU64::new(0),
             pause_requested: AtomicBool::new(false),
             check_running: AtomicBool::new(false),
-            previously_errored,
+            kind,
             pending_peer_rx: Default::default(),
         }
     }
@@ -150,10 +163,16 @@ impl TorrentStateInitializing {
         drop(session);
         let renamed = self.shared.membrane_renamed_files();
         let folder = self.shared.output_folder();
-        let have_pieces = if self.previously_errored {
-            if let Err(e) = bitv_factory.clear(id).await {
-                warn!(id=?self.shared.id, info_hash = ?self.shared.info_hash, error=?e, "error clearing bitfield");
+        let clear = |why: &'static str| {
+            let bitv_factory = bitv_factory.clone();
+            async move {
+                if let Err(e) = bitv_factory.clear(id).await {
+                    warn!(id=?self.shared.id, info_hash = ?self.shared.info_hash, error=?e, "error clearing bitfield ({why})");
+                }
             }
+        };
+        let mut have_pieces = if self.kind == CheckKind::Full {
+            clear("full check").await;
             None
         } else {
             bitv_factory
@@ -167,7 +186,16 @@ impl TorrentStateInitializing {
         // rechecking and downloading everything again. Resuming after the error does
         // the full check.
         if let Some(hp) = have_pieces.as_ref() {
-            checker.ensure_files_present(&self.check_context(&folder, &renamed), hp.as_slice())?;
+            let present = checker.ensure_files_present(&self.check_context(&folder, &renamed), hp.as_slice());
+            match (present, self.kind) {
+                (Ok(()), _) => {}
+                (Err(e), CheckKind::AfterError) => {
+                    info!("resuming after an error with files gone ({e:#}): full check");
+                    clear("files gone").await;
+                    have_pieces = None;
+                }
+                (Err(e), _) => return Err(e),
+            }
         }
 
         let have_pieces = self
