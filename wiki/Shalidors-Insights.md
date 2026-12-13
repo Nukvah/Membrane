@@ -25,9 +25,6 @@ Still from librqbit:
 | Sockets: listening and connecting, IPv4 and IPv6 | `bt/listen.rs`, `bt/stream_connect.rs`, `librqbit-dualstack-sockets` | 450 lines + crate |
 | Creating .torrent files | `bt/create_torrent_file.rs` | 330 lines |
 | Smaller glue: API names, errors, stats, spawn helpers | the rest of `bt/` | 1,900 lines |
-| Torrent files, info hashes, magnet links, lengths | `librqbit-core` | crate |
-| Bencode, byte buffers | `librqbit-bencode`, `librqbit-buffers`, `librqbit-clone-to-owned` | crates |
-| SHA-1 | `librqbit-sha1-wrapper` | crate |
 | DHT, local discovery, UPnP, uTP | `librqbit-dht`, `librqbit-lsd`, `librqbit-upnp`, `librqbit-utp` | crates |
 
 Shalidor's Insights replaces everything in that table except DHT and uTP, which are large,
@@ -121,14 +118,24 @@ Bench: gate same as main on all 8 scenarios (2 runs per seed), load test 14.7 MB
 `many` PSS about 13.5 MiB (main 14.7). Interop with qBittorrent 5.3 and Transmission 4.1
 passes with encryption off and required.
 
-### 4. Own torrent and magnet types
+### 4. Own torrent and magnet types (done)
 
-- Info hash, piece and block lengths, the parsed .torrent (files, pieces, trackers, private
-  flag), magnet links, SHA-1 (on the `sha1` or `ring` crate directly).
-- Torrent creation (`bt/create_torrent_file.rs`) rewritten on top of it.
-- Drop `librqbit-core` and `librqbit-sha1-wrapper` from the engine and `membrane-core`.
+- `meta/`: the info hash (`Id20`), piece and block lengths, the parsed .torrent, magnet
+  links, peer ids, and SHA-1 on `ring`. A `TorrentInfo` keeps the raw info dict and points
+  into it, so names and paths are decoded only when asked for (a few bytes per file).
+- Torrent creation writes its files with the own bencode writer and reads them back to check.
+- `librqbit-core`, `librqbit-sha1-wrapper`, `librqbit-bencode`, `librqbit-buffers` and
+  `librqbit-clone-to-owned` are gone from the engine and `membrane-core`. `librqbit-dht` and
+  `librqbit-lsd` still bring `librqbit-core` along; the DHT and LSD calls convert the id.
+- Two changes on purpose: junk after the end of a .torrent file is ignored (it was refused),
+  and a torrent with fewer piece hashes than pieces is refused at once (it failed later).
 
-Bench: all must not regress. Tests: every .torrent in the test data parses the same as before.
+Tests: there is no .torrent in the test data, so 50,000 generated ones (single files,
+folders, padding files, legacy encodings, broken paths, damaged bytes) were read by both
+parsers: same result for all of them apart from the trailing junk above.
+Bench: gate same as main on all 8 scenarios (2 runs per seed), load test 13.3 MB (main 15.3),
+`many` PSS about 12.8 MiB (main 14.7). Interop with qBittorrent and Transmission passes with
+encryption allowed and required.
 
 ### 5. Own piece state: blocks, not pieces
 
