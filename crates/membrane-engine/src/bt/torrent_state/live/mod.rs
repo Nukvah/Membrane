@@ -49,8 +49,7 @@ pub mod stats;
 
 use std::{
     borrow::Cow,
-    cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     net::{IpAddr, SocketAddr},
     num::NonZeroU32,
     sync::{
@@ -70,7 +69,7 @@ use crate::wire::msg::{
 };
 use tokio::sync::{
     Notify, OwnedSemaphorePermit, Semaphore,
-    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    mpsc::unbounded_channel,
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, debug_span, info, trace, warn};
@@ -210,15 +209,6 @@ pub struct TorrentStateLive {
     // Same, across all torrents of the session (if the session sets a total limit).
     global_peer_semaphore: Option<Arc<Semaphore>>,
 
-    // Dead peers waiting for their backoff to pass, ordered by when to retry them.
-    // One task drains this queue, instead of one sleeping task per dead peer
-    // (real swarms have thousands of unreachable peers, and each task cost ~2.5 KB).
-    reconnect_queue: Mutex<BinaryHeap<Reverse<(Instant, SocketAddr)>>>,
-    reconnect_notify: Notify,
-
-    // The queue for peer manager to connect to them.
-    peer_queue_tx: UnboundedSender<SocketAddr>,
-
     finished_notify: Notify,
 
     /// Where peer connections send what they hear (see `download`).
@@ -268,7 +258,6 @@ impl TorrentStateLive {
         fatal_errors_tx: tokio::sync::oneshot::Sender<anyhow::Error>,
         cancellation_token: CancellationToken,
     ) -> anyhow::Result<Arc<Self>> {
-        let (peer_queue_tx, peer_queue_rx) = unbounded_channel();
         let (dl_tx, dl_rx) = unbounded_channel();
         let session = paused
             .shared
@@ -327,11 +316,8 @@ impl TorrentStateLive {
                 paused.shared.options.peer_limit.unwrap_or(128),
             )),
             global_peer_semaphore: session.global_peer_semaphore.clone(),
-            reconnect_queue: Mutex::new(BinaryHeap::new()),
-            reconnect_notify: Notify::new(),
             dl_tx,
             bad_data: Mutex::new(HashMap::new()),
-            peer_queue_tx,
             finished_notify: Notify::new(),
             down_speed_estimator,
             up_speed_estimator,
@@ -399,18 +385,6 @@ impl TorrentStateLive {
                     }
                 }
             },
-        );
-
-        state.spawn(
-            debug_span!(parent: state.shared.span.clone(), "peer_adder"),
-            format!("[{}]peer_adder", state.shared.id),
-            state.clone().task_peer_adder(peer_queue_rx),
-        );
-
-        state.spawn(
-            debug_span!(parent: state.shared.span.clone(), "reconnect_scheduler"),
-            format!("[{}]reconnect_scheduler", state.shared.id),
-            state.clone().task_reconnect_scheduler(),
         );
 
         state.spawn(
@@ -781,115 +755,6 @@ impl TorrentStateLive {
         })
     }
 
-    async fn acquire_peer_permit(&self) -> crate::bt::Result<PeerPermit> {
-        let torrent = self.peer_semaphore.clone().acquire_owned().await?;
-        let global = match &self.global_peer_semaphore {
-            Some(g) => Some(g.clone().acquire_owned().await?),
-            None => None,
-        };
-        Ok(PeerPermit {
-            _torrent: torrent,
-            _global: global,
-        })
-    }
-
-    fn schedule_reconnect(&self, addr: SocketAddr, after: Duration) {
-        self.reconnect_queue
-            .lock()
-            .push(Reverse((Instant::now() + after, addr)));
-        self.reconnect_notify.notify_one();
-    }
-
-    /// Moves dead peers back to the connect queue once their backoff has passed.
-    async fn task_reconnect_scheduler(self: Arc<Self>) -> crate::bt::Result<()> {
-        loop {
-            let next = self
-                .reconnect_queue
-                .lock()
-                .peek()
-                .map(|Reverse((at, _))| *at);
-            match next {
-                None => self.reconnect_notify.notified().await,
-                Some(at) => {
-                    tokio::select! {
-                        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(at)) => {}
-                        _ = self.reconnect_notify.notified() => continue,
-                    }
-                }
-            }
-
-            let now = Instant::now();
-            loop {
-                let addr = {
-                    let mut q = self.reconnect_queue.lock();
-                    match q.peek() {
-                        Some(Reverse((at, _))) if *at <= now => q.pop().map(|Reverse((_, a))| a),
-                        _ => None,
-                    }
-                };
-                let Some(handle) = addr else { break };
-                let should_requeue = self
-                    .peers
-                    .with_peer_mut(handle, "dead_to_queued", |peer| match peer.get_state() {
-                        PeerState::Dead => {
-                            peer.set_state(PeerState::Queued, &self.peers);
-                            true
-                        }
-                        // Peer reconnected (e.g. via incoming connection) while we were
-                        // waiting, or isn't needed any more.
-                        PeerState::Live(_)
-                        | PeerState::Connecting(_)
-                        | PeerState::Queued
-                        | PeerState::NotNeeded => false,
-                    })
-                    .unwrap_or(false);
-                if should_requeue {
-                    self.peer_queue_tx
-                        .send(handle)
-                        .ok()
-                        .ok_or(Error::TorrentIsNotLive)?;
-                }
-            }
-        }
-    }
-
-    async fn task_peer_adder(
-        self: Arc<Self>,
-        mut peer_queue_rx: UnboundedReceiver<SocketAddr>,
-    ) -> crate::bt::Result<()> {
-        let state = self;
-        loop {
-            let addr = peer_queue_rx.recv().await.ok_or(Error::TorrentIsNotLive)?;
-            let session = state
-                .shared
-                .session
-                .upgrade()
-                .ok_or(Error::SessionDestroyed)?;
-
-            if session.ipv4_only && addr.is_ipv6() {
-                debug!(?addr, "skipping ipv6 peer (ipv4_only=true)");
-                continue;
-            }
-
-            if addr.port() == 0 {
-                debug!(?addr, "skipping peer with port 0");
-                continue;
-            }
-
-            if state.is_banned(addr.ip()) {
-                debug!(?addr, "skipping peer that sent bad data");
-                continue;
-            }
-
-            let permit = state.acquire_peer_permit().await?;
-            state.spawn(
-                debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
-                format!("[{}][addr={addr}]manage_peer", state.shared.id),
-                state.clone().task_manage_outgoing_peer(addr, permit),
-            );
-        }
-    }
-
     pub fn torrent(&self) -> &ManagedTorrentShared {
         &self.shared
     }
@@ -977,8 +842,8 @@ impl TorrentStateLive {
             None => return Ok(false),
         };
 
-        self.peer_queue_tx
-            .send(addr)
+        self.dl_tx
+            .send(DlEvent::Connect { addr })
             .ok()
             .ok_or(Error::TorrentIsNotLive)?;
         Ok(true)
@@ -1142,7 +1007,7 @@ impl TorrentStateLive {
             .states
             .iter_mut()
             .filter_map(|mut p| p.value_mut().reconnect_not_needed_peer(&self.peers))
-            .map(|socket_addr| self.peer_queue_tx.send(socket_addr))
+            .map(|addr| self.dl_tx.send(DlEvent::Connect { addr }))
             .take_while(|r| r.is_ok())
             .last();
     }
@@ -1553,7 +1418,10 @@ impl PeerHandler {
 
         if let Some(dur) = backoff {
             trace!(peer = ?handle, ?dur, "will retry peer");
-            self.state.schedule_reconnect(handle, dur);
+            self.dl(DlEvent::Reconnect {
+                addr: handle,
+                after: dur,
+            });
         } else {
             debug!("dropping peer, backoff exhausted");
             self.state.peers.drop_peer(handle);

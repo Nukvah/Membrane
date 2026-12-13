@@ -6,12 +6,16 @@
   every peer's download side: what each peer has, whether it chokes us, the blocks asked of
   it, its speed and request window, the piece it works on. It alone writes the piece state
   (`PieceTracker` in `TorrentStateLocked`), picks pieces and sends requests and cancels.
+  It also runs the choke rounds (each peer's interest and whether we unchoke it; the
+  upload side reads that from the peer's counters) and dials peers: new ones as connection
+  slots free up, failed ones again after their backoff.
 - **Peer connections** (`manage_incoming_peer` / `manage_peer`) read and write their
   socket. What the peer says about its pieces and its choking, and each block it sends,
   goes to the loop as a `DlEvent`, in order. A block is written by its connection, once the
   loop said yes (`DlEvent::Block`), then reported (`DlEvent::Written`).
 - **The rest** (detail view, uploads, stats, pausing) reads the published state through
-  `lock_read`. Uploads, choking and the peer table (`peers`) are not in the loop yet.
+  `lock_read`. The peer table (`peers`) is still shared, for the detail view, peer
+  exchange and the connection states.
 
 ## Piece states
 
