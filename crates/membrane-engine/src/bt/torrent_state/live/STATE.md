@@ -4,8 +4,8 @@
 
 - **The download loop** (`download.rs`), one task per torrent, owns the piece state and
   every peer's download side: what each peer has, whether it chokes us, the blocks asked of
-  it, its speed and request window, the piece it works on. It alone writes the piece state
-  (`PieceTracker` in `TorrentStateLocked`), picks pieces and sends requests and cancels.
+  it, its speed and request window, the piece it works on. It alone changes the piece map
+  (`crate::pieces::PieceMap`) and the picker, picks pieces and sends requests and cancels.
   It also runs the choke rounds (each peer's interest and whether we unchoke it; the
   upload side reads that from the peer's counters) and dials peers: new ones as connection
   slots free up, failed ones again after their backoff.
@@ -13,8 +13,9 @@
   socket. What the peer says about its pieces and its choking, and each block it sends,
   goes to the loop as a `DlEvent`, in order. A block is written by its connection, once the
   loop said yes (`DlEvent::Block`), then reported (`DlEvent::Written`).
-- **The rest** (detail view, uploads, stats, pausing) reads the published state through
-  `lock_read`. The peer table (`peers`) is still shared, for the detail view, peer
+- **The rest** (detail view, uploads, bitfields, stats) reads the map's published copy
+  (`Published`: atomics, no lock). The map itself sits behind a mutex that only the loop,
+  pausing, picking files and saving the bitfield take; peers never do. The peer table (`peers`) is still shared, for the detail view, peer
   exchange and the connection states.
 
 ## Piece states
@@ -23,9 +24,10 @@ A piece is in exactly one of:
 
 ```
 have[piece]                  COMPLETED (checked)
-picker holds it              IN_FLIGHT: one holder, maybe helpers
-queue_pieces[piece]          QUEUED (wanted, not in flight)
-none of the above            NOT_NEEDED, or being checked
+taken[piece], picker has it  IN_FLIGHT: one holder, maybe helpers
+taken[piece], all written    being checked
+queued[piece]                QUEUED (wanted, not in flight)
+none of the above            NOT_NEEDED
 ```
 
 A block is written once: the loop keeps the blocks being written, and accepts a block only
@@ -46,4 +48,6 @@ and only if it is neither written nor being written.
 - **Peer gone / choked without the fast extension / reject**: its pieces go back to the
   queue, or to a helper.
 - **Pause**: the loop is cancelled; in-flight pieces go back to the queue, written blocks
-  are kept.
+  are kept (those of a piece being checked are not: the check's answer is lost).
+- **Files picked**: the map's wanted pieces change under its mutex; taken pieces stay off
+  the queue. Then peers are looked at again (`DlEvent::Refresh`).

@@ -73,9 +73,6 @@ pub enum Error {
     #[error("peer task is dead")]
     PeerTaskDead,
 
-    #[error("chunk tracker empty, torrent was paused")]
-    ChunkTrackerEmpty,
-
     #[error("semaphore closed")]
     SemaphoreAcquireError(
         #[from]

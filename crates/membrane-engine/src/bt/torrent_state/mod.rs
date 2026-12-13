@@ -656,26 +656,21 @@ impl ManagedTorrent {
                 }
                 ManagedTorrentState::Paused(p) => {
                     resp.state = S::Paused;
-                    let hns = p.hns();
+                    let hns = p.totals();
                     resp.total_bytes = hns.total();
                     resp.progress_bytes = hns.progress();
                     resp.finished = hns.finished();
-                    resp.file_progress = p.chunk_tracker.per_file_have_bytes().to_owned();
+                    resp.file_progress = p.pieces.per_file().to_owned();
                 }
                 ManagedTorrentState::Live(l) => {
                     resp.state = S::Live;
                     let live_stats = LiveStats::from(l.as_ref());
-                    let hns = l.get_hns().unwrap_or_default();
+                    let hns = l.totals();
                     resp.total_bytes = hns.total();
                     resp.progress_bytes = hns.progress();
                     resp.finished = hns.finished();
                     resp.uploaded_bytes = l.get_uploaded_bytes();
-                    resp.file_progress = l
-                        .lock_read("file_progress")
-                        .get_chunks()
-                        .ok()
-                        .map(|c| c.per_file_have_bytes().to_owned())
-                        .unwrap_or_default();
+                    resp.file_progress = l.published.per_file();
                     resp.live = Some(live_stats);
                 }
                 ManagedTorrentState::Error(e) => {

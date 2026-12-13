@@ -6,10 +6,9 @@
 // There are many tasks cooperating to download the torrent. Tasks communicate both with message passing
 // and shared memory.
 //
-// ### Shared locked state
-// Shared state is access by almost all actors through RwLocks.
-//
-// There's one source of truth (TorrentStateLocked) for which chunks we have, need, and what peers are we waiting them from.
+// ### Piece state
+// The download loop owns the piece map (`crate::pieces`): which pieces we have and want,
+// and which blocks are written. Everyone else reads its published copy, without a lock.
 //
 // Peer states that are important to the outsiders (tasks other than manage_peer) are in a sharded hash-map (DashMap)
 //
@@ -62,7 +61,7 @@ use std::{
 use anyhow::Context;
 use crate::bt::{spawn_utils::spawn_with_cancel, speed_estimator::SpeedEstimator};
 use crate::meta::{CHUNK_SIZE, ChunkInfo, Id20, Lengths, ValidPieceIndex};
-use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
     UtMetadata, UtPex,
@@ -76,18 +75,17 @@ use tracing::{Instrument, debug, debug_span, info, trace, warn};
 
 use crate::bt::{
     Error,
-    chunk_tracker::{ChunkTracker, HaveNeededSelected},
     file_ops::FileOps,
     limits::Traffic,
     peer_connection::{PeerConnectionOptions, WriterRequest},
     peer_wire::{BoxFuture, WireHandler, WirePeer},
-    piece_tracker::PieceTracker,
     session_stats::SessionStats,
     storage::OutsideChange,
     stream_connect::ConnectionKind,
     torrent_state::{peer::Peer, utils::atomic_inc},
     type_aliases::{BF, FilePriorities, FileStorage, PeerHandle},
 };
+use crate::pieces::{PieceMap, Published, Totals, Verified};
 use crate::session::CheckedIncomingConnection;
 
 use self::{
@@ -103,7 +101,7 @@ use self::{
 use super::{
     ManagedTorrentShared, TorrentMetadata,
     paused::TorrentStatePaused,
-    utils::{TimedExistence, timeit},
+    utils::TimedExistence,
 };
 
 /// The order files are downloaded in. High priority files first (in the
@@ -129,57 +127,6 @@ fn make_piece_bitfield(lengths: &Lengths) -> BF {
     BF::from_boxed_slice(vec![0; lengths.piece_bitfield_bytes()].into_boxed_slice())
 }
 
-pub(crate) struct TorrentStateLocked {
-    // Coordinates piece state: what chunks we have, need, and what pieces are in-flight.
-    // If this is None, the torrent was paused, and this live state is useless, and needs to be dropped.
-    pub(crate) pieces: Option<PieceTracker>,
-
-    // The sorted file list in which order to download them.
-    file_priorities: FilePriorities,
-    // How many of them are files to fetch first.
-    membrane_first_files: usize,
-
-    // If this is None, then it was already used
-    fatal_errors_tx: Option<tokio::sync::oneshot::Sender<anyhow::Error>>,
-
-    unflushed_bitv_bytes: u64,
-}
-
-impl TorrentStateLocked {
-    pub(crate) fn get_chunks(&self) -> crate::bt::Result<&ChunkTracker> {
-        self.pieces
-            .as_ref()
-            .map(|p| p.chunks())
-            .ok_or(Error::ChunkTrackerEmpty)
-    }
-
-    pub(crate) fn get_pieces(&self) -> crate::bt::Result<&PieceTracker> {
-        self.pieces.as_ref().ok_or(Error::ChunkTrackerEmpty)
-    }
-
-    pub(crate) fn get_pieces_mut(&mut self) -> crate::bt::Result<&mut PieceTracker> {
-        self.pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)
-    }
-
-    fn try_flush_bitv(&mut self, shared: &ManagedTorrentShared, flush_async: bool) {
-        if self.unflushed_bitv_bytes == 0 {
-            return;
-        }
-        trace!("trying to flush bitfield");
-        if let Some(Err(e)) = self
-            .pieces
-            .as_mut()
-            .map(|pt| pt.flush_have_pieces(flush_async))
-        {
-            warn!(id=?shared.id, info_hash = ?shared.info_hash, "error flushing bitfield: {e:#}");
-        } else {
-            trace!("flushed bitfield");
-            self.unflushed_bitv_bytes = 0;
-        }
-    }
-}
-
-const FLUSH_BITV_EVERY_BYTES: u64 = 16 * 1024 * 1024;
 
 /// How often to close idle file handles and look for files other programs
 /// deleted or changed, and how long a file must go unused before its handle is closed,
@@ -197,7 +144,13 @@ pub struct TorrentStateLive {
     peers: PeerStates,
     pub(crate) shared: Arc<ManagedTorrentShared>,
     metadata: Arc<TorrentMetadata>,
-    _locked: RwLock<TorrentStateLocked>,
+    /// The piece map, while the torrent runs. Only the download loop changes it; pausing
+    /// takes it, and the bitfield is saved through it. Peers never lock it.
+    pieces: Mutex<Option<PieceMap>>,
+    /// What everyone else reads of the piece map.
+    pub(crate) published: Arc<Published>,
+    // If this is None, then it was already used
+    fatal_errors_tx: Mutex<Option<tokio::sync::oneshot::Sender<anyhow::Error>>>,
 
     pub(crate) files: FileStorage,
 
@@ -268,8 +221,9 @@ impl TorrentStateLive {
         let down_speed_estimator = SpeedEstimator::default();
         let up_speed_estimator = SpeedEstimator::default();
 
-        let have_bytes = paused.chunk_tracker.get_hns().have_bytes;
-        let lengths = *paused.chunk_tracker.get_lengths();
+        let have_bytes = paused.pieces.totals().have_bytes;
+        let lengths = *paused.pieces.lengths();
+        let published = paused.pieces.published().clone();
 
         // Files marked high priority first, then the rest by name.
         let (file_priorities, membrane_first_files) = membrane_file_order(
@@ -299,13 +253,9 @@ impl TorrentStateLive {
                 live_outgoing_peers: Default::default(),
                 availability: Some(availability),
             },
-            _locked: RwLock::new(TorrentStateLocked {
-                pieces: Some(PieceTracker::new(paused.chunk_tracker, picker)),
-                file_priorities,
-                membrane_first_files,
-                fatal_errors_tx: Some(fatal_errors_tx),
-                unflushed_bitv_bytes: 0,
-            }),
+            pieces: Mutex::new(Some(*paused.pieces)),
+            published,
+            fatal_errors_tx: Mutex::new(Some(fatal_errors_tx)),
             files: paused.files,
             stats: AtomicStats {
                 have_bytes: AtomicU64::new(have_bytes),
@@ -331,7 +281,13 @@ impl TorrentStateLive {
         state.spawn(
             debug_span!(parent: state.shared.span.clone(), "download"),
             format!("[{}]download", state.shared.id),
-            download::DownloadLoop::new(state.clone(), dl_rx).run(),
+            download::DownloadLoop::new(
+                state.clone(),
+                dl_rx,
+                picker,
+                (file_priorities, membrane_first_files),
+            )
+            .run(),
         );
 
         state.spawn(
@@ -348,10 +304,7 @@ impl TorrentStateLive {
                         let now = Instant::now();
                         let stats = state.stats_snapshot();
                         let fetched = stats.fetched_bytes;
-                        let remaining = state
-                            .lock_read("get_remaining_bytes")
-                            .get_chunks()?
-                            .get_remaining_bytes();
+                        let remaining = state.published.totals().needed_bytes;
                         state
                             .down_speed_estimator
                             .add_snapshot(fetched, Some(remaining), now);
@@ -772,17 +725,10 @@ impl TorrentStateLive {
         FileOps::new(&self.metadata.info, &*self.files, &self.metadata.file_infos)
     }
 
-    pub(crate) fn lock_read(
-        &self,
-        reason: &'static str,
-    ) -> TimedExistence<RwLockReadGuard<'_, TorrentStateLocked>> {
-        TimedExistence::new(timeit(reason, || self._locked.read()), reason)
-    }
-    pub(crate) fn lock_write(
-        &self,
-        reason: &'static str,
-    ) -> TimedExistence<RwLockWriteGuard<'_, TorrentStateLocked>> {
-        TimedExistence::new(timeit(reason, || self._locked.write()), reason)
+    /// The piece map, for the download loop. `Err` once the torrent is paused.
+    pub(crate) fn pieces(&self) -> crate::bt::Result<MappedMutexGuard<'_, PieceMap>> {
+        MutexGuard::try_map(self.pieces.lock(), Option::as_mut)
+            .map_err(|_| Error::TorrentIsNotLive)
     }
 
     fn set_peer_live(&self, handle: PeerHandle, h: Handshake, connection_kind: ConnectionKind) {
@@ -804,11 +750,9 @@ impl TorrentStateLive {
         self.stats.have_bytes.load(Ordering::Relaxed)
     }
 
-    pub fn get_hns(&self) -> Option<HaveNeededSelected> {
-        self.lock_read("get_hns")
-            .get_chunks()
-            .ok()
-            .map(|c| *c.get_hns())
+    /// Bytes had, needed and wanted.
+    pub fn totals(&self) -> Totals {
+        self.published.totals()
     }
 
     fn transmit_haves(&self, index: ValidPieceIndex) {
@@ -871,28 +815,34 @@ impl TorrentStateLive {
 
     /// Write the finished-pieces bitfield to disk (before quitting).
     pub(crate) fn flush_bitv(&self) {
-        self.lock_write("flush_bitv")
-            .try_flush_bitv(&self.shared, false);
+        if let Ok(mut p) = self.pieces() {
+            self.save_bitv(&mut p, true);
+        }
+    }
+
+    pub(crate) fn save_bitv(&self, pieces: &mut PieceMap, force: bool) {
+        if let Err(e) = pieces.save(force) {
+            warn!(id=?self.shared.id, info_hash = ?self.shared.info_hash, "error saving bitfield: {e:#}");
+        }
     }
 
     pub fn pause(&self) -> anyhow::Result<TorrentStatePaused> {
         self.cancellation_token.cancel();
 
-        let mut g = self.lock_write("pause");
-
         // It should be impossible to make a fatal error after pausing.
-        g.fatal_errors_tx.take();
+        self.fatal_errors_tx.lock().take();
 
-        // Save the finished-pieces bitfield now. Otherwise up to
-        // FLUSH_BITV_EVERY_BYTES of progress is forgotten if the app quits while paused.
-        g.try_flush_bitv(&self.shared, false);
-
-        let piece_tracker = g
+        let mut pieces = self
             .pieces
+            .lock()
             .take()
             .context("bug: pausing already paused torrent")?;
-        // into_chunks() will requeue any in-flight pieces
-        let chunk_tracker = piece_tracker.into_chunks();
+        // Save the finished-pieces bitfield now, or recent progress is forgotten if the
+        // app quits while paused.
+        self.save_bitv(&mut pieces, true);
+        // Pieces being fetched go back on the queue.
+        pieces.requeue_all();
+        self.published.set_inflight(Vec::new());
 
         let files = self.files.take()?;
         // A paused torrent holds no files open, so other programs can open,
@@ -903,14 +853,14 @@ impl TorrentStateLive {
             shared: self.shared.clone(),
             metadata: self.metadata.clone(),
             files,
-            chunk_tracker,
+            pieces: Box::new(pieces),
         })
     }
 
     fn on_fatal_error(&self, e: anyhow::Error) -> anyhow::Result<()> {
-        let mut g = self.lock_write("fatal_error");
-        let tx = g
+        let tx = self
             .fatal_errors_tx
+            .lock()
             .take()
             .context("fatal_errors_tx already taken")?;
         let res = anyhow::anyhow!("fatal error: {:?}", e);
@@ -921,14 +871,10 @@ impl TorrentStateLive {
     }
 
     pub(crate) fn update_only_files(&self, only_files: &HashSet<usize>) -> anyhow::Result<()> {
-        let hns = self
-            .lock_write("update_only_files")
-            .get_pieces_mut()?
-            .update_only_files(&self.metadata.file_infos, only_files)?;
-        // With the state lock released. A dying peer holds its shard of the peer table
-        // while it asks whether the torrent is finished (on_peer_died), so touching the
-        // table under the state lock is the reverse order, and the two deadlock.
-        if !hns.finished() {
+        let totals = self
+            .pieces()?
+            .select_files(&self.metadata.file_infos, only_files);
+        if !totals.finished() {
             self.reconnect_all_not_needed_peers();
         }
         let _ = self.dl_tx.send(download::DlEvent::Refresh);
@@ -937,54 +883,28 @@ impl TorrentStateLive {
 
     // If we have all selected pieces but not necessarily all pieces.
     pub(crate) fn is_finished(&self) -> bool {
-        self.get_hns().map(|h| h.finished()).unwrap_or_default()
+        self.published.totals().finished()
     }
 
-    fn on_piece_completed(&self, id: ValidPieceIndex) -> anyhow::Result<()> {
+    /// A piece passed its check and is in the piece map (the map's lock is not held).
+    fn on_piece_verified(&self, id: ValidPieceIndex, v: &Verified) {
         if let Err(e) = self.files.on_piece_completed(id) {
             debug!(?id, "file storage errored in on_piece_completed(): {e:#}");
         }
-        let mut g = self.lock_write("on_piece_completed");
-        let locked = &mut **g;
-        let pieces = locked.get_pieces_mut()?;
-
-        // if we have all the pieces of the file, reopen it read only
-        for (idx, file_info) in self
-            .metadata
-            .file_infos
-            .iter()
-            .enumerate()
-            .skip_while(|(_, fi)| !fi.piece_range.contains(&id.get()))
-            .take_while(|(_, fi)| fi.piece_range.contains(&id.get()))
-        {
-            let remaining = pieces.update_file_have_on_piece_completed(id, idx, file_info);
-            // Close the finished file's write handle; reads (seeding) reopen
-            // it read-only, which other programs can open alongside.
-            if remaining == 0 {
-                self.files.release_file_handles(Some(idx));
-            }
+        // Close finished files' write handles; reads (seeding) reopen them read-only,
+        // which other programs can open alongside.
+        for &f in &v.files_done {
+            self.files.release_file_handles(Some(f));
         }
-
-        locked.unflushed_bitv_bytes += self.metadata.lengths().piece_length(id) as u64;
-        if locked.unflushed_bitv_bytes >= FLUSH_BITV_EVERY_BYTES {
-            locked.try_flush_bitv(&self.shared, true)
-        }
-
-        let chunks = locked.get_chunks()?;
-        if chunks.is_finished() {
-            if chunks.get_selected_pieces()[id.get_usize()] {
-                locked.try_flush_bitv(&self.shared, false);
+        if v.finished {
+            if v.wanted {
                 info!(id=self.shared.id, info_hash=?self.shared.info_hash, "torrent finished downloading");
             }
             self.finished_notify.notify_waiters();
-
-            // prevent deadlocks.
-            drop(g);
             // There is not point being connected to peers that have all the torrent, when
             // we don't need anything from them, and they don't need anything from us.
             self.disconnect_all_peers_that_have_full_torrent();
         }
-        Ok(())
     }
 
     fn disconnect_all_peers_that_have_full_torrent(&self) {
@@ -1164,8 +1084,8 @@ impl WireHandler for PeerHandler {
     }
 
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize> {
-        let g = self.state.lock_read("serialize_bitfield_message_to_buf");
-        let msg = Message::Bitfield(g.get_chunks()?.get_have_pieces().as_bytes());
+        let have = self.state.published.have_bitfield();
+        let msg = Message::Bitfield(&have);
         let len = msg.serialize(buf, &Default::default)?;
         trace!("sending: {:?}, length={}", &msg, len);
         Ok(len)
@@ -1295,9 +1215,7 @@ impl WireHandler for PeerHandler {
     }
 
     fn membrane_have_all(&self) -> bool {
-        self.state
-            .get_hns()
-            .is_some_and(|h| h.have_bytes == self.state.lengths.total_length())
+        self.state.totals().have_bytes == self.state.lengths.total_length()
     }
 
     fn membrane_awaiting_data(&self) -> bool {
@@ -1468,12 +1386,7 @@ impl PeerHandler {
             }
         };
 
-        if !self
-            .state
-            .lock_read("is_chunk_ready_to_upload")
-            .get_chunks()?
-            .is_chunk_ready_to_upload(&chunk_info)
-        {
+        if !self.state.published.has(chunk_info.piece_index.get()) {
             anyhow::bail!(
                 "got request for a chunk that is not ready to upload. chunk {:?}",
                 chunk_info

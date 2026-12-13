@@ -15,10 +15,11 @@ use tracing::{info, trace, warn};
 use crate::bt::{
     bitv::BitV,
     bitv_factory::BitVFactory,
-    chunk_tracker::{ChunkTracker, compute_selected_pieces},
     storage::check::{CheckContext, TorrentChecker},
     type_aliases::FileStorage,
 };
+
+use crate::pieces::{PieceMap, selected_pieces};
 
 use super::{ManagedTorrentShared, TorrentMetadata, paused::TorrentStatePaused};
 
@@ -220,26 +221,26 @@ impl TorrentStateInitializing {
             }
         };
 
-        let selected_pieces = compute_selected_pieces(
+        let selected_pieces = selected_pieces(
             self.metadata.lengths(),
+            &self.metadata.file_infos,
             |idx| {
                 self.only_files
                     .as_ref()
                     .map(|o| o.contains(&idx))
                     .unwrap_or(true)
             },
-            &self.metadata.file_infos,
         );
 
-        let chunk_tracker = ChunkTracker::new(
+        let pieces = PieceMap::new(
             have_pieces.into_dyn(),
             selected_pieces,
             *self.metadata.lengths(),
             &self.metadata.file_infos,
         )
-        .context("error creating chunk tracker")?;
+        .context("error creating the piece map")?;
 
-        let hns = chunk_tracker.get_hns();
+        let hns = pieces.totals();
 
         info!(
             torrent=?self.shared.id,
@@ -288,7 +289,7 @@ impl TorrentStateInitializing {
             shared: self.shared.clone(),
             metadata: self.metadata.clone(),
             files: self.files.take()?,
-            chunk_tracker,
+            pieces: Box::new(pieces),
         };
         Ok(paused)
     }
