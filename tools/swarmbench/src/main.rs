@@ -57,6 +57,8 @@ struct Bucket {
     rate: f64,
     burst: f64,
     st: Mutex<(f64, Instant)>,
+    /// Capacity left unused: when it happened and how many seconds of the rate it was.
+    idle: Mutex<Vec<(Instant, f64)>>,
 }
 
 impl Bucket {
@@ -66,6 +68,7 @@ impl Bucket {
             rate,
             burst,
             st: Mutex::new((burst, Instant::now())),
+            idle: Mutex::new(Vec::new()),
         }
     }
 
@@ -73,7 +76,14 @@ impl Bucket {
         let wait = {
             let mut g = self.st.lock().unwrap();
             let now = Instant::now();
-            g.0 = (g.0 + now.duration_since(g.1).as_secs_f64() * self.rate).min(self.burst);
+            let filled = g.0 + now.duration_since(g.1).as_secs_f64() * self.rate;
+            if filled > self.burst + 1.0 {
+                self.idle
+                    .lock()
+                    .unwrap()
+                    .push((g.1, (filled - self.burst) / self.rate));
+            }
+            g.0 = filled.min(self.burst);
             g.1 = now;
             g.0 -= f64::from(n);
             if g.0 < 0.0 { -g.0 / self.rate } else { 0.0 }
@@ -1209,6 +1219,24 @@ async fn run(
         .map(|p| p.rtt.as_secs_f64())
         .reduce(f64::min)
         .unwrap_or(0.0);
+    let t0 = sw.t0.get().copied();
+    let line_idle: Vec<(f64, f64)> = match (&sw.line, t0) {
+        (Some(b), Some(t0)) => b
+            .idle
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(at, _)| *at >= t0)
+            .map(|(at, s)| {
+                (
+                    r2(at.duration_since(t0).as_secs_f64()),
+                    (s * 1000.0).round() / 1000.0,
+                )
+            })
+            .filter(|(_, s)| *s >= 0.005)
+            .collect(),
+        _ => Vec::new(),
+    };
     let peers_done: Vec<f64> = wanting.iter().filter_map(|&i| s.peer_done[i]).collect();
     let mib = |b: u64| r2(b as f64 / 1048576.0);
     let result = json!({
@@ -1219,6 +1247,9 @@ async fn run(
         "piece_bytes": sc.piece_len,
         "pieces": n,
         "line_cap_bytes_s": sc.line_cap,
+        // When the client left the line idle (seconds from the start, seconds lost), up to
+        // its finish: what keeps it from the best.
+        "line_idle": line_idle,
         "up_cap_bytes_s": sc.up_cap,
         "end": reason,
         "t0_unix": sw.t0_unix.get(),

@@ -24,6 +24,21 @@ pub(crate) struct PeerCountersAtomic {
     pub total_piece_download_ms: AtomicU64,
     pub times_stolen_from_me: AtomicU32,
     pub times_i_stole: AtomicU32,
+    /// Bytes a second it sends us now, as measured while it had requests.
+    pub rate_bps: AtomicU64,
+    /// When its last block came, in ms since [`clock_ms`]'s start.
+    pub last_block_ms: AtomicU64,
+}
+
+/// Milliseconds since the first call, for times shared between peers.
+pub(crate) fn clock_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    #[allow(clippy::cast_possible_truncation)]
+    let ms = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64;
+    ms
 }
 
 impl PeerCountersAtomic {

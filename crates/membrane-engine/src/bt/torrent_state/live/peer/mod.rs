@@ -383,6 +383,35 @@ impl LivePeerState {
         self.inflight_requests.contains(chunk)
     }
 
+    /// Our outstanding requests for `piece`, lowest offset first.
+    pub fn requests_for_piece(&self, piece: ValidPieceIndex) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .inflight_requests
+            .iter()
+            .filter(|r| r.piece_index == piece)
+            .map(|r| r.offset)
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Cancels one request (the block came from another peer); whether it was out.
+    pub fn cancel_inflight_request(&mut self, chunk: &ChunkInfo) -> bool {
+        if !self.inflight_requests.remove(chunk) {
+            return false;
+        }
+        let _ = self
+            .tx
+            .send(WriterRequest::Message(Message::Cancel(Request {
+                index: chunk.piece_index.get(),
+                begin: chunk.offset,
+                length: chunk.size,
+            })));
+        self.late_cancelled_request_tolerance += 1;
+        self.request_slots_changed.notify_waiters();
+        true
+    }
+
     pub fn cancel_inflight_requests_for_piece(&mut self, piece: ValidPieceIndex) {
         let tx = &self.tx;
         let late_cancelled_request_tolerance = &mut self.late_cancelled_request_tolerance;

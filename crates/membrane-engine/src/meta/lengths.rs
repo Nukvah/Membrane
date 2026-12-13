@@ -158,7 +158,7 @@ impl Lengths {
         first..end.div_ceil(self.piece_length as u64) as u32
     }
 
-    pub fn iter_chunk_infos(&self, index: ValidPieceIndex) -> impl Iterator<Item = ChunkInfo> + 'static {
+    pub fn iter_chunk_infos(&self, index: ValidPieceIndex) -> impl DoubleEndedIterator<Item = ChunkInfo> + 'static {
         let len = self.piece_length(index);
         let first = index.0 * self.chunks_per_piece;
         (0..len.div_ceil(CHUNK_SIZE)).map(move |i| {
