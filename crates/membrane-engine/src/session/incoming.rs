@@ -131,10 +131,16 @@ impl Session {
                         }
                     }
                 },
-                Some(Ok(Some((live, checked)))) = futs.next(), if !futs.is_empty() => {
-                    let (addr, kind) = (checked.addr, checked.kind);
-                    if let Err(e) = live.add_incoming_peer(checked) {
-                        warn!(?addr, ?kind, "error handing over incoming connection: {e:#}");
+                // Every result is taken here: a pattern that didn't match would switch this
+                // branch off until the next connection came in, and the checked connections
+                // behind it would wait unanswered.
+                Some(done) = futs.next(), if !futs.is_empty() => {
+                    // Errors are logged above; `None` went to a metadata fetch.
+                    if let Ok(Some((live, checked))) = done {
+                        let (addr, kind) = (checked.addr, checked.kind);
+                        if let Err(e) = live.add_incoming_peer(checked) {
+                            warn!(?addr, ?kind, "error handing over incoming connection: {e:#}");
+                        }
                     }
                 },
                 else => continue

@@ -199,13 +199,19 @@ peer up. Bench (gate, 2 runs per seed): every scenario the same as step 5 (`rare
 45.9 within its band), load test 14.0 MB. Interop with qBittorrent and Transmission passes.
 
 **Part 2 (incoming peers for magnet links).** Peers that connect to us for a magnet link whose
-metadata is still being fetched were refused (the session only knew torrents already added);
-they are now asked for the metadata like the peers we dial. New bench scenario `startin`: the
-`start` swarm, but the peers only connect in, as peers behind a router do. Before: never
-finished. Now 36.6 s, gap 1.6 % (`start` 0.2 %). The rest of the gap: about 0.2 s until our
-first announce brings the peers, and the peers that connected in are let go once the metadata
-is in and have to connect again (about 0.5 s here, longer in real swarms). Handing those
-connections over to the torrent comes with part 3, when the peers move into the loop.
+metadata is still being fetched were refused (the session only knew torrents already added).
+They are now asked for the metadata like the peers we dial, and their connections are kept
+and handed to the torrent once it starts: what they said meanwhile (handshakes, which pieces
+they have, choking, interest) is replayed to it. A peer behind a router can't be dialed back,
+and one that is let go may not connect again for minutes.
+
+Found on the way: when one incoming connection was refused (any reason), the listener stopped
+answering the other connections being checked until the next connection arrived, so peers
+waited up to their own timeout for our handshake. Fixed.
+
+New bench scenario `startin`: the `start` swarm, but the peers only connect in. Before: never
+finished. Now 0.1 % from the best (first block 0.28 s from launch, of which 0.2 s is waiting
+for our first announce to bring the peers).
 
 ### 6b. Swarm recording
 

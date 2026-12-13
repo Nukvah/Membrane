@@ -403,4 +403,6 @@ pub(crate) struct ResolveMagnetResult {
     pub metadata: TorrentMetadata,
     pub peer_rx: PeerStream,
     pub seen_peers: Vec<SocketAddr>,
+    /// Peers that connected to us during the fetch, for the torrent to take over.
+    pub held: Vec<crate::bt::exchange::HeldPeer>,
 }

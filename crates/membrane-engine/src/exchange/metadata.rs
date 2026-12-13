@@ -1,7 +1,8 @@
 //! A magnet link's metadata from peers (BEP 9), from librqbit's `peer_info_reader` and
 //! `dht_utils`: each peer the DHT or a tracker finds is asked for the info dictionary, many
 //! at once, and the first whole copy whose SHA-1 matches the info hash wins. Peers that
-//! connect to us for the info hash meanwhile are asked too.
+//! connect to us for the info hash meanwhile are asked too, and kept for the torrent (see
+//! `held`).
 //!
 //! Changed from librqbit: a peer gets [`PEER_TIMEOUT`] to send it all (one that kept the
 //! connection alive without answering held its slot for good), a reject ends that peer at
@@ -13,14 +14,15 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::bt::exchange::{IncomingPeer, MetadataFetch, MetadataFetched, MetadataFetcher};
+use super::held::Held;
+use crate::bt::exchange::{MetadataFetch, MetadataFetched, MetadataFetcher};
 use crate::bt::peer_wire::{
     BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect, WireHandler, WirePeer,
     WriterRequest,
 };
 use anyhow::{Context, bail};
 use bytes::Bytes;
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use futures::stream::FuturesUnordered;
 use crate::meta::CHUNK_SIZE;
 use crate::meta::Id20;
@@ -38,6 +40,9 @@ const AT_ONCE: usize = 128;
 
 /// How long one peer gets, from connecting to the last piece.
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Incoming peers kept for the torrent at most.
+const MAX_HELD: usize = 100;
 
 /// The largest info dictionary taken (a torrent with a few hundred thousand files).
 pub const MAX_SIZE: u32 = 32 * 1024 * 1024;
@@ -67,7 +72,8 @@ async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
     let mut seen = HashSet::new();
     let mut tried = Vec::new();
     let mut attempts = FuturesUnordered::new();
-    let attempt = |addr: SocketAddr, incoming: Option<IncomingPeer>| {
+    let mut held: Vec<Held> = Vec::new();
+    let attempt = |addr: SocketAddr| {
         let one = Attempt {
             addr,
             info_hash,
@@ -76,7 +82,6 @@ async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
             wire: wire.clone(),
             connect: connect.clone(),
             client_name: client_name.clone(),
-            incoming,
         };
         let slots = slots.clone();
         async move {
@@ -100,7 +105,12 @@ async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
             done = attempts.next(), if !attempts.is_empty() => {
                 match done {
                     Some(Ok(info_bytes)) => {
-                        return MetadataFetched::Found { info_bytes, peers, seen: tried };
+                        let held = held
+                            .into_iter()
+                            .filter(Held::is_connected)
+                            .map(Held::into_peer)
+                            .collect();
+                        return MetadataFetched::Found { info_bytes, peers, seen: tried, held };
                     }
                     Some(Err(e)) => debug!("{e:#}"),
                     None => {}
@@ -111,7 +121,7 @@ async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
                     Some(addr) => {
                         if seen.insert(addr) {
                             tried.push(addr);
-                            attempts.push(attempt(addr, None));
+                            attempts.push(attempt(addr).boxed());
                         }
                     }
                     None => peers_ended = true,
@@ -121,7 +131,34 @@ async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
                 match next {
                     // Asked even if we dialed it already: connecting in may be the only way
                     // it can be reached. Its address (an outgoing port) isn't worth dialing.
-                    Some(peer) => attempts.push(attempt(peer.addr, Some(peer))),
+                    // Kept for the torrent (see `held`).
+                    Some(peer) => {
+                        held.retain(Held::is_connected);
+                        if held.len() >= MAX_HELD {
+                            debug!(addr = ?peer.addr, "holding enough incoming peers, closing");
+                            continue;
+                        }
+                        let addr = peer.addr;
+                        let (one, result) = Held::start(
+                            peer,
+                            info_hash,
+                            peer_id,
+                            peer_opts,
+                            wire.clone(),
+                            client_name.clone(),
+                        );
+                        held.push(one);
+                        attempts.push(
+                            async move {
+                                tokio::time::timeout(PEER_TIMEOUT, result)
+                                    .await
+                                    .unwrap_or_else(|_| Ok(Err(anyhow::anyhow!("timed out"))))
+                                    .unwrap_or_else(|_| Err(anyhow::anyhow!("connection ended")))
+                                    .with_context(|| format!("no metadata from {addr} (connected to us)"))
+                            }
+                            .boxed(),
+                        );
+                    }
                     None => incoming_ended = true,
                 }
             }
@@ -138,8 +175,6 @@ struct Attempt {
     wire: Arc<dyn PeerWire>,
     connect: Arc<dyn WireConnect>,
     client_name: String,
-    /// The connection, when the peer connected to us.
-    incoming: Option<IncomingPeer>,
 }
 
 impl Attempt {
@@ -161,15 +196,9 @@ impl Attempt {
             peer_id: self.peer_id,
             options: self.peer_opts,
         };
-        let connection = match self.incoming {
-            Some(IncomingPeer { kind, accepted, .. }) => {
-                self.wire
-                    .incoming(peer, &handler, kind, accepted, writer_rx, haves_rx)
-            }
-            None => self
-                .wire
-                .outgoing(peer, &handler, &*self.connect, writer_rx, haves_rx),
-        };
+        let connection = self
+            .wire
+            .outgoing(peer, &handler, &*self.connect, writer_rx, haves_rx);
         tokio::select! {
             result = result_rx => result.context("connection ended")?,
             ended = connection => match ended {

@@ -522,6 +522,80 @@ impl TorrentStateLive {
         Ok(AddIncomingPeerResult::Added)
     }
 
+    /// Takes over a connection a peer opened while the metadata was fetched.
+    pub(crate) fn add_held_peer(
+        self: &Arc<Self>,
+        held: crate::bt::exchange::HeldPeer,
+    ) -> anyhow::Result<()> {
+        use dashmap::mapref::entry::Entry;
+        if self.is_banned(held.addr.ip()) {
+            anyhow::bail!("{} sent bad data before, not taking it", held.addr);
+        }
+        let permit = self
+            .try_acquire_peer_permit()
+            .context("limit of live peers reached")?;
+        let tx = held.writer.clone();
+        let counters = match self.peers.states.entry(held.addr) {
+            Entry::Occupied(mut occ) => {
+                let peer = occ.get_mut();
+                if peer
+                    .incoming_connection(held.peer_id, tx.clone(), &self.peers, held.kind)
+                    .is_err()
+                {
+                    anyhow::bail!("peer already active");
+                }
+                peer.stats.counters.clone()
+            }
+            Entry::Vacant(vac) => {
+                atomic_inc(&self.peers.stats.seen);
+                let peer = Peer::new_live_for_incoming_connection(
+                    *vac.key(),
+                    held.peer_id,
+                    tx.clone(),
+                    &self.peers,
+                    held.kind,
+                );
+                let counters = peer.stats.counters.clone();
+                vac.insert(peer);
+                counters
+            }
+        };
+        atomic_inc(&counters.incoming_connections);
+        let addr = held.addr;
+        let state = self.clone();
+        self.spawn(
+            debug_span!(parent: self.shared.span.clone(), "manage_held_peer", addr = %addr),
+            format!("[{}][addr={addr}]manage_held_peer", self.shared.id),
+            async move {
+                let handler = Arc::new(PeerHandler {
+                    addr,
+                    incoming: true,
+                    state: state.clone(),
+                    tx,
+                    counters,
+                    first_message_received: AtomicBool::new(false),
+                    cancel_token: state.cancellation_token.child_token(),
+                    client_name_and_version: state.shared.client_name_and_version().to_owned(),
+                });
+                let _token_guard = handler.cancel_token.clone().drop_guard();
+                let res = held
+                    .link
+                    .attach(handler.clone(), state.have_broadcast_tx.subscribe())
+                    .await;
+                match res {
+                    Ok(()) => handler.on_peer_died(None)?,
+                    Err(e) => {
+                        debug!("error managing peer: {:#}", e);
+                        handler.on_peer_died(Some(e))?
+                    }
+                }
+                drop(permit);
+                Ok(())
+            },
+        );
+        Ok(())
+    }
+
     /// A full choke round every 10 s, and a round that only unchokes whenever a
     /// peer becomes interested.
     async fn membrane_task_choker(self: Arc<Self>) -> crate::bt::Result<()> {
@@ -666,7 +740,7 @@ impl TorrentStateLive {
             peer_id: self.shared.peer_id,
             options,
         };
-        let handler_ref = &&handler;
+        let handler_ref = &handler;
         let res = self
             .shared
             .membrane
@@ -734,7 +808,7 @@ impl TorrentStateLive {
             peer_id: state.shared.peer_id,
             options,
         };
-        let handler_ref = &&handler;
+        let handler_ref = &handler;
         let conn_manager = state
             .shared
             .membrane
@@ -1179,7 +1253,7 @@ struct PeerHandler {
     client_name_and_version: String,
 }
 
-impl WireHandler for &'_ PeerHandler {
+impl WireHandler for PeerHandler {
     fn on_connected(&self, connection_time: Duration) {
         self.counters
             .outgoing_connections
@@ -1469,7 +1543,7 @@ impl WireHandler for &'_ PeerHandler {
 }
 
 impl PeerHandler {
-    fn on_peer_died(self, error: Option<crate::bt::Error>) -> crate::bt::Result<()> {
+    fn on_peer_died(&self, error: Option<crate::bt::Error>) -> crate::bt::Result<()> {
         let peers = &self.state.peers;
         let handle = self.addr;
         let mut pe = match peers.states.get_mut(&handle) {
