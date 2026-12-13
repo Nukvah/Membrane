@@ -29,7 +29,6 @@ librqbit-dualstack-sockets = "0.7"
 librqbit-lsd = { version = "9.1", default-features = false }
 librqbit-upnp = "9.1"
 librqbit-utp = "0.7"
-peer_binary_protocol = { package = "librqbit-peer-protocol", version = "9.1", default-features = false }
 librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 num-bigint = "0.4"
 parking_lot = "0.12"

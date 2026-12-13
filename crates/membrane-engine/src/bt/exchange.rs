@@ -10,11 +10,10 @@ use std::fmt::Debug;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use buffers::ByteBuf;
 use bytes::Bytes;
 use futures::stream::BoxStream;
 use librqbit_core::hash_id::Id20;
-use peer_binary_protocol::extended::ut_pex::UtPex;
+use crate::wire::msg::UtPex;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::bt::peer_wire::{
@@ -58,7 +57,7 @@ pub trait LivePeers: Send + Sync {
 
 pub trait PeerExchange: Send + Sync + Debug {
     /// The peers worth trying from a peer list `from` sent.
-    fn received(&self, from: SocketAddr, msg: &UtPex<ByteBuf<'_>>) -> Vec<SocketAddr>;
+    fn received(&self, from: SocketAddr, msg: &UtPex<'_>) -> Vec<SocketAddr>;
 
     /// Sends peer `to` our peer list now and then (the peers it hasn't heard of, and the ones
     /// that left), until the connection ends. Runs as the connection's own task.

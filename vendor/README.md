@@ -4,13 +4,6 @@ Published crates with a few Membrane changes, used through `[patch.crates-io]`. 
 first commit is the crate unchanged, so `git diff` against it shows what Membrane changed. Once
 upstream takes a change (or an equivalent), drop the folder and its `[patch.crates-io]` entry.
 
-## librqbit-peer-protocol 9.1.0
-
-Apache-2.0 (notice in its `LICENSE`). The peer messages Membrane's engine reads and writes.
-Change, in `lib.rs`: the fast extension's messages (BEP 6), `Message::HaveAll`, `HaveNone`,
-`Reject`, `Suggest` and `AllowedFast`, and `Handshake::FAST` / `supports_fast`. Its own tests
-read a file from librqbit's repository and don't build here.
-
 ## i-slint-backend-winit 1.19.1
 
 GPL-3.0-only OR the Slint royalty-free or software licence (texts in its `LICENSES/`); Membrane
@@ -38,3 +31,7 @@ librqbit's main crate became Membrane's engine: its remaining code lives in
 carries a line saying it was changed. `librqbit-tracker-comms` became
 `crates/membrane-engine/src/tracker`. The commit that first added `vendor/librqbit` has the
 crate unchanged.
+
+## librqbit-peer-protocol 9.1.0 (no longer here)
+
+The peer messages are Membrane's own now, in `crates/membrane-engine/src/wire/msg`.

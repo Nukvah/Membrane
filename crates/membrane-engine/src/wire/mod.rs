@@ -5,6 +5,7 @@
 //!   keep-alives and timeouts.
 //! - [`read_buf`] and [`bufpool`]: message buffers shared by all connections.
 //! - [`mse`] and [`crypto`]: encrypted connections.
+//! - [`msg`]: the peer messages themselves.
 //! - [`client`]: the peer's client name for the Peers tab.
 //!
 //! It plugs into `bt` as a [`PeerWire`]; `bt` decides what the messages mean.
@@ -14,6 +15,7 @@ mod client;
 mod conn;
 pub mod crypto;
 mod mse;
+pub mod msg;
 mod read_buf;
 
 use std::time::Duration;

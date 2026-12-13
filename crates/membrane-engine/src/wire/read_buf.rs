@@ -8,7 +8,7 @@ use crate::bt::{Error, Result};
 
 use super::with_timeout;
 use futures::{FutureExt, TryFutureExt};
-use peer_binary_protocol::{Handshake, Message, MessageDeserializeError};
+use super::msg::{DecodeError as MessageDeserializeError, Handshake, Message};
 use tokio::io::AsyncReadExt;
 
 use super::bufpool::{BUFLEN, PooledBuf};
@@ -316,12 +316,9 @@ impl ReadBuf {
 #[cfg(test)]
 mod tests {
     use librqbit_core::constants::CHUNK_SIZE;
-    use peer_binary_protocol::{
-        Handshake, MAX_MSG_LEN, Message, Piece,
-        extended::{
-            ExtendedMessage, PeerExtendedMessageIds,
-            ut_metadata::{UtMetadata, UtMetadataData},
-        },
+    use crate::wire::msg::{
+        ExtendedMessage, Handshake, MAX_MSG_LEN, Message, PeerExtendedMessageIds, Piece,
+        UtMetadata, UtMetadataData,
     };
     use std::{net::Ipv4Addr, task::Poll, time::Duration};
     use tokio::io::{AsyncRead, AsyncWriteExt};
@@ -558,8 +555,7 @@ mod tests {
                 #[allow(clippy::cast_possible_truncation)]
                 let expected_byte = { piece as u8 };
                 let all_good = utdata
-                    .as_double_buf()
-                    .get()
+                    .data()
                     .into_iter()
                     .flatten()
                     .all(|b| *b == expected_byte);
@@ -579,7 +575,7 @@ mod tests {
                     *b = piece as u8;
                 }
                 let len = Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Data(
-                    UtMetadataData::from_bytes(piece, CHUNK_SIZE * ITERATIONS, pbuf[..].into()),
+                    UtMetadataData::from_bytes(piece, CHUNK_SIZE * ITERATIONS, &pbuf[..]),
                 )))
                 .serialize(&mut sbuf, &|| pext)
                 .unwrap();

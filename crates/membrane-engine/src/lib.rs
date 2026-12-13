@@ -9,8 +9,10 @@
 //! - [`exchange`]: magnet links' metadata and peer exchange.
 //! - [`store`]: the saved torrent list in the state folder.
 //! - [`session`]: the torrent session: the list, listeners, adding and removing.
+//! - [`bencode`]: the encoding of torrent files, tracker replies and extended messages.
 //! - [`bt`]: derived from librqbit: the running torrents and the download loop.
 
+pub mod bencode;
 pub mod bt;
 pub mod choke;
 pub mod exchange;

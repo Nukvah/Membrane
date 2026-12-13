@@ -18,7 +18,6 @@ use crate::bt::peer_wire::{
     WriterRequest,
 };
 use anyhow::{Context, bail};
-use buffers::ByteBuf;
 use bytes::Bytes;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
@@ -27,10 +26,9 @@ use librqbit_core::hash_id::Id20;
 use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};
 use librqbit_sha1_wrapper::{ISha1, Sha1};
 use parking_lot::Mutex;
-use peer_binary_protocol::extended::ExtendedMessage;
-use peer_binary_protocol::extended::handshake::ExtendedHandshake;
-use peer_binary_protocol::extended::ut_metadata::{UtMetadata, UtMetadataData};
-use peer_binary_protocol::{Handshake, Message};
+use crate::wire::msg::{
+    ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, UtMetadata, UtMetadataData,
+};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{Instrument, debug, debug_span, trace};
 
@@ -193,7 +191,7 @@ impl Received {
     /// Takes one piece; the whole dictionary once it is complete and its hash matches.
     pub(crate) fn add(
         &mut self,
-        d: &UtMetadataData<ByteBuf<'_>>,
+        d: &UtMetadataData<'_>,
         info_hash: &Id20,
     ) -> anyhow::Result<Option<Bytes>> {
         let piece = d.piece();
@@ -276,7 +274,7 @@ impl WireHandler for Handler {
         Ok(())
     }
 
-    fn on_extended_handshake(&self, hs: &ExtendedHandshake<ByteBuf>) -> anyhow::Result<()> {
+    fn on_extended_handshake(&self, hs: &ExtendedHandshake<'_>) -> anyhow::Result<()> {
         if hs.m.ut_metadata.is_none() {
             bail!("peer doesn't send metadata");
         }
@@ -288,7 +286,7 @@ impl WireHandler for Handler {
         *self.received.lock() = Some(received);
         for piece in 0..count {
             self.writer_tx
-                .send(WriterRequest::UtMetadata(UtMetadata::Request(piece)))?;
+                .send(WriterRequest::UtMetadata(MetadataOut::Request(piece)))?;
         }
         Ok(())
     }
@@ -326,8 +324,8 @@ mod tests {
         Id20::new(h.finish())
     }
 
-    fn piece(i: u32, total: u32, data: &[u8]) -> UtMetadataData<ByteBuf<'_>> {
-        UtMetadataData::from_bytes(i, total, ByteBuf(data))
+    fn piece(i: u32, total: u32, data: &[u8]) -> UtMetadataData<'_> {
+        UtMetadataData::from_bytes(i, total, data)
     }
 
     #[test]
