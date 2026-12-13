@@ -231,3 +231,42 @@ the 1 MiB/s cap, and keeps all of them sending. So the next waves, largest gap f
    costs the size of the torrent.
 3. **Rough swarms**: stalls and peers coming back.
 4. The last 2-3 % elsewhere (start-up, tails).
+
+## The gate: `gate.py`
+
+Every engine change from now on is judged against a saved baseline instead of a full race:
+
+```sh
+python3 tools/swarmbench/gate.py                      # this build against docs/engine/baseline.json
+python3 tools/swarmbench/gate.py --ram                # plus baseline.py's load test (3 min)
+python3 tools/swarmbench/gate.py --save --repeat 2    # record a new baseline (about 45 min)
+```
+
+It runs Membrane alone through every scenario, seeds 1-3, and says per scenario whether the
+main time (finish; first full copy for `seeder`) got better, worse or stayed the same, and
+exits 1 if anything got worse. "Same" means inside the scenario's noise band: the widest gap
+between two runs of one seed when the baseline was recorded, at least 2 % and 0.3 s. Memory
+counts as worse past +10 % of the baseline's peak PSS, and the load test past +10 % or at
+90 MB. An engine PR that moves a scenario on purpose records the new baseline on its branch.
+
+`best_possible_s` now also counts one round trip to the quickest peer there at the start: no
+client gets its first block sooner. The line-only figure is kept as `best_line_s`.
+
+Baseline of main (`a5bd578`, v0.1.1), 2 runs of each seed, medians:
+
+| scenario | time | band | gap to best | peak PSS |
+|---|---|---|---|---|
+| rare | 44.0 s | 0.96 s | 2.8 % | 7.6 MiB |
+| mixed | 43.5 s | 0.87 s | 2.4 % | 8.1 MiB |
+| slowtail | 12.2 s | 0.30 s | 2.0 % | 8.0 MiB |
+| tft | 21.6 s | 0.43 s | 1.1 % | 7.9 MiB |
+| start | 37.2 s | 0.74 s | 2.2 % | 7.5 MiB |
+| rough | 46.5 s | 3.5 s | 10.8 % | 7.4 MiB |
+| many | 16.3 s | 0.33 s | 1.1 % | 14.7 MiB |
+| seeder, first copy | 45.5 s | 4.0 s | 43 % | 7.5 MiB |
+| load test (220 peers, 3 min) | | | | 15.3 MB |
+
+`rough` and `seeder` are the noisy ones (bands of 8-9 %): judge a change there with
+`--repeat 2`. The `seeder` gap grew from 35 % to 43 % with wave 3's smaller peer receive
+buffers, not an engine change: super-seeding is the step that closes it.
+

@@ -1,0 +1,110 @@
+{
+ "about": "Membrane alone, swarmbench scenarios, written by tools/swarmbench/gate.py --save",
+ "commit": "a5bd578",
+ "date": "2026-12-13",
+ "seeds": [
+  1,
+  2,
+  3
+ ],
+ "repeat": 2,
+ "scenarios": {
+  "rare": {
+   "time_s": 44.01,
+   "per_seed_s": {
+    "1": 43.53,
+    "2": 44.12,
+    "3": 44.01
+   },
+   "band_s": 0.96,
+   "gap_pct": 2.8,
+   "best_possible_s": 42.69,
+   "peak_pss_mib": 7.6
+  },
+  "mixed": {
+   "time_s": 43.52,
+   "per_seed_s": {
+    "1": 43.31,
+    "2": 44.02,
+    "3": 43.52
+   },
+   "band_s": 0.87,
+   "gap_pct": 2.4,
+   "best_possible_s": 42.68,
+   "peak_pss_mib": 8.1
+  },
+  "slowtail": {
+   "time_s": 12.22,
+   "per_seed_s": {
+    "1": 12.22,
+    "2": 12.22,
+    "3": 12.22
+   },
+   "band_s": 0.3,
+   "gap_pct": 2.0,
+   "best_possible_s": 11.98,
+   "peak_pss_mib": 8.0
+  },
+  "tft": {
+   "time_s": 21.59,
+   "per_seed_s": {
+    "1": 21.59,
+    "2": 21.59,
+    "3": 21.57
+   },
+   "band_s": 0.43,
+   "gap_pct": 1.1,
+   "best_possible_s": 21.36,
+   "peak_pss_mib": 7.9
+  },
+  "start": {
+   "time_s": 37.21,
+   "per_seed_s": {
+    "1": 32.28,
+    "2": 39.35,
+    "3": 37.21
+   },
+   "band_s": 0.74,
+   "gap_pct": 2.2,
+   "best_possible_s": 32.03,
+   "peak_pss_mib": 7.5
+  },
+  "rough": {
+   "time_s": 46.54,
+   "per_seed_s": {
+    "1": 46.54,
+    "2": 50.02,
+    "3": 46.06
+   },
+   "band_s": 3.5,
+   "gap_pct": 10.8,
+   "best_possible_s": 42.69,
+   "peak_pss_mib": 7.4
+  },
+  "many": {
+   "time_s": 16.25,
+   "per_seed_s": {
+    "1": 16.25,
+    "2": 16.25,
+    "3": 16.25
+   },
+   "band_s": 0.33,
+   "gap_pct": 1.1,
+   "best_possible_s": 16.07,
+   "peak_pss_mib": 14.7
+  },
+  "seeder": {
+   "time_s": 45.46,
+   "per_seed_s": {
+    "1": 44.31,
+    "2": 46.22,
+    "3": 45.46
+   },
+   "band_s": 3.98,
+   "gap_pct": 43.0,
+   "best_possible_s": 32.02,
+   "peak_pss_mib": 7.5
+  }
+ },
+ "load_peak_pss_mb": 15.3
+}
