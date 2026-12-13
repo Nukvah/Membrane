@@ -398,7 +398,9 @@ impl Published {
         for (i, byte) in dst.iter().enumerate() {
             let mut v = 0u8;
             for bit in 0..8 {
-                if src.get(i * 8 + bit).is_some_and(|b| *b) {
+                let at = i * 8 + bit;
+                // Bits past the last piece stay clear (a saved bitfield may have them set).
+                if at < self.pieces && src.get(at).is_some_and(|b| *b) {
                     v |= 0x80 >> bit;
                 }
             }
