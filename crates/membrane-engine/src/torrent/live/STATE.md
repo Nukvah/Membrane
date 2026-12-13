@@ -9,14 +9,20 @@
   It also runs the choke rounds (each peer's interest and whether we unchoke it; the
   upload side reads that from the peer's counters) and dials peers: new ones as connection
   slots free up, failed ones again after their backoff.
-- **Peer connections** (`manage_incoming_peer` / `manage_peer`) read and write their
-  socket. What the peer says about its pieces and its choking, and each block it sends,
+- **Peer connections** (`connect.rs`: dialed, incoming, or held over from a magnet's
+  metadata fetch) read and write their socket; `handler.rs` turns their messages into
+  events. What the peer says about its pieces and its choking, and each block it sends,
   goes to the loop as a `DlEvent`, in order. A block is written by its connection, once the
   loop said yes (`DlEvent::Block`), then reported (`DlEvent::Written`).
+- **Uploads** (`upload.rs`) are one task per torrent: requests wait for the torrent's and
+  then the session's speed cap, and a block is read from disk only for a peer still
+  unchoked.
 - **The rest** (detail view, uploads, bitfields, stats) reads the map's published copy
   (`Published`: atomics, no lock). The map itself sits behind a mutex that only the loop,
-  pausing, picking files and saving the bitfield take; peers never do. The peer table (`peers`) is still shared, for the detail view, peer
-  exchange and the connection states.
+  pausing, picking files and saving the bitfield take; peers never do. The peer table
+  (`peers.rs`) is shared, for the detail view, peer exchange and the connection states.
+- **Around it** (`crate::torrent`): checking, paused and live, moved between by `start.rs`
+  under the torrent's lock.
 
 ## Piece states
 

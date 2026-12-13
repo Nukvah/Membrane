@@ -1,7 +1,7 @@
 //! Membrane's torrent session: the list of torrents, the listeners, DHT,
 //! local discovery and UPnP, and what the app asks of its torrents. It grew out of
 //! librqbit's `Session` (Apache-2.0, see `bt/LICENSE`); the running torrents themselves are
-//! `bt`'s. Saved torrents come from the store (`crate::store`) through
+//! [`crate::torrent`]'s. Saved torrents come from the store (`crate::store`) through
 //! `SessionOptions::membrane_store`.
 //!
 //! - [`start`]: starting a session and bringing back the saved torrents.

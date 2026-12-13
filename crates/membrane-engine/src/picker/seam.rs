@@ -1,5 +1,5 @@
 //! Which piece a peer downloads next, behind an interface. The picker itself
-//! lives in membrane-engine (`picker`); the torrent keeps which pieces are had, queued and
+//! lives in [`super`]; the torrent keeps which pieces are had, queued and
 //! written ([`crate::pieces::PieceMap`]) and asks the picker which queued
 //! piece to take, and from whom to take one over.
 //!

@@ -198,7 +198,7 @@ impl Traffic for Meter {
     }
 }
 
-/// Gives `bt` a [`Meter`] for the session and for each torrent.
+/// Gives the session a [`Meter`] for the session and for each torrent.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MeterFactory;
 

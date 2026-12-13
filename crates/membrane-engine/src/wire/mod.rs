@@ -8,7 +8,7 @@
 //! - [`msg`]: the peer messages themselves.
 //! - [`client`]: the peer's client name for the Peers tab.
 //!
-//! It plugs into `bt` as a [`PeerWire`]; `bt` decides what the messages mean.
+//! It plugs into the torrent as a [`PeerWire`]; the torrent decides what the messages mean.
 
 pub mod seam;
 pub use seam::*;

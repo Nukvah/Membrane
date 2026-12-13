@@ -736,7 +736,7 @@ impl Engine {
             let session = self.session.clone();
             let notices = self.notices.clone();
             self.rt.spawn(async move {
-                // A torrent paused during its check is still "initializing".
+                // A torrent paused during its check is still checking.
                 let can_start = t.with_state(|s| match s {
                     membrane_engine::torrent::TorrentState::Paused(_)
                     | membrane_engine::torrent::TorrentState::Error(_) => true,

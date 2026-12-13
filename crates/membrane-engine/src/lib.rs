@@ -1,4 +1,5 @@
-//! Membrane's torrent engine. The parts below plug into [`bt`] through its traits.
+//! Membrane's torrent engine. [`torrent`] runs each torrent; the other parts plug into it
+//! through the traits in their `seam` modules.
 //!
 //! - [`storage`]: the torrent's files on disk.
 //! - [`traffic`]: speed caps and byte counts.
@@ -13,7 +14,9 @@
 //! - [`torrent`]: one torrent: checking, paused, live, and its download loop.
 //! - [`meta`]: info hashes, .torrent files, magnet links, piece and block lengths.
 //! - [`bencode`]: the encoding of torrent files, tracker replies and extended messages.
-//! - [`bt`]: derived from librqbit: the running torrents and the download loop.
+//! - [`tasks`]: background tasks and blocking work.
+//! - [`identity`]: the client name and peer id peers and trackers see.
+//! - [`bt`]: derived from librqbit: the files on disk and the sockets.
 
 pub mod bencode;
 pub mod bt;

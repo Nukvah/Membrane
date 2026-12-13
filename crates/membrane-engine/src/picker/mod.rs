@@ -1,6 +1,6 @@
 //! Which piece a peer downloads next.
 //!
-//! `bt` keeps which pieces are had, queued and written; it asks the [`Picker`] which
+//! the torrent keeps which pieces are had, queued and written; it asks the [`Picker`] which
 //! queued piece a peer should take, or which piece in flight to take over from a slower
 //! peer, and the picker keeps which pieces are in flight and with whom.
 //!
@@ -15,9 +15,9 @@
 //! 4. Endgame, nothing queued: help with a piece in flight that the peer has, held by a
 //!    peer no faster, among those with the fewest helpers the one its holder would finish
 //!    last. The holder keeps the
-//!    piece; `bt` moves single blocks to a helper that would get them sooner.
+//!    piece; the torrent moves single blocks to a helper that would get them sooner.
 //!
-//! "Takes per piece" is a piece's length over the peer's current speed, as `bt` measures it;
+//! "Takes per piece" is a piece's length over the peer's current speed, as the torrent measures it;
 //! the picker remembers each peer's from its last pick, to judge holders.
 
 pub mod seam;
@@ -393,7 +393,7 @@ mod tests {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, id)), 6881)
     }
 
-    /// A torrent as `bt` keeps it: files, queued and had pieces.
+    /// A torrent as the torrent loop keeps it: files, queued and had pieces.
     struct Torrent {
         files: FileInfos,
         order: Vec<usize>,

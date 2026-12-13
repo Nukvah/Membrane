@@ -1,5 +1,5 @@
 //! Which peers we upload to (choking), behind an interface. The choker
-//! itself lives in membrane-engine (`choke`); the torrent sends the choke and unchoke messages
+//! itself is [`super`]'s; the torrent sends the choke and unchoke messages
 //! it decides on, and ignores requests from peers it chokes.
 
 use std::{net::SocketAddr, time::Instant};

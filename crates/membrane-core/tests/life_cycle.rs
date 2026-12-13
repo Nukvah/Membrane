@@ -136,13 +136,11 @@ fn resuming_during_the_check_of_a_paused_torrent_starts_it() {
             .into_handle()
             .unwrap();
         // The check of 64 MiB is still running.
-        assert_eq!(state_name(&h), "initializing");
+        assert_eq!(state_name(&h), "checking");
         session.unpause(&h).await.unwrap();
         h
     });
-    wait_for("the check to end", 30, || {
-        state_name(&handle) != "initializing"
-    });
+    wait_for("the check to end", 30, || state_name(&handle) != "checking");
     assert!(!handle.is_paused());
     assert_eq!(
         state_name(&handle),
