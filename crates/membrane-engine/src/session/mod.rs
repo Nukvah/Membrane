@@ -1,7 +1,7 @@
 //! Membrane's torrent session: the list of torrents, the listeners, DHT,
 //! local discovery and UPnP, and what the app asks of its torrents. It grew out of
 //! librqbit's `Session` (Apache-2.0, see `bt/LICENSE`); the running torrents themselves are
-//! `bt`'s. Saved torrents come from the store (`crate::store`) through
+//! [`crate::torrent`]'s. Saved torrents come from the store (`crate::store`) through
 //! `SessionOptions::membrane_store`.
 //!
 //! - [`start`]: starting a session and bringing back the saved torrents.
@@ -20,6 +20,7 @@ mod torrents;
 
 pub use add::{AddTorrent, AddTorrentOptions, AddTorrentResponse, ListOnlyResponse};
 
+use crate::torrent::PeerStream;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -32,24 +33,20 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::trackers::Trackers;
 use crate::bt::{
-    api::TorrentIdOrHash,
-    bitv_factory::BitVFactory,
-    limits::{LimitsConfig, Traffic, TrafficFactory},
     listen::ListenerOptions,
-    peer_connection::PeerConnectionOptions,
-    session_persistence::SessionPersistenceStore,
-    session_stats::SessionStats,
-    spawn_utils::BlockingSpawner,
     storage::BoxStorageFactory,
     stream_connect::{ConnectionKind, ConnectionOptions, StreamConnector},
-    torrent_state::{ManagedTorrentHandle, TorrentMetadata},
-    type_aliases::PeerStream,
 };
 use crate::meta::Id20;
+use crate::store::SessionStore;
+use crate::tasks::BlockingSpawner;
+use crate::tasks::spawn_with_cancel;
+use crate::torrent::{TorrentHandle, TorrentMetadata};
+use crate::tracker::Trackers;
+use crate::traffic::{LimitsConfig, Traffic, TrafficFactory};
+use crate::wire::PeerConnectionOptions;
 use dht::{Dht, DhtPersistenceConfig};
-use crate::bt::spawn_utils::spawn_with_cancel;
 use librqbit_lsd::LocalServiceDiscovery;
 use parking_lot::RwLock;
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -57,13 +54,32 @@ use tracing::debug;
 
 pub type TorrentId = usize;
 
+/// A torrent named by its id in the list or by its info hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TorrentIdOrHash {
+    Id(TorrentId),
+    Hash(Id20),
+}
+
+impl From<TorrentId> for TorrentIdOrHash {
+    fn from(id: TorrentId) -> Self {
+        Self::Id(id)
+    }
+}
+
+impl From<Id20> for TorrentIdOrHash {
+    fn from(hash: Id20) -> Self {
+        Self::Hash(hash)
+    }
+}
+
 #[derive(Default)]
 pub struct SessionDatabase {
-    torrents: HashMap<TorrentId, ManagedTorrentHandle>,
+    torrents: HashMap<TorrentId, TorrentHandle>,
 }
 
 impl SessionDatabase {
-    fn add_torrent(&mut self, torrent: ManagedTorrentHandle, id: TorrentId) {
+    fn add_torrent(&mut self, torrent: TorrentHandle, id: TorrentId) {
         self.torrents.insert(id, torrent);
     }
 }
@@ -72,7 +88,7 @@ pub struct Session {
     // Core state and services
     pub(crate) db: RwLock<SessionDatabase>,
     next_id: AtomicUsize,
-    pub(crate) bitv_factory: Arc<dyn BitVFactory>,
+    pub(crate) have_store: Arc<dyn crate::store::have::HaveStore>,
     spawner: BlockingSpawner,
 
     // Network
@@ -93,7 +109,7 @@ pub struct Session {
     output_folder: PathBuf,
     peer_opts: PeerConnectionOptions,
     default_storage_factory: Option<BoxStorageFactory>,
-    persistence: Option<Arc<dyn SessionPersistenceStore>>,
+    persistence: Option<Arc<dyn SessionStore>>,
     trackers: HashSet<url::Url>,
 
     lsd: Option<LocalServiceDiscovery>,
@@ -103,14 +119,13 @@ pub struct Session {
     /// The session's speed caps and byte counts (membrane-engine).
     pub traffic: Arc<dyn Traffic>,
     membrane_traffic: Arc<dyn TrafficFactory>,
-    membrane_picker: Arc<dyn crate::bt::piece_picker::PiecePickerFactory>,
-    membrane_choker: Arc<dyn crate::bt::choke::ChokerFactory>,
-    pub(crate) membrane_wire: Arc<dyn crate::bt::peer_wire::PeerWire>,
-    membrane_metadata: Arc<dyn crate::bt::exchange::MetadataFetcher>,
-    pub(crate) membrane_pex: Arc<dyn crate::bt::exchange::PeerExchange>,
+    membrane_picker: Arc<dyn crate::picker::PiecePickerFactory>,
+    membrane_choker: Arc<dyn crate::choke::ChokerFactory>,
+    pub(crate) membrane_wire: Arc<dyn crate::wire::PeerWire>,
+    membrane_metadata: Arc<dyn crate::exchange::MetadataFetcher>,
+    pub(crate) membrane_pex: Arc<dyn crate::exchange::PeerExchange>,
 
     // Monitoring / tracing / logging
-    pub(crate) stats: Arc<SessionStats>,
     root_span: Option<tracing::Span>,
 
     pub ipv4_only: bool,
@@ -125,7 +140,7 @@ pub struct Session {
     membrane_incoming_public: AtomicU64,
     /// Magnet links whose metadata is being fetched: where peers that connect for them go.
     pub(crate) membrane_fetching: parking_lot::Mutex<
-        HashMap<Id20, tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>>,
+        HashMap<Id20, tokio::sync::mpsc::UnboundedSender<crate::exchange::IncomingPeer>>,
     >,
     /// Saved torrents are still being added back after the start.
     pub(crate) membrane_restoring: std::sync::atomic::AtomicBool,
@@ -159,7 +174,7 @@ impl Default for DhtSessionConfig {
 pub struct SessionOptions {
     /// Saves the torrents so they come back on the next start
     /// (membrane-engine's `store`). `None`: nothing is kept.
-    pub membrane_store: Option<Arc<dyn SessionPersistenceStore>>,
+    pub membrane_store: Option<Arc<dyn SessionStore>>,
 
     /// The folder for each torrent's finished-pieces file (`<info hash>.bitv`),
     /// so a restart spot-checks a few pieces instead of hashing everything. `None`: every
@@ -173,21 +188,21 @@ pub struct SessionOptions {
     pub membrane_traffic: Option<Arc<dyn TrafficFactory>>,
 
     /// Picks the pieces to download (membrane-engine). Required.
-    pub membrane_picker: Option<Arc<dyn crate::bt::piece_picker::PiecePickerFactory>>,
+    pub membrane_picker: Option<Arc<dyn crate::picker::PiecePickerFactory>>,
 
     /// Decides which peers we upload to (membrane-engine). Required.
-    pub membrane_choker: Option<Arc<dyn crate::bt::choke::ChokerFactory>>,
+    pub membrane_choker: Option<Arc<dyn crate::choke::ChokerFactory>>,
     /// The peer connections themselves, with the Encryption setting
     /// (membrane-engine's `wire`). Required.
-    pub membrane_wire: Option<Arc<dyn crate::bt::peer_wire::PeerWire>>,
+    pub membrane_wire: Option<Arc<dyn crate::wire::PeerWire>>,
     /// Tracker announces and the Trackers tab report (membrane-engine's
     /// `tracker`). Required.
-    pub membrane_trackers: Option<Arc<dyn crate::bt::trackers::TrackersFactory>>,
+    pub membrane_trackers: Option<Arc<dyn crate::tracker::TrackersFactory>>,
     /// Fetches a magnet link's metadata from peers (membrane-engine's
     /// `exchange`). Required.
-    pub membrane_metadata: Option<Arc<dyn crate::bt::exchange::MetadataFetcher>>,
+    pub membrane_metadata: Option<Arc<dyn crate::exchange::MetadataFetcher>>,
     /// Peer exchange (membrane-engine's `exchange`). Required.
-    pub membrane_pex: Option<Arc<dyn crate::bt::exchange::PeerExchange>>,
+    pub membrane_pex: Option<Arc<dyn crate::exchange::PeerExchange>>,
 
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
@@ -283,7 +298,7 @@ pub(crate) struct CheckedIncomingConnection {
     pub kind: ConnectionKind,
     pub addr: SocketAddr,
     /// The streams, the handshake and what was read past it.
-    pub accepted: crate::bt::peer_wire::Accepted,
+    pub accepted: crate::wire::Accepted,
 }
 
 impl Session {
@@ -372,12 +387,12 @@ impl Session {
     /// Run a callback given the currently managed torrents.
     pub fn with_torrents<R>(
         &self,
-        callback: impl Fn(&mut dyn Iterator<Item = (TorrentId, &ManagedTorrentHandle)>) -> R,
+        callback: impl Fn(&mut dyn Iterator<Item = (TorrentId, &TorrentHandle)>) -> R,
     ) -> R {
         callback(&mut self.db.read().torrents.iter().map(|(id, t)| (*id, t)))
     }
 
-    pub fn get(&self, id: TorrentIdOrHash) -> Option<ManagedTorrentHandle> {
+    pub fn get(&self, id: TorrentIdOrHash) -> Option<TorrentHandle> {
         match id {
             TorrentIdOrHash::Id(id) => self.db.read().torrents.get(&id).cloned(),
             TorrentIdOrHash::Hash(id) => self.db.read().torrents.iter().find_map(|(_, v)| {
@@ -404,5 +419,5 @@ pub(crate) struct ResolveMagnetResult {
     pub peer_rx: PeerStream,
     pub seen_peers: Vec<SocketAddr>,
     /// Peers that connected to us during the fetch, for the torrent to take over.
-    pub held: Vec<crate::bt::exchange::HeldPeer>,
+    pub held: Vec<crate::exchange::HeldPeer>,
 }

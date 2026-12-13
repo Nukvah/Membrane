@@ -306,8 +306,10 @@ impl Queue {
             // A torrent checking its files doesn't download yet, and may well be complete:
             // the queue decides about it once the check is done.
             .filter(|r| {
-                matches!(r.status, Status::Downloading | Status::Stalled | Status::Fetching)
-                    || self.started.contains_key(&r.id)
+                matches!(
+                    r.status,
+                    Status::Downloading | Status::Stalled | Status::Fetching
+                ) || self.started.contains_key(&r.id)
             })
             .collect();
         let counted: Vec<&&TorrentRow> = running

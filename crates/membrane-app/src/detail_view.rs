@@ -11,17 +11,16 @@ use std::{
     time::Duration,
 };
 
-use membrane_core::{
-    Detail, Engine, Priority, Status, TorrentRow, Tracker, TrackerStatus, Want,
-};
+use membrane_core::{Detail, Engine, Priority, Status, TorrentRow, Tracker, TrackerStatus, Want};
 use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, StyledText, VecModel};
 
 use crate::{
-    AppWindow, CountryChip, DetailData, PeerItem, PieceDot, SourceCard, Tokens,
-    TrackerItem, TreeItem, format,
+    AppWindow, CountryChip, DetailData, PeerItem, PieceDot, SourceCard, Tokens, TrackerItem,
+    TreeItem,
+    file_icons::SharedIcons,
+    format,
     geo::{self, Country},
     sync_model,
-    file_icons::SharedIcons,
     tree::{FileSort, FileTree, Line},
     tree_model::TreeModel,
 };
@@ -53,7 +52,10 @@ impl SortBy {
     /// A new key starts in its natural order; picking the current one keeps the order.
     fn pick(&mut self, key: usize, starts_desc: impl Fn(usize) -> bool) {
         if key != self.key {
-            *self = SortBy { key, desc: starts_desc(key) };
+            *self = SortBy {
+                key,
+                desc: starts_desc(key),
+            };
         }
     }
 
@@ -182,7 +184,8 @@ impl DetailView {
 
     /// Call once a second with every row, before [`DetailView::refresh`].
     pub fn record_speeds(&mut self, rows: &[TorrentRow]) {
-        self.history.retain(|id, _| rows.iter().any(|r| r.id == *id));
+        self.history
+            .retain(|id, _| rows.iter().any(|r| r.id == *id));
         for r in rows {
             let h = self.history.entry(r.id).or_default();
             h.push_back((r.down_speed, r.up_speed));
@@ -234,7 +237,9 @@ impl DetailView {
         };
         d.set_has_selection(true);
         d.set_tab(self.tab as i32);
-        self.models.hit_ink.set(ui.global::<Tokens>().get_rare_ink());
+        self.models
+            .hit_ink
+            .set(ui.global::<Tokens>().get_rare_ink());
         d.set_title(row.name.as_str().into());
         d.set_subtitle(subtitle(row, chrono::Local::now()).into());
         d.set_live(detail.live);
@@ -306,7 +311,10 @@ impl DetailView {
         // The save folder, not the torrent's own folder inside it (multi-file torrents
         // get one; the name can't tell, as the list name may have been renamed).
         let own_folder = detail.file_count > 1
-            || detail.save_path.file_name().is_some_and(|n| n.to_string_lossy() == row.name);
+            || detail
+                .save_path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy() == row.name);
         let save = match detail.save_path.parent() {
             Some(parent) if own_folder => parent,
             _ => &detail.save_path,
@@ -318,9 +326,16 @@ impl DetailView {
 
     fn overview(&mut self, detail: &Detail, d: &DetailData) {
         self.pieces(detail, d);
-        let mut fast: Vec<&membrane_core::Peer> =
-            detail.peers.iter().filter(|p| p.down_speed >= 1.0).collect();
-        fast.sort_by(|a, b| b.down_speed.total_cmp(&a.down_speed).then(a.addr.cmp(&b.addr)));
+        let mut fast: Vec<&membrane_core::Peer> = detail
+            .peers
+            .iter()
+            .filter(|p| p.down_speed >= 1.0)
+            .collect();
+        fast.sort_by(|a, b| {
+            b.down_speed
+                .total_cmp(&a.down_speed)
+                .then(a.addr.cmp(&b.addr))
+        });
         fast.truncate(FASTEST);
         let items: Vec<PeerItem> = fast
             .into_iter()
@@ -379,13 +394,20 @@ impl DetailView {
         d.set_tracker_head(format!("Trackers · {}", detail.trackers.len()).into());
         let mut list: Vec<&Tracker> = detail.trackers.iter().collect();
         let by = self.tracker_sort;
-        list.sort_by(|a, b| by.apply(tracker_cmp(a, b, by.key)).then_with(|| a.url.cmp(&b.url)));
+        list.sort_by(|a, b| {
+            by.apply(tracker_cmp(a, b, by.key))
+                .then_with(|| a.url.cmp(&b.url))
+        });
         let items: Vec<TrackerItem> = list.into_iter().map(tracker_item).collect();
         sync_model(&self.models.trackers, items);
 
         let s = &detail.sources;
         let card = |title: &str, src: Option<membrane_core::SourceCount>| match src {
-            Some(c) => SourceCard { title: title.into(), value: c.known.to_string().into(), on: true },
+            Some(c) => SourceCard {
+                title: title.into(),
+                value: c.known.to_string().into(),
+                on: true,
+            },
             None => SourceCard {
                 title: title.into(),
                 value: if detail.private { "Private" } else { "Off" }.into(),
@@ -414,7 +436,12 @@ impl DetailView {
             address: format!("{} · {}", address(p.addr.ip()), transport(p.utp, p.crypto)).into(),
             client: client_name(&p.client).into(),
             progress: p.progress,
-            has: if seed { "Seed".to_owned() } else { format!("{:.0}%", (p.progress * 100.0).floor()) }.into(),
+            has: if seed {
+                "Seed".to_owned()
+            } else {
+                format!("{:.0}%", (p.progress * 100.0).floor())
+            }
+            .into(),
             seed,
             down: format::speed(p.down_speed).into(),
             up: format::speed(p.up_speed).into(),
@@ -437,7 +464,9 @@ impl DetailView {
             let o = match by.key {
                 1 => a.0.up_speed.total_cmp(&b.0.up_speed),
                 2 => a.0.progress.total_cmp(&b.0.progress),
-                3 => client_name(&a.0.client).to_lowercase().cmp(&client_name(&b.0.client).to_lowercase()),
+                3 => client_name(&a.0.client)
+                    .to_lowercase()
+                    .cmp(&client_name(&b.0.client).to_lowercase()),
                 4 => a.1.map(geo::code_str).cmp(&b.1.map(geo::code_str)),
                 _ => a.0.down_speed.total_cmp(&b.0.down_speed),
             };
@@ -448,7 +477,11 @@ impl DetailView {
         });
         d.set_peer_head(
             if detail.live {
-                format!("Peers · {} of {}", peers.len(), row.peers_seen.max(peers.len() as u32))
+                format!(
+                    "Peers · {} of {}",
+                    peers.len(),
+                    row.peers_seen.max(peers.len() as u32)
+                )
             } else {
                 "Peers".to_owned()
             }
@@ -520,7 +553,8 @@ impl DetailView {
 
     fn files(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
         let model = &self.models.files;
-        let rebuild = self.tree_id != Some(row.id) || !model.tree.borrow().same_files(&detail.files);
+        let rebuild =
+            self.tree_id != Some(row.id) || !model.tree.borrow().same_files(&detail.files);
         let (by, desc) = self.file_sort;
         if rebuild {
             if detail.files.first().is_some_and(|f| f.path.is_empty()) {
@@ -585,7 +619,11 @@ impl DetailView {
     // ---- Selection and the right-click menu ----
 
     pub fn select(&mut self, line: usize, ctrl: bool, shift: bool, d: &DetailData) {
-        self.models.files.tree.borrow_mut().select(line, ctrl, shift);
+        self.models
+            .files
+            .tree
+            .borrow_mut()
+            .select(line, ctrl, shift);
         self.models.files.changed();
         self.push_selection(d);
     }
@@ -634,7 +672,10 @@ impl DetailView {
 
     /// The torrent and file index of a Files tab line, `None` for folders.
     pub fn file_at(&self, line: usize) -> Option<(usize, usize)> {
-        Some((self.tree_id?, self.models.files.tree.borrow().file_at(line)?))
+        Some((
+            self.tree_id?,
+            self.models.files.tree.borrow().file_at(line)?,
+        ))
     }
 
     fn push_matches(&self, d: &DetailData) {
@@ -657,7 +698,10 @@ impl DetailView {
 
     /// Files a click on a line acts on, and the torrent they belong to.
     pub fn files_under(&self, line: usize) -> Option<(usize, Vec<usize>)> {
-        Some((self.tree_id?, self.models.files.tree.borrow().files_under(line)))
+        Some((
+            self.tree_id?,
+            self.models.files.tree.borrow().files_under(line),
+        ))
     }
 
     /// Checkbox click: on if anything under it was off, else off (Skip).
@@ -716,7 +760,9 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
     };
     let next = match (t.status, t.next_announce) {
         (TrackerStatus::Working, Some(n)) => format!("next in {}", short_duration(n)),
-        (TrackerStatus::TimedOut | TrackerStatus::Error, Some(n)) if n.as_secs() == 0 => "retrying".to_owned(),
+        (TrackerStatus::TimedOut | TrackerStatus::Error, Some(n)) if n.as_secs() == 0 => {
+            "retrying".to_owned()
+        }
         (TrackerStatus::TimedOut | TrackerStatus::Error, Some(n)) => {
             format!("retry in {}", short_duration(n))
         }
@@ -733,15 +779,26 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
 
 /// "31 seeds · 56 leeches · 87 peers", leaving out what the tracker didn't say.
 fn counts_line(t: &Tracker) -> String {
-    let parts: Vec<String> = [(t.seeds, "seeds"), (t.leeches, "leeches"), (t.peers, "peers")]
-        .into_iter()
-        .filter_map(|(n, what)| n.map(|n| format!("{n} {what}")))
-        .collect();
-    if parts.is_empty() { "Working".to_owned() } else { parts.join(" · ") }
+    let parts: Vec<String> = [
+        (t.seeds, "seeds"),
+        (t.leeches, "leeches"),
+        (t.peers, "peers"),
+    ]
+    .into_iter()
+    .filter_map(|(n, what)| n.map(|n| format!("{n} {what}")))
+    .collect();
+    if parts.is_empty() {
+        "Working".to_owned()
+    } else {
+        parts.join(" · ")
+    }
 }
 
 fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
-    let icon = icons.try_borrow_mut().ok().and_then(|mut i| i.for_line(&l.name, l.folder));
+    let icon = icons
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut i| i.for_line(&l.name, l.folder));
     let progress = if l.len == 0 {
         1.0
     } else {
@@ -759,7 +816,11 @@ fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
     let (marked, marked_tail) = if searching {
         (
             marked(&l.name, &l.hits, 0, hit_ink),
-            if skip > 0 { marked(&l.name, &l.hits, skip, hit_ink) } else { StyledText::default() },
+            if skip > 0 {
+                marked(&l.name, &l.hits, skip, hit_ink)
+            } else {
+                StyledText::default()
+            },
         )
     } else {
         (StyledText::default(), StyledText::default())
@@ -782,7 +843,11 @@ fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
             None => 3,
         },
         complete: l.done >= l.len,
-        tail: if skip > 0 { breakable(&l.name[skip..]).into() } else { SharedString::new() },
+        tail: if skip > 0 {
+            breakable(&l.name[skip..]).into()
+        } else {
+            SharedString::new()
+        },
         searching,
         marked,
         marked_tail,
@@ -859,7 +924,6 @@ fn breakable(s: &str) -> String {
     out
 }
 
-
 /// "63% · 3 min left", "100% · seeding", "41% · paused".
 fn progress_text(r: &TorrentRow) -> String {
     let pct = (r.progress() * 100.0).floor();
@@ -867,7 +931,9 @@ fn progress_text(r: &TorrentRow) -> String {
         (Status::Downloading, Some(eta)) => format!("{} left", format::eta(eta)),
         (Status::Downloading, None) => "downloading".to_owned(),
         (Status::Seeding, _) => "seeding".to_owned(),
-        (Status::Paused, _) if r.total_bytes > 0 && r.done_bytes >= r.total_bytes => "completed".to_owned(),
+        (Status::Paused, _) if r.total_bytes > 0 && r.done_bytes >= r.total_bytes => {
+            "completed".to_owned()
+        }
         (Status::Paused, _) => "paused".to_owned(),
         (Status::Stalled, _) => "no peers".to_owned(),
         (Status::Queued, _) => "queued".to_owned(),
@@ -945,7 +1011,13 @@ fn chart(h: &VecDeque<(f64, f64)>, limits: (Option<f64>, Option<f64>), size: (f6
         }
         _ => String::new(),
     };
-    Chart { down, down_area, up, down_limit: dashed(limits.0), up_limit: dashed(limits.1) }
+    Chart {
+        down,
+        down_area,
+        up,
+        down_limit: dashed(limits.0),
+        up_limit: dashed(limits.1),
+    }
 }
 
 fn thousands(n: u32) -> String {
@@ -1020,7 +1092,6 @@ fn short_path(p: &Path) -> String {
     p.display().to_string()
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1028,9 +1099,15 @@ mod tests {
     #[test]
     fn names_get_places_to_wrap() {
         let z = |s: &str| s.replace(ZWSP, "|");
-        assert_eq!(z(&breakable("Starfall.S02E01.mkv")), "Starfall.|S02E01.|mkv");
+        assert_eq!(
+            z(&breakable("Starfall.S02E01.mkv")),
+            "Starfall.|S02E01.|mkv"
+        );
         assert_eq!(z(&breakable("a_b c.")), "a_|b c.");
-        assert_eq!(z(&breakable("Moonforge - 01 (1080p).mkv")), "Moonforge - 01 (1080p).|mkv");
+        assert_eq!(
+            z(&breakable("Moonforge - 01 (1080p).mkv")),
+            "Moonforge - 01 (1080p).|mkv"
+        );
         let hash = "0123456789ABCDEF0123456789ABCDEF";
         assert_eq!(z(&breakable(hash)), "0123456789ABCDEF01234567|89ABCDEF");
     }
@@ -1105,35 +1182,72 @@ mod tests {
 
     #[test]
     fn tracker_lines_and_order() {
-        let a = tracker("udp://a.example:1", TrackerStatus::Working, Some(31), Some(720));
+        let a = tracker(
+            "udp://a.example:1",
+            TrackerStatus::Working,
+            Some(31),
+            Some(720),
+        );
         let b = tracker("udp://b.example:1", TrackerStatus::Error, None, Some(240));
         let c = tracker("udp://c.example:1", TrackerStatus::Updating, None, None);
         let i = tracker_item(&a);
         assert_eq!(i.line.as_str(), "31 seeds · 32 leeches · 62 peers");
         assert_eq!(i.next.as_str(), "next in 12 min");
         let i = tracker_item(&b);
-        assert_eq!((i.line.as_str(), i.next.as_str()), ("Error", "retry in 4 min"));
+        assert_eq!(
+            (i.line.as_str(), i.next.as_str()),
+            ("Error", "retry in 4 min")
+        );
         assert_eq!(tracker_item(&c).line.as_str(), "asking now…");
         // Status, high first: working, updating, error.
         let mut v = [&b, &c, &a];
         let by = SortBy { key: 0, desc: true };
         v.sort_by(|x, y| by.apply(tracker_cmp(x, y, by.key)));
-        assert_eq!(v.map(|t| t.url.as_str()), ["udp://a.example:1", "udp://c.example:1", "udp://b.example:1"]);
+        assert_eq!(
+            v.map(|t| t.url.as_str()),
+            [
+                "udp://a.example:1",
+                "udp://c.example:1",
+                "udp://b.example:1"
+            ]
+        );
         // Next announce, soonest first; none last.
-        let by = SortBy { key: 4, desc: false };
+        let by = SortBy {
+            key: 4,
+            desc: false,
+        };
         v.sort_by(|x, y| by.apply(tracker_cmp(x, y, by.key)));
-        assert_eq!(v.map(|t| t.url.as_str()), ["udp://b.example:1", "udp://a.example:1", "udp://c.example:1"]);
+        assert_eq!(
+            v.map(|t| t.url.as_str()),
+            [
+                "udp://b.example:1",
+                "udp://a.example:1",
+                "udp://c.example:1"
+            ]
+        );
     }
 
     #[test]
     fn sort_picks_keep_or_start_their_order() {
         let mut s = SortBy { key: 0, desc: true };
         s.pick(3, peer_starts_desc);
-        assert_eq!(s, SortBy { key: 3, desc: false });
+        assert_eq!(
+            s,
+            SortBy {
+                key: 3,
+                desc: false
+            }
+        );
         s.desc = true;
         s.pick(3, peer_starts_desc);
         assert_eq!(s, SortBy { key: 3, desc: true });
         s.pick(4, tracker_starts_desc);
-        assert_eq!(s, SortBy { key: 4, desc: false });
+        assert_eq!(
+            s,
+            SortBy {
+                key: 4,
+                desc: false
+            }
+        );
     }
 }

@@ -1,4 +1,4 @@
-//! Peer exchange (BEP 11), from librqbit's `torrent_state/live`: every minute each peer that
+//! Peer exchange (BEP 11), from librqbit's live torrent: every minute each peer that
 //! speaks it gets the peers we connected to since the last message and the ones that left,
 //! at most 50 of each; the lists peers send us give new peers to try.
 //!
@@ -13,9 +13,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::bt::exchange::{LivePeers, PeerExchange};
-use crate::bt::peer_wire::{BoxFuture, WriterRequest};
+use crate::exchange::{LivePeers, PeerExchange};
 use crate::wire::msg::{PexOut, UtPex};
+use crate::wire::{BoxFuture, WriterRequest};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::trace;
 
@@ -73,11 +73,7 @@ pub(crate) struct Told {
 impl Told {
     /// The next message, from our live peers now, or None if nothing changed. `to` is the
     /// peer it goes to.
-    pub(crate) fn next(
-        &mut self,
-        to: SocketAddr,
-        live: &HashSet<SocketAddr>,
-    ) -> Option<PexOut> {
+    pub(crate) fn next(&mut self, to: SocketAddr, live: &HashSet<SocketAddr>) -> Option<PexOut> {
         let to_local = is_local(to.ip());
         let shown = |a: &&SocketAddr| **a != to && (to_local || !is_local(a.ip()));
         let added: Vec<SocketAddr> = live

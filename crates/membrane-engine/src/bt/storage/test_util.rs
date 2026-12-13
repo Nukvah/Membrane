@@ -11,7 +11,9 @@ use std::path::Path;
 use crate::meta::{CHUNK_SIZE, Lengths, ValidPieceIndex};
 use parking_lot::Mutex;
 
-use crate::bt::{ManagedTorrentShared, TorrentMetadata, storage::TorrentStorage};
+use crate::bt::storage::TorrentStorage;
+use crate::torrent::TorrentMetadata;
+use crate::torrent::TorrentShared;
 
 pub(crate) const PIECE_LEN: u32 = CHUNK_SIZE * 2;
 pub(crate) const NUM_PIECES: u32 = 2;
@@ -33,11 +35,7 @@ pub(crate) struct Probe {
 }
 
 impl TorrentStorage for Probe {
-    fn init(
-        &mut self,
-        _shared: &ManagedTorrentShared,
-        _metadata: &TorrentMetadata,
-    ) -> anyhow::Result<()> {
+    fn init(&mut self, _shared: &TorrentShared, _metadata: &TorrentMetadata) -> anyhow::Result<()> {
         Ok(())
     }
 

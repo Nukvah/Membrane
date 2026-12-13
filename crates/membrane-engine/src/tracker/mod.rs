@@ -1,17 +1,19 @@
 //! Tracker announces: HTTP ([`http`]) and UDP ([`udp`]) trackers, each
 //! announced on its own schedule ([`announce`]), and what each one last answered for the
-//! Trackers tab. Plugs into `bt` through its `TrackersFactory`.
+//! Trackers tab. The session sees them through [`seam`]'s traits.
 
 mod announce;
 mod http;
+pub mod seam;
 mod udp;
+
+pub use seam::*;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use crate::bt::peer_wire::BoxFuture;
-use crate::bt::trackers::{TrackerContext, TrackerStart, Trackers, TrackersFactory};
 use anyhow::Context;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
 /// Makes a session's [`SessionTrackers`]: opens the UDP socket every UDP announce of the

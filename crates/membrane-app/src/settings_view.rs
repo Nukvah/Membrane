@@ -8,8 +8,8 @@ use std::rc::Rc;
 use crate::{
     AppWindow, DayBar, LicenseLine, SettingsData, format,
     settings::{
-        self, CapAction, CapUnit, Encryption, Rate, RateUnit, RemoteMode, SeedAction, Settings, Theme, number, parse_clock,
-        parse_number,
+        self, CapAction, CapUnit, Encryption, Rate, RateUnit, RemoteMode, SeedAction, Settings,
+        Theme, number, parse_clock, parse_number,
     },
     usage::{self, Month},
 };
@@ -299,7 +299,13 @@ impl SettingsView {
             s.remote.web_port = p;
         }
         s.remote.local_only = d.get_local_only();
-        s.remote.computer_name = d.get_computer_name().trim().chars().filter(|c| !c.is_control()).take(64).collect();
+        s.remote.computer_name = d
+            .get_computer_name()
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect();
         s.remote.allow_control = d.get_allow_control();
         if let Ok(p) = d.get_link_port().trim().parse::<u16>()
             && p >= 1024

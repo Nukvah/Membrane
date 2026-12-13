@@ -1,17 +1,22 @@
 //! What a torrent is: info hashes, .torrent files, magnet links, piece and block lengths,
 //! SHA-1 and peer ids.
 
+mod create;
+mod files;
 mod id;
 mod lengths;
 mod magnet;
 pub mod sha1;
 mod torrent;
 
+pub use create::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
+pub use files::{FileInfo, FileInfos};
 pub use id::Id20;
 pub use lengths::{CHUNK_SIZE, ChunkInfo, Lengths, PieceInfo, ValidPieceIndex};
 pub use magnet::Magnet;
 pub use torrent::{
-    FileDetails, FileDetailsAttrs, FileDetailsExt, FileName, TorrentFile, TorrentInfo, torrent_from_bytes,
+    FileDetails, FileDetailsAttrs, FileDetailsExt, FileName, TorrentFile, TorrentInfo,
+    torrent_from_bytes,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -49,7 +54,16 @@ pub fn generate_azureus_style(client: [u8; 2], version: (u8, u8, u8, u8)) -> Id2
     const DIGITS: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let d = |n: u8| DIGITS[n.min(35) as usize];
     let mut id = [0u8; 20];
-    id[..8].copy_from_slice(&[b'-', client[0], client[1], d(version.0), d(version.1), d(version.2), d(version.3), b'-']);
+    id[..8].copy_from_slice(&[
+        b'-',
+        client[0],
+        client[1],
+        d(version.0),
+        d(version.1),
+        d(version.2),
+        d(version.3),
+        b'-',
+    ]);
     rand::fill(&mut id[8..]);
     Id20(id)
 }

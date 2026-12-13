@@ -10,17 +10,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::bt::peer_wire::{
-    Accepted, BoxAsyncReadVectored, BoxAsyncWrite, ConnectionKind, PeerConnectionOptions,
-    WireConnect, WireCrypto, WireHandler, WirePeerInfo, WriterRequest,
-};
-use crate::bt::{Error, Result};
-use futures::TryFutureExt;
-use crate::meta::{ChunkInfo, Id20, ValidPieceIndex, describe_peer_id};
-use parking_lot::RwLock;
 use super::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, PeerExtendedMessageIds, piece_preamble,
 };
+use crate::meta::{ChunkInfo, Id20, ValidPieceIndex, describe_peer_id};
+use crate::wire::{
+    Accepted, BoxAsyncReadVectored, BoxAsyncWrite, ConnectionKind, PeerConnectionOptions,
+    WireConnect, WireCrypto, WireHandler, WirePeerInfo, WriterRequest,
+};
+use crate::wire::{Error, Result};
+use futures::TryFutureExt;
+use parking_lot::RwLock;
 use tokio::time::timeout;
 use tracing::{Instrument, debug, trace, trace_span};
 
@@ -433,7 +433,12 @@ impl PeerConnection<'_> {
                     }
                     WriterRequest::ReadChunkRequest(chunk) => {
                         // this whole section is an optimization
-                        let preamble_len = piece_preamble(chunk.piece_index.get(), chunk.offset, chunk.size, &mut *write_buf);
+                        let preamble_len = piece_preamble(
+                            chunk.piece_index.get(),
+                            chunk.offset,
+                            chunk.size,
+                            &mut *write_buf,
+                        );
                         let full_len = preamble_len + chunk.size as usize;
                         self.handler
                             .read_chunk(&chunk, &mut write_buf[preamble_len..full_len])
@@ -482,9 +487,7 @@ impl PeerConnection<'_> {
                 if let Message::Extended(ExtendedMessage::Handshake(h)) = &message {
                     *extended_handshake_ref.write() = Some(h.peer_extended_messages());
                     // The name it gives itself beats the one guessed from its peer id.
-                    if let Some(name) =
-                        h.v.and_then(client::from_handshake)
-                    {
+                    if let Some(name) = h.v.and_then(client::from_handshake) {
                         self.handler.membrane_peer_info(WirePeerInfo {
                             client: Some(name),
                             crypto,

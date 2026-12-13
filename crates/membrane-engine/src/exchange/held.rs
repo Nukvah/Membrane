@@ -22,14 +22,14 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{Instrument, debug_span, trace};
 
 use super::metadata::Received;
-use crate::bt::exchange::{HeldPeer, IncomingPeer, PeerLink};
-use crate::bt::peer_wire::{
-    BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireHandler, WirePeer,
-    WirePeerInfo, WriterRequest,
-};
+use crate::exchange::{HeldPeer, IncomingPeer, PeerLink};
 use crate::meta::{ChunkInfo, Id20, ValidPieceIndex};
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, UtMetadata,
+};
+use crate::wire::{
+    BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireHandler, WirePeer,
+    WirePeerInfo, WriterRequest,
 };
 
 /// Haves noted before the torrent takes over; a peer that sends more is sending nonsense.
@@ -42,7 +42,7 @@ pub(super) struct Held {
     pub peer_id: Id20,
     relay: Arc<Relay>,
     writer: UnboundedSender<WriterRequest>,
-    done: oneshot::Receiver<crate::bt::Result<()>>,
+    done: oneshot::Receiver<crate::wire::Result<()>>,
     /// Closes the connection when dropped.
     guard: DropGuard,
 }
@@ -136,7 +136,7 @@ impl Held {
 
 struct Link {
     relay: Arc<Relay>,
-    done: oneshot::Receiver<crate::bt::Result<()>>,
+    done: oneshot::Receiver<crate::wire::Result<()>>,
     guard: DropGuard,
 }
 
@@ -145,7 +145,7 @@ impl PeerLink for Link {
         self: Box<Self>,
         handler: Arc<dyn WireHandler>,
         mut haves: broadcast::Receiver<ValidPieceIndex>,
-    ) -> BoxFuture<'static, crate::bt::Result<()>> {
+    ) -> BoxFuture<'static, crate::wire::Result<()>> {
         let Link { relay, done, guard } = *self;
         Box::pin(async move {
             relay.attach(handler)?;
@@ -234,13 +234,13 @@ impl Relay {
 
     /// Replays what the peer said to `handler`, then hands it the connection. Under the
     /// stage lock, so no message slips in between.
-    fn attach(&self, handler: Arc<dyn WireHandler>) -> crate::bt::Result<()> {
+    fn attach(&self, handler: Arc<dyn WireHandler>) -> crate::wire::Result<()> {
         let mut stage = self.stage.lock();
         let said = match std::mem::replace(&mut *stage, Stage::Attached(handler.clone())) {
             Stage::Fetching(f) => f.said,
             Stage::Ended => {
                 *stage = Stage::Ended;
-                return Err(crate::bt::Error::Anyhow(anyhow::anyhow!(
+                return Err(crate::wire::Error::Anyhow(anyhow::anyhow!(
                     "the connection ended before the torrent took it over"
                 )));
             }
@@ -283,7 +283,7 @@ impl Relay {
         };
         replay().map_err(|e| {
             *stage = Stage::Ended;
-            crate::bt::Error::Anyhow(e)
+            crate::wire::Error::Anyhow(e)
         })
     }
 

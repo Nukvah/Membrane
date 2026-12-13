@@ -175,7 +175,11 @@ impl Usage {
 
     /// All time (down, up): the months kept and this one.
     pub fn all_time(&self) -> (u64, u64) {
-        let past = self.history.months.iter().filter(|m| m.month != self.month.month);
+        let past = self
+            .history
+            .months
+            .iter()
+            .filter(|m| m.month != self.month.month);
         let (d, u) = past.fold((0, 0), |(d, u), m| (d + m.down(), u + m.up()));
         (d + self.month.down(), u + self.month.up())
     }

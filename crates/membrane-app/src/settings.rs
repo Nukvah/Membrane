@@ -354,7 +354,10 @@ pub struct Updates {
 
 impl Default for Updates {
     fn default() -> Self {
-        Self { check: true, when: UpdateWhen::Ask }
+        Self {
+            check: true,
+            when: UpdateWhen::Ask,
+        }
     }
 }
 
@@ -465,7 +468,11 @@ impl Store {
                 }
             })
             .unwrap_or_default();
-        Self { path, settings, fresh }
+        Self {
+            path,
+            settings,
+            fresh,
+        }
     }
 
     /// Write the file if anything changed. Written to a temporary file first, so a crash

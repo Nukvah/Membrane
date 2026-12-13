@@ -67,13 +67,18 @@ impl Identity {
     /// The one kept in `dir`, or a new one (saved there when `dir` is given).
     pub fn load_or_create(dir: Option<&Path>) -> anyhow::Result<Self> {
         if let Some(dir) = dir
-            && let (Ok(cert), Ok(key)) = (std::fs::read(dir.join("link-cert.der")), std::fs::read(dir.join("link-key.der")))
+            && let (Ok(cert), Ok(key)) = (
+                std::fs::read(dir.join("link-cert.der")),
+                std::fs::read(dir.join("link-key.der")),
+            )
         {
             return Ok(Self::from_parts(cert, key));
         }
         let key = rcgen::KeyPair::generate()?;
         let mut params = rcgen::CertificateParams::new(vec!["membrane".to_owned()])?;
-        params.distinguished_name.push(rcgen::DnType::CommonName, "Membrane");
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "Membrane");
         let cert = params.self_signed(&key)?;
         let (cert, key) = (cert.der().to_vec(), key.serialize_der());
         if let Some(dir) = dir {
@@ -107,7 +112,7 @@ impl Identity {
 
     /// TLS for a controller: shows our certificate, and accepts the host only if its
     /// fingerprint is `pin` (any, when pairing).
-        pub fn client_config(&self, pin: Option<Fingerprint>) -> anyhow::Result<rustls::ClientConfig> {
+    pub fn client_config(&self, pin: Option<Fingerprint>) -> anyhow::Result<rustls::ClientConfig> {
         let mut verifier = AnyCert::new();
         verifier.pin = pin;
         Ok(rustls::ClientConfig::builder_with_provider(provider())
@@ -123,7 +128,12 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::{io::Write, os::unix::fs::OpenOptionsExt};
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
         f.write_all(bytes)
     }
     #[cfg(not(unix))]
@@ -149,7 +159,10 @@ pub fn unhex(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) {
         return None;
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 pub fn parse_fingerprint(s: &str) -> Option<Fingerprint> {
@@ -196,7 +209,9 @@ impl ServerCertVerifier for AnyCert {
         _cert: &CertificateDer<'_>,
         _dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::PeerIncompatible(rustls::PeerIncompatible::Tls13RequiredForQuic))
+        Err(rustls::Error::PeerIncompatible(
+            rustls::PeerIncompatible::Tls13RequiredForQuic,
+        ))
     }
 
     fn verify_tls13_signature(
@@ -233,7 +248,9 @@ impl ClientCertVerifier for AnyCert {
         _cert: &CertificateDer<'_>,
         _dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::PeerIncompatible(rustls::PeerIncompatible::Tls13RequiredForQuic))
+        Err(rustls::Error::PeerIncompatible(
+            rustls::PeerIncompatible::Tls13RequiredForQuic,
+        ))
     }
 
     fn verify_tls13_signature(
@@ -259,7 +276,9 @@ const CODE_CHARS: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 pub fn new_code() -> String {
     let mut raw = [0u8; 8];
     SystemRandom::new().fill(&mut raw).expect("system random");
-    raw.iter().map(|b| CODE_CHARS[(*b as usize) % CODE_CHARS.len()] as char).collect()
+    raw.iter()
+        .map(|b| CODE_CHARS[(*b as usize) % CODE_CHARS.len()] as char)
+        .collect()
 }
 
 /// "K7QP9XM2" as shown: "K7QP-9XM2".
@@ -270,7 +289,11 @@ pub fn show_code(code: &str) -> String {
 
 /// A code as typed: case, spaces and dashes don't matter.
 pub fn normalize_code(typed: &str) -> String {
-    typed.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
+    typed
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
 }
 
 /// The code being shown on the Membrane being controlled.
@@ -298,7 +321,13 @@ impl PairingCode {
 
     /// Step 3, on the host: our SPAKE2 message and MAC for the controller's message `a`.
     /// Each answer uses up an attempt: with the MAC, a caller can check one guess of the code.
-    pub fn answer(&mut self, host: Fingerprint, caller: Fingerprint, name: String, a: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    pub fn answer(
+        &mut self,
+        host: Fingerprint,
+        caller: Fingerprint,
+        name: String,
+        a: &[u8],
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
         self.attempts_left = self.attempts_left.saturating_sub(1);
         let (s, b) = Spake2::<Ed25519Group>::start_b(
             &Password::new(self.code.as_bytes()),
@@ -313,9 +342,15 @@ impl PairingCode {
 
     /// Step 4, on the host: the controller's MAC. The name and fingerprint to remember
     /// when it is right.
-    pub fn confirm(&mut self, host: Fingerprint, caller: Fingerprint, their_mac: &[u8]) -> Option<(String, Fingerprint)> {
+    pub fn confirm(
+        &mut self,
+        host: Fingerprint,
+        caller: Fingerprint,
+        their_mac: &[u8],
+    ) -> Option<(String, Fingerprint)> {
         let (fp, name, key) = self.pending.take()?;
-        (fp == caller && check_mac(&key, ID_CONTROLLER, &host, &caller, their_mac)).then_some((name, fp))
+        (fp == caller && check_mac(&key, ID_CONTROLLER, &host, &caller, their_mac))
+            .then_some((name, fp))
     }
 }
 
@@ -338,7 +373,13 @@ impl PairingClient {
 
     /// Step 4: checks the host's answer against the fingerprints this side sees, and gives
     /// the MAC to confirm with. `None`: the code was wrong, or someone is in the middle.
-    pub fn finish(self, host: Fingerprint, me: Fingerprint, b: &[u8], host_mac: &[u8]) -> Option<Vec<u8>> {
+    pub fn finish(
+        self,
+        host: Fingerprint,
+        me: Fingerprint,
+        b: &[u8],
+        host_mac: &[u8],
+    ) -> Option<Vec<u8>> {
         let key = self.state.finish(b).ok()?;
         check_mac(&key, ID_HOST, &host, &me, host_mac).then(|| mac(&key, ID_CONTROLLER, &host, &me))
     }
@@ -353,7 +394,13 @@ fn mac(key: &[u8], role: &[u8], host: &Fingerprint, controller: &Fingerprint) ->
     ctx.sign().as_ref().to_vec()
 }
 
-fn check_mac(key: &[u8], role: &[u8], host: &Fingerprint, controller: &Fingerprint, theirs: &[u8]) -> bool {
+fn check_mac(
+    key: &[u8],
+    role: &[u8],
+    host: &Fingerprint,
+    controller: &Fingerprint,
+    theirs: &[u8],
+) -> bool {
     let k = hmac::Key::new(hmac::HMAC_SHA256, key);
     let mut msg = Vec::with_capacity(role.len() + 64);
     msg.extend_from_slice(role);
@@ -384,12 +431,36 @@ pub async fn request(
     body: Option<serde_json::Value>,
 ) -> anyhow::Result<Reply> {
     let body = body.map(|v| v.to_string()).unwrap_or_default();
-    send(me, addr, pin, method, path, "application/json", bytes::Bytes::from(body)).await
+    send(
+        me,
+        addr,
+        pin,
+        method,
+        path,
+        "application/json",
+        bytes::Bytes::from(body),
+    )
+    .await
 }
 
 /// `POST` of a .torrent file.
-pub async fn request_bytes(me: &Identity, addr: SocketAddr, pin: Option<Fingerprint>, path: &str, body: bytes::Bytes) -> anyhow::Result<Reply> {
-    send(me, addr, pin, "POST", path, "application/x-bittorrent", body).await
+pub async fn request_bytes(
+    me: &Identity,
+    addr: SocketAddr,
+    pin: Option<Fingerprint>,
+    path: &str,
+    body: bytes::Bytes,
+) -> anyhow::Result<Reply> {
+    send(
+        me,
+        addr,
+        pin,
+        "POST",
+        path,
+        "application/x-bittorrent",
+        body,
+    )
+    .await
 }
 
 async fn send(
@@ -403,10 +474,12 @@ async fn send(
 ) -> anyhow::Result<Reply> {
     use http_body_util::BodyExt;
     let config = Arc::new(me.client_config(pin)?);
-    let tcp = tokio::time::timeout(Duration::from_secs(5), tokio::net::TcpStream::connect(addr)).await??;
+    let tcp = tokio::time::timeout(Duration::from_secs(5), tokio::net::TcpStream::connect(addr))
+        .await??;
     let tls = tokio::time::timeout(
         Duration::from_secs(10),
-        tokio_rustls::TlsConnector::from(config).connect(ServerName::try_from("membrane")?.to_owned(), tcp),
+        tokio_rustls::TlsConnector::from(config)
+            .connect(ServerName::try_from("membrane")?.to_owned(), tcp),
     )
     .await??;
     let peer = tls
@@ -416,7 +489,8 @@ async fn send(
         .and_then(|c| c.first())
         .map(|c| fingerprint(c))
         .ok_or_else(|| anyhow::anyhow!("no certificate"))?;
-    let (mut sender, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls)).await?;
+    let (mut sender, conn) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls)).await?;
     tokio::spawn(conn);
     let req = hyper::Request::builder()
         .method(method)
@@ -427,7 +501,9 @@ async fn send(
         .body(http_body_util::Full::new(body))?;
     let res = tokio::time::timeout(Duration::from_secs(15), sender.send_request(req)).await??;
     let status = res.status().as_u16();
-    let body = tokio::time::timeout(Duration::from_secs(30), res.into_body().collect()).await??.to_bytes();
+    let body = tokio::time::timeout(Duration::from_secs(30), res.into_body().collect())
+        .await??
+        .to_bytes();
     Ok(Reply { status, body, peer })
 }
 
@@ -447,7 +523,8 @@ pub fn system_name() -> String {
     };
     #[cfg(not(any(windows, unix)))]
     let name: Option<String> = None;
-    name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "This computer".to_owned())
+    name.filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "This computer".to_owned())
 }
 
 #[cfg(test)]
@@ -461,9 +538,16 @@ mod tests {
         let mut code = PairingCode::new(Instant::now());
         let typed = show_code(&code.code).to_lowercase();
         let client = PairingClient::start(&typed);
-        let (b, host_mac) = code.answer(host, ctl, "Mirelle's laptop".into(), &client.a).unwrap();
-        let my_mac = client.finish(host, ctl, &b, &host_mac).expect("host proved the code");
-        assert_eq!(code.confirm(host, ctl, &my_mac), Some(("Mirelle's laptop".into(), ctl)));
+        let (b, host_mac) = code
+            .answer(host, ctl, "Mirelle's laptop".into(), &client.a)
+            .unwrap();
+        let my_mac = client
+            .finish(host, ctl, &b, &host_mac)
+            .expect("host proved the code");
+        assert_eq!(
+            code.confirm(host, ctl, &my_mac),
+            Some(("Mirelle's laptop".into(), ctl))
+        );
     }
 
     #[test]

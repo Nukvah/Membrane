@@ -56,7 +56,11 @@ fn byte(b: &[u8], pos: usize) -> Result<u8, DecodeError> {
 /// Digits up to `end`, with an optional minus sign; no leading zeros, no "-0".
 fn number(b: &[u8], pos: &mut usize, end: u8) -> Result<i64, DecodeError> {
     let start = *pos;
-    let stop = start + b[start..].iter().position(|&c| c == end).ok_or(DecodeError::Eof)?;
+    let stop = start
+        + b[start..]
+            .iter()
+            .position(|&c| c == end)
+            .ok_or(DecodeError::Eof)?;
     let digits = &b[start..stop];
     let (neg, abs) = match digits.split_first() {
         Some((b'-', rest)) => (true, rest),
@@ -336,8 +340,17 @@ mod tests {
     #[test]
     fn refuses_bad_input() {
         for bad in [
-            &b"i01e"[..], b"i-0e", b"ie", b"i1", b"5:abc", b"l", b"d1:a", b"di1ei2ee", b"x",
-            b"99999999999999999999:a", b"-1:a",
+            &b"i01e"[..],
+            b"i-0e",
+            b"ie",
+            b"i1",
+            b"5:abc",
+            b"l",
+            b"d1:a",
+            b"di1ei2ee",
+            b"x",
+            b"99999999999999999999:a",
+            b"-1:a",
         ] {
             assert!(decode(bad).is_err(), "{:?}", String::from_utf8_lossy(bad));
         }
@@ -356,6 +369,9 @@ mod tests {
         let n = e.len;
         assert_eq!(&buf[..n], b"d1:ai7ee");
         let mut small = [0u8; 3];
-        assert_eq!(SliceEncoder::new(&mut small).bytes(b"abc"), Err(EncodeError::Full));
+        assert_eq!(
+            SliceEncoder::new(&mut small).bytes(b"abc"),
+            Err(EncodeError::Full)
+        );
     }
 }

@@ -1,10 +1,11 @@
 //! Where a torrent finds peers: DHT, trackers, local discovery and given addresses.
 
+use crate::torrent::PeerStream;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-use crate::bt::trackers::TrackerStart;
-use crate::bt::{ManagedTorrent, merge_streams::merge_streams, type_aliases::PeerStream};
 use crate::meta::Id20;
+use crate::torrent::Torrent;
+use crate::tracker::TrackerStart;
 use futures::{Stream, StreamExt, stream::BoxStream};
 use tracing::{trace, warn};
 
@@ -17,7 +18,7 @@ pub(super) fn merge_two_optional_streams<T>(
     match (s1, s2) {
         (Some(s1), None) => Some(Box::pin(s1)),
         (None, Some(s2)) => Some(Box::pin(s2)),
-        (Some(s1), Some(s2)) => Some(Box::pin(merge_streams(s1, s2))),
+        (Some(s1), Some(s2)) => Some(Box::pin(futures::stream::select(s1, s2))),
         (None, None) => None,
     }
 }
@@ -28,8 +29,8 @@ pub(super) struct PeerRxTorrentInfo {
     pub(super) session: Arc<Session>,
 }
 
-impl crate::bt::trackers::TorrentStatsProvider for PeerRxTorrentInfo {
-    fn get(&self) -> crate::bt::trackers::TrackerStats {
+impl crate::tracker::TorrentStatsProvider for PeerRxTorrentInfo {
+    fn get(&self) -> crate::tracker::TrackerStats {
         let mt = self.session.with_torrents(|torrents| {
             for (_, mt) in torrents {
                 if mt.info_hash() == self.info_hash {
@@ -47,10 +48,10 @@ impl crate::bt::trackers::TorrentStatsProvider for PeerRxTorrentInfo {
         };
         let stats = mt.stats();
 
-        use crate::bt::torrent_state::stats::TorrentStatsState as TS;
-        use crate::bt::trackers::TrackerStatsState as S;
+        use crate::torrent::TorrentStatsState as TS;
+        use crate::tracker::TrackerStatsState as S;
 
-        crate::bt::trackers::TrackerStats {
+        crate::tracker::TrackerStats {
             downloaded_bytes: stats.progress_bytes,
             total_bytes: stats.total_bytes,
             uploaded_bytes: stats.uploaded_bytes,
@@ -72,13 +73,13 @@ pub(super) struct PeerRxFor {
     pub force_tracker_interval: Option<Duration>,
     pub initial_peers: Vec<SocketAddr>,
     pub is_private: bool,
-    pub membrane: Arc<crate::bt::membrane::MembraneTorrentInfo>,
+    pub membrane: Arc<crate::torrent::info::MembraneTorrentInfo>,
 }
 
 impl Session {
     pub fn make_peer_rx_managed_torrent(
         self: &Arc<Self>,
-        t: &Arc<ManagedTorrent>,
+        t: &Arc<Torrent>,
         announce: bool,
     ) -> Option<PeerStream> {
         let is_private = t.with_metadata(|m| m.info.private()).unwrap_or(false);
@@ -96,7 +97,7 @@ impl Session {
     /// One stream of peers for a torrent from the DHT, local discovery, its trackers and
     /// the peers it was given.
     pub(super) fn make_peer_rx(self: &Arc<Self>, of: PeerRxFor) -> Option<PeerStream> {
-        use crate::bt::membrane::PeerSource;
+        use crate::torrent::info::PeerSource;
         let PeerRxFor {
             info_hash,
             mut trackers,
@@ -118,8 +119,11 @@ impl Session {
             None
         } else {
             self.dht.as_ref().map(|dht| {
-                dht.get_peers(info_hash.into(), if announce { self.announce_port } else { None })
-                    .map(stamp(PeerSource::Dht))
+                dht.get_peers(
+                    info_hash.into(),
+                    if announce { self.announce_port } else { None },
+                )
+                .map(stamp(PeerSource::Dht))
             })
         };
 
@@ -127,8 +131,11 @@ impl Session {
             None
         } else {
             self.lsd.as_ref().map(|lsd| {
-                lsd.announce(info_hash.into(), if announce { self.announce_port } else { None })
-                    .map(stamp(PeerSource::Lsd))
+                lsd.announce(
+                    info_hash.into(),
+                    if announce { self.announce_port } else { None },
+                )
+                .map(stamp(PeerSource::Lsd))
             })
         };
 

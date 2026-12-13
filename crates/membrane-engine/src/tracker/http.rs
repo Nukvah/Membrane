@@ -62,7 +62,8 @@ pub fn parse_response(b: &[u8]) -> anyhow::Result<TrackerResponse> {
         }
     }
     Ok(TrackerResponse {
-        interval: num("interval").ok_or_else(|| anyhow::anyhow!("tracker answer without an interval"))?,
+        interval: num("interval")
+            .ok_or_else(|| anyhow::anyhow!("tracker answer without an interval"))?,
         min_interval: num("min interval"),
         complete: num("complete").unwrap_or(0),
         incomplete: num("incomplete").unwrap_or(0),
@@ -167,7 +168,9 @@ mod tests {
             response.peers,
             vec![
                 "105.105.105.105:28784".parse::<SocketAddr>().unwrap(),
-                "[6969:6969:6969:6969:6969:6969:6969:6969]:28784".parse().unwrap()
+                "[6969:6969:6969:6969:6969:6969:6969:6969]:28784"
+                    .parse()
+                    .unwrap()
             ]
         );
     }
@@ -176,12 +179,17 @@ mod tests {
     fn dictionary_peers_and_counts() {
         let data = b"d8:completei5e10:incompletei7e8:intervali900e12:min intervali60e5:peersld2:ip9:127.0.0.14:porti100eed2:ip39:6969:6969:6969:6969:6969:6969:6969:69694:porti101eeeeTRAILING";
         let r = parse_response(data).unwrap();
-        assert_eq!((r.complete, r.incomplete, r.interval, r.min_interval), (5, 7, 900, Some(60)));
+        assert_eq!(
+            (r.complete, r.incomplete, r.interval, r.min_interval),
+            (5, 7, 900, Some(60))
+        );
         assert_eq!(
             r.peers,
             vec![
                 "127.0.0.1:100".parse::<SocketAddr>().unwrap(),
-                "[6969:6969:6969:6969:6969:6969:6969:6969]:101".parse().unwrap()
+                "[6969:6969:6969:6969:6969:6969:6969:6969]:101"
+                    .parse()
+                    .unwrap()
             ]
         );
     }

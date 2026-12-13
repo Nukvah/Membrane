@@ -73,7 +73,9 @@ pub struct Job {
 impl Job {
     /// One torrent is in the list now (`ok`) or could not be added.
     pub fn added(&mut self, hash: &str, ok: bool) {
-        let Some((item, paused, checked)) = self.waiting.remove(hash) else { return };
+        let Some((item, paused, checked)) = self.waiting.remove(hash) else {
+            return;
+        };
         self.done += 1;
         if !ok {
             let o = &mut self.outcome;
@@ -92,10 +94,20 @@ impl Job {
         let d = ui.global::<ImportData>();
         d.set_busy(self.shown && !self.hidden);
         d.set_busy_title(format!("Importing from {}", self.outcome.client.name()).into());
-        d.set_busy_count(format!("{} of {} added", self.done, plural(self.total, "torrent")).into());
-        d.set_busy_progress(if self.total == 0 { 1.0 } else { self.done as f32 / self.total as f32 });
+        d.set_busy_count(
+            format!("{} of {} added", self.done, plural(self.total, "torrent")).into(),
+        );
+        d.set_busy_progress(if self.total == 0 {
+            1.0
+        } else {
+            self.done as f32 / self.total as f32
+        });
         // The biggest one still being set up is what takes the time.
-        let big = self.waiting.values().map(|(it, ..)| it).max_by_key(|it| it.files);
+        let big = self
+            .waiting
+            .values()
+            .map(|(it, ..)| it)
+            .max_by_key(|it| it.files);
         d.set_busy_detail(
             match big {
                 Some(it) if it.files >= 1000 => format!(
@@ -200,7 +212,9 @@ impl ImportView {
         let todo: Vec<Place> = self
             .places_of(self.client())
             .into_iter()
-            .filter(|p| !p.database && !self.off.contains(&p.dir) && !self.scanned.contains_key(&p.dir))
+            .filter(|p| {
+                !p.database && !self.off.contains(&p.dir) && !self.scanned.contains_key(&p.dir)
+            })
             .cloned()
             .collect();
         if !todo.is_empty() {
@@ -340,7 +354,9 @@ impl ImportView {
         let idx: Vec<usize> = (0..self.entries.len())
             .filter(|&k| self.matches(&self.entries[k]))
             .collect();
-        let all_on = idx.iter().all(|&k| self.entries[k].on || self.entries[k].dupe);
+        let all_on = idx
+            .iter()
+            .all(|&k| self.entries[k].on || self.entries[k].dupe);
         for k in idx {
             let e = &mut self.entries[k];
             if !e.dupe {
@@ -355,7 +371,11 @@ impl ImportView {
             return;
         }
         self.include_missing = on;
-        for e in self.entries.iter_mut().filter(|e| !e.dupe && e.item.missing) {
+        for e in self
+            .entries
+            .iter_mut()
+            .filter(|e| !e.dupe && e.item.missing)
+        {
             e.on = on;
         }
     }
@@ -490,7 +510,8 @@ impl ImportView {
         d.set_running_hint(hint.into());
         d.set_running_cmd(cmd.into());
 
-        let count = |f: &dyn Fn(&Entry) -> bool| self.entries.iter().filter(|e| f(e)).count() as i32;
+        let count =
+            |f: &dyn Fn(&Entry) -> bool| self.entries.iter().filter(|e| f(e)).count() as i32;
         let chips = vec![
             ImportChip {
                 label: "All".into(),
@@ -520,7 +541,10 @@ impl ImportView {
         } else {
             matching.iter().copied().take(FIRST_ROWS).collect()
         };
-        let rows: Vec<ImportRow> = shown.iter().map(|&k| row(&self.entries[k], client)).collect();
+        let rows: Vec<ImportRow> = shown
+            .iter()
+            .map(|&k| row(&self.entries[k], client))
+            .collect();
         crate::sync_model(&self.rows, rows);
         d.set_more(if shown.len() < matching.len() {
             format!("Show all {}", matching.len()).into()
@@ -566,7 +590,9 @@ impl ImportView {
                 .unwrap_or_default()
                 .into(),
         );
-        d.set_can_import(!picked.is_empty() && self.running.is_none() && !self.scanning && self.job.is_none());
+        d.set_can_import(
+            !picked.is_empty() && self.running.is_none() && !self.scanning && self.job.is_none(),
+        );
         d.set_import_label(format!("Import {}", plural(picked.len(), "torrent")).into());
 
         let label_word = if client == Client::Qbit {
@@ -623,7 +649,14 @@ impl ImportView {
         self.done = true;
         let d = ui.global::<ImportData>();
         d.set_phase(1);
-        d.set_done_title(format!("{} imported from {}", plural(o.added, "torrent"), o.client.name()).into());
+        d.set_done_title(
+            format!(
+                "{} imported from {}",
+                plural(o.added, "torrent"),
+                o.client.name()
+            )
+            .into(),
+        );
         d.set_done_hint(
             "They are in your list now, in the same folders as before. The other app was not changed: remove them there once you're happy, so they aren't seeded twice."
                 .into(),
@@ -634,7 +667,11 @@ impl ImportView {
                 label: "Imported".into(),
             },
             ImportTile {
-                value: o.added.saturating_sub(o.checked + o.magnets).to_string().into(),
+                value: o
+                    .added
+                    .saturating_sub(o.checked + o.magnets)
+                    .to_string()
+                    .into(),
                 label: "Started from saved progress".into(),
             },
             ImportTile {
@@ -661,7 +698,11 @@ impl ImportView {
                     o.client,
                 );
                 r.state = (*why).into();
-                r.tone = if matches!(*why, "Files missing" | "Could not add") { 3 } else { 4 };
+                r.tone = if matches!(*why, "Files missing" | "Could not add") {
+                    3
+                } else {
+                    4
+                };
                 r.why = match *why {
                     "Files missing" => "Would download again",
                     "Could not add" => "See the message in your list",
@@ -731,7 +772,11 @@ fn row(e: &Entry, client: Client) -> ImportRow {
         on: e.on,
         locked: e.dupe,
         kind,
-        name: it.display_name.clone().unwrap_or_else(|| it.name.clone()).into(),
+        name: it
+            .display_name
+            .clone()
+            .unwrap_or_else(|| it.name.clone())
+            .into(),
         size: if it.total_bytes > 0 {
             format::size(it.total_bytes).into()
         } else {

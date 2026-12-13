@@ -36,9 +36,13 @@ pub fn hash_password(password: &str) -> String {
 /// Whether `password` matches a hash made by `hash_password` (compared in constant time).
 pub fn check_password(stored: &str, password: &str) -> bool {
     let mut parts = stored.split('$');
-    let (Some(PREFIX), Some(rounds), Some(salt), Some(hash), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
-    else {
+    let (Some(PREFIX), Some(rounds), Some(salt), Some(hash), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
         return false;
     };
     let (Some(rounds), Some(salt), Some(hash)) = (
@@ -48,7 +52,14 @@ pub fn check_password(stored: &str, password: &str) -> bool {
     ) else {
         return false;
     };
-    pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA256, rounds, &salt, password.as_bytes(), &hash).is_ok()
+    pbkdf2::verify(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        rounds,
+        &salt,
+        password.as_bytes(),
+        &hash,
+    )
+    .is_ok()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -85,9 +96,14 @@ pub struct Sessions {
 
 impl Sessions {
     pub fn add(&mut self, now: Instant) -> String {
-        self.map.retain(|_, used| now.duration_since(*used) < SESSION_IDLE);
+        self.map
+            .retain(|_, used| now.duration_since(*used) < SESSION_IDLE);
         if self.map.len() >= MAX_SESSIONS
-            && let Some(oldest) = self.map.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone())
+            && let Some(oldest) = self
+                .map
+                .iter()
+                .min_by_key(|(_, t)| **t)
+                .map(|(k, _)| k.clone())
         {
             self.map.remove(&oldest);
         }
@@ -203,7 +219,17 @@ mod tests {
 
     #[test]
     fn local_addresses() {
-        for a in ["127.0.0.1", "192.168.1.20", "10.0.0.5", "172.20.1.1", "169.254.3.4", "::1", "fd12::1", "fe80::1", "::ffff:192.168.0.2"] {
+        for a in [
+            "127.0.0.1",
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.20.1.1",
+            "169.254.3.4",
+            "::1",
+            "fd12::1",
+            "fe80::1",
+            "::ffff:192.168.0.2",
+        ] {
             assert!(is_local(a.parse().unwrap()), "{a}");
         }
         for a in ["8.8.8.8", "172.32.0.1", "2001:db8::1", "::ffff:1.1.1.1"] {

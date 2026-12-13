@@ -11,7 +11,8 @@ use tokio::io::AsyncWrite;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
-use crate::bt::{stream_connect::ConnectionKind, vectored_traits::AsyncReadVectored};
+use crate::bt::stream_connect::ConnectionKind;
+use crate::wire::io::AsyncReadVectored;
 
 pub(crate) struct ListenResult {
     pub tcp_socket: Option<TcpListener>,

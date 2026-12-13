@@ -44,7 +44,11 @@ fn read(dir: &Path, resume: &Path) -> Option<Item> {
     let summary = torrent
         .as_deref()
         .and_then(|b| membrane_core::torrent_summary(b).ok());
-    let text = |keys: &[&str]| any(&r, keys).and_then(Value::text).filter(|s| !s.is_empty());
+    let text = |keys: &[&str]| {
+        any(&r, keys)
+            .and_then(Value::text)
+            .filter(|s| !s.is_empty())
+    };
     let int = |keys: &[&str]| any(&r, keys).and_then(Value::int);
     let destination = PathBuf::from(text(&["destination"])?);
     let paused = int(&["paused"]) == Some(1);
@@ -64,7 +68,10 @@ fn read(dir: &Path, resume: &Path) -> Option<Item> {
     let ratio_limit = any(&r, &["ratio-limit", "seed_ratio_limit"]).and_then(|d| {
         let mode = any(d, &["ratio-mode", "ratio_mode"]).and_then(Value::int);
         let ratio = any(d, &["ratio-limit", "seed_ratio_limit"]).and_then(Value::float);
-        (mode == Some(1)).then_some(ratio).flatten().filter(|r| *r > 0.0)
+        (mode == Some(1))
+            .then_some(ratio)
+            .flatten()
+            .filter(|r| *r > 0.0)
     });
 
     let mut item = Item {
@@ -83,7 +90,11 @@ fn read(dir: &Path, resume: &Path) -> Option<Item> {
         files: 0,
         have: None,
         progress: 0.0,
-        state: if paused { State::Paused } else { State::Downloading },
+        state: if paused {
+            State::Paused
+        } else {
+            State::Downloading
+        },
         labels: r
             .get("labels")
             .map(Value::list)
@@ -131,7 +142,11 @@ fn read(dir: &Path, resume: &Path) -> Option<Item> {
         .collect();
     if !skipped.is_empty() {
         let skipped_set: std::collections::HashSet<usize> = skipped.iter().copied().collect();
-        item.only_files = Some((0..t.files.len()).filter(|i| !skipped_set.contains(i)).collect());
+        item.only_files = Some(
+            (0..t.files.len())
+                .filter(|i| !skipped_set.contains(i))
+                .collect(),
+        );
         item.skipped_files = skipped
             .iter()
             .filter(|&&i| t.files.get(i).is_some_and(|f| !f.padding))
@@ -142,7 +157,12 @@ fn read(dir: &Path, resume: &Path) -> Option<Item> {
     let mut actual = default_paths(&t);
     let saved: Vec<String> = r
         .get("files")
-        .map(|f| f.list().iter().map(|v| v.text().unwrap_or_default()).collect())
+        .map(|f| {
+            f.list()
+                .iter()
+                .map(|v| v.text().unwrap_or_default())
+                .collect()
+        })
         .unwrap_or_default();
     if saved.len() == actual.len() {
         for (slot, s) in actual.iter_mut().zip(&saved) {
@@ -150,7 +170,8 @@ fn read(dir: &Path, resume: &Path) -> Option<Item> {
                 *slot = parts(s);
             }
         }
-    } else if let Some(name) = text(&["name"]).filter(|n| *n != t.name && actual.iter().all(|p| p.len() > 1))
+    } else if let Some(name) =
+        text(&["name"]).filter(|n| *n != t.name && actual.iter().all(|p| p.len() > 1))
     {
         // Only the torrent's folder was renamed (older versions keep no file list).
         for p in &mut actual {
@@ -252,7 +273,11 @@ mod tests {
             &[(&["one.ogg"], 2 * p), (&["talks", "two.ogg"], 2 * p)],
         );
         let t = membrane_core::torrent_summary(&bytes).unwrap();
-        std::fs::write(tmp.join(format!("torrents/{}.torrent", t.info_hash)), &bytes).unwrap();
+        std::fs::write(
+            tmp.join(format!("torrents/{}.torrent", t.info_hash)),
+            &bytes,
+        )
+        .unwrap();
         std::fs::write(media.join("Tidewater/one.ogg"), vec![0; 2 * p]).unwrap();
         let resume = dict(vec![
             ("destination", s(media.to_str().unwrap())),

@@ -1,4 +1,4 @@
-//! The torrent's files on disk, plugged into `bt` through its `StorageFactory` and
+//! The torrent's files on disk, plugged into the torrent through its `StorageFactory` and
 //! `TorrentStorage` traits.
 //!
 //! [`check`] checks the files when a torrent starts.
@@ -21,10 +21,9 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::{
-    ManagedTorrentShared, TorrentMetadata,
-    storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
-};
+use crate::bt::storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage};
+use crate::torrent::TorrentMetadata;
+use crate::torrent::TorrentShared;
 use anyhow::Context;
 
 use file::TorrentFile;
@@ -40,11 +39,7 @@ pub struct FileStorageFactory {
 impl StorageFactory for FileStorageFactory {
     type Storage = FileStorage;
 
-    fn create(
-        &self,
-        shared: &ManagedTorrentShared,
-        _: &TorrentMetadata,
-    ) -> anyhow::Result<FileStorage> {
+    fn create(&self, shared: &TorrentShared, _: &TorrentMetadata) -> anyhow::Result<FileStorage> {
         Ok(FileStorage {
             folder: shared.output_folder().to_owned(),
             files: Vec::new(),
@@ -93,11 +88,7 @@ impl FileStorage {
 }
 
 impl TorrentStorage for FileStorage {
-    fn init(
-        &mut self,
-        shared: &ManagedTorrentShared,
-        metadata: &TorrentMetadata,
-    ) -> anyhow::Result<()> {
+    fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()> {
         self.renamed = shared.membrane_renamed_files();
         let mut files = Vec::with_capacity(metadata.file_infos.len());
         for (idx, info) in metadata.file_infos.iter().enumerate() {

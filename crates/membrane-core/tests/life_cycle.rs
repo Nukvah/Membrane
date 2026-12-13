@@ -13,12 +13,16 @@ use std::{
 };
 
 use membrane_engine::bt::{
-    CreateTorrentOptions, ListenerMode, ListenerOptions, ManagedTorrent, ManagedTorrentShared,
-    ManagedTorrentState, TorrentMetadata,
-    limits::LimitsConfig,
+    ListenerMode, ListenerOptions,
     storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
 };
+use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::torrent::Torrent;
+use membrane_engine::torrent::TorrentMetadata;
+use membrane_engine::torrent::TorrentShared;
+use membrane_engine::torrent::TorrentState;
+use membrane_engine::traffic::LimitsConfig;
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -89,7 +93,7 @@ fn wait_for(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn state_name(t: &ManagedTorrent) -> &'static str {
+fn state_name(t: &Torrent) -> &'static str {
     t.with_state(|s| s.name())
 }
 
@@ -102,13 +106,13 @@ fn resuming_during_the_check_of_a_paused_torrent_starts_it() {
     write_data(&file, 64 << 20);
     let rt = runtime();
     let torrent = rt.block_on(async {
-        membrane_engine::bt::create_torrent(
+        membrane_engine::meta::create_torrent(
             &file,
             CreateTorrentOptions {
                 piece_length: Some(256 * 1024),
                 ..Default::default()
             },
-            &membrane_engine::bt::spawn_utils::BlockingSpawner::new(1),
+            &membrane_engine::tasks::BlockingSpawner::new(1),
         )
         .await
         .unwrap()
@@ -132,13 +136,11 @@ fn resuming_during_the_check_of_a_paused_torrent_starts_it() {
             .into_handle()
             .unwrap();
         // The check of 64 MiB is still running.
-        assert_eq!(state_name(&h), "initializing");
+        assert_eq!(state_name(&h), "checking");
         session.unpause(&h).await.unwrap();
         h
     });
-    wait_for("the check to end", 30, || {
-        state_name(&handle) != "initializing"
-    });
+    wait_for("the check to end", 30, || state_name(&handle) != "checking");
     assert!(!handle.is_paused());
     assert_eq!(
         state_name(&handle),
@@ -159,11 +161,7 @@ struct Flaky {
 }
 
 impl TorrentStorage for Flaky {
-    fn init(
-        &mut self,
-        shared: &ManagedTorrentShared,
-        metadata: &TorrentMetadata,
-    ) -> anyhow::Result<()> {
+    fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()> {
         self.inner.init(shared, metadata)
     }
     fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
@@ -218,7 +216,7 @@ impl StorageFactory for FlakyFactory {
     type Storage = Box<dyn TorrentStorage>;
     fn create(
         &self,
-        shared: &ManagedTorrentShared,
+        shared: &TorrentShared,
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<Self::Storage> {
         Ok(Box::new(Flaky {
@@ -286,7 +284,7 @@ fn a_disk_that_fails_to_read_stops_the_torrent_with_an_error() {
     });
     fail.store(true, Ordering::Relaxed);
     wait_for("an error", 20, || {
-        handle.with_state(|s| matches!(s, ManagedTorrentState::Error(_)))
+        handle.with_state(|s| matches!(s, TorrentState::Error(_)))
     });
 
     std::mem::forget(rt);
@@ -350,7 +348,7 @@ fn resuming_after_a_disk_error_keeps_the_saved_pieces() {
     wait_for("1 MiB downloaded", 30, || have() >= 1 << 20);
     fail.store(true, Ordering::Relaxed);
     wait_for("an error", 20, || {
-        handle.with_state(|s| matches!(s, ManagedTorrentState::Error(_)))
+        handle.with_state(|s| matches!(s, TorrentState::Error(_)))
     });
 
     // The disk is fine again. Resume: only a spot check reads the saved pieces back.
@@ -388,13 +386,13 @@ fn a_torrent_paused_while_checking_shows_paused_and_resumes() {
     write_data(&file, 256 << 20);
     let rt = runtime();
     let torrent = rt.block_on(async {
-        membrane_engine::bt::create_torrent(
+        membrane_engine::meta::create_torrent(
             &file,
             CreateTorrentOptions {
                 piece_length: Some(1 << 20),
                 ..Default::default()
             },
-            &membrane_engine::bt::spawn_utils::BlockingSpawner::new(1),
+            &membrane_engine::tasks::BlockingSpawner::new(1),
         )
         .await
         .unwrap()

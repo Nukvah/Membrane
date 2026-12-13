@@ -15,7 +15,11 @@ impl Sha1 {
     }
 
     pub fn finish(self) -> [u8; 20] {
-        self.0.finish().as_ref().try_into().expect("SHA-1 is 20 bytes")
+        self.0
+            .finish()
+            .as_ref()
+            .try_into()
+            .expect("SHA-1 is 20 bytes")
     }
 }
 
@@ -29,6 +33,9 @@ pub fn sha1(b: &[u8]) -> [u8; 20] {
 mod tests {
     #[test]
     fn known_digest() {
-        assert_eq!(hex::encode(super::sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(
+            hex::encode(super::sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
     }
 }

@@ -11,7 +11,14 @@ use membrane_core::{Status, TorrentRow};
 
 /// The sidebar's status filters, in order (index shared with the UI). Errors shows only
 /// while some torrent has one.
-pub const FILTERS: [&str; 6] = ["All torrents", "Downloading", "Seeding", "Paused", "Completed", "Errors"];
+pub const FILTERS: [&str; 6] = [
+    "All torrents",
+    "Downloading",
+    "Seeding",
+    "Paused",
+    "Completed",
+    "Errors",
+];
 pub const ERRORS: usize = 5;
 /// Sidebar keys from here up are starred folders (index into the favourites).
 pub const FOLDER_KEY: usize = 100;
@@ -212,8 +219,9 @@ impl ListState {
     }
 
     pub fn can_resume(&self) -> bool {
-        self.selected_rows()
-            .any(|r| !r.pending && matches!(r.status, Status::Paused | Status::Error | Status::Queued))
+        self.selected_rows().any(|r| {
+            !r.pending && matches!(r.status, Status::Paused | Status::Error | Status::Queued)
+        })
     }
 
     pub fn can_pause(&self) -> bool {
@@ -332,7 +340,14 @@ mod tests {
             peers_seen: 0,
             error: None,
             pending: false,
-            folder: PathBuf::from(format!("/data/{}", if id.is_multiple_of(2) { "Video" } else { "Audio" })),
+            folder: PathBuf::from(format!(
+                "/data/{}",
+                if id.is_multiple_of(2) {
+                    "Video"
+                } else {
+                    "Audio"
+                }
+            )),
             shape: Default::default(),
         }
     }
@@ -374,7 +389,10 @@ mod tests {
     fn sort_button_picks_and_flips() {
         let mut l = ListState::default();
         l.pick_sort(Some(Column::Size));
-        assert_eq!(l.sort, Some((Column::Size, Column::Size.starts_descending())));
+        assert_eq!(
+            l.sort,
+            Some((Column::Size, Column::Size.starts_descending()))
+        );
         l.set_sort_desc(false);
         l.pick_sort(Some(Column::Size));
         assert_eq!(l.sort, Some((Column::Size, false)));

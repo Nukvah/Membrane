@@ -7,12 +7,10 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::trackers::TrackerStart;
-use crate::bt::{
-    session_persistence::SavedTorrent,
-    storage::TorrentStorage,
-    torrent_state::{ManagedTorrentHandle, ManagedTorrentState},
-};
+use crate::bt::storage::TorrentStorage;
+use crate::store::SavedTorrent;
+use crate::torrent::{TorrentHandle, TorrentState};
+use crate::tracker::TrackerStart;
 use anyhow::bail;
 use futures::StreamExt;
 use tracing::{debug_span, warn};
@@ -23,7 +21,7 @@ use super::peers::PeerRxTorrentInfo;
 impl Session {
     /// Save what changed about a torrent (its file priorities, say) so it
     /// survives a restart. A failure is logged; the torrent carries on.
-    pub async fn membrane_save(&self, handle: &ManagedTorrentHandle) {
+    pub async fn membrane_save(&self, handle: &TorrentHandle) {
         if let Some(p) = self.persistence.as_ref()
             && let Err(e) = p.update(SavedTorrent::of(handle)).await
         {
@@ -39,7 +37,7 @@ impl Session {
     /// meanwhile, and one still checking its files is refused.
     pub async fn membrane_change_files<F>(
         self: &Arc<Self>,
-        handle: &ManagedTorrentHandle,
+        handle: &TorrentHandle,
         work: F,
     ) -> anyhow::Result<()>
     where
@@ -66,7 +64,7 @@ impl Session {
     /// it was running, and `work`'s outcome.
     pub(super) async fn change_files_flagged<F>(
         self: &Arc<Self>,
-        handle: &ManagedTorrentHandle,
+        handle: &TorrentHandle,
         work: F,
     ) -> anyhow::Result<(bool, anyhow::Result<()>)>
     where
@@ -75,12 +73,9 @@ impl Session {
             + 'static,
     {
         let was_running = match handle.with_state(|s| match s {
-            ManagedTorrentState::Live(_) => Ok(true),
-            ManagedTorrentState::Paused(_) | ManagedTorrentState::Error(_) => Ok(false),
-            ManagedTorrentState::Initializing(_) => {
-                Err(anyhow::anyhow!("it is still checking its files"))
-            }
-            ManagedTorrentState::None => Err(anyhow::anyhow!("bug: torrent is in empty state")),
+            TorrentState::Live(_) => Ok(true),
+            TorrentState::Paused(_) | TorrentState::Error(_) => Ok(false),
+            TorrentState::Checking(_) => Err(anyhow::anyhow!("it is still checking its files")),
         }) {
             Ok(r) => r,
             Err(e) => return Err(e),
@@ -89,7 +84,7 @@ impl Session {
             handle.pause()?;
         }
         handle.with_state(|s| {
-            if let ManagedTorrentState::Paused(p) = s {
+            if let TorrentState::Paused(p) = s {
                 p.files.release_file_handles(None);
             }
         });
@@ -109,7 +104,7 @@ impl Session {
         // An errored one makes a new one when resumed.
         let metadata = handle.metadata.load_full();
         if let Some(metadata) = metadata
-            && handle.with_state(|s| matches!(s, ManagedTorrentState::Paused(_)))
+            && handle.with_state(|s| matches!(s, TorrentState::Paused(_)))
         {
             let files = self.spawner.block_in_place(|| {
                 handle
@@ -121,15 +116,14 @@ impl Session {
                 Ok(files) => {
                     files.release_file_handles(None);
                     handle.with_state_mut(|s| {
-                        if let ManagedTorrentState::Paused(p) = s {
+                        if let TorrentState::Paused(p) = s {
                             p.files = files;
                         }
                     });
                 }
                 Err(e) => {
                     let msg = format!("{e:#}");
-                    handle.with_state_mut(|s| *s = ManagedTorrentState::Error(e));
-                    handle.state_change_notify.notify_waiters();
+                    handle.set_state(TorrentState::Error(e));
                     return Ok((false, result.and(Err(anyhow::anyhow!(msg)))));
                 }
             }
@@ -139,10 +133,7 @@ impl Session {
 
     /// Hash every piece on disk again, forgetting the saved progress. A torrent
     /// that was running carries on afterwards; a paused one stays paused.
-    pub async fn membrane_recheck(
-        self: &Arc<Self>,
-        handle: &ManagedTorrentHandle,
-    ) -> anyhow::Result<()> {
+    pub async fn membrane_recheck(self: &Arc<Self>, handle: &TorrentHandle) -> anyhow::Result<()> {
         let was_running = !handle.is_paused();
         if handle.live().is_some() {
             handle.pause()?;
@@ -158,13 +149,13 @@ impl Session {
         Ok(())
     }
 
-    pub async fn pause(&self, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
+    pub async fn pause(&self, handle: &TorrentHandle) -> anyhow::Result<()> {
         handle.pause()?;
         self.membrane_save(handle).await;
         Ok(())
     }
 
-    pub async fn unpause(self: &Arc<Self>, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
+    pub async fn unpause(self: &Arc<Self>, handle: &TorrentHandle) -> anyhow::Result<()> {
         let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
         handle.start(peer_rx, false)?;
         self.membrane_save(handle).await;
@@ -175,7 +166,7 @@ impl Session {
     /// torrent is running, asked for peers right away. Returns false if it was already there.
     pub async fn add_tracker(
         self: &Arc<Self>,
-        handle: &ManagedTorrentHandle,
+        handle: &TorrentHandle,
         url: url::Url,
     ) -> anyhow::Result<bool> {
         if !matches!(url.scheme(), "http" | "https" | "udp") {
@@ -186,9 +177,7 @@ impl Session {
         }
         self.membrane_save(handle).await;
 
-        let is_private = handle
-            .with_metadata(|m| m.info.private())
-            .unwrap_or(false);
+        let is_private = handle.with_metadata(|m| m.info.private()).unwrap_or(false);
         let Some(live) = handle.live() else {
             // Paused: it is used from the next start.
             return Ok(true);
@@ -212,7 +201,7 @@ impl Session {
         };
         // Feed it into the running torrent until it stops; the next start includes it.
         let live = Arc::downgrade(&live);
-        crate::bt::spawn_utils::spawn(
+        crate::tasks::spawn(
             debug_span!(parent: handle.shared().span.clone(), "added_tracker"),
             "added_tracker",
             async move {
@@ -224,7 +213,7 @@ impl Session {
                             };
                             let _ = live.add_peer_if_not_seen(
                                 addr,
-                                crate::bt::membrane::PeerSource::Tracker,
+                                crate::torrent::info::PeerSource::Tracker,
                             );
                         }
                         Ok(None) => return Ok(()),
@@ -239,7 +228,7 @@ impl Session {
 
     pub async fn update_only_files(
         self: &Arc<Self>,
-        handle: &ManagedTorrentHandle,
+        handle: &TorrentHandle,
         only_files: &HashSet<usize>,
     ) -> anyhow::Result<()> {
         handle.update_only_files(only_files)?;

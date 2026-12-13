@@ -1,0 +1,203 @@
+//! Peer connections of a running torrent: dialing out, taking peers that connected to us,
+//! and taking over connections held while a magnet link's metadata was fetched. Each
+//! connection runs as one task, holding a slot under the torrent's and the session's peer
+//! limits for as long as it lives.
+
+use std::{
+    net::SocketAddr,
+    sync::{Arc, atomic::Ordering},
+};
+
+use anyhow::Context;
+use tokio::sync::{OwnedSemaphorePermit, mpsc::unbounded_channel};
+use tracing::{Instrument, debug, debug_span};
+
+use crate::exchange::HeldPeer;
+use crate::session::CheckedIncomingConnection;
+use crate::wire::Error;
+use crate::wire::PeerConnectionOptions;
+use crate::wire::WirePeer;
+
+use super::{LiveTorrent, handler::PeerHandler};
+
+/// Held for as long as a peer connection lives.
+pub(crate) struct PeerPermit {
+    _torrent: OwnedSemaphorePermit,
+    _global: Option<OwnedSemaphorePermit>,
+}
+
+impl LiveTorrent {
+    /// A slot for one more live peer, within both the torrent's and the session's limit.
+    pub(crate) fn try_acquire_peer_permit(&self) -> Option<PeerPermit> {
+        let torrent = self.peer_semaphore.clone().try_acquire_owned().ok()?;
+        let global = match &self.global_peer_semaphore {
+            Some(g) => Some(g.clone().try_acquire_owned().ok()?),
+            None => None,
+        };
+        Some(PeerPermit {
+            _torrent: torrent,
+            _global: global,
+        })
+    }
+
+    /// At the peer limit, with known peers waiting for a connection.
+    pub(crate) fn is_crowded(&self) -> bool {
+        let full = self.peer_semaphore.available_permits() == 0
+            || self
+                .global_peer_semaphore
+                .as_ref()
+                .is_some_and(|s| s.available_permits() == 0);
+        full && self.peers.stats().queued > 0
+    }
+
+    fn wire_peer(&self, addr: SocketAddr) -> WirePeer {
+        WirePeer {
+            addr,
+            info_hash: self.shared.info_hash,
+            peer_id: self.shared.peer_id,
+            options: PeerConnectionOptions {
+                connect_timeout: self.shared.options.peer_connect_timeout,
+                read_write_timeout: self.shared.options.peer_read_write_timeout,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// A connection ended (`error` if it failed): what becomes of the peer is
+    /// `on_peer_died`'s, and its slot frees up. Its tasks (peer exchange) stop.
+    fn peer_ended(
+        handler: &PeerHandler,
+        error: Option<crate::wire::Error>,
+        permit: PeerPermit,
+    ) -> crate::wire::Result<()> {
+        handler.cancel.cancel();
+        if let Some(e) = &error {
+            debug!("peer connection ended: {e:#}");
+        }
+        handler.on_peer_died(error)?;
+        drop(permit);
+        Ok(())
+    }
+
+    /// A peer connected to us.
+    pub(crate) fn add_incoming_peer(
+        self: &Arc<Self>,
+        checked: CheckedIncomingConnection,
+    ) -> anyhow::Result<()> {
+        let addr = checked.addr;
+        if self.is_banned(addr.ip()) {
+            anyhow::bail!("{addr} sent bad data before, not taking it");
+        }
+        let Some(permit) = self.try_acquire_peer_permit() else {
+            debug!(%addr, "at the peer limit, dropping an incoming peer");
+            self.peers.with_peer(addr, |p| {
+                p.stats
+                    .counters
+                    .incoming_connections
+                    .fetch_add(1, Ordering::Relaxed);
+            });
+            return Ok(());
+        };
+        let (tx, rx) = unbounded_channel();
+        let Ok(counters) = self.peers.add_incoming(addr, tx.clone(), checked.kind) else {
+            debug!(%addr, kind = %checked.kind, "peer already connected, dropping its new connection");
+            return Ok(());
+        };
+        let state = self.clone();
+        self.spawn(
+            debug_span!(parent: self.shared.span.clone(), "manage_incoming_peer", %addr),
+            format!("[{}][addr={addr}]manage_incoming_peer", self.shared.id),
+            async move {
+                let handler = PeerHandler::new(&state, addr, true, tx, counters);
+                let _stop = handler.cancel.clone().drop_guard();
+                let error = state
+                    .shared
+                    .membrane
+                    .wire
+                    .incoming(
+                        state.wire_peer(addr),
+                        &handler,
+                        checked.kind,
+                        checked.accepted,
+                        rx,
+                        state.have_broadcast_tx.subscribe(),
+                    )
+                    .await
+                    .err();
+                Self::peer_ended(&handler, error, permit)
+            },
+        );
+        Ok(())
+    }
+
+    /// Takes over a connection a peer opened while the metadata was fetched.
+    pub(crate) fn add_held_peer(self: &Arc<Self>, held: HeldPeer) -> anyhow::Result<()> {
+        let addr = held.addr;
+        if self.is_banned(addr.ip()) {
+            anyhow::bail!("{addr} sent bad data before, not taking it");
+        }
+        let permit = self
+            .try_acquire_peer_permit()
+            .context("at the peer limit")?;
+        let tx = held.writer.clone();
+        let counters = self
+            .peers
+            .add_incoming(addr, tx.clone(), held.kind)
+            .map_err(|_| anyhow::anyhow!("peer already connected"))?;
+        let state = self.clone();
+        self.spawn(
+            debug_span!(parent: self.shared.span.clone(), "manage_held_peer", %addr),
+            format!("[{}][addr={addr}]manage_held_peer", self.shared.id),
+            async move {
+                let handler = Arc::new(PeerHandler::new(&state, addr, true, tx, counters));
+                let _stop = handler.cancel.clone().drop_guard();
+                let error = held
+                    .link
+                    .attach(handler.clone(), state.have_broadcast_tx.subscribe())
+                    .await
+                    .err();
+                Self::peer_ended(&handler, error, permit)
+            },
+        );
+        Ok(())
+    }
+
+    /// Dials a queued peer (the download loop decides when).
+    pub(crate) async fn dial_peer(
+        self: Arc<Self>,
+        addr: SocketAddr,
+        permit: PeerPermit,
+    ) -> crate::wire::Result<()> {
+        let Some((rx, tx)) = self.peers.mark_peer_connecting(addr)? else {
+            debug!(
+                ?addr,
+                "peer connected to us while it waited, not dialing it"
+            );
+            return Ok(());
+        };
+        let counters = self
+            .peers
+            .with_peer(addr, |p| p.stats.counters.clone())
+            .ok_or(Error::BugPeerNotFound)?;
+        counters
+            .outgoing_connection_attempts
+            .fetch_add(1, Ordering::Relaxed);
+        let handler = PeerHandler::new(&self, addr, false, tx, counters);
+        let _stop = handler.cancel.clone().drop_guard();
+        let error = self
+            .shared
+            .membrane
+            .wire
+            .outgoing(
+                self.wire_peer(addr),
+                &handler,
+                &*self.shared.connector,
+                rx,
+                self.have_broadcast_tx.subscribe(),
+            )
+            .instrument(debug_span!("peer_connection"))
+            .await
+            .err();
+        Self::peer_ended(&handler, error, permit)
+    }
+}

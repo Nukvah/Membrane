@@ -22,13 +22,16 @@ fn quiet(dir: PathBuf) -> EngineOptions {
 
 #[test]
 fn pieces_arrive_in_order() {
-    let base: PathBuf = std::env::temp_dir().join(format!("membrane-in-order-{}", std::process::id()));
+    let base: PathBuf =
+        std::env::temp_dir().join(format!("membrane-in-order-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let shared = base.join("seed");
     std::fs::create_dir_all(&shared).unwrap();
     let file = shared.join("Starfall.mkv");
     // 64 pieces of 64 KiB.
-    let data: Vec<u8> = (0..4 * 1024 * 1024u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+    let data: Vec<u8> = (0..4 * 1024 * 1024u32)
+        .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+        .collect();
     std::fs::write(&file, &data).unwrap();
 
     let seeder = Engine::start(quiet(base.join("seeder"))).unwrap();
@@ -65,13 +68,27 @@ fn pieces_arrive_in_order() {
 
     let end = Instant::now() + Duration::from_secs(60);
     let detail = loop {
-        assert!(Instant::now() < end, "no progress: {:?}", leecher.snapshot());
+        assert!(
+            Instant::now() < end,
+            "no progress: {:?}",
+            leecher.snapshot()
+        );
         if let Some(r) = leecher.snapshot().into_iter().find(|r| !r.pending)
-            && let Some(d) = leecher.detail(r.id, Want { cells: 64, ..Default::default() })
+            && let Some(d) = leecher.detail(
+                r.id,
+                Want {
+                    cells: 64,
+                    ..Default::default()
+                },
+            )
             && d.have_pieces >= 16
         {
             assert!(leecher.sequential(r.id));
-            assert_ne!(r.status, Status::Seeding, "finished before it could be looked at");
+            assert_ne!(
+                r.status,
+                Status::Seeding,
+                "finished before it could be looked at"
+            );
             break d;
         }
         std::thread::sleep(Duration::from_millis(50));

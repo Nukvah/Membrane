@@ -1,0 +1,573 @@
+//! One peer connection's side of a running torrent: what the wire hands up from the
+//! peer goes to the download loop as events, to the peer table (what it has, for the
+//! detail view and peer exchange), or to the upload queue.
+
+use crate::pieces::BF;
+use std::{
+    net::SocketAddr,
+    num::NonZeroU32,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use anyhow::Context;
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, debug_span, trace, warn};
+
+use crate::bt::{storage::OutsideChange, stream_connect::ConnectionKind};
+use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
+use crate::tasks::spawn_with_cancel;
+use crate::torrent::info::PeerSource;
+use crate::wire::msg::{
+    ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
+    UtMetadata, UtPex,
+};
+use crate::wire::{BoxFuture, WireHandler, WirePeerInfo, WriterRequest};
+
+use super::{
+    LiveTorrent,
+    download::DlEvent,
+    peers::{PeerCountersAtomic, PeerState, PeerTx},
+};
+
+/// A live connection to one peer, as the torrent sees it.
+pub(super) struct PeerHandler {
+    pub(super) state: Arc<LiveTorrent>,
+    pub(super) counters: Arc<PeerCountersAtomic>,
+    pub(super) addr: SocketAddr,
+    /// It connected to us.
+    pub(super) incoming: bool,
+    pub(super) tx: PeerTx,
+    /// Its first message came (a bitfield, or something else, which means it has nothing).
+    pub(super) first_message: AtomicBool,
+    /// Stops the tasks tied to this connection (peer exchange) when it ends.
+    pub(super) cancel: CancellationToken,
+    pub(super) client_name: String,
+}
+
+impl PeerHandler {
+    pub(super) fn new(
+        state: &Arc<LiveTorrent>,
+        addr: SocketAddr,
+        incoming: bool,
+        tx: PeerTx,
+        counters: Arc<PeerCountersAtomic>,
+    ) -> Self {
+        Self {
+            state: state.clone(),
+            counters,
+            addr,
+            incoming,
+            tx,
+            first_message: AtomicBool::new(false),
+            cancel: state.cancellation_token.child_token(),
+            client_name: state.shared.client_name_and_version().to_owned(),
+        }
+    }
+
+    fn total_pieces(&self) -> usize {
+        self.state.lengths.total_pieces() as usize
+    }
+
+    /// Passes an event to the download loop.
+    fn dl(&self, ev: DlEvent) {
+        let _ = self.state.dl_tx.send(ev);
+    }
+
+    fn warn_private(&self, what: &str) {
+        warn!(
+            id = self.state.shared.id,
+            info_hash = ?self.state.shared.info_hash,
+            "{} sent {what} for a private torrent, ignoring it", self.addr
+        );
+    }
+
+    /// The block a request (or reject) names, if it is one.
+    fn chunk_of(&self, r: &Request) -> Option<ChunkInfo> {
+        let piece = self.state.lengths.validate_piece_index(r.index)?;
+        self.state
+            .lengths
+            .chunk_info_from_received_data(piece, r.begin, r.length)
+    }
+
+    /// The connection ended, with `error` if it failed. Decides what becomes of the peer:
+    /// kept for later, dialed again after its backoff, or forgotten.
+    pub(super) fn on_peer_died(
+        &self,
+        error: Option<crate::wire::Error>,
+    ) -> crate::wire::Result<()> {
+        let peers = &self.state.peers;
+        let addr = self.addr;
+        let Some(mut entry) = peers.states.get_mut(&addr) else {
+            warn!(
+                id = self.state.shared.id,
+                ?addr,
+                "bug: peer not in the table, forgetting it"
+            );
+            return Ok(());
+        };
+        match entry.value_mut().take_state(peers) {
+            PeerState::Connecting(_) => {}
+            // Its pieces go back to the queue, or to a helper.
+            PeerState::Live(_) => self.dl(DlEvent::PeerGone { addr }),
+            PeerState::NotNeeded => {
+                entry.value_mut().set_state(PeerState::NotNeeded, peers);
+                return Ok(());
+            }
+            s @ (PeerState::Queued | PeerState::Dead) => {
+                warn!(
+                    id = self.state.shared.id,
+                    ?addr,
+                    "bug: peer died in state {s:?}, forgetting it"
+                );
+                drop(entry);
+                peers.drop_peer(addr);
+                return Ok(());
+            }
+        }
+        // We let it go: kept, in case it is needed again.
+        if error.is_none() {
+            entry.value_mut().set_state(PeerState::NotNeeded, peers);
+            return Ok(());
+        }
+        self.counters.errors.fetch_add(1, Ordering::Relaxed);
+        if self.state.is_finished() {
+            entry.value_mut().set_state(PeerState::NotNeeded, peers);
+            return Ok(());
+        }
+        entry.value_mut().set_state(PeerState::Dead, peers);
+        // A peer that connected to us isn't dialed back; forgetting it keeps a long-seeding
+        // torrent's table from growing with every peer that ever came.
+        if self.incoming {
+            drop(entry);
+            peers.drop_peer(addr);
+            return Ok(());
+        }
+        let backoff = entry.value_mut().stats.backoff.next();
+        drop(entry);
+        match backoff {
+            Some(after) => {
+                trace!(?addr, ?after, "will dial the peer again");
+                self.dl(DlEvent::Reconnect { addr, after });
+            }
+            None => {
+                debug!(?addr, "peer failed too often, forgetting it");
+                peers.drop_peer(addr);
+            }
+        }
+        Ok(())
+    }
+
+    /// It asks us for a block.
+    fn on_request(&self, request: Request) -> anyhow::Result<()> {
+        // A peer we choke may have sent this before our choke reached it (BEP 3): dropped,
+        // or rejected with the fast extension.
+        if !self.counters.unchoked.load(Ordering::Relaxed) {
+            if self
+                .state
+                .peers
+                .with_live(self.addr, |l| l.fast)
+                .unwrap_or(false)
+            {
+                let _ = self
+                    .tx
+                    .send(WriterRequest::Message(Message::Reject(request)));
+            }
+            return Ok(());
+        }
+        let chunk = self
+            .chunk_of(&request)
+            .with_context(|| format!("peer asked for a block that doesn't exist: {request:?}"))?;
+        if !self.state.published.has(chunk.piece_index.get()) {
+            anyhow::bail!("peer asked for a block of a piece we don't have: {chunk:?}");
+        }
+        self.state
+            .upload_tx
+            .send(super::upload::UploadRequest {
+                addr: self.addr,
+                counters: self.counters.clone(),
+                tx: self.tx.clone(),
+                chunk,
+            })
+            .context("the upload queue is gone")?;
+        Ok(())
+    }
+
+    fn on_have(&self, piece: u32) {
+        let total = self.total_pieces();
+        self.state.peers.with_live_mut(self.addr, "have", |live| {
+            // A peer with nothing may skip its bitfield.
+            if live.bitfield.is_empty() {
+                live.bitfield = super::make_piece_bitfield(&self.state.lengths);
+            }
+            let Some(mut bit) = live.bitfield.get_mut(piece as usize) else {
+                warn!(id = self.state.shared.id, addr = ?self.addr, piece, "have for a piece out of range");
+                return;
+            };
+            // Counted once for rarest first.
+            if !*bit && let Some(a) = &self.state.peers.availability {
+                a.add_one(piece);
+            }
+            *bit = true;
+            drop(bit);
+            self.state.peers.update_seeder_flag(live, total);
+        });
+        self.dl(DlEvent::Have {
+            addr: self.addr,
+            piece,
+        });
+    }
+
+    fn set_bitfield(&self, bitfield: BF) {
+        self.dl(DlEvent::Bitfield {
+            addr: self.addr,
+            bitfield: bitfield.clone(),
+        });
+        self.state
+            .peers
+            .update_bitfield(self.addr, bitfield, self.total_pieces());
+    }
+
+    async fn on_piece(&self, piece: Piece<'_>) -> anyhow::Result<()> {
+        let len = u32::try_from(piece.len()).context("block too long")?;
+        let chunk = self
+            .state
+            .lengths
+            .validate_piece_index(piece.index)
+            .and_then(|p| {
+                self.state
+                    .lengths
+                    .chunk_info_from_received_data(p, piece.begin, len)
+            })
+            .with_context(|| format!("peer sent a block that doesn't exist: {piece:?}"))?;
+        // Every block that arrives counts and is paced (see `crate::traffic`).
+        if let Some(n) = NonZeroU32::new(len) {
+            self.state.shared.membrane.traffic.arrived(n).await;
+            if let Some(session) = &self.state.session_traffic {
+                session.arrived(n).await;
+            }
+        }
+        let bytes = u64::from(len);
+        self.counters
+            .fetched_bytes
+            .fetch_add(bytes, Ordering::Relaxed);
+        self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
+        self.state
+            .stats
+            .fetched_bytes
+            .fetch_add(bytes, Ordering::Relaxed);
+
+        // The download loop says whether the block is still wanted, and from us.
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.dl(DlEvent::Block {
+            addr: self.addr,
+            chunk,
+            reply,
+        });
+        match answer.await {
+            Ok(Ok(true)) => {}
+            // Not wanted any more, or the torrent stopped.
+            Ok(Ok(false)) | Err(_) => return Ok(()),
+            Ok(Err(e)) => anyhow::bail!("{e}: {chunk:?}"),
+        }
+        let result = self
+            .state
+            .shared
+            .spawner
+            .block_in_place_with_semaphore(|| self.state.file_ops().write_chunk(&piece, &chunk))
+            .await;
+        self.dl(DlEvent::Written {
+            addr: self.addr,
+            chunk,
+            result,
+        });
+        Ok(())
+    }
+
+    /// A piece of the info dictionary (BEP 9), or a reject for one we can't send.
+    fn send_metadata_piece(&self, piece: u32) -> anyhow::Result<()> {
+        let info = self.state.metadata.info.raw_bytes();
+        if info.is_empty() {
+            anyhow::bail!("peer asked for the metadata, which we don't have");
+        }
+        let total_size = u32::try_from(info.len()).context("metadata over 4 GiB")?;
+        let start = u64::from(piece) * u64::from(CHUNK_SIZE);
+        let msg = if start >= u64::from(total_size) {
+            MetadataOut::Reject(piece)
+        } else {
+            let start = piece * CHUNK_SIZE;
+            let end = (start + CHUNK_SIZE).min(total_size);
+            MetadataOut::Data {
+                piece,
+                total_size,
+                data: info.slice(start as usize..end as usize),
+            }
+        };
+        self.tx
+            .send(WriterRequest::UtMetadata(msg))
+            .context("the connection is gone")?;
+        Ok(())
+    }
+
+    /// Peer exchange is off for private torrents and when the user turned it off.
+    fn pex_allowed(&self) -> bool {
+        !self.state.metadata.info.private()
+            && !self
+                .state
+                .shared
+                .session
+                .upgrade()
+                .is_some_and(|s| s.membrane_disable_pex)
+    }
+
+    fn on_pex(&self, msg: &UtPex<'_>) {
+        let Some(session) = self.state.shared.session.upgrade() else {
+            return;
+        };
+        for addr in session.membrane_pex.received(self.addr, msg) {
+            if let Err(e) = self.state.add_peer_if_not_seen(addr, PeerSource::Pex) {
+                warn!(
+                    id = self.state.shared.id,
+                    ?addr,
+                    "couldn't add a peer from peer exchange: {e:#}"
+                );
+            }
+        }
+    }
+
+    async fn on_message(&self, message: Message<'_>) -> anyhow::Result<()> {
+        // The first message is the bitfield ("have all", "have none"). A peer with
+        // nothing may send none (BEP 3): it has nothing yet.
+        let first = !self.first_message.swap(true, Ordering::Relaxed);
+        if first
+            && !matches!(
+                message,
+                Message::Bitfield(_) | Message::HaveAll | Message::HaveNone
+            )
+        {
+            self.dl(DlEvent::Bitfield {
+                addr: self.addr,
+                bitfield: super::make_piece_bitfield(&self.state.lengths),
+            });
+        }
+        let addr = self.addr;
+        match message {
+            Message::Request(r) => self.on_request(r)?,
+            Message::Piece(p) => self.on_piece(p).await?,
+            Message::Have(piece) => self.on_have(piece),
+            Message::Bitfield(bits) => {
+                let want = self.state.lengths.piece_bitfield_bytes();
+                if bits.len() != want {
+                    anyhow::bail!("bitfield of {} bytes, expected {want}", bits.len());
+                }
+                self.set_bitfield(BF::from_boxed_slice(bits.into()));
+            }
+            // The fast extension (BEP 6).
+            Message::HaveAll | Message::HaveNone => {
+                let mut bits = super::make_piece_bitfield(&self.state.lengths);
+                if matches!(message, Message::HaveAll) {
+                    bits[..self.total_pieces()].fill(true);
+                }
+                self.set_bitfield(bits);
+            }
+            Message::Reject(r) => {
+                let chunk = self.chunk_of(&r).with_context(|| {
+                    format!("peer rejected a request we can't have made: {r:?}")
+                })?;
+                self.dl(DlEvent::Reject { addr, chunk });
+            }
+            Message::Choke => self.dl(DlEvent::Choked { addr }),
+            Message::Unchoke => self.dl(DlEvent::Unchoked { addr }),
+            Message::Interested => self.dl(DlEvent::Interest {
+                addr,
+                interested: true,
+            }),
+            Message::NotInterested => self.dl(DlEvent::Interest {
+                addr,
+                interested: false,
+            }),
+            // We pick pieces ourselves, and send a block once read: nothing to do.
+            Message::Suggest(_)
+            | Message::AllowedFast(_)
+            | Message::Cancel(_)
+            | Message::KeepAlive => {}
+            Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(piece))) => {
+                if self.state.metadata.info.private() {
+                    self.warn_private("a metadata request");
+                } else {
+                    self.send_metadata_piece(piece)?;
+                }
+            }
+            Message::Extended(ExtendedMessage::UtPex(pex)) => {
+                if self.state.metadata.info.private() {
+                    self.warn_private("peer exchange");
+                } else if self.pex_allowed() {
+                    self.on_pex(&pex);
+                }
+            }
+            other => trace!(?addr, "ignoring {other:?}"),
+        }
+        Ok(())
+    }
+}
+
+impl WireHandler for PeerHandler {
+    fn on_connected(&self, connection_time: Duration) {
+        self.counters
+            .outgoing_connections
+            .fetch_add(1, Ordering::Relaxed);
+        let ms = u64::try_from(connection_time.as_millis()).unwrap_or(u64::MAX);
+        self.counters
+            .total_time_connecting_ms
+            .fetch_add(ms, Ordering::Relaxed);
+    }
+
+    fn should_send_bitfield(&self) -> bool {
+        self.state.get_approx_have_bytes() > 0
+    }
+
+    fn membrane_have_all(&self) -> bool {
+        self.state.totals().have_bytes == self.state.lengths.total_length()
+    }
+
+    fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize> {
+        let have = self.state.published.have_bitfield();
+        Ok(Message::Bitfield(&have).serialize(buf, &Default::default)?)
+    }
+
+    fn on_handshake(&self, handshake: Handshake, kind: ConnectionKind) -> anyhow::Result<()> {
+        // Our wire always offers the fast extension: it is on when the peer offers it too.
+        let fast = handshake.supports_fast();
+        self.state.peers.with_peer_mut(self.addr, "live", |p| {
+            p.connecting_to_live(&self.state.peers, kind);
+            if let Some(l) = p.get_live_mut() {
+                l.fast = fast;
+            }
+        });
+        self.dl(DlEvent::PeerUp {
+            addr: self.addr,
+            tx: self.tx.clone(),
+            counters: self.counters.clone(),
+            fast,
+        });
+        Ok(())
+    }
+
+    fn on_extended_handshake(&self, hs: &ExtendedHandshake<'_>) -> anyhow::Result<()> {
+        if let Some(max) = hs.reqq.and_then(|n| usize::try_from(n).ok())
+            && max > 0
+        {
+            self.dl(DlEvent::MaxWindow {
+                addr: self.addr,
+                max,
+            });
+        }
+        // Send it peer lists, if it takes them.
+        if hs.m.ut_pex.is_some()
+            && self.pex_allowed()
+            && let Some(session) = self.state.shared.session.upgrade()
+        {
+            spawn_with_cancel(
+                debug_span!(parent: self.state.shared.span.clone(), "pex_to_peer", peer = ?self.addr),
+                format!("[{}][addr={}]pex_to_peer", self.state.shared.id, self.addr),
+                self.cancel.clone(),
+                session
+                    .membrane_pex
+                    .send_to(self.addr, self.state.clone(), self.tx.clone()),
+            );
+        }
+        // Where a peer that connected to us listens, for peer exchange.
+        if self.incoming
+            && let Some(port) = hs.port()
+        {
+            let listen = SocketAddr::new(hs.ip_addr().unwrap_or(self.addr.ip()), port);
+            self.state
+                .peers
+                .with_peer_mut(self.addr, "listen address", |p| {
+                    p.outgoing_address = Some(listen)
+                });
+        }
+        Ok(())
+    }
+
+    fn on_received_message<'a>(&'a self, msg: Message<'a>) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(self.on_message(msg))
+    }
+
+    fn should_transmit_have(&self, id: ValidPieceIndex) -> bool {
+        // No bitfield yet means it has nothing, so it does get our haves.
+        !self
+            .state
+            .peers
+            .with_live(self.addr, |l| {
+                l.bitfield.get(id.get_usize()).is_some_and(|b| *b)
+            })
+            .unwrap_or(false)
+    }
+
+    fn on_uploaded_bytes(&self, bytes: u32) {
+        let n = u64::from(bytes);
+        self.counters.uploaded_bytes.fetch_add(n, Ordering::Relaxed);
+        self.state
+            .stats
+            .uploaded_bytes
+            .fetch_add(n, Ordering::Relaxed);
+        self.state.shared.membrane.traffic.sent(bytes);
+        if let Some(session) = &self.state.session_traffic {
+            session.sent(bytes);
+        }
+    }
+
+    fn read_chunk<'a>(
+        &'a self,
+        chunk: &'a ChunkInfo,
+        buf: &'a mut [u8],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let r = self
+                .state
+                .shared
+                .spawner
+                .block_in_place_with_semaphore(|| self.state.file_ops().read_chunk(chunk, buf))
+                .await;
+            // A file another program deleted or changed stops the torrent, as a failed
+            // write does, instead of failing peer by peer.
+            if let Err(e) = &r
+                && e.downcast_ref::<OutsideChange>().is_some()
+            {
+                let _ = self.state.on_fatal_error(anyhow::anyhow!("{e:#}"));
+            }
+            r
+        })
+    }
+
+    fn update_my_extended_handshake(&self, hs: &mut ExtendedHandshake<'_>) -> anyhow::Result<()> {
+        let info = self.state.metadata.info.raw_bytes();
+        if !info.is_empty() {
+            hs.metadata_size = u32::try_from(info.len()).ok();
+        }
+        Ok(())
+    }
+
+    fn membrane_awaiting_data(&self) -> bool {
+        self.counters.asked.load(Ordering::Relaxed) > 0
+    }
+
+    fn membrane_peer_info(&self, info: WirePeerInfo) {
+        self.state
+            .peers
+            .with_live_mut(self.addr, "peer info", |live| {
+                if info.client.is_some() {
+                    live.client_name = info.client;
+                }
+                live.crypto = info.crypto;
+            });
+    }
+
+    fn client_name_and_version(&self) -> &str {
+        &self.client_name
+    }
+}

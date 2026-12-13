@@ -15,7 +15,12 @@ pub struct Magnet {
 
 impl Magnet {
     pub fn from_id20(id20: Id20, trackers: Vec<String>, select_only: Option<Vec<usize>>) -> Self {
-        Self { id20: Some(id20), trackers, name: None, select_only }
+        Self {
+            id20: Some(id20),
+            trackers,
+            name: None,
+            select_only,
+        }
     }
 
     pub fn as_id20(&self) -> Option<Id20> {
@@ -38,7 +43,8 @@ impl Magnet {
         if url.scheme() != "magnet" {
             bail!("expected scheme magnet");
         }
-        let (mut id20, mut v2, mut name, mut trackers, mut files) = (None, false, None, Vec::new(), Vec::new());
+        let (mut id20, mut v2, mut name, mut trackers, mut files) =
+            (None, false, None, Vec::new(), Vec::new());
         for (key, value) in url.query_pairs() {
             match &*key {
                 "xt" => {
@@ -70,7 +76,12 @@ impl Magnet {
         if id20.is_none() && !v2 {
             bail!("did not find infohash");
         }
-        Ok(Self { id20, trackers, name, select_only: (!files.is_empty()).then_some(files) })
+        Ok(Self {
+            id20,
+            trackers,
+            name,
+            select_only: (!files.is_empty()).then_some(files),
+        })
     }
 }
 
@@ -138,7 +149,11 @@ mod tests {
     #[test]
     fn writes_back() {
         let id: Id20 = HASH.parse().unwrap();
-        let m = Magnet::from_id20(id, vec!["http://tracker.example/announce".into()], Some(vec![1, 3]));
+        let m = Magnet::from_id20(
+            id,
+            vec!["http://tracker.example/announce".into()],
+            Some(vec![1, 3]),
+        );
         assert_eq!(
             m.to_string(),
             format!("magnet:?xt=urn:btih:{HASH}&tr=http://tracker.example/announce&so=1,3")

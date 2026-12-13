@@ -12,7 +12,9 @@ impl Id20 {
     }
 
     pub fn from_bytes(b: &[u8]) -> anyhow::Result<Self> {
-        Ok(Self(b.try_into().map_err(|_| anyhow::anyhow!("an id is 20 bytes, not {}", b.len()))?))
+        Ok(Self(b.try_into().map_err(|_| {
+            anyhow::anyhow!("an id is 20 bytes, not {}", b.len())
+        })?))
     }
 
     /// Lowercase hex, as in magnet links and file names.
@@ -45,8 +47,13 @@ impl FromStr for Id20 {
         let mut out = [0u8; 20];
         match s.len() {
             40 => hex::decode_to_slice(s, &mut out)?,
-            32 => out = base32(s.as_bytes()).ok_or_else(|| anyhow::anyhow!("bad base32 info hash {s:?}"))?,
-            n => anyhow::bail!("an info hash is 40 hex digits or 32 base32 letters, not {n} characters"),
+            32 => {
+                out = base32(s.as_bytes())
+                    .ok_or_else(|| anyhow::anyhow!("bad base32 info hash {s:?}"))?
+            }
+            n => anyhow::bail!(
+                "an info hash is 40 hex digits or 32 base32 letters, not {n} characters"
+            ),
         }
         Ok(Self(out))
     }

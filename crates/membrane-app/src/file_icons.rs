@@ -42,7 +42,11 @@ impl FileIcons {
 
     /// The icon for a line of a file tree, 16 px at the window's scale.
     pub fn for_line(&mut self, name: &str, folder: bool) -> Option<Image> {
-        let shape = if folder { Shape::Folder } else { Shape::File(name.to_owned()) };
+        let shape = if folder {
+            Shape::Folder
+        } else {
+            Shape::File(name.to_owned())
+        };
         let px = self.px.max(16);
         self.get(&shape, px)
     }
@@ -50,13 +54,17 @@ impl FileIcons {
     #[cfg(windows)]
     fn load(&mut self, key: &str, px: u32) -> Option<Image> {
         let (size, rgba) = win::icon(key, px)?;
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, size, size);
+        let buf =
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, size, size);
         Some(Image::from_rgba8(buf))
     }
 
     #[cfg(unix)]
     fn load(&mut self, key: &str, px: u32) -> Option<Image> {
-        let path = self.xdg.get_or_insert_with(xdg::Lookup::new).icon(key, px)?;
+        let path = self
+            .xdg
+            .get_or_insert_with(xdg::Lookup::new)
+            .icon(key, px)?;
         if path.extension().is_some_and(|e| e == "svg") {
             // Slint draws SVGs at the size they are shown at.
             return Image::load_from_path(&path).ok();
@@ -75,7 +83,9 @@ impl FileIcons {
 /// Lower-case extension without the dot; empty when there is none.
 fn extension(name: &str) -> String {
     match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() && ext.len() <= 16 && !ext.contains(' ') => {
+        Some((stem, ext))
+            if !stem.is_empty() && !ext.is_empty() && ext.len() <= 16 && !ext.contains(' ') =>
+        {
             ext.to_lowercase()
         }
         _ => String::new(),
@@ -88,8 +98,8 @@ mod win {
 
     use windows_sys::Win32::{
         Graphics::Gdi::{
-            BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
-            GetObjectW, HBITMAP, ReleaseDC,
+            BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC,
+            GetDIBits, GetObjectW, HBITMAP, ReleaseDC,
         },
         Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
         UI::{
@@ -145,7 +155,11 @@ mod win {
             // Else the shell's own small (16) or large (32) icon.
             if hicon.is_null() {
                 let mut info: SHFILEINFOW = zeroed();
-                let which = if px > 16 { SHGFI_LARGEICON } else { SHGFI_SMALLICON };
+                let which = if px > 16 {
+                    SHGFI_LARGEICON
+                } else {
+                    SHGFI_SMALLICON
+                };
                 if SHGetFileInfoW(
                     name.as_ptr(),
                     attrs,
@@ -276,7 +290,9 @@ mod xdg {
                 }
             }
         }
-        let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty());
+        let dirs = std::env::var("XDG_DATA_DIRS")
+            .ok()
+            .filter(|d| !d.is_empty());
         let dirs = dirs.as_deref().unwrap_or("/usr/local/share:/usr/share");
         out.extend(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
         out
@@ -324,7 +340,8 @@ mod xdg {
                 if let Ok(text) = std::fs::read_to_string(d.join("mime/globs2")) {
                     for line in text.lines().filter(|l| !l.starts_with('#')) {
                         let mut parts = line.split(':');
-                        let (Some(w), Some(mime), Some(pat)) = (parts.next(), parts.next(), parts.next())
+                        let (Some(w), Some(mime), Some(pat)) =
+                            (parts.next(), parts.next(), parts.next())
                         else {
                             continue;
                         };
@@ -341,7 +358,10 @@ mod xdg {
                         }
                     }
                 }
-                for (file, map) in [("mime/generic-icons", &mut generic), ("mime/icons", &mut named)] {
+                for (file, map) in [
+                    ("mime/generic-icons", &mut generic),
+                    ("mime/icons", &mut named),
+                ] {
                     if let Ok(text) = std::fs::read_to_string(d.join(file)) {
                         for (mime, icon) in text.lines().filter_map(|l| l.split_once(':')) {
                             map.insert(mime.to_string(), icon.to_string());
@@ -516,7 +536,10 @@ mod xdg {
                 let threshold = num("Threshold").unwrap_or(2);
                 let (min, max) = match kind {
                     "Fixed" => (size, size),
-                    "Scalable" => (num("MinSize").unwrap_or(size), num("MaxSize").unwrap_or(size)),
+                    "Scalable" => (
+                        num("MinSize").unwrap_or(size),
+                        num("MaxSize").unwrap_or(size),
+                    ),
                     _ => (size.saturating_sub(threshold), size + threshold),
                 };
                 Some(Dir {

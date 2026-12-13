@@ -32,7 +32,10 @@ impl Tray {
     /// Put the icon in the tray. `None` when this desktop has no tray to show it in.
     pub fn start(on_event: OnEvent) -> Option<Self> {
         match imp::Tray::start(on_event) {
-            Ok(imp) => Some(Self { imp, shown: Status::default() }),
+            Ok(imp) => Some(Self {
+                imp,
+                shown: Status::default(),
+            }),
             Err(e) => {
                 tracing::info!("no tray icon: {e}");
                 None
@@ -98,7 +101,12 @@ mod imp {
                 .into()
             };
             let info = |label: &str| -> MenuItem<Self> {
-                StandardItem { label: label.replace('_', "__"), enabled: false, ..Default::default() }.into()
+                StandardItem {
+                    label: label.replace('_', "__"),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into()
             };
             let mut menu = vec![info(&self.status.speeds)];
             if !self.status.counts.is_empty() {
@@ -129,10 +137,18 @@ mod imp {
                     for px in data.chunks_exact_mut(4) {
                         px.rotate_right(1);
                     }
-                    ksni::Icon { width: size as i32, height: size as i32, data }
+                    ksni::Icon {
+                        width: size as i32,
+                        height: size as i32,
+                        data,
+                    }
                 })
                 .collect();
-            let item = Item { on_event, status: Status::default(), icon };
+            let item = Item {
+                on_event,
+                status: Status::default(),
+                icon,
+            };
             item.spawn().map(Tray).map_err(|e| e.to_string())
         }
 
@@ -170,7 +186,11 @@ mod imp {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
         let want = unsafe { GetSystemMetrics(SM_CXSMICON) };
         let want = if want > 0 { want as u32 } else { 16 };
-        let kind = if light { crate::icon::Kind::TrayBlack } else { crate::icon::Kind::TrayWhite };
+        let kind = if light {
+            crate::icon::Kind::TrayBlack
+        } else {
+            crate::icon::Kind::TrayWhite
+        };
         let (size, px) = crate::icon::rgba(kind, want);
         tray_icon::Icon::from_rgba(px, size, size).map_err(|e| e.to_string())
     }
@@ -178,7 +198,9 @@ mod imp {
     /// The taskbar's own light or dark setting ("Choose your default Windows mode"), which
     /// can differ from the app theme. Dark when the value is missing, as on older Windows.
     fn taskbar_is_light() -> bool {
-        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
+        };
         let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
         let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         let name = wide("SystemUsesLightTheme");
@@ -253,7 +275,12 @@ mod imp {
                 .with_menu_on_left_click(false)
                 .build()
                 .map_err(|e| e.to_string())?;
-            Ok(Self { icon, speeds, counts, light })
+            Ok(Self {
+                icon,
+                speeds,
+                counts,
+                light,
+            })
         }
 
         pub fn set_status(&mut self, s: &Status) {

@@ -8,25 +8,37 @@
 //! - [`msg`]: the peer messages themselves.
 //! - [`client`]: the peer's client name for the Peers tab.
 //!
-//! It plugs into `bt` as a [`PeerWire`]; `bt` decides what the messages mean.
+//! It plugs into the torrent as a [`PeerWire`]; the torrent decides what the messages mean.
+
+pub mod seam;
+pub use seam::*;
 
 mod bufpool;
 mod client;
 mod conn;
 pub mod crypto;
+mod error;
+pub mod io;
 mod mse;
 pub mod msg;
 mod read_buf;
 
+pub use error::{Error, Result};
+
+/// Timeouts and limits of peer connections; `None` takes the default.
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
+pub struct PeerConnectionOptions {
+    pub connect_timeout: Option<Duration>,
+    pub read_write_timeout: Option<Duration>,
+    pub keep_alive_interval: Option<Duration>,
+    /// The most block requests to keep open per peer (never more than its reqq).
+    pub max_request_window: Option<usize>,
+}
+
 use std::time::Duration;
 
-use crate::bt::peer_wire::{
-    Accepted, BoxAsyncReadVectored, BoxAsyncWrite, BoxFuture, ConnectionKind, PeerWire,
-    WireConnect, WireCrypto, WireHandler, WirePeer, WriterRequest,
-};
-use crate::bt::{Error, Result};
-use anyhow::{Context, bail};
 use crate::meta::{Id20, ValidPieceIndex};
+use anyhow::{Context, bail};
 use tokio::io::AsyncReadExt;
 
 pub use crypto::Encryption;

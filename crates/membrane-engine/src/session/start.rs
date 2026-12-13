@@ -8,13 +8,9 @@ use std::{
     },
 };
 
-use crate::bt::trackers::TrackerContext;
-use crate::bt::{
-    bitv_factory::{BitVFactory, FastResumeFolder, NonPersistentBitVFactory},
-    session_stats::SessionStats,
-    spawn_utils::BlockingSpawner,
-    stream_connect::{StreamConnector, StreamConnectorArgs},
-};
+use crate::bt::stream_connect::{StreamConnector, StreamConnectorArgs};
+use crate::tasks::BlockingSpawner;
+use crate::tracker::TrackerContext;
 use anyhow::Context;
 use dht::{DhtBuilder, DhtConfig, PersistentDht, dht_listen_addr};
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
@@ -42,7 +38,7 @@ impl Session {
         async move {
             let peer_id = opts
                 .peer_id
-                .unwrap_or_else(|| crate::bt::peer_id_for(env!("CARGO_PKG_VERSION")));
+                .unwrap_or_else(|| crate::identity::peer_id_for(env!("CARGO_PKG_VERSION")));
             let token = opts.cancellation_token.take().unwrap_or_default();
 
             let listen_result = if let Some(listen_opts) = opts.listen.take() {
@@ -100,14 +96,17 @@ impl Session {
             );
 
             let persistence = opts.membrane_store.take();
-            let bitv_factory: Arc<dyn BitVFactory> = match opts.fastresume_folder.take() {
-                Some(folder) => Arc::new(FastResumeFolder::new(folder, spawner.clone())),
-                None => Arc::new(NonPersistentBitVFactory {}),
-            };
+            let have_store: Arc<dyn crate::store::have::HaveStore> =
+                match opts.fastresume_folder.take() {
+                    Some(folder) => {
+                        Arc::new(crate::store::have::HaveFolder::new(folder, spawner.clone()))
+                    }
+                    None => Arc::new(crate::store::have::NoHaveStore),
+                };
 
             let client_name_and_version = opts
                 .client_name_and_version
-                .unwrap_or_else(|| crate::bt::client_name_and_version().to_owned());
+                .unwrap_or_else(|| crate::identity::client_name_and_version().to_owned());
 
             let reqwest_client = reqwest::Client::builder()
                 .user_agent(&client_name_and_version)
@@ -168,7 +167,7 @@ impl Session {
                 .context("no peer exchange: set SessionOptions::membrane_pex")?;
             let session = Arc::new(Self {
                 persistence,
-                bitv_factory,
+                have_store,
                 peer_id,
                 dht,
                 peer_opts,
@@ -184,7 +183,6 @@ impl Session {
                 reqwest_client,
                 connector: stream_connector,
                 root_span: opts.root_span,
-                stats: Arc::new(SessionStats::new()),
                 concurrent_initialize_semaphore: Arc::new(tokio::sync::Semaphore::new(
                     opts.concurrent_init_limit.unwrap_or(3),
                 )),
@@ -286,15 +284,13 @@ impl Session {
                 );
             }
 
-            session.start_speed_estimator_updater();
-
             Ok(session)
         }
         .boxed()
     }
 
     /// Add the saved torrents back. A failed one is skipped, the rest still come back.
-    async fn restore(self: &Arc<Self>, saved: Vec<crate::bt::session_persistence::SavedTorrent>) {
+    async fn restore(self: &Arc<Self>, saved: Vec<crate::store::SavedTorrent>) {
         let mut futs = FuturesUnordered::new();
         for st in saved {
             let span = debug_span!(parent: self.rs(), "add_torrent", info_hash=?st.info_hash);

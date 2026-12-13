@@ -23,7 +23,11 @@ pub fn reveal(path: &Path) {
     }
     #[cfg(not(windows))]
     {
-        let dir = if path.is_dir() { path.to_owned() } else { path.parent().unwrap_or(path).to_owned() };
+        let dir = if path.is_dir() {
+            path.to_owned()
+        } else {
+            path.parent().unwrap_or(path).to_owned()
+        };
         spawn(open_command(&dir));
     }
 }

@@ -101,7 +101,8 @@ impl Value {
 
     /// Text, with bytes that aren't UTF-8 replaced.
     pub fn text(&self) -> Option<String> {
-        self.bytes().map(|b| String::from_utf8_lossy(b).into_owned())
+        self.bytes()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
     }
 
     pub fn list(&self) -> &[Value] {
@@ -113,7 +114,9 @@ impl Value {
 
     /// A key's value as text, empty text counting as none.
     pub fn str_of(&self, key: &str) -> Option<String> {
-        self.get(key).and_then(Value::text).filter(|s| !s.is_empty())
+        self.get(key)
+            .and_then(Value::text)
+            .filter(|s| !s.is_empty())
     }
 
     pub fn int_of(&self, key: &str) -> Option<i64> {

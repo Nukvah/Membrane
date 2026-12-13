@@ -5,8 +5,7 @@
 //!   download, paused or not, trackers, download order, high-priority files and renamed
 //!   files.
 //! - `<info hash>.torrent`: each torrent's `.torrent` file.
-//! - `<info hash>.bitv`: its finished pieces (written by the session's fast resume,
-//!   `bt::bitv_factory`, not here).
+//! - `<info hash>.bitv`: its finished pieces ([`have`]).
 //!
 //! A state folder from an older Membrane (`session.json`, `renames.txt`, `priorities.txt`,
 //! `sequential.txt`) is read once, moved into `torrents.json` and deleted ([`migrate`]).
@@ -14,7 +13,11 @@
 //! Every write goes to a temporary file that is synced before it replaces the old one,
 //! so a power cut leaves either the old or the new copy, never a cut-off one.
 
+pub mod have;
 mod migrate;
+mod saved;
+
+pub use saved::{SavedTorrent, SessionStore};
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -22,13 +25,11 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use crate::meta::Id20;
 use anyhow::Context;
 use async_trait::async_trait;
-use crate::meta::Id20;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
-
-use crate::bt::session_persistence::{SavedTorrent, SessionPersistenceStore};
 
 /// The list file's name in the state folder.
 pub const LIST_FILE: &str = "torrents.json";
@@ -239,7 +240,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 #[async_trait]
-impl SessionPersistenceStore for TorrentStore {
+impl SessionStore for TorrentStore {
     async fn next_id(&self) -> anyhow::Result<usize> {
         Ok(self.next_id.fetch_add(1, Ordering::Relaxed))
     }

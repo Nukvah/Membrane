@@ -1,20 +1,17 @@
 //! Peers that connect to us: which torrent they want, and the listeners.
 
+use crate::wire::io::{BoxAsyncReadVectored, BoxAsyncWrite};
 use std::{
     net::SocketAddr,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
-use crate::bt::{
-    exchange::IncomingPeer,
-    listen::Accept,
-    stream_connect::ConnectionKind,
-    torrent_state::TorrentStateLive,
-    type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
-};
-use anyhow::{Context, bail};
+use crate::bt::{listen::Accept, stream_connect::ConnectionKind};
+use crate::exchange::IncomingPeer;
 use crate::meta::Id20;
+use crate::torrent::LiveTorrent;
+use anyhow::{Context, bail};
 use futures::{StreamExt, TryFutureExt, stream::FuturesUnordered};
 use tracing::{Instrument, debug, debug_span, trace, warn};
 
@@ -27,7 +24,7 @@ impl Session {
         kind: ConnectionKind,
         reader: BoxAsyncReadVectored,
         writer: BoxAsyncWrite,
-    ) -> anyhow::Result<Option<(Arc<TorrentStateLive>, CheckedIncomingConnection)>> {
+    ) -> anyhow::Result<Option<(Arc<LiveTorrent>, CheckedIncomingConnection)>> {
         let rwtimeout = self
             .peer_opts
             .read_write_timeout
@@ -48,7 +45,7 @@ impl Session {
             .await?;
         let h = &accepted.handshake;
         trace!("received handshake from {addr}: {:?}", h);
-        if crate::bt::membrane::is_public_ip(addr.ip()) {
+        if crate::torrent::info::is_public_ip(addr.ip()) {
             self.membrane_incoming_public
                 .fetch_add(1, Ordering::Relaxed);
         }

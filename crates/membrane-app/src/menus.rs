@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use membrane_core::{CreateRequest, Engine, Priority, PreviewTask, Status, TorrentRow};
+use membrane_core::{CreateRequest, Engine, PreviewTask, Priority, Status, TorrentRow};
 use slint::{ComponentHandle, SharedString};
 
 use crate::{
@@ -57,21 +57,27 @@ pub fn wire(ui: &AppWindow) {
             ui.set_remove_delete_files(true);
         })
     });
-    ui.on_move_selected(|| with_app(|app, ui| {
-        if app.local_only(ui) {
-            app.move_selected(ui);
-        }
-    }));
-    ui.on_rename_selected(|| with_app(|app, ui| {
-        if app.local_only(ui) {
-            app.rename_selected(ui);
-        }
-    }));
-    ui.on_options_selected(|| with_app(|app, ui| {
-        if app.local_only(ui) {
-            app.open_options(ui);
-        }
-    }));
+    ui.on_move_selected(|| {
+        with_app(|app, ui| {
+            if app.local_only(ui) {
+                app.move_selected(ui);
+            }
+        })
+    });
+    ui.on_rename_selected(|| {
+        with_app(|app, ui| {
+            if app.local_only(ui) {
+                app.rename_selected(ui);
+            }
+        })
+    });
+    ui.on_options_selected(|| {
+        with_app(|app, ui| {
+            if app.local_only(ui) {
+                app.open_options(ui);
+            }
+        })
+    });
     ui.on_recheck_selected(|| {
         with_app(|app, ui| {
             if !app.local_only(ui) {
@@ -91,11 +97,13 @@ pub fn wire(ui: &AppWindow) {
         })
     });
     ui.on_create_torrent(|| with_app(|app, ui| app.open_create(ui)));
-    ui.on_export_selected(|| with_app(|app, ui| {
-        if app.local_only(ui) {
-            app.export_selected(ui);
-        }
-    }));
+    ui.on_export_selected(|| {
+        with_app(|app, ui| {
+            if app.local_only(ui) {
+                app.export_selected(ui);
+            }
+        })
+    });
     ui.on_prompt_confirm(|text| with_app(move |app, ui| app.prompt_confirm(ui, &text)));
     ui.on_prompt_cancel(|| {
         with_app(|app, ui| {
@@ -141,15 +149,29 @@ pub fn wire(ui: &AppWindow) {
 
     let d = ui.global::<DetailData>();
     d.on_file_pressed(|line, ctrl, shift| {
-        with_app(move |app, ui| app.detail.select(line.max(0) as usize, ctrl, shift, &ui.global::<DetailData>()))
+        with_app(move |app, ui| {
+            app.detail.select(
+                line.max(0) as usize,
+                ctrl,
+                shift,
+                &ui.global::<DetailData>(),
+            )
+        })
     });
     d.on_file_menu(|line| {
-        with_app(move |app, ui| app.detail.select_for_menu(line.max(0) as usize, &ui.global::<DetailData>()))
+        with_app(move |app, ui| {
+            app.detail
+                .select_for_menu(line.max(0) as usize, &ui.global::<DetailData>())
+        })
     });
     d.on_files_open(|| {
         with_app(|app, ui| {
-            let Some((id, file, _)) = app.detail.single_file() else { return };
-            let Some(path) = app.engine().local_path(id, Some(file)) else { return };
+            let Some((id, file, _)) = app.detail.single_file() else {
+                return;
+            };
+            let Some(path) = app.engine().local_path(id, Some(file)) else {
+                return;
+            };
             if !open::open(&path) {
                 app.notice(ui, "That file isn't on disk yet.".into());
             }
@@ -157,8 +179,12 @@ pub fn wire(ui: &AppWindow) {
     });
     d.on_files_reveal(|| {
         with_app(|app, _| {
-            let Some((id, file, hops)) = app.detail.reveal_target() else { return };
-            let Some(path) = app.engine().local_path(id, Some(file)) else { return };
+            let Some((id, file, hops)) = app.detail.reveal_target() else {
+                return;
+            };
+            let Some(path) = app.engine().local_path(id, Some(file)) else {
+                return;
+            };
             if let Some(p) = path.ancestors().nth(hops) {
                 open::reveal(p);
             }
@@ -166,7 +192,9 @@ pub fn wire(ui: &AppWindow) {
     });
     d.on_files_rename(|| {
         with_app(|app, ui| {
-            let Some((id, file, name)) = app.detail.single_file() else { return };
+            let Some((id, file, name)) = app.detail.single_file() else {
+                return;
+            };
             app.prompt = Some(Prompt::File { id, file });
             open_prompt(ui, "Rename file", "New name", &name);
         })
@@ -178,7 +206,9 @@ pub fn wire(ui: &AppWindow) {
             _ => Priority::Normal,
         };
         with_app(move |app, _| {
-            let Some((id, files)) = app.detail.selected_files() else { return };
+            let Some((id, files)) = app.detail.selected_files() else {
+                return;
+            };
             app.engine().set_priority(id, &files, p);
             after(Duration::from_millis(150), |app, ui| app.push_detail(ui));
         })
@@ -240,16 +270,26 @@ impl App {
     pub fn push_menu_state(&self, ui: &AppWindow) {
         let rows: Vec<&TorrentRow> = self.list.selected_rows().collect();
         ui.set_one_selected(rows.len() == 1 && !rows[0].pending);
-        ui.set_can_recheck(!rows.is_empty() && rows.iter().all(|r| !r.pending && r.status != Status::Checking));
+        ui.set_can_recheck(
+            !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|r| !r.pending && r.status != Status::Checking),
+        );
         ui.set_can_reannounce(rows.iter().any(|r| {
-            !r.pending && matches!(r.status, Status::Downloading | Status::Seeding | Status::Stalled)
+            !r.pending
+                && matches!(
+                    r.status,
+                    Status::Downloading | Status::Seeding | Status::Stalled
+                )
         }));
     }
 
     /// Per-torrent caps from what is kept per torrent; only changes reach the engine.
     pub fn apply_torrent_limits(&mut self, rows: &[TorrentRow]) {
         let engine = self.engine().clone();
-        self.applied.retain(|id, _| rows.iter().any(|r| r.id == *id));
+        self.applied
+            .retain(|id, _| rows.iter().any(|r| r.id == *id));
         for r in rows.iter().filter(|r| !r.pending) {
             let m = self.meta.get(&r.info_hash);
             let want = (
@@ -270,7 +310,12 @@ impl App {
         if self.native_dialog_open {
             return;
         }
-        let ids: Vec<usize> = self.list.selected_rows().filter(|r| !r.pending).map(|r| r.id).collect();
+        let ids: Vec<usize> = self
+            .list
+            .selected_rows()
+            .filter(|r| !r.pending)
+            .map(|r| r.id)
+            .collect();
         let Some(&first) = ids.first() else { return };
         let start = save_dir(self.engine(), first).unwrap_or_default();
         self.native_dialog_open = true;
@@ -294,7 +339,9 @@ impl App {
     /// Move one torrent's files into `dir` (into its own folder there, if it has one).
     pub fn move_torrent(&mut self, ui: &AppWindow, id: usize, dir: &Path) {
         let engine = self.engine().clone();
-        let Some(to) = target_folder(&engine, id, dir) else { return };
+        let Some(to) = target_folder(&engine, id, dir) else {
+            return;
+        };
         if engine.output_folder(id).as_deref() == Some(to.as_path()) || !self.moving.insert(id) {
             return;
         }
@@ -308,7 +355,10 @@ impl App {
                     Ok(_) => app.notice(ui, "Moved.".into()),
                     Err(e) => app.notice(
                         ui,
-                        format!("Could not move the files: {}", membrane_core::friendly_error(&format!("{e:#}"))),
+                        format!(
+                            "Could not move the files: {}",
+                            membrane_core::friendly_error(&format!("{e:#}"))
+                        ),
                     ),
                 }
                 app.refresh(ui);
@@ -319,10 +369,19 @@ impl App {
     // ---- Rename (torrent and file) ----
 
     fn rename_selected(&mut self, ui: &AppWindow) {
-        let Some(r) = self.list.selected_rows().find(|r| !r.pending) else { return };
-        self.prompt = Some(Prompt::Torrent { hash: r.info_hash.clone() });
+        let Some(r) = self.list.selected_rows().find(|r| !r.pending) else {
+            return;
+        };
+        self.prompt = Some(Prompt::Torrent {
+            hash: r.info_hash.clone(),
+        });
         let name = r.name.clone();
-        open_prompt(ui, "Rename torrent", "Name in the list (files on disk keep theirs)", &name);
+        open_prompt(
+            ui,
+            "Rename torrent",
+            "Name in the list (files on disk keep theirs)",
+            &name,
+        );
     }
 
     fn prompt_confirm(&mut self, ui: &AppWindow, text: &str) {
@@ -337,7 +396,8 @@ impl App {
                     .into_iter()
                     .find(|r| r.info_hash == hash)
                     .map(|r| r.name);
-                let name = (!text.is_empty() && own.as_deref() != Some(text.as_str())).then_some(text);
+                let name =
+                    (!text.is_empty() && own.as_deref() != Some(text.as_str())).then_some(text);
                 self.meta.edit(&hash, |m| m.name = name);
                 self.meta.save();
                 self.refresh(ui);
@@ -355,7 +415,11 @@ impl App {
                             // Show why in the prompt and let the user try another name.
                             app.prompt = Some(Prompt::File { id, file });
                             ui.set_prompt_hint(
-                                format!("Could not rename: {}", membrane_core::friendly_error(&format!("{e:#}"))).into(),
+                                format!(
+                                    "Could not rename: {}",
+                                    membrane_core::friendly_error(&format!("{e:#}"))
+                                )
+                                .into(),
                             );
                             ui.set_prompt_open(true);
                         }
@@ -370,9 +434,13 @@ impl App {
     // ---- Torrent options ----
 
     fn open_options(&mut self, ui: &AppWindow) {
-        let Some(r) = self.list.selected_rows().find(|r| !r.pending).cloned() else { return };
+        let Some(r) = self.list.selected_rows().find(|r| !r.pending).cloned() else {
+            return;
+        };
         let engine = self.engine().clone();
-        let Some(dir) = save_dir(&engine, r.id) else { return };
+        let Some(dir) = save_dir(&engine, r.id) else {
+            return;
+        };
         let m = self.meta.get(&r.info_hash).cloned().unwrap_or_default();
         let o = ui.global::<OptionsData>();
         o.set_name(r.name.as_str().into());
@@ -386,13 +454,34 @@ impl App {
             .into(),
         );
         let speed = &self.settings.settings.speed;
-        let set_rate = |on: bool, rate: Rate| (on, number(rate.value), unit_index(rate.unit), slider_pos(rate));
-        let (on, v, u, p) = set_rate(m.down_limit.is_some(), m.down_limit.unwrap_or(if speed.down_on { speed.down } else { Rate::mb(1.0) }));
+        let set_rate = |on: bool, rate: Rate| {
+            (
+                on,
+                number(rate.value),
+                unit_index(rate.unit),
+                slider_pos(rate),
+            )
+        };
+        let (on, v, u, p) = set_rate(
+            m.down_limit.is_some(),
+            m.down_limit.unwrap_or(if speed.down_on {
+                speed.down
+            } else {
+                Rate::mb(1.0)
+            }),
+        );
         o.set_down_on(on);
         o.set_down_value(v.into());
         o.set_down_unit(u);
         o.set_down_pos(p);
-        let (on, v, u, p) = set_rate(m.up_limit.is_some(), m.up_limit.unwrap_or(if speed.up_on { speed.up } else { Rate::kb(500.0) }));
+        let (on, v, u, p) = set_rate(
+            m.up_limit.is_some(),
+            m.up_limit.unwrap_or(if speed.up_on {
+                speed.up
+            } else {
+                Rate::kb(500.0)
+            }),
+        );
         o.set_up_on(on);
         o.set_up_value(v.into());
         o.set_up_unit(u);
@@ -402,8 +491,16 @@ impl App {
         let own = m.seeding.clone();
         o.set_seed_mode(i32::from(own.is_some()));
         let s = own.unwrap_or_else(|| global.clone());
-        o.set_seed_ratio(if s.ratio > 0.0 { number(s.ratio).into() } else { SharedString::new() });
-        o.set_seed_days(if s.days > 0.0 { number(s.days).into() } else { SharedString::new() });
+        o.set_seed_ratio(if s.ratio > 0.0 {
+            number(s.ratio).into()
+        } else {
+            SharedString::new()
+        });
+        o.set_seed_days(if s.days > 0.0 {
+            number(s.days).into()
+        } else {
+            SharedString::new()
+        });
         o.set_seed_then(i32::from(s.then == SeedAction::Remove));
         o.set_in_order(engine.sequential(r.id));
         self.options_for = Some(OptionsFor {
@@ -430,26 +527,40 @@ impl App {
                 if let Some(p) = picked
                     && ui.get_options_open()
                 {
-                    ui.global::<OptionsData>().set_save_dir(p.display().to_string().into());
+                    ui.global::<OptionsData>()
+                        .set_save_dir(p.display().to_string().into());
                 }
             });
         });
     }
 
     fn save_options(&mut self, ui: &AppWindow) {
-        let Some(target) = self.options_for.take() else { return };
+        let Some(target) = self.options_for.take() else {
+            return;
+        };
         let o = ui.global::<OptionsData>();
         let rate = |on: bool, text: SharedString, unit: i32| {
-            on.then(|| read_rate(&text, unit, Rate::kb(0.0))).filter(|r| r.value > 0.0)
+            on.then(|| read_rate(&text, unit, Rate::kb(0.0)))
+                .filter(|r| r.value > 0.0)
         };
         let down = rate(o.get_down_on(), o.get_down_value(), o.get_down_unit());
         let up = rate(o.get_up_on(), o.get_up_value(), o.get_up_unit());
         let seeding = (o.get_seed_mode() == 1).then(|| {
-            let num = |t: SharedString| if t.trim().is_empty() { 0.0 } else { parse_number(&t).unwrap_or(0.0).max(0.0) };
+            let num = |t: SharedString| {
+                if t.trim().is_empty() {
+                    0.0
+                } else {
+                    parse_number(&t).unwrap_or(0.0).max(0.0)
+                }
+            };
             Seeding {
                 ratio: num(o.get_seed_ratio()),
                 days: num(o.get_seed_days()),
-                then: if o.get_seed_then() == 1 { SeedAction::Remove } else { SeedAction::Pause },
+                then: if o.get_seed_then() == 1 {
+                    SeedAction::Remove
+                } else {
+                    SeedAction::Pause
+                },
             }
         });
         self.meta.edit(&target.hash, |m| {
@@ -484,12 +595,17 @@ impl App {
         if self.native_dialog_open {
             return;
         }
-        let Some(r) = self.list.selected_rows().find(|r| !r.pending).cloned() else { return };
+        let Some(r) = self.list.selected_rows().find(|r| !r.pending).cloned() else {
+            return;
+        };
         let Some(bytes) = self.engine().torrent_file(r.id) else {
             self.notice(ui, "Its file list hasn't arrived yet.".into());
             return;
         };
-        let dir = self.last_export.clone().unwrap_or_else(|| self.default_save_dir());
+        let dir = self
+            .last_export
+            .clone()
+            .unwrap_or_else(|| self.default_save_dir());
         let name = format!("{}.torrent", safe_file_name(&r.name));
         self.native_dialog_open = true;
         std::thread::spawn(move || {
@@ -513,10 +629,19 @@ impl App {
             to.set_extension("torrent");
         }
         self.last_export = to.parent().map(Path::to_owned);
-        let file = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let file = to
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         match std::fs::write(&to, bytes) {
             Ok(()) => self.notice(ui, format!("Saved {file}.")),
-            Err(e) => self.notice(ui, format!("Could not save {file}: {}", membrane_core::friendly_error(&e.to_string()))),
+            Err(e) => self.notice(
+                ui,
+                format!(
+                    "Could not save {file}: {}",
+                    membrane_core::friendly_error(&e.to_string())
+                ),
+            ),
         }
     }
 
@@ -532,7 +657,14 @@ impl App {
     /// Back to the list after a torrent was made, ready for the next one.
     fn finish_create(&mut self, ui: &AppWindow) {
         let c = ui.global::<CreateData>();
-        for set in [CreateData::set_source, CreateData::set_source_title, CreateData::set_source_info, CreateData::set_name, CreateData::set_comment, CreateData::set_hint] {
+        for set in [
+            CreateData::set_source,
+            CreateData::set_source_title,
+            CreateData::set_source_info,
+            CreateData::set_name,
+            CreateData::set_comment,
+            CreateData::set_hint,
+        ] {
             set(&c, SharedString::new());
         }
         c.set_private(false);
@@ -560,8 +692,15 @@ impl App {
         }
         let is_folder = path.is_dir();
         let (files, bytes) = count_files(&path);
-        let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-        let count = if is_folder { format!("{} {} · ", files, if files == 1 { "file" } else { "files" }) } else { String::new() };
+        let title = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let count = if is_folder {
+            format!("{} {} · ", files, if files == 1 { "file" } else { "files" })
+        } else {
+            String::new()
+        };
         c.set_source(path.display().to_string().into());
         c.set_is_folder(is_folder);
         c.set_source_title(title.clone().into());
@@ -579,8 +718,16 @@ impl App {
         self.native_dialog_open = true;
         let _ = ui;
         std::thread::spawn(move || {
-            let d = rfd::FileDialog::new().set_title(if folder { "Folder to share" } else { "File to share" });
-            let picked = if folder { d.pick_folder() } else { d.pick_file() };
+            let d = rfd::FileDialog::new().set_title(if folder {
+                "Folder to share"
+            } else {
+                "File to share"
+            });
+            let picked = if folder {
+                d.pick_folder()
+            } else {
+                d.pick_file()
+            };
             with_app_later(move |app, ui| {
                 app.native_dialog_open = false;
                 if let Some(p) = picked {
@@ -602,7 +749,10 @@ impl App {
             c.set_hint_is_error(true);
             return;
         }
-        let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "new".into());
+        let name = source
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "new".into());
         let dir = source.parent().map(Path::to_owned).unwrap_or_default();
         self.native_dialog_open = true;
         std::thread::spawn(move || {
@@ -636,7 +786,12 @@ impl App {
         if let Some(bad) = trackers.iter().find(|t| {
             !(t.starts_with("udp://") || t.starts_with("http://") || t.starts_with("https://"))
         }) {
-            c.set_hint(format!("Not a tracker address: {bad}. It starts with udp://, http:// or https://.").into());
+            c.set_hint(
+                format!(
+                    "Not a tracker address: {bad}. It starts with udp://, http:// or https://."
+                )
+                .into(),
+            );
             c.set_hint_is_error(true);
             return;
         }
@@ -669,31 +824,48 @@ impl App {
         c.set_progress(0.0);
         c.set_progress_label(format!("0 B of {}", format::size(self.create.total)).into());
         c.set_eta(SharedString::new());
-        self.create.task = Some(self.engine().create_torrent(req, self.create.progress.clone(), move |result| {
-            with_app_later(move |app, ui| {
-                if generation != app.create.generation {
-                    return;
-                }
-                app.create.task = None;
-                let c = ui.global::<CreateData>();
-                c.set_busy(false);
-                match result {
-                    Ok(path) => {
-                        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        app.finish_create(ui);
-                        app.notice(
-                            ui,
-                            if seed { format!("Saved {file} and started seeding it.") } else { format!("Saved {file}.") },
-                        );
-                        after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+        self.create.task = Some(self.engine().create_torrent(
+            req,
+            self.create.progress.clone(),
+            move |result| {
+                with_app_later(move |app, ui| {
+                    if generation != app.create.generation {
+                        return;
                     }
-                    Err(e) => {
-                        c.set_hint(format!("Could not create it: {}", membrane_core::friendly_error(&format!("{e:#}"))).into());
-                        c.set_hint_is_error(true);
+                    app.create.task = None;
+                    let c = ui.global::<CreateData>();
+                    c.set_busy(false);
+                    match result {
+                        Ok(path) => {
+                            let file = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            app.finish_create(ui);
+                            app.notice(
+                                ui,
+                                if seed {
+                                    format!("Saved {file} and started seeding it.")
+                                } else {
+                                    format!("Saved {file}.")
+                                },
+                            );
+                            after(Duration::from_millis(250), |app, ui| app.refresh(ui));
+                        }
+                        Err(e) => {
+                            c.set_hint(
+                                format!(
+                                    "Could not create it: {}",
+                                    membrane_core::friendly_error(&format!("{e:#}"))
+                                )
+                                .into(),
+                            );
+                            c.set_hint_is_error(true);
+                        }
                     }
-                }
-            })
-        }));
+                })
+            },
+        ));
         self.tick_create(ui, generation);
     }
 
@@ -705,15 +877,31 @@ impl App {
         let total = self.create.total.max(1);
         let c = ui.global::<CreateData>();
         c.set_progress((done as f64 / total as f64) as f32);
-        c.set_progress_label(format!("{} of {}", format::size(done), format::size(self.create.total)).into());
-        let elapsed = self.create.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        c.set_progress_label(
+            format!(
+                "{} of {}",
+                format::size(done),
+                format::size(self.create.total)
+            )
+            .into(),
+        );
+        let elapsed = self
+            .create
+            .started
+            .map_or(0.0, |t| t.elapsed().as_secs_f64());
         c.set_eta(if done > 0 && elapsed > 1.0 {
             let left = (total.saturating_sub(done)) as f64 * elapsed / done as f64;
-            format!("about {} left", format::eta(Duration::from_secs(left as u64))).into()
+            format!(
+                "about {} left",
+                format::eta(Duration::from_secs(left as u64))
+            )
+            .into()
         } else {
             SharedString::new()
         });
-        after(Duration::from_millis(200), move |app, ui| app.tick_create(ui, generation));
+        after(Duration::from_millis(200), move |app, ui| {
+            app.tick_create(ui, generation)
+        });
     }
 }
 
@@ -728,7 +916,11 @@ fn auto_piece_length(bytes: u64) -> u32 {
 
 /// A piece size in the units the size picker shows: "256 KB", "2 MB".
 fn piece_label(bytes: u32) -> String {
-    if bytes >= 1 << 20 { format!("{} MB", bytes >> 20) } else { format!("{} KB", bytes >> 10) }
+    if bytes >= 1 << 20 {
+        format!("{} MB", bytes >> 20)
+    } else {
+        format!("{} KB", bytes >> 10)
+    }
 }
 
 /// Files and bytes in a file, or in all files under a folder.
@@ -739,7 +931,9 @@ fn count_files(path: &Path) -> (u64, u64) {
     let (mut files, mut total) = (0, 0);
     let mut stack = vec![path.to_owned()];
     while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in rd.flatten() {
             match e.file_type() {
                 Ok(t) if t.is_dir() => stack.push(e.path()),
@@ -762,7 +956,9 @@ fn folder_size(path: &Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![path.to_owned()];
     while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in rd.flatten() {
             match e.file_type() {
                 Ok(t) if t.is_dir() => stack.push(e.path()),
@@ -778,10 +974,20 @@ fn folder_size(path: &Path) -> u64 {
 fn safe_file_name(name: &str) -> String {
     let s: String = name
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let s = s.trim_end_matches(['.', ' ']).trim();
-    if s.is_empty() { "torrent".into() } else { s.to_owned() }
+    if s.is_empty() {
+        "torrent".into()
+    } else {
+        s.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -790,7 +996,10 @@ mod tests {
 
     #[test]
     fn file_names_are_safe() {
-        assert_eq!(safe_file_name("Starfall: Live / 2024?"), "Starfall_ Live _ 2024_");
+        assert_eq!(
+            safe_file_name("Starfall: Live / 2024?"),
+            "Starfall_ Live _ 2024_"
+        );
         assert_eq!(safe_file_name("Moonforge..."), "Moonforge");
         assert_eq!(safe_file_name("  "), "torrent");
     }

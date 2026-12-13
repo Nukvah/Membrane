@@ -11,9 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_engine::bt::{
-    CreateTorrentOptions, ListenerMode, ListenerOptions, storage::StorageFactoryExt,
-};
+use membrane_engine::bt::{ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 
 const SIZE: usize = 512 * 1024;
@@ -43,7 +42,7 @@ fn session_and_torrent(
     base: &Path,
     port: u16,
     seed: bool,
-) -> ([u8; 20], Arc<membrane_engine::bt::ManagedTorrent>) {
+) -> ([u8; 20], Arc<membrane_engine::torrent::Torrent>) {
     let seed_dir = base.join("seed");
     std::fs::create_dir_all(&seed_dir).unwrap();
     let file = seed_dir.join("Moonforge charts.bin");

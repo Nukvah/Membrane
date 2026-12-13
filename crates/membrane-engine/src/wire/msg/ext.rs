@@ -29,7 +29,11 @@ pub enum ExtError {
     #[error("ut_metadata: bytes after a request or reject")]
     MetadataTrailing,
     #[error("ut_metadata: piece {piece} of {total_size} bytes can't hold {len} bytes")]
-    MetadataSize { piece: u32, total_size: u32, len: usize },
+    MetadataSize {
+        piece: u32,
+        total_size: u32,
+        len: usize,
+    },
 }
 
 /// The ids a side receives extensions under; `None` for one it doesn't speak.
@@ -40,7 +44,10 @@ pub struct PeerExtendedMessageIds {
 }
 
 impl PeerExtendedMessageIds {
-    pub const MINE: Self = Self { ut_metadata: Some(MY_UT_METADATA), ut_pex: Some(MY_UT_PEX) };
+    pub const MINE: Self = Self {
+        ut_metadata: Some(MY_UT_METADATA),
+        ut_pex: Some(MY_UT_PEX),
+    };
 
     pub fn my() -> Self {
         Self::MINE
@@ -69,7 +76,10 @@ pub struct ExtendedHandshake<'a> {
 impl<'a> ExtendedHandshake<'a> {
     /// Ours: the extensions we speak, nothing else yet.
     pub fn new() -> Self {
-        Self { m: PeerExtendedMessageIds::MINE, ..Default::default() }
+        Self {
+            m: PeerExtendedMessageIds::MINE,
+            ..Default::default()
+        }
     }
 
     pub fn peer_extended_messages(&self) -> PeerExtendedMessageIds {
@@ -98,7 +108,10 @@ impl<'a> ExtendedHandshake<'a> {
         // An id of 0 means the peer turned the extension off.
         let ext_id = |name| m.and_then(|m| m.int_of::<u8>(name)).filter(|&id| id != 0);
         Self {
-            m: PeerExtendedMessageIds { ut_metadata: ext_id("ut_metadata"), ut_pex: ext_id("ut_pex") },
+            m: PeerExtendedMessageIds {
+                ut_metadata: ext_id("ut_metadata"),
+                ut_pex: ext_id("ut_pex"),
+            },
             p: v.int_of("p"),
             v: v.bytes_of("v"),
             yourip: ip("yourip"),
@@ -181,7 +194,11 @@ pub struct UtMetadataData<'a> {
 
 impl<'a> UtMetadataData<'a> {
     pub fn from_bytes(piece: u32, total_size: u32, data: &'a [u8]) -> Self {
-        Self { piece, total_size, data: [data, &[]] }
+        Self {
+            piece,
+            total_size,
+            data: [data, &[]],
+        }
     }
 
     pub fn piece(&self) -> u32 {
@@ -218,7 +235,11 @@ impl<'a> UtMetadataData<'a> {
             .map(|left| left.min(BLOCK.into()));
         match expected {
             Some(n) if n > 0 && n == self.len() as u64 => Ok(()),
-            _ => Err(ExtError::MetadataSize { piece: self.piece, total_size: self.total_size, len: self.len() }),
+            _ => Err(ExtError::MetadataSize {
+                piece: self.piece,
+                total_size: self.total_size,
+                len: self.len(),
+            }),
         }
     }
 }
@@ -235,7 +256,11 @@ pub enum UtMetadata<'a> {
 #[derive(Debug, Clone)]
 pub enum MetadataOut {
     Request(u32),
-    Data { piece: u32, total_size: u32, data: Bytes },
+    Data {
+        piece: u32,
+        total_size: u32,
+        data: Bytes,
+    },
     Reject(u32),
 }
 
@@ -243,7 +268,11 @@ impl MetadataOut {
     fn encode(&self, out: &mut [u8]) -> Result<usize, EncodeError> {
         let (msg_type, piece, data) = match self {
             MetadataOut::Request(p) => (0, *p, None),
-            MetadataOut::Data { piece, total_size, data } => (1, *piece, Some((*total_size, data))),
+            MetadataOut::Data {
+                piece,
+                total_size,
+                data,
+            } => (1, *piece, Some((*total_size, data))),
             MetadataOut::Reject(p) => (2, *p, None),
         };
         let mut e = SliceEncoder::new(out);
@@ -274,16 +303,32 @@ fn metadata<'a>(mut r: Split<'a>) -> Result<UtMetadata<'a>, super::DecodeError> 
     };
     let (header, used) = parsed;
     r.take(used);
-    let piece = header.int_of::<u32>("piece").ok_or(ExtError::MetadataMissing("piece"))?;
-    let msg_type = header.get("msg_type").and_then(Value::int).ok_or(ExtError::MetadataMissing("msg_type"))?;
-    let bare = |m: UtMetadata<'a>| if r.is_empty() { Ok(m) } else { Err(ExtError::MetadataTrailing) };
+    let piece = header
+        .int_of::<u32>("piece")
+        .ok_or(ExtError::MetadataMissing("piece"))?;
+    let msg_type = header
+        .get("msg_type")
+        .and_then(Value::int)
+        .ok_or(ExtError::MetadataMissing("msg_type"))?;
+    let bare = |m: UtMetadata<'a>| {
+        if r.is_empty() {
+            Ok(m)
+        } else {
+            Err(ExtError::MetadataTrailing)
+        }
+    };
     Ok(match msg_type {
         0 => bare(UtMetadata::Request(piece))?,
         2 => bare(UtMetadata::Reject(piece))?,
         1 => {
-            let total_size =
-                header.int_of::<u32>("total_size").ok_or(ExtError::MetadataMissing("total_size"))?;
-            let d = UtMetadataData { piece, total_size, data: r.halves() };
+            let total_size = header
+                .int_of::<u32>("total_size")
+                .ok_or(ExtError::MetadataMissing("total_size"))?;
+            let d = UtMetadataData {
+                piece,
+                total_size,
+                data: r.halves(),
+            };
             d.check()?;
             UtMetadata::Data(d)
         }
@@ -321,7 +366,12 @@ fn compact_v4(b: &[u8]) -> impl Iterator<Item = SocketAddr> + Clone + '_ {
 fn compact_v6(b: &[u8]) -> impl Iterator<Item = SocketAddr> + Clone + '_ {
     b.chunks_exact(18).map(|c| {
         let ip: [u8; 16] = c[..16].try_into().unwrap();
-        SocketAddr::V6(SocketAddrV6::new(ip.into(), u16::from_be_bytes([c[16], c[17]]), 0, 0))
+        SocketAddr::V6(SocketAddrV6::new(
+            ip.into(),
+            u16::from_be_bytes([c[16], c[17]]),
+            0,
+            0,
+        ))
     })
 }
 
@@ -339,11 +389,20 @@ impl<'a> UtPex<'a> {
     }
 
     pub fn added_peers(&self) -> impl Iterator<Item = PexPeerInfo> + Clone + 'a {
-        let flags = |f: &'a [u8]| move |(i, addr)| PexPeerInfo { flags: f.get(i).copied().unwrap_or(0), addr };
+        let flags = |f: &'a [u8]| {
+            move |(i, addr)| PexPeerInfo {
+                flags: f.get(i).copied().unwrap_or(0),
+                addr,
+            }
+        };
         compact_v4(self.added)
             .enumerate()
             .map(flags(self.added_f))
-            .chain(compact_v6(self.added6).enumerate().map(flags(self.added6_f)))
+            .chain(
+                compact_v6(self.added6)
+                    .enumerate()
+                    .map(flags(self.added6_f)),
+            )
     }
 
     pub fn dropped_peers(&self) -> impl Iterator<Item = PexPeerInfo> + Clone + 'a {
@@ -385,7 +444,12 @@ impl PexOut {
         }
         let (added, added6) = compact(live);
         let (dropped, dropped6) = compact(closed);
-        Self { added, added6, dropped, dropped6 }
+        Self {
+            added,
+            added6,
+            dropped,
+            dropped6,
+        }
     }
 
     /// As the peer will read it.
@@ -435,7 +499,9 @@ impl<'a> ExtendedMessage<'a> {
     pub(super) fn deserialize(mut r: Split<'a>) -> Result<Self, super::DecodeError> {
         let ext_id = r.u8().ok_or(ExtError::Empty)?;
         let dict = |mut r: Split<'a>| -> Result<Value<'a>, super::DecodeError> {
-            let b = r.contiguous(r.len()).ok_or(super::DecodeError::NeedContiguous)?;
+            let b = r
+                .contiguous(r.len())
+                .ok_or(super::DecodeError::NeedContiguous)?;
             Ok(bencode::decode(b).map_err(ExtError::from)?)
         };
         Ok(match ext_id {
@@ -454,9 +520,9 @@ impl<'a> ExtendedMessage<'a> {
     ) -> Result<usize, EncodeError> {
         let ext_id = match self {
             ExtendedMessage::Handshake(_) => 0,
-            ExtendedMessage::UtMetadata(_) | ExtendedMessage::MetadataOut(_) => {
-                peer_ext().ut_metadata.ok_or(EncodeError::PeerLacks("ut_metadata"))?
-            }
+            ExtendedMessage::UtMetadata(_) | ExtendedMessage::MetadataOut(_) => peer_ext()
+                .ut_metadata
+                .ok_or(EncodeError::PeerLacks("ut_metadata"))?,
             ExtendedMessage::UtPex(_) | ExtendedMessage::PexOut(_) => {
                 peer_ext().ut_pex.ok_or(EncodeError::PeerLacks("ut_pex"))?
             }
@@ -524,7 +590,9 @@ mod tests {
         h.p = Some(6881);
         let buf = write(ExtendedMessage::Handshake(h.clone()));
         let (m, _) = Message::deserialize(&buf, &[]).unwrap();
-        let Message::Extended(ExtendedMessage::Handshake(back)) = m else { panic!("{m:?}") };
+        let Message::Extended(ExtendedMessage::Handshake(back)) = m else {
+            panic!("{m:?}")
+        };
         assert_eq!(back, h);
         assert_eq!(back.port(), Some(6881));
     }
@@ -538,13 +606,23 @@ mod tests {
         assert_eq!(h.m, PeerExtendedMessageIds::default());
         assert_eq!((h.p, h.reqq), (Some(100), Some(250)));
         let h = parse(b"d1:md11:ut_metadatai0e6:ut_pexi7eee");
-        assert_eq!(h.m, PeerExtendedMessageIds { ut_metadata: None, ut_pex: Some(7) });
+        assert_eq!(
+            h.m,
+            PeerExtendedMessageIds {
+                ut_metadata: None,
+                ut_pex: Some(7)
+            }
+        );
     }
 
     #[test]
     fn metadata_round_trips_split_anywhere() {
         let data = [0x42u8; 5];
-        let out = MetadataOut::Data { piece: 0, total_size: 5, data: Bytes::copy_from_slice(&data) };
+        let out = MetadataOut::Data {
+            piece: 0,
+            total_size: 5,
+            data: Bytes::copy_from_slice(&data),
+        };
         let buf = write(ExtendedMessage::MetadataOut(&out));
         let header_end = buf.iter().position(|&b| b == 0x42).unwrap();
         for split in 0..buf.len() {
@@ -572,7 +650,9 @@ mod tests {
         ] {
             let mut buf = write(ExtendedMessage::MetadataOut(&out));
             let (m, _) = Message::deserialize(&buf, &[]).unwrap();
-            assert!(matches!(m, Message::Extended(ExtendedMessage::UtMetadata(got)) if got == want));
+            assert!(
+                matches!(m, Message::Extended(ExtendedMessage::UtMetadata(got)) if got == want)
+            );
             // A byte after a request is an error.
             buf.push(0);
             buf[3] += 1;
@@ -582,7 +662,15 @@ mod tests {
 
     #[test]
     fn metadata_sizes_are_checked() {
-        let ok = |piece, total, len| UtMetadataData { piece, total_size: total, data: [&[0u8; 16384][..len], &[]] }.check().is_ok();
+        let ok = |piece, total, len| {
+            UtMetadataData {
+                piece,
+                total_size: total,
+                data: [&[0u8; 16384][..len], &[]],
+            }
+            .check()
+            .is_ok()
+        };
         assert!(ok(0, 3, 3));
         assert!(ok(1, 16384 + 10, 10));
         assert!(!ok(0, 0, 0));
@@ -595,7 +683,10 @@ mod tests {
     fn pex_from_another_client() {
         // A ut_pex message from a real client: two IPv4 peers with flags.
         let hex = "64353a616464656431323ab99f9d14b56797f969861090373a61646465642e66323a0c00363a616464656436303a383a6164646564362e66303a373a64726f70706564303a383a64726f7070656436303a65";
-        let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
         let pex = UtPex::decode(&bencode::decode(&bytes).unwrap());
         let added: Vec<_> = pex.added_peers().collect();
         assert_eq!(added.len(), 2);
@@ -612,7 +703,9 @@ mod tests {
         let out = PexOut::from_addrs(live.iter().copied(), gone.iter().copied());
         let buf = write(ExtendedMessage::PexOut(&out));
         let (m, _) = Message::deserialize(&buf, &[]).unwrap();
-        let Message::Extended(ExtendedMessage::UtPex(p)) = m else { panic!("{m:?}") };
+        let Message::Extended(ExtendedMessage::UtPex(p)) = m else {
+            panic!("{m:?}")
+        };
         assert_eq!(p.added_peers().map(|p| p.addr).collect::<Vec<_>>(), live);
         assert_eq!(p.dropped_peers().map(|p| p.addr).collect::<Vec<_>>(), gone);
         assert_eq!(p, out.as_received());

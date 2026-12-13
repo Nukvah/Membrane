@@ -1,4 +1,4 @@
-//! Checking a torrent's files when it starts, plugged into `bt` through its
+//! Checking a torrent's files when it starts, plugged into the torrent through
 //! `TorrentChecker` trait (`SessionOptions::membrane_checker`).
 //!
 //! With saved progress, the torrent first makes sure the files it claims pieces of still
@@ -8,12 +8,10 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::bt::{
-    FileInfos,
-    storage::check::{CheckContext, TorrentChecker},
-};
-use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
+use crate::bt::storage::check::{CheckContext, TorrentChecker};
+use crate::meta::FileInfos;
 use crate::meta::sha1::Sha1;
+use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
 
 /// Pieces sampled at most when checking saved progress, besides one per file.
 const SPOT_CHECKS: usize = 64;
@@ -206,7 +204,7 @@ impl<'a> PieceReader<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::bt::file_info::FileInfo;
+    use crate::meta::FileInfo;
     use bitvec::{bitvec, order::Msb0};
 
     use super::spot_check_pieces;

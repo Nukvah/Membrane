@@ -1,5 +1,6 @@
 //! Adding a torrent: from a .torrent file, a URL or a magnet link (its details from peers).
 
+use crate::torrent::PeerStream;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -9,33 +10,24 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::{
-    ApiError, CreateTorrentOptions, ManagedTorrent, ManagedTorrentShared,
-    api_error::WithStatus,
-    create_torrent,
-    create_torrent_file::CreateTorrentResult,
-    exchange::{MetadataFetch, MetadataFetched},
-    limits::LimitsConfig,
-    merge_streams::merge_streams,
-    peer_connection::PeerConnectionOptions,
-    session_persistence::SavedTorrent,
-    storage::BoxStorageFactory,
-    torrent_state::{
-        ManagedTorrentHandle, ManagedTorrentLocked, ManagedTorrentOptions, ManagedTorrentState,
-        TorrentMetadata, initializing::TorrentStateInitializing,
-    },
-    type_aliases::PeerStream,
-};
+use crate::bencode::Encoder;
+use crate::bt::storage::BoxStorageFactory;
+use crate::exchange::{MetadataFetch, MetadataFetched};
+use crate::meta::CreateTorrentOptions;
+use crate::meta::CreateTorrentResult;
+use crate::meta::create_torrent;
+use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
+use crate::store::SavedTorrent;
+use crate::torrent::Torrent;
+use crate::torrent::TorrentShared;
+use crate::torrent::{CheckKind, CheckingTorrent, TorrentHandle, TorrentMetadata, TorrentOptions};
+use crate::traffic::LimitsConfig;
+use crate::wire::PeerConnectionOptions;
 use anyhow::{Context, bail};
-use arc_swap::ArcSwapOption;
 use bytes::Bytes;
 use futures::{FutureExt, StreamExt, future::BoxFuture};
-use http::StatusCode;
 use itertools::Itertools;
-use crate::bencode::Encoder;
-use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
 use parking_lot::RwLock;
-use tokio::sync::Notify;
 use tracing::{Instrument, debug, debug_span, info, trace, warn};
 
 use super::{ResolveMagnetResult, Session, TorrentId};
@@ -47,7 +39,10 @@ pub(super) struct ParsedTorrentFile {
 
 pub(super) fn torrent_from_bytes(bytes: Bytes) -> anyhow::Result<ParsedTorrentFile> {
     let meta = crate::meta::torrent_from_bytes(&bytes)?;
-    Ok(ParsedTorrentFile { meta, torrent_bytes: bytes })
+    Ok(ParsedTorrentFile {
+        meta,
+        torrent_bytes: bytes,
+    })
 }
 
 /// A 40 character hex string is a v1 info hash. Checking the length alone
@@ -133,7 +128,7 @@ pub struct AddTorrentOptions {
     pub trackers: Option<Vec<String>>,
 
     /// Download pieces in order from the start (see
-    /// `ManagedTorrent::membrane_set_sequential`).
+    /// `Torrent::membrane_set_sequential`).
     pub membrane_sequential: bool,
     /// Files to fetch before all others, in this order.
     pub membrane_high_priority: Vec<usize>,
@@ -152,13 +147,13 @@ pub struct ListOnlyResponse {
 
 #[allow(clippy::large_enum_variant)]
 pub enum AddTorrentResponse {
-    AlreadyManaged(TorrentId, ManagedTorrentHandle),
+    AlreadyManaged(TorrentId, TorrentHandle),
     ListOnly(ListOnlyResponse),
-    Added(TorrentId, ManagedTorrentHandle),
+    Added(TorrentId, TorrentHandle),
 }
 
 impl AddTorrentResponse {
-    pub fn into_handle(self) -> Option<ManagedTorrentHandle> {
+    pub fn into_handle(self) -> Option<TorrentHandle> {
         match self {
             Self::AlreadyManaged(_, handle) => Some(handle),
             Self::ListOnly(_) => None,
@@ -286,7 +281,10 @@ impl Session {
 
                     InternalAddResult {
                         info_hash: torrent.meta.info_hash,
-                        metadata: Some(TorrentMetadata::new(torrent.meta.info, torrent.torrent_bytes)?),
+                        metadata: Some(TorrentMetadata::new(
+                            torrent.meta.info,
+                            torrent.torrent_bytes,
+                        )?),
                         trackers: trackers
                             .iter()
                             .filter_map(|t| url::Url::parse(t).ok())
@@ -358,7 +356,7 @@ impl Session {
         } = add_res;
 
         let private = metadata.as_ref().is_some_and(|m| m.info.private());
-        let membrane_info = Arc::new(crate::bt::membrane::MembraneTorrentInfo::new(
+        let membrane_info = Arc::new(crate::torrent::info::MembraneTorrentInfo::new(
             self.membrane_traffic.create(opts.ratelimits),
             self.membrane_picker.clone(),
             self.membrane_choker.clone(),
@@ -409,7 +407,7 @@ impl Session {
                     seen_peers = resolved_magnet.seen_peers.clone();
                     held = resolved_magnet.held;
                     let peer_rx = Some(
-                        merge_streams(
+                        futures::stream::select(
                             resolved_magnet.peer_rx,
                             futures::stream::iter(resolved_magnet.seen_peers),
                         )
@@ -473,7 +471,7 @@ impl Session {
             let span = debug_span!(parent: self.rs(), "torrent", id);
             let peer_opts = self.merge_peer_opts(opts.peer_opts);
             let metadata = Arc::new(metadata);
-            let minfo = Arc::new(ManagedTorrentShared {
+            let minfo = Arc::new(TorrentShared {
                 id,
                 span,
                 info_hash,
@@ -482,7 +480,7 @@ impl Session {
                 spawner: self.spawner.clone(),
                 peer_id: self.peer_id,
                 storage_factory,
-                options: ManagedTorrentOptions {
+                options: TorrentOptions {
                     force_tracker_interval: opts.force_tracker_interval,
                     peer_connect_timeout: peer_opts.connect_timeout,
                     peer_read_write_timeout: peer_opts.read_write_timeout,
@@ -509,23 +507,14 @@ impl Session {
             if let Some((id, handle)) = managed(&g) {
                 return Ok(AddTorrentResponse::AlreadyManaged(id, handle));
             }
-            let initializing = Arc::new(TorrentStateInitializing::new(
+            let checking = CheckingTorrent::new(
                 minfo.clone(),
                 metadata.clone(),
                 only_files.clone(),
                 storage,
-                crate::bt::torrent_state::initializing::CheckKind::Saved,
-            ));
-            let handle = Arc::new(ManagedTorrent {
-                locked: RwLock::new(ManagedTorrentLocked {
-                    paused: opts.paused,
-                    state: ManagedTorrentState::Initializing(initializing),
-                    only_files,
-                }),
-                state_change_notify: Notify::new(),
-                shared: minfo,
-                metadata: ArcSwapOption::new(Some(metadata.clone())),
-            });
+                CheckKind::Saved,
+            );
+            let handle = Torrent::new(minfo, metadata.clone(), checking, opts.paused, only_files);
 
             g.add_torrent(handle.clone(), id);
             (handle, metadata)
@@ -604,17 +593,11 @@ impl Session {
         self: &Arc<Self>,
         path: &Path,
         opts: CreateTorrentOptions<'_>,
-    ) -> Result<(CreateTorrentResult, ManagedTorrentHandle), ApiError> {
+    ) -> anyhow::Result<(CreateTorrentResult, TorrentHandle)> {
         if !path.exists() {
-            return Err(ApiError::from((
-                StatusCode::BAD_REQUEST,
-                "path doesn't exist",
-            )));
+            bail!("path doesn't exist");
         }
-
-        let torrent = create_torrent(path, opts, &self.spawner)
-            .await
-            .with_status(StatusCode::BAD_REQUEST)?;
+        let torrent = create_torrent(path, opts, &self.spawner).await?;
 
         let bytes = torrent.as_bytes()?;
 
@@ -645,22 +628,21 @@ impl Session {
 impl Session {
     /// Gives the torrent the peers that connected to us while its metadata was fetched,
     /// once it is live (after its files are checked).
-    fn spawn_handing_over(
-        &self,
-        torrent: &ManagedTorrentHandle,
-        held: Vec<crate::bt::exchange::HeldPeer>,
-    ) {
+    fn spawn_handing_over(&self, torrent: &TorrentHandle, held: Vec<crate::exchange::HeldPeer>) {
         /// Longer than a new torrent's check takes; the peers give up on a silent
         /// connection after a couple of minutes.
         const WAIT: Duration = Duration::from_secs(60);
         let torrent = torrent.clone();
-        crate::bt::spawn_utils::spawn_with_cancel(
+        crate::tasks::spawn_with_cancel(
             debug_span!(parent: torrent.shared.span.clone(), "hand_over_held_peers"),
             "hand_over_held_peers",
             self.cancellation_token.child_token(),
             async move {
                 let Some(live) = torrent.live_wait_initializing(WAIT).await else {
-                    debug!(count = held.len(), "torrent not live, letting held peers go");
+                    debug!(
+                        count = held.len(),
+                        "torrent not live, letting held peers go"
+                    );
                     return Ok(());
                 };
                 debug!(count = held.len(), "taking over held peers");
@@ -680,14 +662,14 @@ impl Session {
 struct Fetching<'a> {
     session: &'a Session,
     info_hash: Id20,
-    tx: tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>,
+    tx: tokio::sync::mpsc::UnboundedSender<crate::exchange::IncomingPeer>,
 }
 
 impl<'a> Fetching<'a> {
     fn register(
         session: &'a Session,
         info_hash: Id20,
-        tx: tokio::sync::mpsc::UnboundedSender<crate::bt::exchange::IncomingPeer>,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::exchange::IncomingPeer>,
     ) -> Self {
         session
             .membrane_fetching

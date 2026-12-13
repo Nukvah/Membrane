@@ -31,8 +31,10 @@ pub const PIECE_PREAMBLE: usize = PREAMBLE + 8;
 
 /// The largest message we take or send: a metadata piece (16 KiB and its bencoded header) is
 /// the largest; a piece message is 13 bytes shorter.
-pub const MAX_MSG_LEN: usize =
-    PREAMBLE + 1 + b"d8:msg_typei1e5:piecei4294967295e10:total_sizei4294967295ee".len() + BLOCK as usize;
+pub const MAX_MSG_LEN: usize = PREAMBLE
+    + 1
+    + b"d8:msg_typei1e5:piecei4294967295e10:total_sizei4294967295ee".len()
+    + BLOCK as usize;
 
 const PSTR: &[u8; 19] = b"BitTorrent protocol";
 pub const HANDSHAKE_LEN: usize = 1 + 19 + 8 + 20 + 20;
@@ -87,7 +89,11 @@ pub enum DecodeError {
     #[error("unknown message id {0}")]
     UnknownId(u8),
     #[error("{name} message of {len} bytes, expected {expected}")]
-    BadLength { name: &'static str, len: usize, expected: usize },
+    BadLength {
+        name: &'static str,
+        len: usize,
+        expected: usize,
+    },
     #[error("handshake: not the BitTorrent protocol")]
     NotBitTorrent,
     #[error("extended message: {0}")]
@@ -118,7 +124,11 @@ pub struct Request {
 
 impl Request {
     pub fn new(index: u32, begin: u32, length: u32) -> Self {
-        Self { index, begin, length }
+        Self {
+            index,
+            begin,
+            length,
+        }
     }
 }
 
@@ -132,7 +142,11 @@ pub struct Piece<'a> {
 
 impl<'a> Piece<'a> {
     pub fn from_data(index: u32, begin: u32, block: &'a [u8]) -> Self {
-        Self { index, begin, data: [block, &[]] }
+        Self {
+            index,
+            begin,
+            data: [block, &[]],
+        }
     }
 
     /// The block's bytes, in the two slices of the ring buffer they arrived in.
@@ -148,7 +162,13 @@ impl<'a> Piece<'a> {
 
 impl std::fmt::Debug for Piece<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Piece {{ index: {}, begin: {}, len: {} }}", self.index, self.begin, self.len())
+        write!(
+            f,
+            "Piece {{ index: {}, begin: {}, len: {} }}",
+            self.index,
+            self.begin,
+            self.len()
+        )
     }
 }
 
@@ -188,7 +208,11 @@ impl Handshake {
 
     /// With the extended-messages bit set.
     pub fn new(info_hash: Id20, peer_id: Id20) -> Self {
-        Self { reserved: Self::EXTENDED, info_hash, peer_id }
+        Self {
+            reserved: Self::EXTENDED,
+            info_hash,
+            peer_id,
+        }
     }
 
     pub fn supports_extended(&self) -> bool {
@@ -252,7 +276,11 @@ pub(crate) struct Split<'a> {
 
 impl<'a> Split<'a> {
     pub fn new(a: &'a [u8], b: &'a [u8]) -> Self {
-        if a.is_empty() { Self { a: b, b: &[] } } else { Self { a, b } }
+        if a.is_empty() {
+            Self { a: b, b: &[] }
+        } else {
+            Self { a, b }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -315,7 +343,10 @@ impl<'a> Split<'a> {
 impl<'a> Message<'a> {
     /// Reads one message from the start of a ring buffer's two halves; returns it and its
     /// length on the wire.
-    pub fn deserialize(first: &'a [u8], second: &'a [u8]) -> Result<(Message<'a>, usize), DecodeError> {
+    pub fn deserialize(
+        first: &'a [u8],
+        second: &'a [u8],
+    ) -> Result<(Message<'a>, usize), DecodeError> {
         let mut r = Split::new(first, second);
         let Some(len) = r.u32() else {
             return Err(DecodeError::NotEnoughData(4 - r.len()));
@@ -336,7 +367,11 @@ impl<'a> Message<'a> {
             if body == n {
                 Ok(())
             } else {
-                Err(DecodeError::BadLength { name: id::name(msg_id), len: body, expected: n })
+                Err(DecodeError::BadLength {
+                    name: id::name(msg_id),
+                    len: body,
+                    expected: n,
+                })
             }
         };
         let request = |r: &mut Split<'a>| Request {
@@ -371,13 +406,21 @@ impl<'a> Message<'a> {
             }
             id::BITFIELD => {
                 if body == 0 {
-                    return Err(DecodeError::BadLength { name: "bitfield", len: 0, expected: 1 });
+                    return Err(DecodeError::BadLength {
+                        name: "bitfield",
+                        len: 0,
+                        expected: 1,
+                    });
                 }
                 Message::Bitfield(r.contiguous(body).ok_or(DecodeError::NeedContiguous)?)
             }
             id::PIECE => {
                 if body <= 8 {
-                    return Err(DecodeError::BadLength { name: "piece", len: body, expected: 9 });
+                    return Err(DecodeError::BadLength {
+                        name: "piece",
+                        len: body,
+                        expected: 9,
+                    });
                 }
                 let index = r.u32().unwrap();
                 let begin = r.u32().unwrap();
@@ -397,19 +440,20 @@ impl<'a> Message<'a> {
         out: &mut [u8],
         peer_ext: &dyn Fn() -> PeerExtendedMessageIds,
     ) -> Result<usize, EncodeError> {
-        let simple = |out: &mut [u8], msg_id: u8, payload: &[&[u8]]| -> Result<usize, EncodeError> {
-            let body: usize = payload.iter().map(|p| p.len()).sum();
-            let total = PREAMBLE + body;
-            let out = out.get_mut(..total).ok_or(EncodeError::Full)?;
-            out[..4].copy_from_slice(&(1 + body as u32).to_be_bytes());
-            out[4] = msg_id;
-            let mut at = PREAMBLE;
-            for p in payload {
-                out[at..at + p.len()].copy_from_slice(p);
-                at += p.len();
-            }
-            Ok(total)
-        };
+        let simple =
+            |out: &mut [u8], msg_id: u8, payload: &[&[u8]]| -> Result<usize, EncodeError> {
+                let body: usize = payload.iter().map(|p| p.len()).sum();
+                let total = PREAMBLE + body;
+                let out = out.get_mut(..total).ok_or(EncodeError::Full)?;
+                out[..4].copy_from_slice(&(1 + body as u32).to_be_bytes());
+                out[4] = msg_id;
+                let mut at = PREAMBLE;
+                for p in payload {
+                    out[at..at + p.len()].copy_from_slice(p);
+                    at += p.len();
+                }
+                Ok(total)
+            };
         let request = |q: &Request| {
             let mut b = [0u8; 12];
             b[..4].copy_from_slice(&q.index.to_be_bytes());
@@ -438,7 +482,12 @@ impl<'a> Message<'a> {
             Message::Piece(p) => simple(
                 out,
                 id::PIECE,
-                &[&p.index.to_be_bytes(), &p.begin.to_be_bytes(), p.data[0], p.data[1]],
+                &[
+                    &p.index.to_be_bytes(),
+                    &p.begin.to_be_bytes(),
+                    p.data[0],
+                    p.data[1],
+                ],
             ),
             Message::Extended(e) => {
                 let body = out.get_mut(PREAMBLE..).ok_or(EncodeError::Full)?;
@@ -482,19 +531,39 @@ mod tests {
     #[test]
     fn every_fixed_message_round_trips() {
         let q = Request::new(7, 16384, 16384);
-        round_trip(Message::Have(42), |m| assert!(matches!(m, Message::Have(42))));
-        round_trip(Message::Request(q), |m| assert!(matches!(m, Message::Request(r) if *r == q)));
-        round_trip(Message::Cancel(q), |m| assert!(matches!(m, Message::Cancel(r) if *r == q)));
-        round_trip(Message::Reject(q), |m| assert!(matches!(m, Message::Reject(r) if *r == q)));
-        round_trip(Message::AllowedFast(3), |m| assert!(matches!(m, Message::AllowedFast(3))));
-        round_trip(Message::Suggest(9), |m| assert!(matches!(m, Message::Suggest(9))));
+        round_trip(Message::Have(42), |m| {
+            assert!(matches!(m, Message::Have(42)))
+        });
+        round_trip(Message::Request(q), |m| {
+            assert!(matches!(m, Message::Request(r) if *r == q))
+        });
+        round_trip(Message::Cancel(q), |m| {
+            assert!(matches!(m, Message::Cancel(r) if *r == q))
+        });
+        round_trip(Message::Reject(q), |m| {
+            assert!(matches!(m, Message::Reject(r) if *r == q))
+        });
+        round_trip(Message::AllowedFast(3), |m| {
+            assert!(matches!(m, Message::AllowedFast(3)))
+        });
+        round_trip(Message::Suggest(9), |m| {
+            assert!(matches!(m, Message::Suggest(9)))
+        });
         round_trip(Message::HaveAll, |m| assert!(matches!(m, Message::HaveAll)));
-        round_trip(Message::HaveNone, |m| assert!(matches!(m, Message::HaveNone)));
+        round_trip(Message::HaveNone, |m| {
+            assert!(matches!(m, Message::HaveNone))
+        });
         round_trip(Message::Choke, |m| assert!(matches!(m, Message::Choke)));
         round_trip(Message::Unchoke, |m| assert!(matches!(m, Message::Unchoke)));
-        round_trip(Message::Interested, |m| assert!(matches!(m, Message::Interested)));
-        round_trip(Message::NotInterested, |m| assert!(matches!(m, Message::NotInterested)));
-        round_trip(Message::KeepAlive, |m| assert!(matches!(m, Message::KeepAlive)));
+        round_trip(Message::Interested, |m| {
+            assert!(matches!(m, Message::Interested))
+        });
+        round_trip(Message::NotInterested, |m| {
+            assert!(matches!(m, Message::NotInterested))
+        });
+        round_trip(Message::KeepAlive, |m| {
+            assert!(matches!(m, Message::KeepAlive))
+        });
         round_trip(Message::Bitfield(&[0xff, 0x80]), |m| {
             assert!(matches!(m, Message::Bitfield(b) if *b == [0xff, 0x80]))
         });
@@ -504,7 +573,9 @@ mod tests {
     fn a_piece_comes_back_in_the_slices_it_arrived_in() {
         let block: Vec<u8> = (0..=255).collect();
         round_trip(Message::Piece(Piece::from_data(5, 32768, &block)), |m| {
-            let Message::Piece(p) = m else { panic!("{m:?}") };
+            let Message::Piece(p) = m else {
+                panic!("{m:?}")
+            };
             assert_eq!((p.index, p.begin, p.len()), (5, 32768, 256));
             let (a, b) = p.data();
             assert_eq!([a, b].concat(), block);
@@ -515,8 +586,14 @@ mod tests {
     fn short_input_asks_for_more() {
         let mut buf = [0u8; 32];
         let len = Message::Have(1).serialize(&mut buf, &none).unwrap();
-        assert!(matches!(Message::deserialize(&buf[..2], &[]), Err(DecodeError::NotEnoughData(2))));
-        assert!(matches!(Message::deserialize(&buf[..len - 1], &[]), Err(DecodeError::NotEnoughData(1))));
+        assert!(matches!(
+            Message::deserialize(&buf[..2], &[]),
+            Err(DecodeError::NotEnoughData(2))
+        ));
+        assert!(matches!(
+            Message::deserialize(&buf[..len - 1], &[]),
+            Err(DecodeError::NotEnoughData(1))
+        ));
     }
 
     #[test]
@@ -526,7 +603,10 @@ mod tests {
             Message::deserialize(&[0, 0, 0, 4, 4, 0, 0, 1], &[]),
             Err(DecodeError::BadLength { name: "have", .. })
         ));
-        assert!(matches!(Message::deserialize(&[0, 0, 0, 1, 99], &[]), Err(DecodeError::UnknownId(99))));
+        assert!(matches!(
+            Message::deserialize(&[0, 0, 0, 1, 99], &[]),
+            Err(DecodeError::UnknownId(99))
+        ));
         // A piece message without a byte of block.
         assert!(matches!(
             Message::deserialize(&[0, 0, 0, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0], &[]),
@@ -546,16 +626,24 @@ mod tests {
         let (back, len) = Handshake::deserialize(&buf).unwrap();
         assert_eq!((back, len), (h, HANDSHAKE_LEN));
         assert!(back.supports_extended() && back.supports_fast());
-        assert!(matches!(Handshake::deserialize(&buf[..30]), Err(DecodeError::NotEnoughData(38))));
+        assert!(matches!(
+            Handshake::deserialize(&buf[..30]),
+            Err(DecodeError::NotEnoughData(38))
+        ));
         buf[3] = b'x';
-        assert!(matches!(Handshake::deserialize(&buf), Err(DecodeError::NotBitTorrent)));
+        assert!(matches!(
+            Handshake::deserialize(&buf),
+            Err(DecodeError::NotBitTorrent)
+        ));
     }
 
     #[test]
     fn piece_preamble_matches_a_piece_message() {
         let block = [9u8; 100];
         let mut a = [0u8; 200];
-        let n = Message::Piece(Piece::from_data(3, 4, &block)).serialize(&mut a, &none).unwrap();
+        let n = Message::Piece(Piece::from_data(3, 4, &block))
+            .serialize(&mut a, &none)
+            .unwrap();
         let mut b = [0u8; 200];
         let p = piece_preamble(3, 4, 100, &mut b);
         b[p..p + 100].copy_from_slice(&block);
