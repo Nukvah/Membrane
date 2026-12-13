@@ -38,6 +38,7 @@ Scenarios (`swarmbench list`):
 | `fast` | 512 MiB, 4 seeds, no cap. Every client but Transmission takes under a second; not in the default set. |
 | `tft` | 128 MiB, 6 MiB/s down, 1 MiB/s up. 2 slow seeds and 20 peers that want pieces too and keep the client unchoked only while it sends them at least 20 KiB/s (checked every 10 s, after 10 s free). |
 | `start` | 128 MiB in 32 KiB pieces, from a magnet link (80 KB of metadata in 5 parts). 8 seeds, 20-300 ms, handed out by the tracker. 4 MiB/s line. Times count from the client's launch. |
+| `startin` | The `start` swarm, but the peers connect to the client (at the port it announces) instead of the tracker handing them out: peers behind a router. |
 | `rough` | 128 MiB, 3 MiB/s line. 4 seeds and 9 partial peers with up to 300 ms of jitter and 1-4 s stalls a few times a minute; the partial peers leave and come back every 25-55 s; one fast peer sends half its pieces wrong. |
 | `many` | 40 torrents of 16 MiB at once (bench.py runs 40 `small` swarms), each with its own tracker, 4 seeds and a 1 MiB/s line. |
 | `seeder` | 32 MiB new torrent: the client is the only seed (1 MiB/s up), 20 peers with nothing that trade among themselves at 100-400 KiB/s. "Copy" is when the peers together first have every piece (best: 32 s). |

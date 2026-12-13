@@ -198,6 +198,15 @@ peer up. Bench (gate, 2 runs per seed): every scenario the same as step 5 (`rare
 `mixed` 42.9, `slowtail` 12.0, `tft` 21.8, `start` 36.1, `rough` 46.6, `many` 16.3, `seeder`
 45.9 within its band), load test 14.0 MB. Interop with qBittorrent and Transmission passes.
 
+**Part 2 (incoming peers for magnet links).** Peers that connect to us for a magnet link whose
+metadata is still being fetched were refused (the session only knew torrents already added);
+they are now asked for the metadata like the peers we dial. New bench scenario `startin`: the
+`start` swarm, but the peers only connect in, as peers behind a router do. Before: never
+finished. Now 36.6 s, gap 1.6 % (`start` 0.2 %). The rest of the gap: about 0.2 s until our
+first announce brings the peers, and the peers that connected in are let go once the metadata
+is in and have to connect again (about 0.5 s here, longer in real swarms). Handing those
+connections over to the torrent comes with part 3, when the peers move into the loop.
+
 ### 6b. Swarm recording
 
 A hidden, opt-in recording mode in Membrane (a switch, off by default), so the bench swarms can
