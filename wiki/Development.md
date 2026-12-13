@@ -1,5 +1,3 @@
-# Development
-
 ## Environment variables
 
 | Variable | Effect |
@@ -54,7 +52,7 @@ of a real swarm.
   one line cap for all) that races Membrane against libtorrent, anacrolix, rtorrent and aria2
   on finish time, rare pieces, upload (tit for tat), start-up from a magnet, bad peers, many
   torrents and seeding a new torrent; `realswarm.py` races them on a public torrent. Results and
-  how to run them: [engine/race.md](engine/race.md).
+  how to run them: [Engine race](Engine-race.md).
 - `tools/interop/baseline.py`: speed, the 600 KiB/s cap and memory under load (220 slow peers
   plus 1,800 dead addresses). Engine changes compare it against `main`, run from a second clone
   with its own `CARGO_TARGET_DIR`, alternating runs.
