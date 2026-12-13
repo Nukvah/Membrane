@@ -79,11 +79,13 @@ pub(crate) enum DlEvent {
         chunk: ChunkInfo,
         result: anyhow::Result<()>,
     },
-    /// A piece's check is done. `elapsed`: from picking it to its last block.
+    /// A piece's check is done. `elapsed`: from picking it to its last block. `blocks`:
+    /// each block's SHA-1, when it failed or an earlier copy of it failed.
     Checked {
         piece: ValidPieceIndex,
         result: anyhow::Result<bool>,
         elapsed: Duration,
+        blocks: Option<Vec<[u8; 20]>>,
     },
     /// Which pieces we want changed (files picked, order): look for work again.
     Refresh,
@@ -299,7 +301,11 @@ pub(crate) struct DownloadLoop {
     /// Blocks being written now.
     writing: HashSet<ChunkInfo>,
     /// Who wrote blocks of each piece not yet checked.
-    writers: HashMap<ValidPieceIndex, Vec<PeerHandle>>,
+    /// Who wrote each block of each piece not yet checked.
+    writers: HashMap<ValidPieceIndex, Vec<Option<PeerHandle>>>,
+    /// Pieces with blocks from several peers that failed their check: each block's writer
+    /// and SHA-1 then. Once the piece passes, the blocks that differ tell who sent bad data.
+    suspects: HashMap<ValidPieceIndex, Vec<WrittenBlock>>,
     /// Requests booked under a speed cap, sent when their time comes.
     paced: VecDeque<(tokio::time::Instant, PeerHandle, ChunkInfo)>,
     finished: bool,
@@ -319,6 +325,7 @@ impl DownloadLoop {
             peers: HashMap::new(),
             writing: HashSet::new(),
             writers: HashMap::new(),
+            suspects: HashMap::new(),
             paced: VecDeque::new(),
             finished: false,
             choker: state.shared.membrane.choker.create(),
@@ -451,7 +458,8 @@ impl DownloadLoop {
                 piece,
                 result,
                 elapsed,
-            } => self.on_checked(piece, result, elapsed)?,
+                blocks,
+            } => self.on_checked(piece, result, elapsed, blocks)?,
             DlEvent::Connect { addr } => {
                 self.dial.push_back(addr);
                 self.dial_queued();
@@ -766,9 +774,11 @@ impl DownloadLoop {
         }
         let piece = chunk.piece_index;
         let w = self.writers.entry(piece).or_default();
-        if !w.contains(&addr) {
-            w.push(addr);
+        let i = chunk.chunk_index as usize;
+        if w.len() <= i {
+            w.resize(i + 1, None);
         }
+        w[i] = Some(addr);
         let took = {
             let mut g = self.state.lock_write("block written");
             let pieces = g.get_pieces_mut()?;
@@ -791,20 +801,31 @@ impl DownloadLoop {
         let state = self.state.clone();
         let started = Instant::now();
         let elapsed = time.unwrap_or_default();
+        let suspect = self.suspects.contains_key(&piece);
         self.state.spawn(
             info_span!(parent: self.state.shared.span.clone(), "check_piece", piece = piece.get()),
             format!("[{}]check_piece {}", self.state.shared.id, piece.get()),
             async move {
-                let result = state
+                let (result, blocks) = state
                     .shared
                     .spawner
-                    .block_in_place_with_semaphore(|| state.file_ops().check_piece(piece))
+                    .block_in_place_with_semaphore(|| {
+                        let result = state.file_ops().check_piece(piece);
+                        // Read again block by block only when someone is to be blamed.
+                        let blocks = match result {
+                            Ok(false) => block_hashes(&state, piece),
+                            Ok(true) if suspect => block_hashes(&state, piece),
+                            _ => None,
+                        };
+                        (result, blocks)
+                    })
                     .await;
                 trace!(piece = piece.get(), took = ?started.elapsed(), "checked");
                 let _ = state.dl_tx.send(DlEvent::Checked {
                     piece,
                     result,
                     elapsed,
+                    blocks,
                 });
                 Ok(())
             },
@@ -817,8 +838,16 @@ impl DownloadLoop {
         piece: ValidPieceIndex,
         result: anyhow::Result<bool>,
         elapsed: Duration,
+        blocks: Option<Vec<[u8; 20]>>,
     ) -> crate::bt::Result<()> {
-        let writers = self.writers.remove(&piece).unwrap_or_default();
+        let by_block = self.writers.remove(&piece).unwrap_or_default();
+        // Each writer once, in the order they first wrote.
+        let mut writers: Vec<PeerHandle> = Vec::new();
+        for w in by_block.iter().flatten() {
+            if !writers.contains(w) {
+                writers.push(*w);
+            }
+        }
         let index = piece.get();
         match result {
             Err(e) => {
@@ -865,6 +894,9 @@ impl DownloadLoop {
                 for w in &writers {
                     self.state.peers.reset_peer_backoff(*w);
                 }
+                if let Some(earlier) = self.suspects.remove(&piece) {
+                    self.blame(index, &earlier, blocks.as_deref());
+                }
                 trace!(piece = index, "successfully downloaded and verified");
                 self.state
                     .on_piece_completed(piece)
@@ -887,6 +919,16 @@ impl DownloadLoop {
                     info_hash = ?self.state.shared.info_hash,
                     "checksum for piece={index} from several peers did not validate"
                 );
+                // Remember who wrote each block and what, to compare with the good copy.
+                // A peer whose block failed before stays a suspect for the next try.
+                if let Some(hashes) = blocks {
+                    let noted = hashes
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, h)| (by_block.get(i).copied().flatten(), h))
+                        .collect();
+                    self.suspects.insert(piece, noted);
+                }
                 let mut g = self.state.lock_write("mixed piece failed");
                 let pieces = g.get_pieces_mut()?;
                 pieces.mark_piece_hash_failed(piece);
@@ -918,6 +960,53 @@ impl DownloadLoop {
             }
         }
         Ok(())
+    }
+
+    /// A piece that failed with blocks from several peers has now passed: the blocks that
+    /// differ from the good copy were bad, and their senders are blamed like the sender of
+    /// a whole bad piece.
+    fn blame(
+        &mut self,
+        index: u32,
+        earlier: &[WrittenBlock],
+        good: Option<&[[u8; 20]]>,
+    ) {
+        let Some(good) = good else {
+            return;
+        };
+        let bad = differing_blocks(earlier, good);
+        if bad.is_empty() {
+            // The same bytes failed before and pass now: not a peer's fault.
+            warn!(
+                id = self.state.shared.id,
+                piece = index,
+                "piece failed its check with the same blocks it now passes with"
+            );
+            return;
+        }
+        let mut blamed: Vec<PeerHandle> = Vec::new();
+        for (_, who) in &bad {
+            if let Some(w) = who
+                && !blamed.contains(w)
+            {
+                blamed.push(*w);
+            }
+        }
+        warn!(
+            id = self.state.shared.id,
+            piece = index,
+            blocks = ?bad.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+            peers = ?blamed,
+            "found who sent the bad blocks of a piece from several peers"
+        );
+        for addr in blamed {
+            self.state.on_bad_piece_from(addr.ip());
+            if let Some(p) = self.peers.get(&addr) {
+                let _ = p.tx.send(WriterRequest::Disconnect(Err(anyhow::anyhow!(
+                    "sent a block that failed its check"
+                ))));
+            }
+        }
     }
 
     /// Asks `addr` for blocks until its window is full, picking pieces as needed, and
@@ -1226,3 +1315,55 @@ impl DownloadLoop {
 
 /// Where a connection's events go.
 pub(crate) type DlTx = tokio::sync::mpsc::UnboundedSender<DlEvent>;
+
+/// Each block's SHA-1, read back from disk; `None` if it can't be read.
+fn block_hashes(state: &TorrentStateLive, piece: ValidPieceIndex) -> Option<Vec<[u8; 20]>> {
+    let ops = state.file_ops();
+    let mut buf = vec![0u8; CHUNK_SIZE as usize];
+    state
+        .lengths
+        .iter_chunk_infos(piece)
+        .map(|c| {
+            let buf = &mut buf[..c.size as usize];
+            ops.read_chunk(PeerHandle::from(([0, 0, 0, 0], 0)), &c, buf).ok()?;
+            Some(crate::meta::sha1::sha1(buf))
+        })
+        .collect()
+}
+
+/// A block of a failed piece: who wrote it, and its SHA-1.
+type WrittenBlock = (Option<PeerHandle>, [u8; 20]);
+
+/// The blocks of a failed copy that differ from the good one, with who wrote them.
+fn differing_blocks(
+    earlier: &[WrittenBlock],
+    good: &[[u8; 20]],
+) -> Vec<(usize, Option<PeerHandle>)> {
+    earlier
+        .iter()
+        .zip(good)
+        .enumerate()
+        .filter(|(_, ((_, then), now))| then != *now)
+        .map(|(i, ((who, _), _))| (i, *who))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_block_that_changed_names_its_sender() {
+        let starfall: PeerHandle = "10.0.0.1:6881".parse().unwrap();
+        let moonforge: PeerHandle = "10.0.0.2:6881".parse().unwrap();
+        let earlier = [
+            (Some(starfall), [1; 20]),
+            (Some(moonforge), [9; 20]),
+            (Some(starfall), [3; 20]),
+        ];
+        let good = [[1; 20], [2; 20], [3; 20]];
+        assert_eq!(differing_blocks(&earlier, &good), vec![(1, Some(moonforge))]);
+        // Nothing differs: the failure wasn't a peer's.
+        assert!(differing_blocks(&earlier[..1], &good[..1]).is_empty());
+    }
+}
