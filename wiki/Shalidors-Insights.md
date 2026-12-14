@@ -7,8 +7,8 @@ in every bench scenario, not only beat the other clients. Every step below names
 it must improve and the ones it must not make worse. This document and the findings stay
 public, like the rest of `docs/engine`.
 
-**Status: in progress. Steps 1 to 8 are built, and the swarm recorder (6b, part 1); the
-first real recording is next.**
+**Status: in progress. Steps 1 to 8 are built, and swarm recording (6b): the recorder, the
+first real recordings, `fit`, `replay` and the first real scenario, `real-seeds`.**
 
 ## Where the engine stands
 
@@ -271,8 +271,9 @@ passes with encryption allowed and required.
 
 ### 6b. Swarm recording
 
-**Status: part 1 built (the recorder, the format and `swarmbench dump`). Next: the first real
-recording, then `replay` and `fit`.**
+**Status: built. Part 1: the recorder, the format and `swarmbench dump`. Part 2: the first
+real recordings, `swarmbench fit` and `replay`, and `real-seeds` in the gate. Next real
+recording wanted: a swarm with many downloaders (tit for tat).**
 
 What part 1 built:
 
@@ -322,6 +323,59 @@ Where it differs from the plan below, and why:
 - Only torrents that download are recorded: one already finished when it starts is not.
 - Compression: one zstd frame (level 3) per 30 s write instead of one long stream with a
   256 KiB window, so no compressor stays in memory between writes.
+
+**Part 2: the first real recordings.** Eight downloads on the owner's line (Windows, behind
+CGNAT, all-seed swarms of about 1.4 GB in 1 MiB pieces, several at once), plus five empty files
+from torrents the download queue paused right after they started (the recorder now keeps no
+file when no peer ever came). What they showed, against what the made-up swarms assumed:
+
+- 10 to 20 peers, nearly all seeds; each download finished in 154 to 283 s, 5 to 9 MiB/s.
+- Speeds spread widely: the middle peer sent about 350 KiB/s while kept busy, a tenth under
+  16 KiB/s, a tenth over 1.6 MiB/s.
+- A fifth of the peers never unchoked us; half the peers left before we finished, the median
+  one after 13 s. The bench's peers all unchoke at once and stay.
+- In every swarm about one seed in twenty chokes and unchokes us every few seconds (unchoked
+  for 0.5 to 4.6 s, choked for up to 2.6 s), 30 to 77 times in a download.
+- 300 to 1,500 REJECTs per download: about 70 % within 3 s of a choke (a fast peer refuses
+  every request it drops), about 15 % at the end, answering our cancels. Nearly every real
+  peer speaks the fast extension; the bench's peers didn't.
+- Most real peers take 2000 requests (`reqq`), one in ten 500.
+- Round trips: the lowest seen per peer is 80 to 1,250 ms (median 230); the usual one is
+  near 1 s, because we keep about 2 s of requests waiting at each peer.
+- Stalls: most peers rarely stall, a quarter 4 to 22 times a busy minute, about 1.5 s each.
+
+What part 2 built:
+
+- Bench peers that act like these (`tools/swarmbench`): `fast` (REJECT for a request dropped
+  by a choke, refused past the queue, or cancelled, as libtorrent does), `reqq` (told in the
+  extension handshake, more is refused), and `chokes`: unchoke after a while, flap on and
+  off, or follow an exact list of times. Every older scenario keeps its peers as they were.
+- `swarmbench fit FILE...`: reads recordings and prints the swarm as a profile (JSON, the 10,
+  25, 50, 75 and 90 % points of each measure, no piece or peer identities).
+  `tools/swarmbench/real/seeds.json` is the profile of the eight recordings.
+- `real-seeds`: a scenario drawn from that profile, 256 MiB in 1 MiB pieces, real speeds and
+  real timing, so each seed is another swarm like the recorded ones. In the gate.
+- `swarmbench run replay:FILE` plays one recording: each recorded peer joins when it did, has
+  what it had, sends at its usual busy speed, stalls as often, and chokes us at its recorded
+  times; the torrent is cut to 256 MiB, speeds and time stay real. `swarmbench replay FILE`
+  lists the peers it would play; `swarmbench peers SCENARIO SEED` lists any scenario's.
+- The best possible time of a swarm whose peers choke or come late adds up what the peers
+  offer over time (each at its speed while there and unchoking, a flapping peer its share
+  of time unchoked, a stalling one its time not stalled), capped by the line. Scenarios
+  without such peers keep the old figure.
+
+The replay checks itself: Membrane on the replays of three recordings got 5.2, 7.9 and
+6.1 MiB/s, against 5.8, 7.1 and 6.9 MiB/s (median) on the real line. A replay is only the
+first 256 MiB of the download, which starts slower, so about 10 % apart is as close as it
+can get.
+
+Membrane on `real-seeds`: 1 to 4 % from the best (seeds 1 to 3). One thing it found: peak
+memory jumps between runs of the same seed (7.7, 35 and 112 MiB on seed 3), with CPU time
+doubled and waste up in the high runs. The made-up swarms never showed this; it is looked
+into next, before step 9.
+
+What recordings from behind CGNAT still can't give: how peers that download from us choke us
+(tit for tat). A recording of a swarm with many downloaders is next.
 
 A hidden recording mode in Membrane, so the bench swarms can be built from real swarms instead
 of guessed ones. It is turned on during a normal download, so it costs no extra data. It

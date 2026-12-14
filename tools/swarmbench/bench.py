@@ -341,6 +341,13 @@ CLIENTS = {c.name: c for c in (Membrane, Rqbit, Libtorrent, Qbittorrent, Transmi
 MANY = 40
 
 
+def scenario_dir(scenario):
+    """Folder name for a scenario's results: `replay:FILE` becomes `replay-<file name>`."""
+    if scenario.startswith("replay:"):
+        return "replay-" + Path(scenario[len("replay:"):]).stem
+    return scenario
+
+
 def start_swarm(scenario, seed, work: Path, i=0):
     """Starts one swarmbench; returns the process, the .torrent and the magnet link."""
     # From a magnet link the client connects out: some clients take no incoming peers before
@@ -425,7 +432,7 @@ def run_once(client_cls, scenario, seed, out: Path, args):
     add_gaps(result)
     name = args.membrane_label if client_cls is Membrane else client_cls.name
     result.update(client=name, peak_pss_mib=round(peak / 1024, 1), cpu_s=round(cpu, 1))
-    dest = out / scenario
+    dest = out / scenario_dir(scenario)
     dest.mkdir(parents=True, exist_ok=True)
     (dest / f"{name}-{seed}.json").write_text(json.dumps(result, indent=1))
     if not args.keep:

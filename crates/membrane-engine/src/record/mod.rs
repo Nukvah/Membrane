@@ -30,8 +30,8 @@ use crate::meta::ChunkInfo;
 use crate::torrent::info::PeerSource;
 
 pub use self::format::{
-    LEFT_ERROR, LEFT_THEM, LEFT_TIMEOUT, LEFT_US,
-    DIAL_HANDSHAKE, DIAL_OTHER, DIAL_REFUSED, DIAL_TIMEOUT,
+    DIAL_HANDSHAKE, DIAL_OTHER, DIAL_REFUSED, DIAL_TIMEOUT, LEFT_ERROR, LEFT_THEM, LEFT_TIMEOUT,
+    LEFT_US,
 };
 
 /// A recording ends this long after the download finished.
@@ -557,8 +557,7 @@ impl Recorder {
                 continue;
             }
             // Nothing moving either way and nothing was before: no line.
-            if !due && down == 0 && up == 0 && p.down.unwrap_or(0) == 0 && p.up.unwrap_or(0) == 0
-            {
+            if !due && down == 0 && up == 0 && p.down.unwrap_or(0) == 0 && p.up.unwrap_or(0) == 0 {
                 continue;
             }
             p.written = Some(now);
@@ -781,9 +780,25 @@ mod tests {
                 ..
             }
         )));
-        assert!(recs.iter().any(|r| matches!(r, Record::PeerJoin { peer: 2, source: 3, .. })));
-        assert!(recs.iter().any(|r| matches!(r, Record::Tracker { seeds: 5, .. })));
-        assert!(matches!(recs.last(), Some(Record::End { why: format::END_STOPPED, .. })));
+        assert!(recs.iter().any(|r| matches!(
+            r,
+            Record::PeerJoin {
+                peer: 2,
+                source: 3,
+                ..
+            }
+        )));
+        assert!(
+            recs.iter()
+                .any(|r| matches!(r, Record::Tracker { seeds: 5, .. }))
+        );
+        assert!(matches!(
+            recs.last(),
+            Some(Record::End {
+                why: format::END_STOPPED,
+                ..
+            })
+        ));
 
         // Nothing of the addresses is in the file.
         let bytes = std::fs::read(&path).unwrap();
@@ -795,7 +810,11 @@ mod tests {
                 .unwrap();
             out
         };
-        for needle in [&[10u8, 1, 2, 3][..], &6881u16.to_be_bytes(), &51413u16.to_be_bytes()] {
+        for needle in [
+            &[10u8, 1, 2, 3][..],
+            &6881u16.to_be_bytes(),
+            &51413u16.to_be_bytes(),
+        ] {
             assert!(!plain.windows(needle.len()).any(|w| w == needle));
         }
     }
