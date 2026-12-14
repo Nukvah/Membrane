@@ -16,6 +16,7 @@ pub(crate) mod download;
 mod handler;
 pub mod peers;
 pub mod stats;
+mod superseed;
 mod upload;
 
 use crate::meta::FileInfos;
@@ -116,6 +117,9 @@ pub struct LiveTorrent {
     /// Its swarm is being recorded (`crate::record`): peer connections report failed
     /// dials too.
     recording: std::sync::atomic::AtomicBool,
+    /// Super-seeding (`superseed`): new connections don't hear what we have. Set here when
+    /// the torrent starts with every piece; the download loop clears it when it ends.
+    super_seeding: std::sync::atomic::AtomicBool,
 }
 
 impl LiveTorrent {
@@ -130,6 +134,7 @@ impl LiveTorrent {
             .upgrade()
             .context("session is dead, cannot start torrent")?;
         let lengths = *paused.pieces.lengths();
+        let all_had = paused.pieces.published().totals().have_bytes == lengths.total_length();
         let order = membrane_file_order(
             &paused.metadata.file_infos,
             &paused.shared.membrane.high_priority_files(),
@@ -167,6 +172,7 @@ impl LiveTorrent {
             upload_tx,
             session_traffic: Some(session.traffic.clone()),
             recording: Default::default(),
+            super_seeding: std::sync::atomic::AtomicBool::new(all_had),
         });
 
         state.spawn(
@@ -276,6 +282,11 @@ impl LiveTorrent {
     /// Bytes had, needed and wanted.
     pub fn totals(&self) -> Totals {
         self.published.totals()
+    }
+
+    /// Super-seeding: we tell peers about our pieces one at a time (see `superseed`).
+    pub(crate) fn is_super_seeding(&self) -> bool {
+        self.super_seeding.load(Ordering::Relaxed)
     }
 
     /// Every wanted piece is had.
