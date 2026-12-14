@@ -644,6 +644,14 @@ impl Recorder {
         if self.out.is_none() {
             return;
         }
+        if self.numbers.is_empty() {
+            // No peer ever came (a queued torrent paused at once, say): nothing to keep.
+            self.out = None;
+            if let Err(e) = std::fs::remove_file(&self.path) {
+                warn!(file = %self.path.display(), "removing an empty swarm recording: {e:#}");
+            }
+            return;
+        }
         self.flush_haves(None);
         let gone: Vec<SocketAddr> = self.peers.keys().copied().collect();
         for addr in gone {
@@ -686,6 +694,27 @@ mod tests {
             (out, ok)
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_recording_no_peer_joined_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = Recorder::start(
+            dir.path(),
+            RecordingStart {
+                piece_len: 16384,
+                pieces: 64,
+                flags: 0,
+                have: 0,
+                wanted: 64,
+                app_version: "9.9.9".into(),
+            },
+        )
+        .unwrap();
+        let path = r.path.clone();
+        assert!(path.exists());
+        drop(r);
+        assert!(!path.exists());
     }
 
     #[test]
