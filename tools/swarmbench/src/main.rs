@@ -2,6 +2,8 @@
 //!
 //!     swarmbench list
 //!     swarmbench dump RECORDING      (a swarm recording from `membrane --record-swarm`, as text)
+//!     swarmbench fit RECORDING...    (what the recorded swarms were like, as a profile; see fit.rs)
+//!     swarmbench replay RECORDING    (the recorded peers, as `run replay:RECORDING` plays them)
 //!     swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen]
 //!                             [--client-dir DIR]
 //!
@@ -27,8 +29,9 @@
 
 #![recursion_limit = "256"]
 
-mod recording;
 mod data;
+mod fit;
+mod recording;
 mod scenario;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -40,7 +43,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use data::Rng;
-use scenario::{PeerSpec, Scenario};
+use scenario::{Chokes, PeerSpec, Scenario};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -48,6 +51,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 
 const BLOCK: u32 = 16384;
+/// A replayed recording's torrent is cut to this size (real speeds, real time).
+const REPLAY_MIB: u64 = 256;
 /// Receive buffer of a peer's connection when the client's upload is capped (the kernel
 /// doubles it). With 20 or so peers that is about 0.2 s of a 1 MiB/s upload in flight, like
 /// a home router's queue.
@@ -479,9 +484,13 @@ async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> 
     let mut ours = Vec::with_capacity(68);
     ours.push(19);
     ours.extend(b"BitTorrent protocol");
+    let spec = &sw.sc.peers[idx];
     let mut reserved = [0u8; 8];
-    if sw.sc.magnet {
+    if sw.sc.magnet || spec.reqq.is_some() {
         reserved[5] |= 0x10;
+    }
+    if spec.fast {
+        reserved[7] |= 0x04;
     }
     ours.extend(reserved);
     ours.extend(sw.info_hash);
@@ -499,7 +508,6 @@ async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> 
         s.write_all(&ours).await?;
     }
     sw.t0.get_or_init(Instant::now);
-    let spec = &sw.sc.peers[idx];
     if !sw.present(spec) {
         return Ok(());
     }
@@ -511,7 +519,7 @@ async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> 
         tx,
         q: Mutex::new(VecDeque::new()),
         notify: Notify::new(),
-        choking: AtomicBool::new(false),
+        choking: AtomicBool::new(!matches!(spec.chokes, Chokes::Never)),
         choked: AtomicBool::new(true),
         client_have: Mutex::new(vec![false; sw.sc.pieces()]),
         asked: Mutex::new(HashSet::new()),
@@ -532,6 +540,7 @@ async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> 
         r = blocks(&sw, idx, &conn) => r,
         r = requester(&sw, idx, &conn) => r,
         r = tit_for_tat(&sw, idx, &conn) => r,
+        r = choker(&sw, idx, &conn) => r,
         _ = leave => Ok(()),
     };
     sw.peers[idx]
@@ -560,24 +569,26 @@ fn hello(sw: &Swarm, idx: usize, conn: &Conn) {
     }
     drop(have);
     let _ = conn.tx.send(msg(5, &bf));
-    if sw.sc.magnet {
-        let ext = data::B::Dict(vec![
-            (
-                "m",
-                data::B::Dict(vec![("ut_metadata", data::B::Int(OUR_UT_METADATA.into()))]),
-            ),
-            ("metadata_size", data::B::Int(sw.info.len() as i64)),
-        ])
-        .to_vec();
+    if sw.sc.magnet || spec.reqq.is_some() {
+        let mut m = Vec::new();
+        let mut d = Vec::new();
+        if sw.sc.magnet {
+            m.push(("ut_metadata", data::B::Int(OUR_UT_METADATA.into())));
+            d.push(("metadata_size", data::B::Int(sw.info.len() as i64)));
+        }
+        d.insert(0, ("m", data::B::Dict(m)));
+        if let Some(q) = spec.reqq {
+            d.push(("reqq", data::B::Int(q.into())));
+        }
         let mut p = vec![0u8];
-        p.extend(ext);
+        p.extend(data::B::Dict(d).to_vec());
         let _ = conn.tx.send(msg(20, &p));
     }
     if spec.watcher || spec.wants {
         // Wants pieces, so the client keeps it and tells it each new one.
         let _ = conn.tx.send(msg(2, &[]));
     }
-    if !spec.watcher {
+    if !spec.watcher && matches!(spec.chokes, Chokes::Never) {
         // Unchoked from the start (tit-for-tat peers too, for their first 10 s).
         let _ = conn.tx.send(msg(1, &[]));
     }
@@ -655,7 +666,13 @@ async fn reader(sw: &Swarm, idx: usize, mut rd: OwnedReadHalf, conn: &Conn) -> a
                     && blen <= 128 * 1024
                     && u64::from(begin) + u64::from(blen) <= u64::from(sw.piece_size(piece));
                 let mut g = conn.q.lock().unwrap();
-                if ok && g.len() < 4096 {
+                let room = g.len() < spec.reqq.map_or(4096, |q| q as usize);
+                if !(ok && room) {
+                    drop(g);
+                    if spec.fast && !spec.watcher {
+                        reject(conn, piece, begin, blen);
+                    }
+                } else {
                     let extra = if spec.jitter.is_zero() {
                         Duration::ZERO
                     } else {
@@ -701,10 +718,15 @@ async fn reader(sw: &Swarm, idx: usize, mut rd: OwnedReadHalf, conn: &Conn) -> a
             }
             8 if len >= 13 => {
                 let (piece, begin, blen) = (be(1), be(5), be(9));
-                conn.q
-                    .lock()
-                    .unwrap()
-                    .retain(|r| !(r.piece == piece && r.begin == begin && r.len == blen));
+                let mut q = conn.q.lock().unwrap();
+                let before = q.len();
+                q.retain(|r| !(r.piece == piece && r.begin == begin && r.len == blen));
+                let cancelled = q.len() < before;
+                drop(q);
+                // A fast peer answers a cancel with a reject (as libtorrent does).
+                if cancelled && spec.fast {
+                    reject(conn, piece, begin, blen);
+                }
             }
             20 if len >= 2 => on_extended(sw, conn, &body[1..]),
             _ => {}
@@ -805,6 +827,9 @@ async fn blocks(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
             }
         }
         if conn.choking.load(Ordering::Relaxed) {
+            if spec.fast {
+                reject(conn, req.piece, req.begin, req.len);
+            }
             continue;
         }
         if let Some(b) = bucket {
@@ -892,6 +917,70 @@ async fn requester(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
             }
         }
         let _ = tokio::time::timeout(Duration::from_millis(500), wake).await;
+    }
+}
+
+/// Refuses a request (fast extension).
+fn reject(conn: &Conn, piece: u32, begin: u32, len: u32) {
+    let _ = conn.tx.send(msg(16, &u32s(&[piece, begin, len])));
+}
+
+/// Chokes the client: what it asked for is dropped, refused one by one by a fast peer.
+fn choke(sw: &Swarm, idx: usize, conn: &Conn) {
+    if conn.choking.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let dropped: Vec<Req> = conn.q.lock().unwrap().drain(..).collect();
+    let _ = conn.tx.send(msg(0, &[]));
+    if sw.sc.peers[idx].fast {
+        for r in dropped {
+            reject(conn, r.piece, r.begin, r.len);
+        }
+    }
+}
+
+fn unchoke(conn: &Conn) {
+    if conn.choking.swap(false, Ordering::Relaxed) {
+        let _ = conn.tx.send(msg(1, &[]));
+    }
+}
+
+/// The peer's own choking of the client, on its schedule (see [`Chokes`]).
+async fn choker(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
+    let spec = &sw.sc.peers[idx];
+    let start = tokio::time::Instant::now();
+    let at = |s: f64| start + Duration::from_secs_f64(s.max(0.0));
+    match &spec.chokes {
+        Chokes::Never => std::future::pending().await,
+        Chokes::After(first) => {
+            tokio::time::sleep_until(at(*first)).await;
+            unchoke(conn);
+            std::future::pending().await
+        }
+        Chokes::At(list) => {
+            for &(t, open) in list {
+                tokio::time::sleep_until(at(t)).await;
+                if open {
+                    unchoke(conn);
+                } else {
+                    choke(sw, idx, conn);
+                }
+            }
+            std::future::pending().await
+        }
+        Chokes::Flap { first, on, off } => {
+            tokio::time::sleep_until(at(*first)).await;
+            loop {
+                unchoke(conn);
+                let (a, b) = {
+                    let mut rng = sw.peers[idx].rng.lock().unwrap();
+                    (rng.range(on.0, on.1), rng.range(off.0, off.1))
+                };
+                tokio::time::sleep(Duration::from_secs_f64(a)).await;
+                choke(sw, idx, conn);
+                tokio::time::sleep(Duration::from_secs_f64(b)).await;
+            }
+        }
     }
 }
 
@@ -1006,6 +1095,66 @@ async fn trader(sw: Arc<Swarm>) {
 
 // ------------------------------------------------------------------ run
 
+/// The best possible speed of a swarm whose peers choke the client or come and go: what they
+/// offer, each at its speed while present and unchoking (a flapping peer counts its share of
+/// time unchoked, a stalling one its time not stalled), capped by the line, added up until it covers the torrent. Returned as
+/// size / that time, so `best_line_s` stays size / speed.
+fn best_over_time(sc: &Scenario) -> Option<f64> {
+    const STEP: f64 = 0.05;
+    let size = sc.size as f64;
+    let peers: Vec<&PeerSpec> = sc.peers.iter().filter(|p| !p.watcher).collect();
+    let open = |p: &PeerSpec, t: f64| -> f64 {
+        if t < p.join || p.leave.is_some_and(|l| t >= l) {
+            return 0.0;
+        }
+        if p.cycle
+            .is_some_and(|(on, off)| (t - p.join) % (on + off) >= on)
+        {
+            return 0.0;
+        }
+        let rel = t - p.join;
+        match &p.chokes {
+            Chokes::Never => 1.0,
+            Chokes::After(first) => f64::from(u8::from(rel >= *first)),
+            Chokes::At(list) => list
+                .iter()
+                .take_while(|(at, _)| *at <= rel)
+                .last()
+                .map_or(0.0, |(_, o)| f64::from(u8::from(*o))),
+            Chokes::Flap { first, on, off } => {
+                if rel < *first {
+                    0.0
+                } else {
+                    let (a, b) = ((on.0 + on.1) / 2.0, (off.0 + off.1) / 2.0);
+                    a / (a + b)
+                }
+            }
+        }
+    };
+    let mut got = 0.0;
+    let mut t = 0.0;
+    while t < sc.timeout {
+        let offer: f64 = peers
+            .iter()
+            .map(|p| match open(p, t) {
+                // Stalls (1 to 4 s, 2.5 on average) take their share of its time.
+                o if o > 0.0 => {
+                    p.rate.unwrap_or(f64::INFINITY) * o * (1.0 - p.stalls * 2.5 / 60.0).max(0.0)
+                }
+                _ => 0.0,
+            })
+            .sum();
+        let rate = sc.line_cap.map_or(offer, |c| c.min(offer));
+        if got + rate * STEP >= size {
+            let done = t + (size - got) / rate;
+            return Some(size / done);
+        }
+        got += rate * STEP;
+        t += STEP;
+    }
+    None
+}
+
 fn quantile(mut v: Vec<f64>, q: f64) -> Option<f64> {
     if v.is_empty() {
         return None;
@@ -1027,8 +1176,12 @@ async fn run(
     dial: bool,
     client_dir: Option<PathBuf>,
 ) -> anyhow::Result<()> {
-    let sc =
-        scenario::build(name, seed).with_context(|| format!("no scenario {name:?}, see `list`"))?;
+    let sc = match name.strip_prefix("replay:") {
+        Some(file) => fit::replay(file, REPLAY_MIB)?,
+        None => scenario::build(name, seed)
+            .with_context(|| format!("no scenario {name:?}, see `list`"))?,
+    };
+    let name = sc.name;
     std::fs::create_dir_all(&dir)?;
     let tl = TcpListener::bind(("127.0.0.1", tracker_port))
         .await
@@ -1205,6 +1358,10 @@ async fn run(
         .sum();
     let best = if sc.client_seeds {
         sc.up_cap
+    } else if sc.peers.iter().any(|p| !matches!(p.chokes, Chokes::Never)) {
+        // Peers that choke, or come late: the best is how soon what they offer while they
+        // are there and unchoking adds up to the torrent, as an even speed.
+        best_over_time(sc)
     } else {
         match (sc.line_cap, peers_rate) {
             (Some(c), Some(p)) => Some(c.min(p)),
@@ -1338,6 +1495,52 @@ fn main() -> anyhow::Result<()> {
             let file = args.next().context("FILE")?;
             recording::dump(std::path::Path::new(&file))
         }
+        Some("peers") => {
+            // The peers a scenario draws for a seed, one a line.
+            let name = args.next().context("SCENARIO")?;
+            let seed: u64 = args.next().map_or(Ok(1), |s| s.parse())?;
+            let sc = match name.strip_prefix("replay:") {
+                Some(file) => fit::replay(file, REPLAY_MIB)?,
+                None => scenario::build(&name, seed).context("no such scenario")?,
+            };
+            let mut out = String::new();
+            for (i, p) in sc.peers.iter().enumerate().filter(|(_, p)| !p.watcher) {
+                let have = p.have.iter().filter(|h| **h).count() * 100 / p.have.len().max(1);
+                let chokes = match &p.chokes {
+                    Chokes::Never => "unchoked".to_string(),
+                    Chokes::After(f) => format!("unchokes at {f:.1} s"),
+                    Chokes::At(l) if l.is_empty() => "never unchokes".to_string(),
+                    Chokes::At(l) => format!("{} choke changes", l.len()),
+                    Chokes::Flap { first, on, off } => format!(
+                        "flaps from {first:.1} s: on {:.1}-{:.1} s, off {:.1}-{:.1} s",
+                        on.0, on.1, off.0, off.1
+                    ),
+                };
+                out += &format!(
+                    "{i:>3} {:8} {have:>3} % {:>8.0} KiB/s rtt {:>5.0} ms join {:>6.1} leave {:>7} stalls/min {:>4.1} {}{}{}\n",
+                    p.label,
+                    p.rate.unwrap_or(f64::INFINITY) / 1024.0,
+                    p.rtt.as_secs_f64() * 1000.0,
+                    p.join,
+                    p.leave.map_or("-".into(), |l| format!("{l:.1}")),
+                    p.stalls,
+                    chokes,
+                    p.reqq.map_or(String::new(), |q| format!(" reqq {q}")),
+                    if p.corrupt > 0.0 { " corrupt" } else { "" },
+                );
+            }
+            recording::print(&out)
+        }
+        Some("fit") => {
+            let files: Vec<String> = args.collect();
+            anyhow::ensure!(!files.is_empty(), "fit RECORDING...");
+            println!("{}", serde_json::to_string_pretty(&fit::fit(&files)?)?);
+            Ok(())
+        }
+        Some("replay") => {
+            let file = args.next().context("RECORDING")?;
+            fit::describe(&file)
+        }
         Some("run") => {
             let name = args.next().context("SCENARIO")?;
             let (mut dir, mut seed, mut tport, mut pport, mut dial, mut cdir) =
@@ -1366,7 +1569,7 @@ fn main() -> anyhow::Result<()> {
         }
         _ => {
             eprintln!(
-                "usage: swarmbench list | swarmbench dump RECORDING | swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen] [--client-dir DIR]"
+                "usage: swarmbench list | swarmbench dump RECORDING | swarmbench fit RECORDING... | swarmbench replay RECORDING | swarmbench run SCENARIO|replay:RECORDING --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen] [--client-dir DIR]"
             );
             std::process::exit(2);
         }

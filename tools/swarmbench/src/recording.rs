@@ -29,8 +29,13 @@ pub fn read(path: &Path) -> anyhow::Result<Recording> {
 /// Prints the recording as text.
 pub fn dump(path: &Path) -> anyhow::Result<()> {
     let rec = read(path)?;
+    print(&to_text(&rec))
+}
+
+/// Prints `text`, quietly stopping if the reader went away.
+pub fn print(text: &str) -> anyhow::Result<()> {
     let mut out = std::io::stdout().lock();
-    match std::io::Write::write_all(&mut out, to_text(&rec).as_bytes()) {
+    match std::io::Write::write_all(&mut out, text.as_bytes()) {
         // Piped into `head`: fine.
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         r => Ok(r?),
@@ -72,7 +77,10 @@ fn to_text(rec: &Recording) -> String {
         let _ = writeln!(s, "{:>10.3}  {}", *at as f64 / 1000.0, line(r, h.pieces));
     }
     if !rec.complete {
-        let _ = writeln!(s, "# cut short: Membrane stopped before the recording ended");
+        let _ = writeln!(
+            s,
+            "# cut short: Membrane stopped before the recording ended"
+        );
     }
     s
 }

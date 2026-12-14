@@ -37,6 +37,32 @@ pub struct PeerSpec {
     pub corrupt: f64,
     /// On for the first, then away for the second number of seconds, over and over.
     pub cycle: Option<(f64, f64)>,
+    /// Speaks the fast extension (BEP 6): refuses requests it won't serve with REJECT (on a
+    /// choke, on a cancel, past its queue) instead of dropping them.
+    pub fast: bool,
+    /// Requests it queues at most, told in its extension handshake (`reqq`); more are refused.
+    pub reqq: Option<u32>,
+    /// When it chokes and unchokes the client, on each connection.
+    pub chokes: Chokes,
+}
+
+/// A peer's choking of the client (tit for tat aside).
+#[derive(Clone, Default)]
+pub enum Chokes {
+    /// Unchoked from the start, for good.
+    #[default]
+    Never,
+    /// Unchokes after `first` seconds, then stays unchoked for a time drawn from `on` and
+    /// choked for one drawn from `off`, over and over (seconds, low and high).
+    Flap {
+        first: f64,
+        on: (f64, f64),
+        off: (f64, f64),
+    },
+    /// Unchokes after `first` seconds and stays so.
+    After(f64),
+    /// Exactly these: seconds after the connection starts, and whether it unchokes then.
+    At(Vec<(f64, bool)>),
 }
 
 pub struct Scenario {
@@ -93,10 +119,17 @@ pub const NAMES: &[(&str, &str)] = &[
         "seeder",
         "32 MiB new torrent: the client is the only seed, 20 peers with nothing trade among themselves. 1 MiB/s up.",
     ),
+    (
+        "real-seeds",
+        "256 MiB in 1 MiB pieces, peers drawn from 8 recorded real downloads (real/seeds.json): nearly all seeds, 15 KiB/s to 1.7 MiB/s, some choke on and off, some never unchoke, half leave early.",
+    ),
 ];
 
+/// The profile behind `real-seeds`, made by `swarmbench fit` from the owner's recordings.
+const REAL_SEEDS: &str = include_str!("../real/seeds.json");
+
 impl PeerSpec {
-    fn new(label: &'static str, pieces: usize) -> Self {
+    pub fn new(label: &'static str, pieces: usize) -> Self {
         Self {
             label,
             rate: None,
@@ -112,6 +145,9 @@ impl PeerSpec {
             stalls: 0.0,
             corrupt: 0.0,
             cycle: None,
+            fast: false,
+            reqq: None,
+            chokes: Chokes::Never,
         }
     }
 
@@ -141,7 +177,7 @@ impl PeerSpec {
     }
 }
 
-fn watcher(pieces: usize) -> PeerSpec {
+pub fn watcher(pieces: usize) -> PeerSpec {
     PeerSpec {
         watcher: true,
         ..PeerSpec::new("watcher", pieces)
@@ -458,6 +494,10 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: true,
             }
+        }
+        "real-seeds" => {
+            let profile: serde_json::Value = serde_json::from_str(REAL_SEEDS).ok()?;
+            crate::fit::from_profile("real-seeds", NAMES[9].1, &profile, 256, &mut rng)
         }
         _ => return None,
     };

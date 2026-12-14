@@ -261,6 +261,17 @@ cargo run -p swarmbench -- dump FILE.mbsr
 
 Recordings of real swarms stay private; only scenarios fitted from them go in the repository.
 
+```sh
+cargo run -p swarmbench -- fit FILE.mbsr...      # the swarms as a profile (JSON)
+cargo run -p swarmbench -- replay FILE.mbsr      # the peers a replay plays
+python3 tools/swarmbench/bench.py --clients membrane --scenarios replay:/path/FILE.mbsr
+```
+
+`real-seeds` is drawn from `tools/swarmbench/real/seeds.json`, the profile of the first eight
+real recordings (all-seed swarms): peers that choke on and off, never unchoke, leave early,
+REJECT requests (fast extension) and take 500 or 2000 requests at a time, at real speeds and
+round trips.
+
 `best_possible_s` now also counts one round trip to the quickest peer there at the start: no
 client gets its first block sooner. The line-only figure is kept as `best_line_s`.
 
