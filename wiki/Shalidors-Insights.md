@@ -675,6 +675,33 @@ download-loop trace of seed 1):
 4. A returning peer keeps its history (speed, round trip, bad pieces), matched by address.
    Judged on a new case in the bench, since `rough` doesn't show it.
 
+**Tried: shorter request queues** (item 2). Queues sized as 2 lowest round trips plus 0.4 s,
+at least 0.75 s, brought every round trip under the line cap from about 2 s down to 0.6-1 s,
+and the line idled about 0.3 s less at the end of `rough`. Finish times stayed within
+`rough`'s noise (2-5 s from run to run on the same code), and `slowtail` came out 0.05-0.17 s
+slower in every run with any floor under 2 s (12.09-12.23 s against 12.04 s). Not kept.
+
+**A real tail.** A recording of a 447 MiB download from four seeds (15 MiB/s at its best)
+reached 98 % at 38 s, then took 5 s for its last 10 pieces. During those 5 s, the fastest seed
+(6 MiB/s, 67 ms round trip) had nothing asked of it. The last pieces sat with a seed that had
+slowed to 80-200 KiB/s without stopping, so its averaged speed still said it would be sooner.
+That seed also refused 100-150 requests at a time about every 8 s, without choking. Neither a
+replay of the recording (each peer at its average speed) nor any made-up scenario reproduces
+this yet.
+
+**Built** (`torrent/live/download.rs`, the hand-over check):
+
+- A peer with requests out and no block for twice its usual gap (at least 0.5 s) has
+  stalled. Its blocks go to any helper, whatever the helper's own queue, instead of waiting
+  until the helper would be twice as quick.
+- A peer's speed for the hand-over check is also capped by what it sent since its last
+  measure, so a holder that slows down looks slow within half a second, not after its
+  average catches up.
+
+The request queue stays at 2 s. No bench scenario shows a change (see the PR for the gate),
+because none has a holder that slows down near the end. A later real download should show
+whether the tail of the recording above is gone.
+
 ### 10. Own storage, sockets, local discovery and UPnP
 
 - Storage: `bt/file_ops.rs`, `bt/storage` and the fast-resume bitfields replaced by
