@@ -1,7 +1,7 @@
 //! The swarm recording format, read and written. Plain `std`, so that the bench tool
 //! (`tools/swarmbench`) builds this same file in to read recordings.
 //!
-//! A file is a header, then one zstd stream of records. A record is the time since the
+//! A file is a header, then zstd frames of records (one frame per write, every 30 s). A record is the time since the
 //! record before it in milliseconds, one byte for its kind, then its fields. Every number
 //! is a variable-length integer (LEB128) unless said otherwise. See the wiki page
 //! "Shalidors-Insights", step 6b, for what is recorded and why.
@@ -632,7 +632,8 @@ impl Header {
 /// A speed (bytes a second) as one byte: 0 under 512 B/s, else steps of about 6.8 %
 /// from 1 KiB/s (1) to 16 GiB/s (255).
 pub fn speed_byte(bps: f64) -> u8 {
-    if !(bps >= 512.0) {
+    // NaN too.
+    if bps.is_nan() || bps < 512.0 {
         return 0;
     }
     let step = (bps / 1024.0).ln() / SPEED_STEP_LN;

@@ -7,13 +7,17 @@
 //! The download loop owns one [`Recorder`] per recorded torrent and calls it for each
 //! event; with recording off there is no recorder and each hook is one `if`. The file
 //! format is in [`format`]; `swarmbench dump FILE` prints a recording as text.
+//!
+//! Records gather in memory and are written every 30 s as one zstd frame, so no
+//! compressor is kept between writes: a recording costs its few kilobytes of records and
+//! its peer table, and a crash loses at most the last 30 s.
 
 pub mod format;
 
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufWriter, Write},
+    io::Write,
     net::SocketAddr,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -34,6 +38,10 @@ pub use self::format::{
 const SEED_AFTER_FINISH: Duration = Duration::from_secs(10 * 60);
 /// Written out this often, so a crash loses at most this much.
 const FLUSH_EVERY: Duration = Duration::from_secs(30);
+/// Written out sooner if this much is waiting (a huge swarm).
+const FLUSH_BYTES: usize = 256 * 1024;
+/// zstd level.
+const LEVEL: i32 = 3;
 /// A recording stops at this size.
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
 /// Past this many bytes in an hour (counted from the start, at least an hour), the
@@ -120,29 +128,15 @@ struct RecPeer {
     dropped: Option<u8>,
 }
 
-/// Counts bytes written to the file.
-struct Counting {
-    inner: BufWriter<File>,
-    written: u64,
-}
-
-impl Write for Counting {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let n = self.inner.write(buf)?;
-        self.written += n as u64;
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
-}
-
 /// Records one torrent's swarm to one file.
 pub struct Recorder {
     path: PathBuf,
-    out: Option<zstd::stream::write::Encoder<'static, Counting>>,
-    /// Records not yet handed to the compressor.
+    /// The file, until the recording ends.
+    out: Option<File>,
+    /// Bytes in the file.
+    written: u64,
+    /// Records not yet written. Each flush compresses them into one zstd frame, so no
+    /// compressor stays in memory between flushes.
     buf: Vec<u8>,
     start: Instant,
     /// Time of the last record, in ms from the start.
@@ -186,8 +180,8 @@ impl Recorder {
     fn try_start(dir: &Path, what: RecordingStart) -> anyhow::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let path = dir.join(format!("{:016x}.mbsr", rand::random::<u64>()));
-        let file = File::create_new(&path)?;
-        let mut w = BufWriter::new(file);
+        let mut file = File::create_new(&path)?;
+        let mut header = Vec::new();
         Header {
             app_version: what.app_version,
             os: if cfg!(windows) {
@@ -203,22 +197,13 @@ impl Recorder {
             have: what.have,
             wanted: what.wanted,
         }
-        .write(&mut w)?;
-        let mut enc = zstd::stream::write::Encoder::new(
-            Counting {
-                inner: w,
-                written: 0,
-            },
-            3,
-        )?;
-        // A small window and tables: well under 1 MB of memory a recording.
-        enc.window_log(18)?;
-        enc.set_parameter(zstd::stream::raw::CParameter::HashLog(15))?;
-        enc.set_parameter(zstd::stream::raw::CParameter::ChainLog(15))?;
+        .write(&mut header)?;
+        file.write_all(&header)?;
         let now = Instant::now();
         Ok(Self {
             path,
-            out: Some(enc),
+            out: Some(file),
+            written: header.len() as u64,
             buf: Vec::with_capacity(4096),
             start: now,
             last_ms: 0,
@@ -515,17 +500,9 @@ impl Recorder {
             }
         }
 
-        // Hand what is gathered to the compressor; it writes whole blocks as they fill.
-        if let Err(e) = self.compress() {
-            warn!("swarm recording: {e:#}");
-            self.end(format::END_ERROR);
-            return false;
-        }
-        if now.duration_since(self.flushed) >= FLUSH_EVERY {
+        if now.duration_since(self.flushed) >= FLUSH_EVERY || self.buf.len() >= FLUSH_BYTES {
             self.flushed = now;
-            if let Some(out) = &mut self.out
-                && let Err(e) = out.flush()
-            {
+            if let Err(e) = self.compress() {
                 warn!("swarm recording: {e:#}");
                 self.end(format::END_ERROR);
                 return false;
@@ -641,18 +618,24 @@ impl Recorder {
         }
     }
 
+    /// Writes what is waiting as one zstd frame.
     fn compress(&mut self) -> std::io::Result<()> {
         if let Some(out) = &mut self.out
             && !self.buf.is_empty()
         {
-            out.write_all(&self.buf)?;
+            let frame = zstd::bulk::compress(&self.buf, LEVEL)?;
+            out.write_all(&frame)?;
+            self.written += frame.len() as u64;
             self.buf.clear();
+            if self.buf.capacity() > FLUSH_BYTES {
+                self.buf.shrink_to(4096);
+            }
         }
         Ok(())
     }
 
     fn written(&self) -> u64 {
-        self.out.as_ref().map_or(0, |o| o.get_ref().written)
+        self.written
     }
 
     /// Writes the end and closes the file.
@@ -667,12 +650,7 @@ impl Recorder {
             self.peer_gone(addr, format::LEFT_UNKNOWN);
         }
         self.put(Record::End { why, incoming });
-        let result = self.compress().and_then(|()| {
-            let out = self.out.take().expect("checked above");
-            let mut counting = out.finish()?;
-            counting.flush()?;
-            Ok(counting.written)
-        });
+        let result = self.compress().map(|()| self.written);
         match result {
             Ok(bytes) => info!(
                 file = %self.path.display(),
@@ -854,7 +832,6 @@ mod tests {
         let a: SocketAddr = "10.0.0.1:1".parse().unwrap();
         r.peer_up(a, PeerSource::Tracker, 0);
         r.compress().unwrap();
-        r.out.as_mut().unwrap().flush().unwrap();
         let path = r.path.clone();
         // Killed: no end, no drop.
         std::mem::forget(r);

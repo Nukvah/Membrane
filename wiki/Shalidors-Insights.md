@@ -293,7 +293,16 @@ recorded 37 peers (3 seeds, 33 partial peers with their piece counts, the watche
 nothing), the late joins and early leaves, speeds and round trips, all 512 pieces done;
 `rough` its stalls (16 stalls, 15 recoveries), the corrupt peer's bad data and its ban;
 `tft` the HAVEs of the trading peers and our unchokes. 4 to 12 kB a recording (40 s).
-GATE_PLACEHOLDER
+
+Bench (gate, recording off): every scenario the same as before (`rare` 42.8 s, `mixed` 42.9,
+`slowtail` 12.0, `tft` 21.6, `start` 36.1, `startin` 36.1, `rough` 46.3, `many` 16.3,
+`seeder` 45.8 within its band), load test 13.4 MB. With recording on, every time the same
+too; `rough` came out slower in the gate's single run, but 6 runs each way, on and off, gave
+the same times (45.3 to 48.5 s on, 44.4 to 48.4 s off), so that was its usual spread. Memory
+with recording on: about 0.8 MiB once per Membrane (the compressor's code and its buffer while
+it writes), and little per torrent (`many`'s 40 recordings at once: 13.8 MiB, against 13.1 to
+13.7 off). The first build kept a live compressor per recording (12 MiB more for `many`); now
+records wait in memory and each 30 s write is one zstd frame of its own, about as small.
 
 Where it differs from the plan below, and why:
 
@@ -311,8 +320,8 @@ Where it differs from the plan below, and why:
   end record how many peers from the internet had connected by then (none behind CGNAT).
 - A stall also gets a record when the peer sends again (how long it stalled).
 - Only torrents that download are recorded: one already finished when it starts is not.
-- The compressor keeps a 256 KiB window but smaller tables (2^15 entries) than zstd's level 3
-  default, to stay well under a megabyte of memory per recording.
+- Compression: one zstd frame (level 3) per 30 s write instead of one long stream with a
+  256 KiB window, so no compressor stays in memory between writes.
 
 A hidden recording mode in Membrane, so the bench swarms can be built from real swarms instead
 of guessed ones. It is turned on during a normal download, so it costs no extra data. It
