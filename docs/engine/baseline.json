@@ -1,6 +1,6 @@
 {
  "about": "Membrane alone, swarmbench scenarios, written by tools/swarmbench/gate.py --save",
- "commit": "7c950e2",
+ "commit": "b5439de",
  "date": "2026-12-14",
  "seeds": [
   1,
@@ -128,6 +128,18 @@
    "gap_pct": 1.6,
    "best_possible_s": 66.0,
    "peak_pss_mib": 7.0
+  },
+  "real-tft": {
+   "time_s": 92.7,
+   "per_seed_s": {
+    "1": 85.5,
+    "2": 92.7,
+    "3": 94.38
+   },
+   "band_s": 1.85,
+   "gap_pct": 55.5,
+   "best_possible_s": 59.59,
+   "peak_pss_mib": 7.9
   }
  },
  "load_peak_pss_mb": 13.5

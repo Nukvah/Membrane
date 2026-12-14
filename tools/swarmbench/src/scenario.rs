@@ -44,6 +44,8 @@ pub struct PeerSpec {
     pub reqq: Option<u32>,
     /// When it chokes and unchokes the client, on each connection.
     pub chokes: Chokes,
+    /// Requests it keeps open at the client at most, when it wants pieces.
+    pub asks: usize,
 }
 
 /// A peer's choking of the client (tit for tat aside).
@@ -80,6 +82,8 @@ pub struct Scenario {
     pub magnet: bool,
     /// The client has the whole file and only seeds; the peers start with nothing.
     pub client_seeds: bool,
+    /// The client's own upload cap, a setting (bytes a second): bench.py hands it over.
+    pub client_up_limit: Option<f64>,
 }
 
 pub const NAMES: &[(&str, &str)] = &[
@@ -123,6 +127,10 @@ pub const NAMES: &[(&str, &str)] = &[
         "real-seeds",
         "256 MiB in 1 MiB pieces, peers drawn from 8 recorded real downloads (real/seeds.json): nearly all seeds, 15 KiB/s to 1.7 MiB/s, some choke on and off, some never unchoke, half leave early.",
     ),
+    (
+        "real-tft",
+        "256 MiB in 1 MiB pieces, shaped on a recorded real download among leechers: two partial peers give most and choke the client unless it gives back, three take with long request queues and give nothing. Client capped at 600 KiB/s up, 5 MiB/s line.",
+    ),
 ];
 
 /// The profile behind `real-seeds`, made by `swarmbench fit` from the owner's recordings.
@@ -148,6 +156,7 @@ impl PeerSpec {
             fast: false,
             reqq: None,
             chokes: Chokes::Never,
+            asks: 24,
         }
     }
 
@@ -253,6 +262,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: None,
                 magnet: false,
                 client_seeds: false,
+                client_up_limit: None,
             }
         }
         "mixed" => {
@@ -291,6 +301,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: None,
                 magnet: false,
                 client_seeds: false,
+                client_up_limit: None,
             }
         }
         "slowtail" => {
@@ -322,6 +333,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: None,
                 magnet: false,
                 client_seeds: false,
+                client_up_limit: None,
             }
         }
         "fast" => {
@@ -341,6 +353,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: None,
                 magnet: false,
                 client_seeds: false,
+                client_up_limit: None,
             }
         }
         "tft" => {
@@ -376,6 +389,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: Some(MIB),
                 magnet: false,
                 client_seeds: false,
+                client_up_limit: None,
             }
         }
         "start" => {
@@ -401,6 +415,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: None,
                 magnet: true,
                 client_seeds: false,
+                client_up_limit: None,
             }
         }
         "rough" => {
@@ -442,6 +457,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: None,
                 magnet: false,
                 client_seeds: false,
+                client_up_limit: None,
             }
         }
         "small" => {
@@ -467,6 +483,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: None,
                 magnet: false,
                 client_seeds: false,
+                client_up_limit: None,
             }
         }
         "seeder" => {
@@ -493,11 +510,83 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 up_cap: Some(MIB),
                 magnet: false,
                 client_seeds: true,
+                client_up_limit: None,
             }
         }
         "real-seeds" => {
             let profile: serde_json::Value = serde_json::from_str(REAL_SEEDS).ok()?;
             crate::fit::from_profile("real-seeds", NAMES[9].1, &profile, 256, &mut rng)
+        }
+        "real-tft" => {
+            // A recorded 4 GB download among leechers, rates scaled to a quarter: one fast
+            // partial peer (half the pieces), one steady partner behind a long round trip, a
+            // slow seed, a few small traders, and peers with deep request queues that take
+            // what the client uploads and never unchoke it. The partners choke the client
+            // whenever it gives them too little over 10 s.
+            let (size, piece_len) = (256 * MIB as u64, 1024 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers = Vec::new();
+            let mut big = PeerSpec::new("big", n)
+                .rate(2900.0 * KIB)
+                .rtt_ms(35.0)
+                .cover(&mut rng, 0.48);
+            big.wants = true;
+            big.tft = Some(50.0 * KIB);
+            big.reqq = Some(2048);
+            peers.push(big);
+            let mut partner = PeerSpec::new("partner", n)
+                .rate(600.0 * KIB)
+                .rtt_ms(400.0)
+                .jitter_ms(200.0)
+                .cover(&mut rng, 0.6);
+            partner.wants = true;
+            partner.tft = Some(30.0 * KIB);
+            partner.reqq = Some(1000);
+            peers.push(partner);
+            peers.push(
+                PeerSpec::new("seed", n)
+                    .seed()
+                    .rate(300.0 * KIB)
+                    .rtt_ms(120.0),
+            );
+            for _ in 0..4 {
+                let share = rng.range(0.3, 0.7);
+                let mut p = PeerSpec::new("trader", n)
+                    .rate(150.0 * KIB)
+                    .rtt_ms(rng.log_range(40.0, 300.0))
+                    .cover(&mut rng, share);
+                p.wants = true;
+                p.tft = Some(20.0 * KIB);
+                p.fast = true;
+                peers.push(p);
+            }
+            for _ in 0..3 {
+                let share = rng.range(0.3, 0.6);
+                let mut p = PeerSpec::new("taker", n)
+                    .rate(300.0 * KIB)
+                    .rtt_ms(rng.range(15.0, 60.0))
+                    .cover(&mut rng, share);
+                p.wants = true;
+                p.asks = 250;
+                p.fast = true;
+                p.reqq = Some(2000);
+                p.chokes = Chokes::At(Vec::new());
+                peers.push(p);
+            }
+            peers.push(watcher(n));
+            Scenario {
+                name: "real-tft",
+                about: NAMES[10].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(5.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
+                client_up_limit: Some(600.0 * KIB),
+            }
         }
         _ => return None,
     };

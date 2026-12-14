@@ -272,6 +272,12 @@ real recordings (all-seed swarms): peers that choke on and off, never unchoke, l
 REJECT requests (fast extension) and take 500 or 2000 requests at a time, at real speeds and
 round trips.
 
+`real-tft` is built by hand on one real recording among leechers (see step 7b of
+[Shalidor's Insights](Shalidors-Insights.md)): partners that choke the client unless it uploads
+to them, and peers with deep request queues that only take. It is the one scenario that sets
+the client's own upload cap (600 KiB/s): swarmbench prints it on its `ready` line and
+`bench.py` hands it to Membrane (`MEMBRANE_UP_LIMIT`); the other clients run uncapped there.
+
 `best_possible_s` now also counts one round trip to the quickest peer there at the start: no
 client gets its first block sooner. The line-only figure is kept as `best_line_s`.
 
