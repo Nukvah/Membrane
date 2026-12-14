@@ -157,6 +157,9 @@ const PUBLISH_INFLIGHT: Duration = Duration::from_millis(250);
 /// and keep the line full, little enough that a slow peer doesn't sit on pieces that faster
 /// peers could have fetched (libtorrent keeps 3 s).
 const REQUEST_QUEUE_SECS: f64 = 2.0;
+/// A peer with requests out and no block for twice its usual gap, and at least this long,
+/// has stalled: its blocks go to any helper.
+const STALL_MIN: Duration = Duration::from_millis(500);
 /// Requests a peer gets before we know its speed, and at least after.
 const START_REQUEST_WINDOW: usize = 16;
 const MIN_REQUEST_WINDOW: usize = 4;
@@ -224,15 +227,31 @@ impl Flow {
         self.window = wanted.clamp(MIN_REQUEST_WINDOW, self.max_window.max(MIN_REQUEST_WINDOW));
     }
 
-    /// Its speed now: one that has sent nothing for a while is slower than its last
-    /// measure says.
+    /// Its speed now: one that has sent nothing for a while, or little since its last
+    /// measure, is slower than that measure says. The average lags by seconds, and a holder
+    /// that slows down near the end would keep the last blocks while faster peers sit idle.
     fn rate_now(&self, now: Instant) -> f64 {
+        let mut rate = self.rate;
         let since = now.duration_since(self.last_block).as_secs_f64();
         if since > 0.25 {
-            self.rate.min(f64::from(CHUNK_SIZE) / since)
-        } else {
-            self.rate
+            rate = rate.min(f64::from(CHUNK_SIZE) / since);
         }
+        let measuring = now.duration_since(self.measure_start).as_secs_f64();
+        if measuring > 0.25 {
+            rate = rate.min(self.measure_bytes.max(u64::from(CHUNK_SIZE)) as f64 / measuring);
+        }
+        rate
+    }
+
+    /// No block for twice its usual gap (and `STALL_MIN`). Only meaningful while it has
+    /// requests out.
+    fn stalled(&self, now: Instant) -> bool {
+        let usual = if self.rate > 0.0 {
+            Duration::from_secs_f64(2.0 * f64::from(CHUNK_SIZE) / self.rate).max(STALL_MIN)
+        } else {
+            STALL_MIN
+        };
+        now.duration_since(self.last_block) > usual
     }
 }
 
@@ -1797,7 +1816,10 @@ impl DownloadLoop {
             };
             let rank = if f == holder { i } else { asked.len() - 1 - i };
             let rate = other.flow.rate_now(now);
-            let theirs = if rate > 0.0 {
+            // A stalled peer may not send again for seconds: any helper is sooner.
+            let theirs = if other.flow.stalled(now) {
+                f64::INFINITY
+            } else if rate > 0.0 {
                 (rank as f64 + 1.0) * f64::from(CHUNK_SIZE) / rate
             } else {
                 f64::INFINITY
