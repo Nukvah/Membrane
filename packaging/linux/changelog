@@ -1,3 +1,12 @@
+membrane (0.1.3-1) unstable; urgency=medium
+
+  * Uploads go first to the peers that send back.
+  * Super-seeding for a torrent you share first.
+  * Fixed a download that could wait minutes on its last piece.
+  * Fixed a rare memory and CPU burst near the end of a download.
+
+ -- Membrane contributors <noreply@github.com>  Mon, 14 Dec 2026 18:00:00 +0000
+
 membrane (0.1.2-1) unstable; urgency=medium
 
   * Magnet links keep the peers that connect while the torrent's details are fetched.
