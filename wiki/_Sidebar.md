@@ -5,6 +5,7 @@
 - [Features](Features.md)
 
 **Working on Membrane**
+- [Handoff: start here](Handoff.md)
 - [Build and run](Build-and-run.md)
 - [Development](Development.md)
 - [Roadmap](Roadmap.md)
