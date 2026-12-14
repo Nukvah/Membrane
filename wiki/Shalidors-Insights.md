@@ -7,9 +7,9 @@ in every bench scenario, not only beat the other clients. Every step below names
 it must improve and the ones it must not make worse. This document and the findings stay
 public, like the rest of `docs/engine`.
 
-**Status: in progress. Steps 1 to 7 are built, and swarm recording (6b): the recorder, the
+**Status: in progress. Steps 1 to 8 are built, and swarm recording (6b): the recorder, the
 first real recordings, `fit`, `replay` and the real scenarios `real-seeds` and `real-tft`,
-with the upload fix `real-tft` found (7b). Next: step 8.**
+with the upload fix `real-tft` found (7b). Next: step 9.**
 
 ## Where the engine stands
 
@@ -569,7 +569,7 @@ Its best (59.6 s) adds up every peer's speed and ignores which pieces each has. 
 fix every peer sends at its full speed for nearly the whole run (the fast peer runs out of
 pieces to give at about 45 s), so the gap left is the bound's, not the client's.
 
-### 8. First seed: each piece once
+### 8. First seed: each piece once (done)
 
 When Membrane is the only seed (a torrent it just made), it sends each piece once before any
 piece twice, and tells each peer only about pieces nobody has yet (BEP 16, super-seeding), on
@@ -577,6 +577,37 @@ by itself while no other seed is around.
 
 Must improve: `seeder` first copy (target under 3 %) and every peer done (under 5 %). Must not
 regress: `tft`, upload on the other scenarios.
+
+**Built** (`torrent/live/superseed.rs`, hooks in the download loop):
+
+- On when a torrent starts with every piece. New connections hear "have none" (or no
+  bitfield) instead of "have all".
+- Each peer is offered one piece with a HAVE: the one the fewest connected peers have, offered
+  to the fewest others. When the peer has it, it gets the next: when we have sent it every
+  block of the piece, or its HAVE comes from a trade. Not only on its HAVE: clients don't
+  announce a piece to a peer that says it has it (a Membrane downloader stopped after one
+  piece).
+- Each piece a peer finishes within a second of the offer lets it have one more offered at
+  once (up to 64), one taking over 4 s halves that; past the first, only pieces offered to
+  nobody else. One at a time left a fast peer idle between pieces: in the interop swarm
+  qBittorrent took 60 s for the 180 MB it gets in 2 s from a plain seed; with the window,
+  3.1-3.5 s (Transmission 14.2-14.6 s, was 15.1).
+- A peer alone with us is offered pieces in order: rarity means nothing yet, and a download
+  that streams wants them so (the in-order test got them scattered).
+- `SessionOptions::no_super_seed` turns it off (the tests of plain seeding messages).
+- Off for good as soon as every piece is at some connected peer: the first copy is out.
+  Each peer then gets HAVEs for the pieces it still lacks, and new connections hear "have
+  all" again. With another seed in the swarm that happens as soon as its bitfield arrives,
+  so a restart in a healthy swarm costs a few seconds of hidden pieces, not more. A peer
+  that connected just before the end and was missed is told everything when its bitfield
+  comes in.
+- Seeding after finishing a download never super-seeds: every piece came from someone.
+
+`seeder`, first copy: 42.9 / 42.9 / 42.8 s before, 33.0 / 32.9 / 32.9 s after (seeds 1-3),
+2.8 % from the best, with exactly one copy's worth uploaded by then. Every peer done is the
+same as before, 12-14 % from its bound: our upload runs at the cap to the end, and the rest
+is the peers trading among themselves. Staying in super-seeding until the end gained 2 %,
+not worth hiding pieces in real swarms, so that target stays open.
 
 ### 9. Rough swarms
 

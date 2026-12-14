@@ -207,6 +207,15 @@ impl PeerHandler {
         Ok(())
     }
 
+    /// While super-seeding a new connection hears nothing of our pieces (see `superseed`).
+    fn hide_pieces(&self) -> bool {
+        let hide = self.state.is_super_seeding();
+        if hide {
+            self.counters.hidden.store(true, Ordering::Relaxed);
+        }
+        hide
+    }
+
     fn on_have(&self, piece: u32) {
         let total = self.total_pieces();
         self.state.peers.with_live_mut(self.addr, "have", |live| {
@@ -437,11 +446,11 @@ impl WireHandler for PeerHandler {
     }
 
     fn should_send_bitfield(&self) -> bool {
-        self.state.get_approx_have_bytes() > 0
+        self.state.get_approx_have_bytes() > 0 && !self.hide_pieces()
     }
 
     fn membrane_have_all(&self) -> bool {
-        self.state.totals().have_bytes == self.state.lengths.total_length()
+        self.state.totals().have_bytes == self.state.lengths.total_length() && !self.hide_pieces()
     }
 
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize> {
@@ -534,6 +543,15 @@ impl WireHandler for PeerHandler {
                 l.bitfield.get(id.get_usize()).is_some_and(|b| *b)
             })
             .unwrap_or(false)
+    }
+
+    fn on_block_sent(&self, chunk: &ChunkInfo) {
+        if self.state.is_super_seeding() {
+            self.dl(DlEvent::Sent {
+                addr: self.addr,
+                chunk: *chunk,
+            });
+        }
     }
 
     fn on_uploaded_bytes(&self, bytes: u32) {

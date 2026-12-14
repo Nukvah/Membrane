@@ -136,6 +136,8 @@ pub struct Session {
     pub(crate) membrane_peer_limit_total: Option<usize>,
     /// Where swarm recordings go; `None`: not recording.
     pub(crate) membrane_record_swarm: Option<PathBuf>,
+    /// Super-seeding (`torrent::live::superseed`) switched off.
+    pub(crate) membrane_no_super_seed: bool,
     client_name_and_version: String,
     /// Peer exchange switched off.
     pub(crate) membrane_disable_pex: bool,
@@ -265,6 +267,10 @@ pub struct SessionOptions {
     /// Record the swarm of each torrent that downloads into this folder (see
     /// `crate::record`). `None`: off.
     pub record_swarm: Option<PathBuf>,
+
+    /// Never super-seed: a torrent that starts complete says "have all" at once (see
+    /// `torrent::live::superseed`). For tests of the plain seeding messages.
+    pub no_super_seed: bool,
 }
 
 impl Default for SessionOptions {
@@ -297,6 +303,7 @@ impl Default for SessionOptions {
             disable_local_service_discovery: false,
             disable_pex: false,
             ipv4_only: false,
+            no_super_seed: false,
             client_name_and_version: None,
             record_swarm: None,
         }

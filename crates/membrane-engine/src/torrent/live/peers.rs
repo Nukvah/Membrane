@@ -70,6 +70,9 @@ pub(crate) struct PeerCountersAtomic {
     pub asked: AtomicU32,
     /// We let it download from us (the download loop decides).
     pub unchoked: AtomicBool,
+    /// It connected while we super-seeded, so it heard nothing of our pieces; cleared once
+    /// it is told them all.
+    pub hidden: AtomicBool,
 }
 
 impl PeerCountersAtomic {

@@ -91,6 +91,11 @@ pub(crate) enum DlEvent {
         addr: SocketAddr,
         chunk: ChunkInfo,
     },
+    /// We sent it a block (only while super-seeding).
+    Sent {
+        addr: SocketAddr,
+        chunk: ChunkInfo,
+    },
     /// Its extension handshake said how many requests it takes.
     MaxWindow {
         addr: SocketAddr,
@@ -382,6 +387,8 @@ pub(crate) struct DownloadLoop {
     inflight_published: Instant,
     /// The swarm recording, if one runs (`crate::record`).
     rec: Option<crate::record::Recorder>,
+    /// Super-seeding, while it lasts (`super::superseed`).
+    superseed: Option<super::superseed::SuperSeed>,
 }
 
 impl DownloadLoop {
@@ -409,6 +416,9 @@ impl DownloadLoop {
             inflight_changed: false,
             inflight_published: Instant::now(),
             rec: None,
+            superseed: state
+                .is_super_seeding()
+                .then(|| super::superseed::SuperSeed::new(state.lengths.total_pieces() as usize)),
         }
     }
 
@@ -481,12 +491,23 @@ impl DownloadLoop {
                         retry_at: None,
                     },
                 );
+                // Super-seeding: a peer with nothing may never send a bitfield, and hears
+                // none from us, so offer it pieces now rather than wait on each other.
+                if let Some(ss) = &mut self.superseed {
+                    let step = ss.on_bitfield(addr, std::iter::empty(), &[], Instant::now(), |_| {
+                        false
+                    });
+                    self.super_step(step);
+                }
             }
             DlEvent::PeerGone { addr, why } => {
                 if let Some(rec) = &mut self.rec {
                     rec.peer_gone(addr, why);
                 }
                 if let Some(p) = self.peers.remove(&addr) {
+                    if let Some(ss) = &mut self.superseed {
+                        ss.on_gone(addr, p.bitfield.iter_ones().map(|i| i as u32));
+                    }
                     p.counters.asked.store(0, Ordering::Relaxed);
                     let released = self.picker.release_peer(addr);
                     if !released.is_empty() {
@@ -513,8 +534,18 @@ impl DownloadLoop {
                     rec.pieces(addr, bitfield.iter().by_vals());
                 }
                 if let Some(p) = self.peers.get_mut(&addr) {
+                    let old: Vec<u32> = p.bitfield.iter_ones().map(|i| i as u32).collect();
                     p.bitfield = bitfield;
                     p.known = true;
+                    if let Some(ss) = &mut self.superseed {
+                        let new: Vec<u32> = p.bitfield.iter_ones().map(|i| i as u32).collect();
+                        let step =
+                            ss.on_bitfield(addr, old.into_iter(), &new, Instant::now(), |i| {
+                                p.has(i)
+                            });
+                        self.super_step(step);
+                    }
+                    self.reveal(addr);
                     self.fill(addr)?;
                 }
             }
@@ -527,14 +558,44 @@ impl DownloadLoop {
                     if p.bitfield.is_empty() {
                         p.bitfield = super::make_piece_bitfield(&self.state.lengths);
                     }
+                    let had = p.has(piece);
                     if (piece as usize) < total {
                         p.bitfield.set(piece as usize, true);
                     }
                     p.known = true;
+                    if let Some(ss) = &mut self.superseed
+                        && (piece as usize) < total
+                    {
+                        let step = ss.on_have(addr, piece, had, Instant::now(), |i| p.has(i));
+                        self.super_step(step);
+                        let Some(p) = self.peers.get_mut(&addr) else {
+                            return Ok(());
+                        };
+                        if !p.interested || p.retry_at.is_some() || p.cursor.is_none() {
+                            self.fill(addr)?;
+                        }
+                        return Ok(());
+                    }
                     // A peer we wait on anyway learns nothing new from one more piece.
                     if !p.interested || p.retry_at.is_some() || p.cursor.is_none() {
                         self.fill(addr)?;
                     }
+                }
+            }
+            DlEvent::Sent { addr, chunk } => {
+                if let Some(ss) = &mut self.superseed
+                    && let Some(p) = self.peers.get(&addr)
+                {
+                    let blocks = self.state.lengths.chunks_per_piece(chunk.piece_index);
+                    let step = ss.on_sent(
+                        addr,
+                        chunk.piece_index.get(),
+                        chunk.chunk_index,
+                        blocks,
+                        Instant::now(),
+                        |i| p.has(i),
+                    );
+                    self.super_step(step);
                 }
             }
             DlEvent::Choked { addr } => {
@@ -945,6 +1006,50 @@ impl DownloadLoop {
             } else {
                 Message::Choke
             });
+        }
+    }
+
+    /// Carries out what super-seeding decided.
+    fn super_step(&mut self, step: super::superseed::Step) {
+        use super::superseed::Step;
+        match step {
+            Step::Nothing => {}
+            Step::Offer(addr, pieces) => {
+                if let Some(p) = self.peers.get(&addr) {
+                    for piece in pieces {
+                        p.send(Message::Have(piece));
+                    }
+                }
+            }
+            Step::Done => {
+                let Some(ss) = self.superseed.take() else {
+                    return;
+                };
+                self.state.super_seeding.store(false, Ordering::Relaxed);
+                debug!("every piece is out: super-seeding ends");
+                let total = self.state.lengths.total_pieces();
+                for (addr, p) in &self.peers {
+                    p.counters.hidden.store(false, Ordering::Relaxed);
+                    for piece in (0..total).filter(|i| !ss.told(addr, *i) && !p.has(*i)) {
+                        p.send(Message::Have(piece));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A peer that connected while we super-seeded but came up here only after it ended
+    /// hears now about every piece it lacks.
+    fn reveal(&self, addr: SocketAddr) {
+        if self.superseed.is_some() {
+            return;
+        }
+        if let Some(p) = self.peers.get(&addr)
+            && p.counters.hidden.swap(false, Ordering::Relaxed)
+        {
+            for piece in (0..self.state.lengths.total_pieces()).filter(|i| !p.has(*i)) {
+                p.send(Message::Have(piece));
+            }
         }
     }
 
