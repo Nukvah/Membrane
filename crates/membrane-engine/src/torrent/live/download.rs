@@ -1594,6 +1594,24 @@ impl DownloadLoop {
             }
             return Ok(false);
         }
+        if let Some((piece, chunks)) = self.unasked_held(addr)? {
+            trace!(
+                ?addr,
+                piece = piece.get(),
+                blocks = chunks.len(),
+                "asks for the rest of its piece"
+            );
+            if let Some(p) = self.peers.get_mut(&addr) {
+                p.cursor = Some(Cursor {
+                    piece,
+                    helping: false,
+                    chunks,
+                    next: 0,
+                    asked: 0,
+                });
+            }
+            return Ok(true);
+        }
         let Some(p) = self.peers.get(&addr) else {
             return Ok(false);
         };
@@ -1696,6 +1714,45 @@ impl DownloadLoop {
             });
         }
         Ok(true)
+    }
+
+    /// A piece `addr` holds with blocks that nobody asks for, and those blocks. The peer
+    /// became its holder when the one before it left or gave it up (its first helper takes
+    /// over), or a helper that had taken some of its blocks stopped: its cursor is past
+    /// them, and no other peer helps a holder faster than itself.
+    fn unasked_held(
+        &self,
+        addr: SocketAddr,
+    ) -> crate::wire::Result<Option<(ValidPieceIndex, Vec<ChunkInfo>)>> {
+        let mut held = Vec::new();
+        self.picker.for_each_inflight(&mut |piece, f| {
+            if f.peer == addr {
+                held.push(piece);
+            }
+        });
+        if held.is_empty() {
+            return Ok(None);
+        }
+        let map = self.state.pieces()?;
+        for piece in held {
+            let Some(piece) = self.state.lengths.validate_piece_index(piece) else {
+                continue;
+            };
+            let chunks: Vec<ChunkInfo> = self
+                .state
+                .lengths
+                .iter_chunk_infos(piece)
+                .filter(|c| {
+                    !self.writing.contains(c)
+                        && !map.is_written(c)
+                        && !self.peers.values().any(|p| p.requests.contains(c))
+                })
+                .collect();
+            if !chunks.is_empty() {
+                return Ok(Some((piece, chunks)));
+            }
+        }
+        Ok(None)
     }
 
     /// Whether `addr`, helping with `piece`, should ask for `chunk`; the requests of
