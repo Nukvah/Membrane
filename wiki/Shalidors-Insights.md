@@ -369,10 +369,16 @@ The replay checks itself: Membrane on the replays of three recordings got 5.2, 7
 first 256 MiB of the download, which starts slower, so about 10 % apart is as close as it
 can get.
 
-Membrane on `real-seeds`: 1 to 4 % from the best (seeds 1 to 3). One thing it found: peak
-memory jumps between runs of the same seed (7.7, 35 and 112 MiB on seed 3), with CPU time
-doubled and waste up in the high runs. The made-up swarms never showed this; it is looked
-into next, before step 9.
+Membrane on `real-seeds`: 1 to 4 % from the best (seeds 1 to 3). It also found a bug the
+made-up swarms never showed: at the end of some downloads, memory climbed to hundreds of MiB
+(up to 429 MiB) and CPU time tripled, for several seconds. A peer with the fast extension
+answers a cancel with a REJECT. A helping peer cancelled a block at its holder and asked for
+it again at once, so the REJECT answering the cancel was taken as the refusal of the new
+request: the piece was cancelled and asked for again, which brought the next REJECT, tens of
+thousands of times a second. Now a peer's pending cancels are kept, and the first answer to
+a cancelled block (REJECT or the block) is taken as the cancel's. Seed 3, six runs: 7.6 MiB
+and 83.7 to 84.2 s every time (before: 7.6 to 429 MiB, 84 to 95 s). Real swarms can do the
+same (libtorrent rejects cancelled requests), just at their slower round trips.
 
 What recordings from behind CGNAT still can't give: how peers that download from us choke us
 (tit for tat). A recording of a swarm with many downloaders is next.
