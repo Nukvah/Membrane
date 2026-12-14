@@ -82,6 +82,103 @@ fn to_text(rec: &Recording) -> String {
             "# cut short: Membrane stopped before the recording ended"
         );
     }
+    s += &by_client(rec);
+    s
+}
+
+/// A client's name without its version: "BitComet 2.07" and "BitComet/2.10" are both
+/// "BitComet".
+fn family(name: &str) -> String {
+    let words: Vec<&str> = name
+        .split([' ', '/'])
+        .take_while(|w| !w.starts_with(|c: char| c.is_ascii_digit() || c == 'v'))
+        .collect();
+    if words.is_empty() {
+        name.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// What came from each client family: peers, data, top speed, stalls, refusals, chokes
+/// and bad data. Empty if the recording names no clients.
+fn by_client(rec: &Recording) -> String {
+    #[derive(Default)]
+    struct Sum {
+        peers: u32,
+        bytes: f64,
+        top: f64,
+        stalls: u32,
+        rejects: u32,
+        chokes: u32,
+        bad: u32,
+    }
+    use std::collections::{BTreeMap, HashMap};
+    let mut client: HashMap<u32, String> = HashMap::new();
+    // Each peer's speed from us since its last sample: (bytes a second, since when, in ms).
+    let mut down: HashMap<u32, (f64, u64)> = HashMap::new();
+    for (_, r) in &rec.records {
+        if let Record::PeerClient { peer, name } = r {
+            client.insert(*peer, name.clone());
+        }
+    }
+    if client.is_empty() {
+        return String::new();
+    }
+    let mut sums: BTreeMap<String, Sum> = BTreeMap::new();
+    let fam = |peer: u32| client.get(&peer).map_or("unknown".to_owned(), |n| family(n));
+    let mut seen: HashMap<u32, ()> = HashMap::new();
+    for (t, r) in &rec.records {
+        let t = *t;
+        let mut settle = |peer: u32, sums: &mut BTreeMap<String, Sum>| {
+            if let Some((bps, since)) = down.remove(&peer) {
+                sums.entry(fam(peer)).or_default().bytes += bps * (t - since) as f64 / 1000.0;
+            }
+        };
+        match r {
+            Record::PeerJoin { peer, .. } | Record::PeerClient { peer, .. } => {
+                if seen.insert(*peer, ()).is_none() {
+                    sums.entry(fam(*peer)).or_default().peers += 1;
+                }
+            }
+            Record::Speed {
+                peer,
+                down: Some(b),
+                ..
+            } => {
+                settle(*peer, &mut sums);
+                let bps = format::speed_of(*b);
+                let s = sums.entry(fam(*peer)).or_default();
+                s.top = s.top.max(bps);
+                down.insert(*peer, (bps, t));
+            }
+            Record::PeerLeft { peer, .. } => settle(*peer, &mut sums),
+            Record::Stall { peer } => sums.entry(fam(*peer)).or_default().stalls += 1,
+            Record::Reject { peer } => sums.entry(fam(*peer)).or_default().rejects += 1,
+            Record::BadData { peer, .. } => sums.entry(fam(*peer)).or_default().bad += 1,
+            Record::Flag {
+                peer,
+                flag: format::Flag::ChokedUs,
+            } => sums.entry(fam(*peer)).or_default().chokes += 1,
+            _ => {}
+        }
+    }
+    let mut s = String::from("# by client: peers, about how many MiB from them (from speed samples), top speed, stalls, refused requests, chokes, bad data\n");
+    let mut rows: Vec<_> = sums.into_iter().collect();
+    rows.sort_by(|a, b| b.1.bytes.total_cmp(&a.1.bytes));
+    for (name, v) in rows {
+        let _ = writeln!(
+            s,
+            "#   {name:24} {:>4} peers {:>9.1} MiB  top {:>12}  {} stalls, {} refused, {} chokes, {} bad",
+            v.peers,
+            v.bytes / 1048576.0,
+            speed(format::speed_byte(v.top)),
+            v.stalls,
+            v.rejects,
+            v.chokes,
+            v.bad,
+        );
+    }
     s
 }
 
@@ -129,6 +226,7 @@ fn line(r: &Record, pieces: u32) -> String {
             format!("peer {peer} joins: {}", what.join(", "))
         }
         Record::PeerReqq { peer, max } => format!("peer {peer} takes {max} requests"),
+        Record::PeerClient { peer, name } => format!("peer {peer} is {name}"),
         Record::PeerPieces { peer, set } => {
             let form = match set {
                 format::PieceSet::None => "nothing".to_owned(),

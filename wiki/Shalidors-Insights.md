@@ -428,6 +428,7 @@ millions of lines.
 | what | how | why the bench needs it |
 |---|---|---|
 | A peer connects: where we heard of it (tracker, DHT, peer exchange, local, incoming), TCP or uTP, IPv4 or IPv6, which extensions it offers, how many requests it takes | event | where peers come from and how fast |
+| The client it says it is, with its version ("BitComet 2.07"), from its extension handshake or its peer id, at most 40 characters | event | whether some clients serve better than others |
 | Its pieces at the start: all, none, or the exact set | event | rarity |
 | Each piece it gets later (HAVE), batched per peer per second | event | rarity over time, how fast other peers progress |
 | It chokes or unchokes us, becomes interested or not; we choke or unchoke it | event | choke timing, tit for tat |
@@ -451,7 +452,7 @@ the bench produces itself, and it would be most of the file), and anything in th
 - Peers are numbers 1, 2, 3… in the order we first see them, fresh for each recording. The
   same address keeps its number within one recording (so a reconnect is seen as one), but the
   address itself is never written, not even hashed.
-- Not written: IP addresses, ports, peer ids, client names and versions, the info hash, the
+- Not written: IP addresses, ports, peer ids, the info hash, the
   torrent's name, file names and sizes, tracker addresses, the date or the time of day
   (times count from the start of the recording), the country or the network.
 - The torrent itself appears only as piece size and piece count, which the bench needs. That
@@ -459,7 +460,12 @@ the bench produces itself, and it would be most of the file), and anything in th
   to the cloud session and are never committed. What goes into the public repo is the scenario
   fitted from them (distributions and timelines, with no piece count of the real torrent).
 - `swarmbench dump <file>` turns a recording into plain text (one line per event), so the
-  owner can see exactly what is in it before sending.
+  owner can see exactly what is in it before sending. At the end it sums up by client:
+  peers, about how much came from them, top speed, stalls, refused requests, chokes and bad
+  data.
+- Client names and versions are written (the remote peer's software, not anything about the
+  owner), because the best peers in real recordings seemed to run one client more than
+  others. Recordings made before that have none.
 
 #### The format
 

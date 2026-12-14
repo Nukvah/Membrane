@@ -603,6 +603,12 @@ impl WireHandler for PeerHandler {
     }
 
     fn membrane_peer_info(&self, info: WirePeerInfo) {
+        if let Some(name) = &info.client {
+            self.dl(DlEvent::Client {
+                addr: self.addr,
+                name: name.clone(),
+            });
+        }
         self.state
             .peers
             .with_live_mut(self.addr, "peer info", |live| {

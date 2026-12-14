@@ -255,6 +255,9 @@ pub enum Record {
     PeerJoin { peer: u32, source: u8, flags: u8 },
     /// How many requests it takes (its extension handshake's `reqq`).
     PeerReqq { peer: u32, max: u32 },
+    /// The client it says it is, with its version ("BitComet 2.07"), from its extension
+    /// handshake or its peer id; at most [`CLIENT_MAX`] characters.
+    PeerClient { peer: u32, name: String },
     /// Its pieces when it connected.
     PeerPieces { peer: u32, set: PieceSet },
     /// Pieces it got since (HAVE messages), collected over about a second, ascending.
@@ -335,6 +338,10 @@ const K_LIMITS: u8 = 29;
 const K_FINISHED: u8 = 30;
 const K_LEAN: u8 = 31;
 const K_END: u8 = 32;
+const K_PEER_CLIENT: u8 = 33;
+
+/// The longest client name kept, in characters.
+pub const CLIENT_MAX: usize = 40;
 
 impl Record {
     /// Appends the record, `dt_ms` after the one before.
@@ -355,6 +362,12 @@ impl Record {
                 out.push(K_PEER_REQQ);
                 put(out, u64::from(*peer));
                 put(out, u64::from(*max));
+            }
+            Record::PeerClient { peer, name } => {
+                out.push(K_PEER_CLIENT);
+                put(out, u64::from(*peer));
+                put(out, name.len() as u64);
+                out.extend_from_slice(name.as_bytes());
             }
             Record::PeerPieces { peer, set } => {
                 out.push(K_PEER_PIECES);
@@ -482,6 +495,19 @@ impl Record {
                 peer: get32(r)?,
                 max: get32(r)?,
             },
+            K_PEER_CLIENT => {
+                let peer = get32(r)?;
+                let n = usize::try_from(get(r)?).map_err(|_| bad("client name too long"))?;
+                if n > CLIENT_MAX * 4 || n > r.len() {
+                    return Err(bad("client name too long"));
+                }
+                let (name, rest) = r.split_at(n);
+                *r = rest;
+                Record::PeerClient {
+                    peer,
+                    name: String::from_utf8_lossy(name).into_owned(),
+                }
+            }
             K_PEER_PIECES => Record::PeerPieces {
                 peer: get32(r)?,
                 set: PieceSet::read(r, pieces)?,
@@ -766,6 +792,10 @@ mod tests {
                 flags: PEER_FAST | PEER_EXTENDED,
             },
             Record::PeerReqq { peer: 1, max: 250 },
+            Record::PeerClient {
+                peer: 1,
+                name: "Starfall µ 1.2".to_owned(),
+            },
             Record::PeerPieces {
                 peer: 1,
                 set: PieceSet::Have(vec![0, 5, 6, 900]),
