@@ -615,6 +615,13 @@ restore under 1 s for the 200). Must not regress: every scenario, `many` RAM.
 - **DHT** (BEP 5) and **uTP** (BEP 29, with LEDBAT): the last librqbit crates. Both need a
   bench of their own first (a made-up DHT, uTP under loss and delay), so they are a milestone
   of their own.
+- **Hole punching** (BEP 55, `ut_holepunch`) in that same milestone, on our own uTP. A real
+  recording of a fresh swarm (277 MiB, owner behind CGNAT) got nothing for 887 s: none of the
+  124 peers we reached had a piece, 956 dials failed, and the seeds the trackers counted were
+  never reached. A peer connected to both sides can help two peers behind NATs open a direct
+  UDP path; without it, seeds behind a NAT are invisible to users who can't take incoming
+  connections. The milestone needs a bench scenario for it: seeds that only take uTP after a
+  hole punch, a client that can't be reached.
 - Then the features waiting behind the engine: BitTorrent v2 and the redesign waves.
 
 ## Order and size
