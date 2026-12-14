@@ -1094,14 +1094,47 @@ async fn trader(sw: Arc<Swarm>) {
 
 // ------------------------------------------------------------------ run
 
+/// The best possible speed: the client's upload cap when it seeds; when peers choke, come and
+/// go, stall or send many pieces wrong, what they offer over time (`best_over_time`);
+/// otherwise the line, or all peers there from the start together if that is less.
+fn best_speed(sc: &Scenario) -> Option<f64> {
+    let peers = || sc.peers.iter().filter(|p| !p.watcher);
+    if sc.client_seeds {
+        return sc.up_cap;
+    }
+    if peers().any(|p| {
+        !matches!(p.chokes, Chokes::Never)
+            || p.cycle.is_some()
+            || p.stalls > 0.0
+            || p.corrupt >= BANNED_CORRUPT
+    }) {
+        return best_over_time(sc);
+    }
+    let peers_rate: Option<f64> = peers().filter(|p| p.join == 0.0).map(|p| p.rate).sum();
+    match (sc.line_cap, peers_rate) {
+        (Some(c), Some(p)) => Some(c.min(p)),
+        (c, p) => c.or(p),
+    }
+}
+
+/// A peer that sends at least this share of its pieces wrong is banned by every client at its
+/// first bad piece, so the best possible leaves it out.
+const BANNED_CORRUPT: f64 = 0.1;
+
 /// The best possible speed of a swarm whose peers choke the client or come and go: what they
 /// offer, each at its speed while present and unchoking (a flapping peer counts its share of
 /// time unchoked, a stalling one its time not stalled), capped by the line, added up until it covers the torrent. Returned as
-/// size / that time, so `best_line_s` stays size / speed.
+/// size / that time, so `best_line_s` stays size / speed. A peer that sends many pieces wrong
+/// offers nothing: its good pieces can't be told from its bad ones before they arrive, and
+/// every client bans it.
 fn best_over_time(sc: &Scenario) -> Option<f64> {
     const STEP: f64 = 0.05;
     let size = sc.size as f64;
-    let peers: Vec<&PeerSpec> = sc.peers.iter().filter(|p| !p.watcher).collect();
+    let peers: Vec<&PeerSpec> = sc
+        .peers
+        .iter()
+        .filter(|p| !p.watcher && p.corrupt < BANNED_CORRUPT)
+        .collect();
     let open = |p: &PeerSpec, t: f64| -> f64 {
         if t < p.join || p.leave.is_some_and(|l| t >= l) {
             return 0.0;
@@ -1353,25 +1386,7 @@ async fn run(
     let rare_done: Vec<f64> = rare.iter().filter_map(|&p| done[p]).collect();
     let gone = sc.rare_gone_at();
     let size = sc.size as f64;
-    // Line speed, or all peers there from the start together if that is less.
-    let peers_rate: Option<f64> = sc
-        .peers
-        .iter()
-        .filter(|p| !p.watcher && p.join == 0.0)
-        .map(|p| p.rate)
-        .sum();
-    let best = if sc.client_seeds {
-        sc.up_cap
-    } else if sc.peers.iter().any(|p| !matches!(p.chokes, Chokes::Never)) {
-        // Peers that choke, or come late: the best is how soon what they offer while they
-        // are there and unchoking adds up to the torrent, as an even speed.
-        best_over_time(sc)
-    } else {
-        match (sc.line_cap, peers_rate) {
-            (Some(c), Some(p)) => Some(c.min(p)),
-            (c, p) => c.or(p),
-        }
-    };
+    let best = best_speed(sc);
     // What no client can avoid on top: one round trip to the quickest peer there at the start
     // before the first block arrives (the request out, the block back). Hashing the last piece
     // is under a millisecond at these piece sizes and left out.
@@ -1508,6 +1523,9 @@ fn main() -> anyhow::Result<()> {
                 None => scenario::build(&name, seed).context("no such scenario")?,
             };
             let mut out = String::new();
+            if let Some(b) = best_speed(&sc) {
+                out += &format!("# best possible: {:.2} s\n", sc.size as f64 / b);
+            }
             for (i, p) in sc.peers.iter().enumerate().filter(|(_, p)| !p.watcher) {
                 let have = p.have.iter().filter(|h| **h).count() * 100 / p.have.len().max(1);
                 let chokes = match &p.chokes {

@@ -73,7 +73,8 @@ best** in every bench scenario, not only to beat other clients, within the memor
 
 Bench gaps to the best now (seeds 1-3): rare, mixed, slowtail, start, startin under 1 %;
 tft 1 %; many 1 %; seeder first copy 3 % (every peer done 12-14 %, target under 5 %);
-real-seeds 1.5 %; rough about 10 % (step 9's target: under 4 %); real-tft about 50 % (its
+real-seeds 1.5 %; rough about 4 % (step 9's target: under 2 %; it read 10 % before the
+best stopped counting the corrupt peer); real-tft about 50 % (its
 "best" ignores which peer has which piece, so it is not reachable). Load memory 13.6 MB.
 
 A small rise in `startin`/`slowtail` memory (about +0.8 MiB) shows up from run to run on the
@@ -100,9 +101,9 @@ committed. What the recordings taught so far is in the 6b and 7b sections of
 
 ## What is next
 
-- **Step 9, rough swarms** ([plan](Shalidors-Insights.md#9-rough-swarms)): a stalled peer
-  hands its blocks over at once; peers that come back reconnect right away; round trip from
-  jitter. Judge it on `rough`, and keep `start`, `rare` and `real-seeds` the same.
+- **Step 9, rough swarms** ([plan](Shalidors-Insights.md#9-rough-swarms)): request queues
+  sized from each peer's lowest round trip instead of a fixed 2 s; a stalled peer hands its
+  blocks over at once; a returning peer keeps its history. Judge it on `rough`, and keep `start`, `rare` and `real-seeds` the same.
 - **Step 10**: own storage (files opened lazily, never locked against other programs),
   sockets, local discovery, UPnP.
 - **Step 11**: close the milestone: seeds 1-5 against the rivals, one small real-swarm check

@@ -39,7 +39,7 @@ milestone; see the end.
 |---|---|---|
 | tft | 1 % (was 248 %, wave 3 done) | under 25 % |
 | seeder, first copy | 43 % (35 % before wave 3's swarm change) | under 3 % |
-| rough | 9 % | under 4 % |
+| rough | 4 % (was 9 % against a best that counted the corrupt peer, step 9) | under 2 % |
 | seeder, every peer done | 8 % | under 5 % |
 | rare | 0.5 % (was 3 %, step 5) | under 1 % |
 | mixed | 0.5 % (was 3 %, step 5) | under 1 % |
@@ -627,7 +627,53 @@ not worth hiding pieces in real swarms, so that target stays open.
 - Peers that leave and come back reconnect right away, with what we knew of them kept.
 - Round trip per peer from its jitter, not only its average.
 
-Must improve: `rough` (target under 4 %). Must not regress: `start`, `rare`.
+Must improve: `rough` (target under 2 %, see below). Must not regress: `start`, `rare`.
+
+**Where `rough` loses time** (main at v0.1.3, seeds 1-3, plus a swarm recording and a
+download-loop trace of seed 1):
+
+| seed | Membrane | best before | gap before | best now | gap now |
+|---|---|---|---|---|---|
+| 1 | 47.0 s | 42.69 s | 10.1 % | 44.77 s | 5.0 % |
+| 2 | 47.1 s | 42.69 s | 10.2 % | 45.25 s | 4.0 % |
+| 3 | 44.9 s | 42.69 s | 5.1 % | 43.30 s | 3.6 % |
+
+- **Half the gap was the bench.** Its best was the line alone, since no peer in `rough`
+  chokes. Adding up what the peers offer over time (stalls and time away included) still
+  gives the line, but only because it counts the corrupt peer (1 MiB/s, half its pieces
+  wrong) as if all it sent were good. Every client bans it at its first bad piece (Membrane
+  at 0.3 s, and again at 4.5 s when it comes back), and its good pieces can't be told from
+  its bad ones before they arrive. Without it, the other peers offer less than the 3 MiB/s
+  line from about 25 s to 40 s, while the partial peers are away. The best now leaves out a
+  peer that sends at least 10 % of its pieces wrong. No other scenario's best moves
+  (`real-seeds`' 2 % peers stay in). On the baseline's times, the gap is 3.2 % (it was
+  8.2 %), and the rivals' 46.6-48.9 s in [Engine race](Engine-race.md) are 4-9 % from it.
+- **What is left, about 2 s in seed 1:** about 0.8 s of idle line in the last 2 s, about
+  0.6 s of line left unused mid-download while some peer is stalled, 0.2 s of bad data (one
+  bad piece before each of its two bans), and small idle gaps.
+- **The tail waits on our own queues.** Under the line cap, every peer's round trip reads
+  about 2 s (its lowest is 30-400 ms). That is `REQUEST_QUEUE_SECS`: 2 s of each peer's
+  speed stays asked for, and with the line shared, every request waits behind all the
+  others. In the last 2 s, every block left is already promised to some peer. A hand-over
+  only happens when the helper would be 2x sooner (`HAND_OVER_MARGIN`), and the helper's own
+  2 s queue makes that rare. When a peer stalls there (seed 1: peer 20 at 44.1 s), its blocks
+  wait for it. The trace shows helpers moving one block every 25-50 ms toward the end, each
+  behind 2 s of their own.
+- **Peers that come back don't depend on us.** In `rough`, the partial peers that leave dial
+  us again when they return (incoming, as new peers). Our redial backoff doesn't affect this
+  scenario. Keeping what we knew of a returning peer still helps, but `rough` can't measure it.
+
+**Revised order:**
+
+1. Bench: leave the corrupt peer out of the best (this note's PR).
+2. Request queue sized from each peer's lowest round trip, not a fixed 2 s: enough to cover
+   the lowest round trip plus its jitter at its speed, so the line stays full with a fraction
+   of the queue. That shortens the tail and makes every hand-over cheaper. It replaces the
+   "round trip from jitter" item.
+3. A stalled peer (no block for 2x its usual gap) hands its blocks over at once and gets a
+   small window until it sends again.
+4. A returning peer keeps its history (speed, round trip, bad pieces), matched by address.
+   Judged on a new case in the bench, since `rough` doesn't show it.
 
 ### 10. Own storage, sockets, local discovery and UPnP
 
