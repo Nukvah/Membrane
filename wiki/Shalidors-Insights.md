@@ -381,6 +381,17 @@ a cancelled block (REJECT or the block) is taken as the cancel's. Seed 3, six ru
 and 83.7 to 84.2 s every time (before: 7.6 to 429 MiB, 84 to 95 s). Real swarms can do the
 same (libtorrent rejects cancelled requests), just at their slower round trips.
 
+It found one more: now and then seed 1 took 177 s instead of 67 s (twice in about 15 gate
+runs, both times the first run, both 176.9 s). The last piece sat for 106 s with fast seeds
+connected and unchoked. Its holder, a slow peer that chokes on and off, rejected its blocks
+and gave the piece up, so its first helper, the fastest seed, became the holder. That peer
+had only asked for blocks from the far end; the ones the old holder had were asked of nobody
+now. No other peer helps a holder faster than itself, and the new holder never looked at
+its own piece again, so the piece waited until a new peer of unknown speed came along (176 s).
+Now a peer that looks for its next piece first asks for any blocks of a piece it holds that
+nobody asks for. A trace shows the same piece left with 10 such blocks in normal runs too:
+usually another peer happened to save it.
+
 What recordings from behind CGNAT still can't give: how peers that download from us choke us
 (tit for tat). A recording of a swarm with many downloaders is next.
 
