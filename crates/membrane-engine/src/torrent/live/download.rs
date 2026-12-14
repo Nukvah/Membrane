@@ -158,6 +158,8 @@ const MIN_REQUEST_WINDOW: usize = 4;
 
 /// A helper's guess at its round trip, on top of its queue, when judging a hand-over.
 const HAND_OVER_RTT: f64 = 0.05;
+/// Cancels awaiting their answer kept per peer at most (see `DlPeer::cancelled`).
+const CANCELLED_MAX: usize = 4096;
 /// A block moves to a helper only if it would come at least this many times sooner from it:
 /// between peers of about the same speed it would move back and forth.
 const HAND_OVER_MARGIN: f64 = 2.0;
@@ -260,6 +262,12 @@ struct DlPeer {
     requests: HashSet<ChunkInfo>,
     /// Blocks that may still come after we cancelled them; such a block is no error.
     late: u32,
+    /// With the fast extension, the cancels whose answer (the block or a reject) has not
+    /// come yet. A peer answers in order, so the first reject of such a block answers the
+    /// cancel, not a request for it we made again since: taking it for the new request's
+    /// refusal cancelled the piece and asked again, over and over (a reject storm that ran
+    /// for seconds at the end of a download and piled up hundreds of MiB of messages).
+    cancelled: HashSet<ChunkInfo>,
     flow: Flow,
     cursor: Option<Cursor>,
     /// Nothing to fetch: look again then.
@@ -293,6 +301,13 @@ impl DlPeer {
             chunk.size,
         )));
         self.late = self.late.saturating_add(1);
+        if self.fast {
+            // A peer that never answers its cancels doesn't keep growing this.
+            if self.cancelled.len() >= CANCELLED_MAX {
+                self.cancelled.clear();
+            }
+            self.cancelled.insert(*chunk);
+        }
         self.set_requests_count();
         true
     }
@@ -460,6 +475,7 @@ impl DownloadLoop {
                         unchoked: false,
                         requests: HashSet::new(),
                         late: 0,
+                        cancelled: HashSet::new(),
                         flow: Flow::new(max),
                         cursor: None,
                         retry_at: None,
@@ -975,6 +991,11 @@ impl DownloadLoop {
         let Some(p) = self.peers.get_mut(&addr) else {
             return Ok(());
         };
+        if p.cancelled.remove(&chunk) {
+            // The answer to our cancel; a request for it made since still stands.
+            p.late = p.late.saturating_sub(1);
+            return Ok(());
+        }
         if !p.requests.remove(&chunk) {
             trace!(?chunk, "reject for a request we no longer wait on");
             return Ok(());
@@ -1027,7 +1048,11 @@ impl DownloadLoop {
         };
         // A block whose request we cancelled (handed to another peer) still counts if it
         // comes first.
-        let late = if p.requests.remove(chunk) {
+        // The block answers a cancel, if one waits, else the request.
+        let late = if p.cancelled.remove(chunk) {
+            p.late = p.late.saturating_sub(1);
+            true
+        } else if p.requests.remove(chunk) {
             p.set_requests_count();
             false
         } else if p.late > 0 {
