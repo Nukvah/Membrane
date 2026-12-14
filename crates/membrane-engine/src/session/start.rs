@@ -203,6 +203,7 @@ impl Session {
                     .map(|n| Arc::new(tokio::sync::Semaphore::new(n.max(1)))),
                 membrane_peer_limit_total: opts.peer_limit_total,
                 membrane_record_swarm: opts.record_swarm,
+                membrane_no_super_seed: opts.no_super_seed,
                 client_name_and_version,
                 membrane_disable_pex: opts.disable_pex,
                 membrane_incoming_public: AtomicU64::new(0),

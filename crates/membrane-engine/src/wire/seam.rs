@@ -67,6 +67,8 @@ pub trait WireHandler: Send + Sync {
     fn on_received_message<'a>(&'a self, msg: Message<'a>) -> BoxFuture<'a, anyhow::Result<()>>;
     fn should_transmit_have(&self, id: ValidPieceIndex) -> bool;
     fn on_uploaded_bytes(&self, bytes: u32);
+    /// A block of piece data went out (after [`Self::on_uploaded_bytes`]).
+    fn on_block_sent(&self, _chunk: &ChunkInfo) {}
     /// Reads a block we send, from disk (off the async threads).
     fn read_chunk<'a>(
         &'a self,

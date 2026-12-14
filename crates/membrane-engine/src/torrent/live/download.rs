@@ -91,6 +91,11 @@ pub(crate) enum DlEvent {
         addr: SocketAddr,
         chunk: ChunkInfo,
     },
+    /// We sent it a block (only while super-seeding).
+    Sent {
+        addr: SocketAddr,
+        chunk: ChunkInfo,
+    },
     /// Its extension handshake said how many requests it takes.
     MaxWindow {
         addr: SocketAddr,
@@ -486,6 +491,14 @@ impl DownloadLoop {
                         retry_at: None,
                     },
                 );
+                // Super-seeding: a peer with nothing may never send a bitfield, and hears
+                // none from us, so offer it pieces now rather than wait on each other.
+                if let Some(ss) = &mut self.superseed {
+                    let step = ss.on_bitfield(addr, std::iter::empty(), &[], Instant::now(), |_| {
+                        false
+                    });
+                    self.super_step(step);
+                }
             }
             DlEvent::PeerGone { addr, why } => {
                 if let Some(rec) = &mut self.rec {
@@ -567,6 +580,22 @@ impl DownloadLoop {
                     if !p.interested || p.retry_at.is_some() || p.cursor.is_none() {
                         self.fill(addr)?;
                     }
+                }
+            }
+            DlEvent::Sent { addr, chunk } => {
+                if let Some(ss) = &mut self.superseed
+                    && let Some(p) = self.peers.get(&addr)
+                {
+                    let blocks = self.state.lengths.chunks_per_piece(chunk.piece_index);
+                    let step = ss.on_sent(
+                        addr,
+                        chunk.piece_index.get(),
+                        chunk.chunk_index,
+                        blocks,
+                        Instant::now(),
+                        |i| p.has(i),
+                    );
+                    self.super_step(step);
                 }
             }
             DlEvent::Choked { addr } => {
@@ -1001,8 +1030,7 @@ impl DownloadLoop {
                 let total = self.state.lengths.total_pieces();
                 for (addr, p) in &self.peers {
                     p.counters.hidden.store(false, Ordering::Relaxed);
-                    let told: HashSet<u32> = ss.told(addr).iter().copied().collect();
-                    for piece in (0..total).filter(|i| !told.contains(i) && !p.has(*i)) {
+                    for piece in (0..total).filter(|i| !ss.told(addr, *i) && !p.has(*i)) {
                         p.send(Message::Have(piece));
                     }
                 }

@@ -545,6 +545,15 @@ impl WireHandler for PeerHandler {
             .unwrap_or(false)
     }
 
+    fn on_block_sent(&self, chunk: &ChunkInfo) {
+        if self.state.is_super_seeding() {
+            self.dl(DlEvent::Sent {
+                addr: self.addr,
+                chunk: *chunk,
+            });
+        }
+    }
+
     fn on_uploaded_bytes(&self, bytes: u32) {
         let n = u64::from(bytes);
         self.counters.uploaded_bytes.fetch_add(n, Ordering::Relaxed);

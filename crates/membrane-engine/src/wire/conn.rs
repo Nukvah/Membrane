@@ -445,7 +445,7 @@ impl PeerConnection<'_> {
                             .await
                             .map_err(Error::ReadChunk)?;
 
-                        uploaded_add = Some(chunk.size);
+                        uploaded_add = Some(chunk);
                         full_len
                     }
                     WriterRequest::Disconnect(res) => {
@@ -464,8 +464,9 @@ impl PeerConnection<'_> {
                 )
                 .await?;
 
-                if let Some(uploaded_add) = uploaded_add {
-                    self.handler.on_uploaded_bytes(uploaded_add)
+                if let Some(chunk) = uploaded_add {
+                    self.handler.on_uploaded_bytes(chunk.size);
+                    self.handler.on_block_sent(&chunk);
                 }
             }
 

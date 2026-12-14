@@ -172,7 +172,9 @@ impl LiveTorrent {
             upload_tx,
             session_traffic: Some(session.traffic.clone()),
             recording: Default::default(),
-            super_seeding: std::sync::atomic::AtomicBool::new(all_had),
+            super_seeding: std::sync::atomic::AtomicBool::new(
+                all_had && !session.membrane_no_super_seed,
+            ),
         });
 
         state.spawn(

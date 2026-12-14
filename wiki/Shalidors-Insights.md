@@ -583,12 +583,18 @@ regress: `tft`, upload on the other scenarios.
 - On when a torrent starts with every piece. New connections hear "have none" (or no
   bitfield) instead of "have all".
 - Each peer is offered one piece with a HAVE: the one the fewest connected peers have, offered
-  to the fewest others. When the peer has it (its HAVE comes back, from our upload or from a
-  trade), it gets the next. Each piece a peer finishes within a second of the offer lets it
-  have one more offered at once (up to 64), one taking over 4 s halves that. One at a time
-  left a fast peer idle between pieces: in the interop swarm qBittorrent took 60 s for the
-  180 MB it gets in 2 s from a plain seed; with the window, 3.1 s (Transmission 14.2 s, was
-  15.1).
+  to the fewest others. When the peer has it, it gets the next: when we have sent it every
+  block of the piece, or its HAVE comes from a trade. Not only on its HAVE: clients don't
+  announce a piece to a peer that says it has it (a Membrane downloader stopped after one
+  piece).
+- Each piece a peer finishes within a second of the offer lets it have one more offered at
+  once (up to 64), one taking over 4 s halves that; past the first, only pieces offered to
+  nobody else. One at a time left a fast peer idle between pieces: in the interop swarm
+  qBittorrent took 60 s for the 180 MB it gets in 2 s from a plain seed; with the window,
+  3.1-3.5 s (Transmission 14.2-14.6 s, was 15.1).
+- A peer alone with us is offered pieces in order: rarity means nothing yet, and a download
+  that streams wants them so (the in-order test got them scattered).
+- `SessionOptions::no_super_seed` turns it off (the tests of plain seeding messages).
 - Off for good as soon as every piece is at some connected peer: the first copy is out.
   Each peer then gets HAVEs for the pieces it still lacks, and new connections hear "have
   all" again. With another seed in the swarm that happens as soon as its bitfield arrives,

@@ -20,6 +20,7 @@ const FAST: u8 = 0x04;
 
 const UNCHOKE: u8 = 1;
 const INTERESTED: u8 = 2;
+const HAVE: u8 = 4;
 const BITFIELD: u8 = 5;
 const REQUEST: u8 = 6;
 const PIECE: u8 = 7;
@@ -29,8 +30,10 @@ const REJECT: u8 = 0x10;
 
 /// A Membrane session on `port` with one torrent, complete (`seed`) or with nothing
 /// downloaded. Returns the info hash.
+/// A session with the torrent; a seeding one doesn't super-seed (those tests check the plain
+/// seeding messages), except the one for super-seeding.
 fn session(rt: &tokio::runtime::Runtime, base: &Path, port: u16, seed: bool) -> [u8; 20] {
-    session_and_torrent(rt, base, port, seed).0
+    session_and_torrent(rt, base, port, seed, false).0
 }
 
 fn session_and_torrent(
@@ -38,6 +41,7 @@ fn session_and_torrent(
     base: &Path,
     port: u16,
     seed: bool,
+    super_seed: bool,
 ) -> ([u8; 20], Arc<membrane_engine::torrent::Torrent>) {
     let seed_dir = base.join("seed");
     std::fs::create_dir_all(&seed_dir).unwrap();
@@ -71,6 +75,7 @@ fn session_and_torrent(
                 membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
                 disable_local_service_discovery: true,
                 ipv4_only: true,
+                no_super_seed: !super_seed,
                 listen: Some(ListenerOptions {
                     mode: ListenerMode::TcpOnly,
                     listen_addr: ([127, 0, 0, 1], port).into(),
@@ -222,6 +227,40 @@ fn a_seeder_says_have_all_and_rejects_requests_while_choked() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The only seed of a new torrent hides its pieces and offers one with a HAVE, which then
+/// comes when asked for (super-seeding).
+#[test]
+fn a_new_torrents_only_seed_offers_one_piece_at_a_time() {
+    let base = base("super");
+    let rt = runtime();
+    let info_hash = session_and_torrent(&rt, &base, 17505, true, true).0;
+
+    let (mut s, offered) = connect(17505, info_hash, true);
+    assert!(offered);
+    assert_eq!(next(&mut s).unwrap().0, HAVE_NONE, "first message");
+    send(&mut s, HAVE_NONE, &[]);
+    let piece = loop {
+        let (id, payload) = next(&mut s).unwrap();
+        if id == HAVE {
+            break u32::from_be_bytes(payload[..4].try_into().unwrap());
+        }
+    };
+    send(&mut s, INTERESTED, &[]);
+    loop {
+        let (id, _) = next(&mut s).unwrap();
+        if id == UNCHOKE {
+            break;
+        }
+    }
+    send(&mut s, REQUEST, &request(piece, 0, 16384));
+    let (id, payload) = next(&mut s).unwrap();
+    assert_eq!(id, PIECE);
+    assert_eq!(payload.len(), 8 + 16384);
+
+    std::mem::forget(rt);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn without_the_extension_the_old_messages() {
     let base = base("plain");
@@ -265,7 +304,7 @@ fn a_new_download_says_have_none() {
 fn the_peers_tab_knows_the_client_and_encryption() {
     let base = base("peers");
     let rt = runtime();
-    let (info_hash, torrent) = session_and_torrent(&rt, &base, 17504, true);
+    let (info_hash, torrent) = session_and_torrent(&rt, &base, 17504, true, false);
 
     // Peer id "-ZZ1230-starfall0001", no extension handshake.
     let (mut s, _) = connect(17504, info_hash, true);
