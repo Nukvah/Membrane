@@ -91,6 +91,7 @@ class Client:
         self.work = work
         self.args = args
         self.proc = None
+        self.up_limit = None
 
     def start(self, sources):
         """Add the torrents (paths or magnet links) and start; data already in work/dl is seeded."""
@@ -121,7 +122,8 @@ class Membrane(Client):
         self.spawn(
             [str(exe), str(self.work / "dl"), str(CLIENT_PORT), *map(str, sources)],
             stdin=subprocess.PIPE,
-            env={**os.environ, "RUST_LOG": "warn"},
+            env={**os.environ, "RUST_LOG": "warn",
+                 **({"MEMBRANE_UP_LIMIT": str(self.up_limit)} if self.up_limit else {})},
         )
 
     def stop(self):
@@ -349,7 +351,8 @@ def scenario_dir(scenario):
 
 
 def start_swarm(scenario, seed, work: Path, i=0):
-    """Starts one swarmbench; returns the process, the .torrent and the magnet link."""
+    """Starts one swarmbench; returns the process, the .torrent, the magnet link and the client's
+    upload cap the scenario sets (bytes a second, or None)."""
     # From a magnet link the client connects out: some clients take no incoming peers before
     # they have the metadata. `startin` is the same swarm with the peers connecting in, as
     # peers behind a router do.
@@ -365,7 +368,8 @@ def start_swarm(scenario, seed, work: Path, i=0):
     line = swarm.stdout.readline().split()
     if not line or line[0] != "ready":
         raise RuntimeError(f"swarm did not start: {line!r}")
-    return swarm, Path(line[1]), line[2]
+    up = next((int(x[3:]) for x in line[3:] if x.startswith("up=")), None)
+    return swarm, Path(line[1]), line[2], up
 
 
 def combine(results):
@@ -395,28 +399,30 @@ def run_once(client_cls, scenario, seed, out: Path, args):
     try:
         if scenario == "many":
             swarms = [start_swarm("small", seed, work, i) for i in range(MANY)]
-            sources = [t for _, t, _ in swarms]
+            sources = [t for _, t, _, _ in swarms]
         else:
             swarms = [start_swarm(scenario, seed, work)]
-            _, torrent, magnet = swarms[0]
+            _, torrent, magnet, _ = swarms[0]
             sources = [magnet if scenario in ("start", "startin") else torrent]
     except Exception:
-        for sw, _, _ in swarms:
+        for sw, _, _, _ in swarms:
             sw.kill()
         raise
     client = client_cls(work, args)
+    # Only Membrane takes the cap for now (MEMBRANE_UP_LIMIT); the others run uncapped.
+    client.up_limit = swarms[0][3]
     peak, cpu = 0, 0.0
     launched = time.time()
     try:
         client.start(sources)
-        while any(sw.poll() is None for sw, _, _ in swarms):
+        while any(sw.poll() is None for sw, _, _, _ in swarms):
             pids = client.pids()
             peak = max(peak, sum(pss_kib(p) for p in pids))
             cpu = max(cpu, sum(cpu_s(p) for p in pids))
             time.sleep(0.5)
     finally:
         client.stop()
-        for sw, _, _ in swarms:
+        for sw, _, _, _ in swarms:
             if sw.poll() is None:
                 sw.kill()
     results = [json.loads((work / f"swarm{i}/result.json").read_text()) for i in range(len(swarms))]

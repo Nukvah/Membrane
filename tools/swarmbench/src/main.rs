@@ -8,7 +8,7 @@
 //!                             [--client-dir DIR]
 //!
 //! `run` writes DIR/bench.torrent (made-up content from the seed), starts an HTTP tracker on
-//! 127.0.0.1 and one peer per scenario peer on 127.0.1.x, prints `ready PATH MAGNET` and waits
+//! 127.0.0.1 and one peer per scenario peer on 127.0.1.x, prints `ready PATH MAGNET [up=BYTES_S]` and waits
 //! for a client to download the torrent. The peers connect to the client, at the port it
 //! announces (Transmission won't connect to loopback addresses itself); with `--listen` the
 //! tracker hands them out and the client connects instead. Each peer serves the pieces it has,
@@ -863,7 +863,6 @@ async fn blocks(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
 
 /// A peer that wants pieces asks the client for them, rarest in the swarm first.
 async fn requester(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
-    const WINDOW: usize = 24;
     let spec = &sw.sc.peers[idx];
     if !spec.wants {
         return std::future::pending().await;
@@ -873,7 +872,7 @@ async fn requester(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
         let wake = conn.wake.notified();
         if !conn.choked.load(Ordering::Relaxed) {
             loop {
-                if conn.asked.lock().unwrap().len() >= WINDOW {
+                if conn.asked.lock().unwrap().len() >= spec.asks {
                     break;
                 }
                 // The rarest piece the client has and we lack and aren't getting.
@@ -1286,7 +1285,12 @@ async fn run(
         "magnet:?xt=urn:btih:{hex}&dn={file_name}&tr={}",
         announce.replace(':', "%3A").replace('/', "%2F")
     );
-    println!("ready {} {magnet}", torrent_path.display());
+    // The client's own upload cap, if the scenario sets one, for the runner to hand over.
+    let up_limit = sw
+        .sc
+        .client_up_limit
+        .map_or(String::new(), |l| format!(" up={}", l as u64));
+    println!("ready {} {magnet}{up_limit}", torrent_path.display());
 
     let started = Instant::now();
     let mut last_print = Instant::now();

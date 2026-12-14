@@ -7,8 +7,9 @@ in every bench scenario, not only beat the other clients. Every step below names
 it must improve and the ones it must not make worse. This document and the findings stay
 public, like the rest of `docs/engine`.
 
-**Status: in progress. Steps 1 to 8 are built, and swarm recording (6b): the recorder, the
-first real recordings, `fit`, `replay` and the first real scenario, `real-seeds`.**
+**Status: in progress. Steps 1 to 7 are built, and swarm recording (6b): the recorder, the
+first real recordings, `fit`, `replay` and the real scenarios `real-seeds` and `real-tft`,
+with the upload fix `real-tft` found (7b). Next: step 8.**
 
 ## Where the engine stands
 
@@ -535,6 +536,38 @@ The largest gap (248 %). `tft`'s best (21 s) is reachable: 20 KiB/s to each of 2
 
 Must improve: `tft` (target under 25 %, both variants from step 2). Must not regress: `seeder`,
 `mixed`, `rare`.
+
+### 7b. Upload to the peers that give back (done)
+
+Found by the first recording of a real swarm among leechers (4 GB, 2 seeds and 26 leechers
+on the tracker, upload capped at 2.4 MiB/s in the app). Two partial peers sent us most of the
+torrent. We uploaded 1.15 GB, but about half went to peers that sent us next to nothing, while
+the second-biggest source got 28 MiB from us and choked us four times for about 10 s.
+
+The cause was the upload queue: one queue per torrent, first come first served, behind the
+cap. A peer that keeps 2000 requests open fills it, and everyone else's blocks wait behind
+seconds of its data. Choking decides who may ask, not who gets the bandwidth.
+
+Now each peer has its own queue, and the next block goes by weighted fair queueing: a peer's
+weight is an even share (a quarter of the upload, split among the peers asking) plus the rest
+in proportion to what it sent us over about the last 10 s. While seeding nobody sends, so
+every peer gets the same share. Blocks for a peer we have choked are refused at once,
+without waiting for (and using up) the cap. Without a cap every block goes at once, as before.
+
+`real-tft` (new in the gate) is shaped on that recording, at a quarter of its speeds: one fast
+partial peer with half the pieces, one partner behind a 400 ms round trip, a slow seed, four
+small traders, and three peers with 250 requests open that never unchoke us. The partners
+choke the client whenever it gives them too little over 10 s. Membrane is capped at
+600 KiB/s up.
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| before (one queue) | 136.8 s | 158.7 s | 147.2 s |
+| after | 84.9 s | 90.9 s | 94.3 s |
+
+Its best (59.6 s) adds up every peer's speed and ignores which pieces each has. After the
+fix every peer sends at its full speed for nearly the whole run (the fast peer runs out of
+pieces to give at about 45 s), so the gap left is the bound's, not the client's.
 
 ### 8. First seed: each piece once
 
