@@ -19,6 +19,10 @@
 //! overriding the limits in Settings (local swarm testing).
 //! Set `MEMBRANE_THEME=light` or `dark` to override the theme setting.
 //!
+//! Hidden: `--record-swarm` (or `MEMBRANE_RECORD=1`) records how the swarm of each
+//! downloading torrent behaves, with no addresses or names, into `recordings` in the state
+//! folder, to fit the engine bench to real swarms (see `membrane_engine::record`).
+//!
 //! Settings are kept in `settings.toml` (see `settings::default_path`); with `--state DIR`
 //! they are kept in that folder instead, and `--no-state` keeps nothing.
 
@@ -113,6 +117,7 @@ fn main() -> anyhow::Result<()> {
     // Kept for a restart: where this run keeps its things.
     let mut relaunch_args: Vec<String> = Vec::new();
     let mut open_import: Option<import::Client> = None;
+    let mut record_swarm = std::env::var("MEMBRANE_RECORD").is_ok_and(|v| v == "1");
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -134,6 +139,10 @@ fn main() -> anyhow::Result<()> {
                 settings_path = None;
             }
             "--background" => background = true,
+            "--record-swarm" => {
+                record_swarm = true;
+                relaunch_args.push(a.clone());
+            }
             "--quit" => quit = true,
             // The updater started this one: wait for the old one to be gone.
             "--after-update" => after_update = true,
@@ -195,7 +204,14 @@ fn main() -> anyhow::Result<()> {
             env_limit("MEMBRANE_DOWN_LIMIT"),
             env_limit("MEMBRANE_UP_LIMIT"),
         ),
+        record_swarm: record_swarm
+            .then(|| state.clone().or_else(paths::state_dir))
+            .flatten()
+            .map(|d| d.join("recordings")),
     };
+    if let Some(d) = &base.record_swarm {
+        tracing::info!("recording swarms into {}", d.display());
+    }
     let engine = Rc::new(Engine::start(base.options(&store.settings))?);
     // Saved torrents come back in the background; the log says when they're all in.
     step("engine up");
@@ -782,6 +798,8 @@ struct EngineBase {
     initial_peers: Vec<std::net::SocketAddr>,
     /// `MEMBRANE_DOWN_LIMIT` / `MEMBRANE_UP_LIMIT`, which win over Settings.
     env_limits: (Option<NonZeroU32>, Option<NonZeroU32>),
+    /// `--record-swarm`: where swarm recordings go.
+    record_swarm: Option<PathBuf>,
 }
 
 impl EngineBase {
@@ -798,6 +816,7 @@ impl EngineBase {
         let mut o = EngineOptions::new(self.folder(s));
         o.state_dir = self.state.as_ref().map(|d| d.join("session"));
         o.initial_peers = self.initial_peers.clone();
+        o.record_swarm = self.record_swarm.clone();
         o.peers_per_torrent = s.connections.per_torrent as usize;
         o.peers_total = s.connections.total as usize;
         o.listen_port = (s.network.port != 0).then_some(s.network.port);

@@ -248,6 +248,19 @@ between two runs of one seed when the baseline was recorded, at least 2 % and 0.
 counts as worse past +10 % of the baseline's peak PSS, and the load test past +10 % or at
 90 MB. An engine PR that moves a scenario on purpose records the new baseline on its branch.
 
+## Swarm recordings
+
+Membrane started with `--record-swarm` (or `MEMBRANE_RECORD=1`) records how the swarm of each
+downloading torrent behaves, with no addresses or names, to fit bench scenarios to real swarms
+(see [Shalidor's Insights](Shalidors-Insights.md), step 6b). The bench's Membrane does it with
+`MEMBRANE_RECORD=DIR`. To read one:
+
+```sh
+cargo run -p swarmbench -- dump FILE.mbsr
+```
+
+Recordings of real swarms stay private; only scenarios fitted from them go in the repository.
+
 `best_possible_s` now also counts one round trip to the quickest peer there at the start: no
 client gets its first block sooner. The line-only figure is kept as `best_line_s`.
 

@@ -33,6 +33,7 @@ use tracing::{debug, error, info_span, trace, warn};
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::picker::{Pick, PickRequest, PiecePicker};
 use crate::pieces::Written;
+use crate::record::format::Flag;
 use crate::wire::Error;
 use crate::wire::WriterRequest;
 use crate::wire::msg::{Message, Request};
@@ -51,10 +52,18 @@ pub(crate) enum DlEvent {
         counters: Arc<PeerCountersAtomic>,
         /// Both sides offered the fast extension.
         fast: bool,
+        /// What it is, for swarm recordings: `crate::record::format::PEER_*`.
+        flags: u8,
     },
-    /// The connection ended.
+    /// The connection ended; `why` is a `crate::record::LEFT_*`.
     PeerGone {
         addr: SocketAddr,
+        why: u8,
+    },
+    /// Dialing a peer failed before the handshake (`crate::record::DIAL_*`). Sent only
+    /// while the swarm is recorded.
+    DialFailed {
+        why: u8,
     },
     /// Its pieces: a bitfield, "have all"/"have none", or an empty one when its first
     /// message was something else (BEP 3 lets a peer with nothing send no bitfield).
@@ -114,9 +123,10 @@ pub(crate) enum DlEvent {
         order: Vec<usize>,
         first: usize,
     },
-    /// A peer to dial, new or not needed before.
+    /// A peer to dial: new (where we heard of it), or not needed before (`None`).
     Connect {
         addr: SocketAddr,
+        source: Option<crate::torrent::info::PeerSource>,
     },
     /// A peer whose connection failed: dial it again after its backoff.
     Reconnect {
@@ -355,6 +365,8 @@ pub(crate) struct DownloadLoop {
     /// Pieces in flight changed since they were last published.
     inflight_changed: bool,
     inflight_published: Instant,
+    /// The swarm recording, if one runs (`crate::record`).
+    rec: Option<crate::record::Recorder>,
 }
 
 impl DownloadLoop {
@@ -381,11 +393,13 @@ impl DownloadLoop {
             first_files,
             inflight_changed: false,
             inflight_published: Instant::now(),
+            rec: None,
         }
     }
 
     pub(crate) async fn run(mut self) -> crate::wire::Result<()> {
         self.finished = self.state.is_finished();
+        self.start_recording();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut housekeeping = tokio::time::interval(HOUSEKEEPING);
@@ -403,7 +417,10 @@ impl DownloadLoop {
                     }
                 }
                 _ = tick.tick() => self.on_tick()?,
-                _ = housekeeping.tick() => self.on_housekeeping(),
+                _ = housekeeping.tick() => {
+                    self.record_second();
+                    self.on_housekeeping();
+                }
                 _ = choke.tick() => self.choke_round(true),
             }
         }
@@ -416,7 +433,16 @@ impl DownloadLoop {
                 tx,
                 counters,
                 fast,
+                flags,
             } => {
+                if let Some(rec) = &mut self.rec {
+                    let source = self
+                        .state
+                        .peers
+                        .with_peer(addr, |p| p.source)
+                        .unwrap_or_default();
+                    rec.peer_up(addr, source, flags);
+                }
                 let max = self.state.max_request_window();
                 counters.asked.store(0, Ordering::Relaxed);
                 counters.unchoked.store(false, Ordering::Relaxed);
@@ -440,7 +466,10 @@ impl DownloadLoop {
                     },
                 );
             }
-            DlEvent::PeerGone { addr } => {
+            DlEvent::PeerGone { addr, why } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.peer_gone(addr, why);
+                }
                 if let Some(p) = self.peers.remove(&addr) {
                     p.counters.asked.store(0, Ordering::Relaxed);
                     let released = self.picker.release_peer(addr);
@@ -458,7 +487,15 @@ impl DownloadLoop {
                     }
                 }
             }
+            DlEvent::DialFailed { why } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.dial_failed(why);
+                }
+            }
             DlEvent::Bitfield { addr, bitfield } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.pieces(addr, bitfield.iter().by_vals());
+                }
                 if let Some(p) = self.peers.get_mut(&addr) {
                     p.bitfield = bitfield;
                     p.known = true;
@@ -466,6 +503,9 @@ impl DownloadLoop {
                 }
             }
             DlEvent::Have { addr, piece } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.have(addr, piece, self.state.published.has(piece));
+                }
                 let total = self.state.lengths.total_pieces() as usize;
                 if let Some(p) = self.peers.get_mut(&addr) {
                     if p.bitfield.is_empty() {
@@ -481,16 +521,38 @@ impl DownloadLoop {
                     }
                 }
             }
-            DlEvent::Choked { addr } => self.on_choked(addr)?,
-            DlEvent::Interest { addr, interested } => self.on_interest(addr, interested),
+            DlEvent::Choked { addr } => {
+                self.record_flag(addr, Flag::ChokedUs);
+                self.on_choked(addr)?;
+            }
+            DlEvent::Interest { addr, interested } => {
+                self.record_flag(
+                    addr,
+                    if interested {
+                        Flag::Interested
+                    } else {
+                        Flag::NotInterested
+                    },
+                );
+                self.on_interest(addr, interested);
+            }
             DlEvent::Unchoked { addr } => {
+                self.record_flag(addr, Flag::UnchokedUs);
                 if let Some(p) = self.peers.get_mut(&addr) {
                     p.choked = false;
                     self.fill(addr)?;
                 }
             }
-            DlEvent::Reject { addr, chunk } => self.on_reject(addr, chunk)?,
+            DlEvent::Reject { addr, chunk } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.reject(addr);
+                }
+                self.on_reject(addr, chunk)?;
+            }
             DlEvent::MaxWindow { addr, max } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.reqq(addr, max);
+                }
                 if let Some(p) = self.peers.get_mut(&addr) {
                     let max = max.min(self.state.max_request_window());
                     p.flow.max_window = max;
@@ -498,6 +560,9 @@ impl DownloadLoop {
                 }
             }
             DlEvent::Block { addr, chunk, reply } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.block(addr, &chunk);
+                }
                 let r = self.on_block(addr, &chunk)?;
                 let _ = reply.send(r);
                 if r.is_ok() {
@@ -515,7 +580,12 @@ impl DownloadLoop {
                 elapsed,
                 blocks,
             } => self.on_checked(piece, result, elapsed, blocks)?,
-            DlEvent::Connect { addr } => {
+            DlEvent::Connect { addr, source } => {
+                if let Some(rec) = &mut self.rec
+                    && let Some(source) = source
+                {
+                    rec.found(source);
+                }
                 self.dial.push_back(addr);
                 self.dial_queued();
             }
@@ -538,6 +608,123 @@ impl DownloadLoop {
             }
         }
         Ok(())
+    }
+
+    /// Starts recording the swarm if the session records and the torrent downloads.
+    fn start_recording(&mut self) {
+        use crate::record::{Recorder, RecordingStart, format as f};
+        if self.finished {
+            return;
+        }
+        let Some(session) = self.state.shared.session.upgrade() else {
+            return;
+        };
+        let Some(dir) = session.membrane_record_swarm.clone() else {
+            return;
+        };
+        let published = &self.state.published;
+        let count = |b: crate::pieces::Bits| u32::try_from(b.count_ones()).unwrap_or(u32::MAX);
+        let m = &self.state.shared.membrane;
+        let mut flags = 0;
+        for (on, bit) in [
+            (m.from_magnet.load(Ordering::Relaxed), f::FLAG_MAGNET),
+            (session.listen_addr().is_some(), f::FLAG_LISTENING),
+            (session.get_dht().is_some(), f::FLAG_DHT),
+            (!session.membrane_disable_pex, f::FLAG_PEX),
+            (session.has_lsd(), f::FLAG_LSD),
+            (m.sequential(), f::FLAG_SEQUENTIAL),
+        ] {
+            if on {
+                flags |= bit;
+            }
+        }
+        self.rec = Recorder::start(
+            &dir,
+            RecordingStart {
+                piece_len: self.state.lengths.default_piece_length(),
+                pieces: self.state.lengths.total_pieces(),
+                flags,
+                have: count(published.have_bits()),
+                wanted: count(published.selected_bits()),
+                app_version: crate::identity::version_of(session.client_name_and_version()),
+            },
+        );
+        self.state
+            .recording
+            .store(self.rec.is_some(), Ordering::Relaxed);
+    }
+
+    /// Once a second while recording: samples, and the end of the recording.
+    fn record_second(&mut self) {
+        use crate::record::{PeerNow, TrackerNow};
+        let Some(rec) = &mut self.rec else {
+            return;
+        };
+        let peers: Vec<PeerNow> = self
+            .peers
+            .iter()
+            .map(|(addr, p)| PeerNow {
+                addr: *addr,
+                choked: p.choked,
+                asked: p.requests.len(),
+                rate: p.flow.rate,
+                fetched: p.counters.fetched_bytes.load(Ordering::Relaxed),
+                uploaded: p.counters.uploaded_bytes.load(Ordering::Relaxed),
+            })
+            .collect();
+        let trackers: Vec<TrackerNow> = self
+            .state
+            .shared
+            .membrane
+            .tracker_report
+            .snapshot()
+            .iter()
+            .map(|t| TrackerNow {
+                answers: t.answers,
+                seeds: t.seeders.unwrap_or(0),
+                leechers: t.leechers.unwrap_or(0),
+                peers: t.peers,
+                interval_s: u32::try_from(t.interval.as_secs()).unwrap_or(u32::MAX),
+            })
+            .collect();
+        let session = self.state.shared.session.upgrade();
+        let cap = |a: Option<NonZeroU32>, b: Option<NonZeroU32>| match (a, b) {
+            (Some(a), Some(b)) => a.min(b).get(),
+            (Some(x), None) | (None, Some(x)) => x.get(),
+            (None, None) => 0,
+        };
+        let mine = self.state.shared.membrane.traffic.limits();
+        let all = self
+            .state
+            .session_traffic
+            .as_ref()
+            .map(|t| t.limits())
+            .unwrap_or_default();
+        let to_u32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let limits = [
+            cap(mine.download_bps, all.download_bps),
+            cap(mine.upload_bps, all.upload_bps),
+            to_u32(self.state.shared.options.peer_limit.unwrap_or(0)),
+            to_u32(
+                session
+                    .as_ref()
+                    .and_then(|s| s.membrane_peer_limit_total)
+                    .unwrap_or(0),
+            ),
+        ];
+        let incoming = session.as_ref().map_or(0, |s| {
+            u32::try_from(s.membrane_incoming_public()).unwrap_or(u32::MAX)
+        });
+        if !rec.second(&peers, &trackers, limits, incoming) {
+            self.rec = None;
+            self.state.recording.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn record_flag(&mut self, addr: SocketAddr, flag: Flag) {
+        if let Some(rec) = &mut self.rec {
+            rec.flag(addr, flag);
+        }
     }
 
     /// Dials queued peers while there are connection slots (the torrent's and the session's).
@@ -616,7 +803,17 @@ impl DownloadLoop {
                     chunk.offset,
                     chunk.size,
                 )));
+                if let Some(rec) = &mut self.rec {
+                    rec.asked(addr, &chunk);
+                }
             }
+        }
+        if let Some(rec) = &mut self.rec {
+            rec.tick(
+                self.peers
+                    .iter()
+                    .map(|(a, p)| (*a, p.choked, p.requests.len(), p.flow.rate)),
+            );
         }
         let now = Instant::now();
         let due: Vec<SocketAddr> = self
@@ -656,6 +853,9 @@ impl DownloadLoop {
         for (addr, p) in &self.peers {
             if !p.peer_interested && p.known && p.bitfield.count_ones() == total {
                 debug!(?addr, "nothing left to do, neither of us is interested");
+                if let Some(rec) = &mut self.rec {
+                    rec.dropping(*addr, false);
+                }
                 let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
             }
         }
@@ -701,6 +901,9 @@ impl DownloadLoop {
                 ?addr,
                 "dropping a peer that gives and takes nothing, to make room"
             );
+            if let Some(rec) = &mut self.rec {
+                rec.dropping(addr, false);
+            }
             let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
         }
         let unchoke: HashSet<SocketAddr> = decision.unchoke.into_iter().collect();
@@ -711,6 +914,16 @@ impl DownloadLoop {
             }
             p.unchoked = want;
             p.counters.unchoked.store(want, Ordering::Relaxed);
+            if let Some(rec) = &mut self.rec {
+                rec.flag(
+                    *addr,
+                    if want {
+                        Flag::WeUnchoke
+                    } else {
+                        Flag::WeChoke
+                    },
+                );
+            }
             p.send(if want {
                 Message::Unchoke
             } else {
@@ -975,10 +1188,16 @@ impl DownloadLoop {
                     self.blame(index, &earlier, blocks.as_deref());
                 }
                 trace!(piece = index, "successfully downloaded and verified");
+                if let Some(rec) = &mut self.rec {
+                    rec.piece_done(index);
+                }
                 self.state.on_piece_verified(piece, &verified);
                 self.state.transmit_haves(piece);
                 if !self.finished && self.state.is_finished() {
                     self.finished = true;
+                    if let Some(rec) = &mut self.rec {
+                        rec.finished();
+                    }
                     // Not interested in anyone any more.
                     let addrs: Vec<SocketAddr> = self.peers.keys().copied().collect();
                     for a in addrs {
@@ -1004,6 +1223,11 @@ impl DownloadLoop {
                         .collect();
                     self.suspects.insert(piece, noted);
                 }
+                if let Some(rec) = &mut self.rec {
+                    for w in &writers {
+                        rec.bad_data(*w, false);
+                    }
+                }
                 self.state.pieces()?.piece_failed(piece);
                 self.picker.single_source(index);
                 self.wake_idle();
@@ -1018,6 +1242,10 @@ impl DownloadLoop {
                 );
                 self.state.pieces()?.piece_failed(piece);
                 if let Some(addr) = addr {
+                    if let Some(rec) = &mut self.rec {
+                        rec.bad_data(addr, true);
+                        rec.dropping(addr, true);
+                    }
                     self.state.on_bad_piece_from(addr.ip());
                     if let Some(p) = self.peers.get(&addr) {
                         let _ = p.tx.send(WriterRequest::Disconnect(Err(anyhow::anyhow!(
@@ -1064,6 +1292,10 @@ impl DownloadLoop {
             "found who sent the bad blocks of a piece from several peers"
         );
         for addr in blamed {
+            if let Some(rec) = &mut self.rec {
+                rec.bad_data(addr, true);
+                rec.dropping(addr, true);
+            }
             self.state.on_bad_piece_from(addr.ip());
             if let Some(p) = self.peers.get(&addr) {
                 let _ = p.tx.send(WriterRequest::Disconnect(Err(anyhow::anyhow!(
@@ -1162,11 +1394,16 @@ impl DownloadLoop {
                 c.asked += 1;
             }
             match at {
-                None => p.send(Message::Request(Request::new(
-                    piece.get(),
-                    chunk.offset,
-                    chunk.size,
-                ))),
+                None => {
+                    p.send(Message::Request(Request::new(
+                        piece.get(),
+                        chunk.offset,
+                        chunk.size,
+                    )));
+                    if let Some(rec) = &mut self.rec {
+                        rec.asked(addr, &chunk);
+                    }
+                }
                 Some(at) => {
                     self.paced.push_back((at, addr, chunk));
                     return Ok(());

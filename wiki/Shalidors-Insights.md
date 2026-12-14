@@ -7,7 +7,8 @@ in every bench scenario, not only beat the other clients. Every step below names
 it must improve and the ones it must not make worse. This document and the findings stay
 public, like the rest of `docs/engine`.
 
-**Status: in progress. Steps 1 to 8 are built; the swarm recording (6b) is next.**
+**Status: in progress. Steps 1 to 8 are built, and the swarm recorder (6b, part 1); the
+first real recording is next.**
 
 ## Where the engine stands
 
@@ -270,7 +271,57 @@ passes with encryption allowed and required.
 
 ### 6b. Swarm recording
 
-**Status: plan approved, not built yet.**
+**Status: part 1 built (the recorder, the format and `swarmbench dump`). Next: the first real
+recording, then `replay` and `fit`.**
+
+What part 1 built:
+
+- `crates/membrane-engine/src/record/`: `format.rs` (the file format, plain `std`, which
+  `tools/swarmbench` builds in too) and the `Recorder`, which the download loop calls for each
+  event while a recording runs. With recording off the loop holds no recorder, and each hook
+  is one `if`.
+- `membrane --record-swarm` or `MEMBRANE_RECORD=1` (app); `MEMBRANE_RECORD=DIR` for the
+  bench's `interop_peer`. Recordings go to `recordings` in the state folder
+  (`%APPDATA%\Membrane\recordings`, `~/.local/share/membrane/recordings`).
+- `swarmbench dump FILE`: the recording as text, one line per record.
+- Tests: every record and the header read back; piece sets pick the smallest form; a
+  recording holds no address or port of its peers; a recording cut short (Membrane killed)
+  reads up to its last flush; a busy recording turns lean past 1 MB an hour.
+
+Checked on the bench (`MEMBRANE_RECORD=/tmp/recs bench.py --clients membrane`): `mixed`
+recorded 37 peers (3 seeds, 33 partial peers with their piece counts, the watcher with
+nothing), the late joins and early leaves, speeds and round trips, all 512 pieces done;
+`rough` its stalls (16 stalls, 15 recoveries), the corrupt peer's bad data and its ban;
+`tft` the HAVEs of the trading peers and our unchokes. 4 to 12 kB a recording (40 s).
+
+Bench (gate, recording off): every scenario the same as before (`rare` 42.8 s, `mixed` 42.9,
+`slowtail` 12.0, `tft` 21.6, `start` 36.1, `startin` 36.1, `rough` 46.3, `many` 16.3,
+`seeder` 45.8 within its band), load test 13.4 MB. With recording on, every time the same
+too; `rough` came out slower in the gate's single run, but 6 runs each way, on and off, gave
+the same times (45.3 to 48.5 s on, 44.4 to 48.4 s off), so that was its usual spread. Memory
+with recording on: about 0.8 MiB once per Membrane (the compressor's code and its buffer while
+it writes), and little per torrent (`many`'s 40 recordings at once: 13.8 MiB, against 13.1 to
+13.7 off). The first build kept a live compressor per recording (12 MiB more for `many`); now
+records wait in memory and each 30 s write is one zstd frame of its own, about as small.
+
+Where it differs from the plan below, and why:
+
+- Speeds are one byte in steps of about 6.8 %, not 3 %: 3 % steps from 1 KiB/s to
+  10 GiB/s need over 500 values. 6.8 % still reads finer than the 6 % change that writes a
+  sample.
+- The switch to lean mode is a record at the time it happens, not a header flag (the header
+  is written first), so the bench also knows when.
+- A peer that comes back is written with its whole piece set in the smallest form, not as
+  the change from before: keeping every departed peer's set would cost more memory than the
+  bytes it saves.
+- New peer addresses are counted per minute for every source (tracker, DHT, peer exchange,
+  local, given), not only the DHT.
+- Whether incoming peers could reach us: the header says whether a port listens, and the
+  end record how many peers from the internet had connected by then (none behind CGNAT).
+- A stall also gets a record when the peer sends again (how long it stalled).
+- Only torrents that download are recorded: one already finished when it starts is not.
+- Compression: one zstd frame (level 3) per 30 s write instead of one long stream with a
+  256 KiB window, so no compressor stays in memory between writes.
 
 A hidden recording mode in Membrane, so the bench swarms can be built from real swarms instead
 of guessed ones. It is turned on during a normal download, so it costs no extra data. It
@@ -285,7 +336,8 @@ so the recorder is one call per event there and touches nothing else.
 #### Turning it on
 
 - Hidden: nothing in the window or the settings. Start Membrane with `--record-swarm` (or set
-  `MEMBRANE_RECORD=1`); every torrent that downloads while it runs is recorded.
+  `MEMBRANE_RECORD=1`); every torrent that downloads while it runs is recorded. Membrane must
+  not be running already: a second start only hands its links to the running one.
 - One file per torrent per run, in a `recordings` folder next to the log
   (`%APPDATA%\Membrane\recordings` on Windows, `~/.local/share/membrane/recordings` on Debian),
   named by a random number, not the torrent.

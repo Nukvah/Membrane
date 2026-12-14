@@ -108,6 +108,9 @@ pub struct TrackerStatus {
     pub leechers: Option<u32>,
     /// Peers handed out in the last answer.
     pub peers: u32,
+    /// Answers so far, and the interval the last one asked for (for swarm recordings).
+    pub answers: u32,
+    pub interval: Duration,
     /// When it will be asked again.
     pub next_announce: Option<Instant>,
 }
@@ -151,6 +154,8 @@ impl TrackerReport {
                 seeders: None,
                 leechers: None,
                 peers: 0,
+                answers: 0,
+                interval: Duration::ZERO,
                 next_announce: None,
             }),
         }
@@ -174,6 +179,8 @@ impl TrackerReport {
             t.seeders = Some(seeders);
             t.leechers = Some(leechers);
             t.peers = u32::try_from(peers).unwrap_or(u32::MAX);
+            t.answers = t.answers.wrapping_add(1);
+            t.interval = next;
             t.next_announce = Some(Instant::now() + next);
         })
     }

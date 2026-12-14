@@ -127,6 +127,11 @@ class Membrane(Client):
     def stop(self):
         if self.proc and self.proc.stdin:
             self.proc.stdin.close()
+            # Closing stdin lets it quit on its own (and end a swarm recording properly).
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
         super().stop()
 
 

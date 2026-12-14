@@ -26,6 +26,7 @@ pub mod identity;
 pub mod meta;
 pub mod picker;
 pub mod pieces;
+pub mod record;
 pub mod session;
 pub mod storage;
 pub mod store;
