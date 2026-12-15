@@ -11,9 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_engine::bt::{ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::bt::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::storage::StorageFactoryExt;
 
 const SIZE: usize = 512 * 1024;
 const FAST: u8 = 0x04;

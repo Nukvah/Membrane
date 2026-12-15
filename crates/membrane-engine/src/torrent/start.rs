@@ -11,8 +11,8 @@ use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace, warn};
 
-use crate::bt::storage::check::CheckPaused;
 use crate::session::Session;
+use crate::storage::check::CheckPaused;
 use crate::tasks::spawn_with_cancel;
 
 use super::{CheckKind, CheckingTorrent, Control, LiveTorrent, Torrent, TorrentState};

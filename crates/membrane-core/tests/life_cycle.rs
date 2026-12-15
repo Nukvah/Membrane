@@ -12,12 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_engine::bt::{
-    ListenerMode, ListenerOptions,
-    storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage},
-};
+use membrane_engine::bt::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::storage::{
+    BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage,
+};
 use membrane_engine::torrent::Torrent;
 use membrane_engine::torrent::TorrentMetadata;
 use membrane_engine::torrent::TorrentShared;
@@ -213,12 +213,11 @@ impl TorrentStorage for Flaky {
 struct FlakyFactory(Arc<AtomicBool>, Arc<AtomicU64>);
 
 impl StorageFactory for FlakyFactory {
-    type Storage = Box<dyn TorrentStorage>;
     fn create(
         &self,
         shared: &TorrentShared,
         metadata: &TorrentMetadata,
-    ) -> anyhow::Result<Self::Storage> {
+    ) -> anyhow::Result<Box<dyn TorrentStorage>> {
         Ok(Box::new(Flaky {
             inner: files().create(shared, metadata)?,
             fail: self.0.clone(),

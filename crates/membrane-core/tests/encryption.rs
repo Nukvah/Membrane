@@ -5,9 +5,10 @@
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration, time::Instant};
 
 use membrane_core::{Encryption, Engine, EngineOptions, Status};
-use membrane_engine::bt::{ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::bt::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{Session, SessionOptions};
+use membrane_engine::storage::StorageFactoryExt;
 
 const SIZE: usize = 3 * 1024 * 1024;
 

@@ -6,12 +6,17 @@
 //! Files are opened only while they are used: closed when the torrent pauses, when a file
 //! completes (reads reopen it read-only) and after 30 s unused, so other programs can open,
 //! move or delete them. A file another program deleted or changed stops the torrent with
-//! [`OutsideChange`](crate::bt::storage::OutsideChange) instead of being recreated. Renamed
+//! [`OutsideChange`] instead of being recreated. Renamed
 //! files are opened under their new name. Files are sparse unless pre-allocation is on.
 
 pub mod check;
 mod file;
 mod io;
+mod seam;
+
+pub use seam::{
+    BoxStorageFactory, OutsideChange, StorageFactory, StorageFactoryExt, TorrentStorage,
+};
 
 use std::{
     collections::HashMap,
@@ -21,7 +26,6 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage};
 use crate::torrent::TorrentMetadata;
 use crate::torrent::TorrentShared;
 use anyhow::Context;
@@ -37,15 +41,17 @@ pub struct FileStorageFactory {
 }
 
 impl StorageFactory for FileStorageFactory {
-    type Storage = FileStorage;
-
-    fn create(&self, shared: &TorrentShared, _: &TorrentMetadata) -> anyhow::Result<FileStorage> {
-        Ok(FileStorage {
+    fn create(
+        &self,
+        shared: &TorrentShared,
+        _: &TorrentMetadata,
+    ) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        Ok(Box::new(FileStorage {
             folder: shared.output_folder().to_owned(),
             files: Vec::new(),
             preallocate: self.preallocate,
             renamed: HashMap::new(),
-        })
+        }))
     }
 
     fn clone_box(&self) -> BoxStorageFactory {

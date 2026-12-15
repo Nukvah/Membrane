@@ -14,8 +14,8 @@ use parking_lot::Mutex;
 use size_format::SizeFormatterBinary as SF;
 use tracing::{info, warn};
 
-use crate::bt::storage::check::{CheckContext, TorrentChecker};
 use crate::pieces::{PieceMap, selected_pieces};
+use crate::storage::check::{CheckContext, TorrentChecker};
 use crate::store::have::{BoxHaveBits, HaveStore};
 
 use super::{PausedTorrent, TorrentMetadata, TorrentShared};

@@ -14,9 +14,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use membrane_core::{Engine, EngineOptions, PeerSource, Status, Want};
-use membrane_engine::bt::{ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::bt::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::storage::StorageFactoryExt;
 use membrane_engine::traffic::LimitsConfig;
 
 const SIZE: usize = 4 * 1024 * 1024;

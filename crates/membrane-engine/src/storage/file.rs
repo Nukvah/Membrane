@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use crate::bt::storage::OutsideChange;
+use crate::storage::OutsideChange;
 use anyhow::Context;
 use parking_lot::{MappedRwLockReadGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -241,7 +241,7 @@ impl TorrentFile {
 mod tests {
     use std::time::Duration;
 
-    use crate::bt::storage::OutsideChange;
+    use crate::storage::OutsideChange;
     use tempfile::TempDir;
 
     use super::TorrentFile;

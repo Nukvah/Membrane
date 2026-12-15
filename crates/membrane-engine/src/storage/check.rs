@@ -6,12 +6,51 @@
 //! all); one wrong piece and the saved progress is thrown away. Without saved progress, or
 //! after that, every piece is hashed.
 
-use std::sync::atomic::Ordering;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
-use crate::bt::storage::check::{CheckContext, TorrentChecker};
+use super::TorrentStorage;
 use crate::meta::FileInfos;
 use crate::meta::sha1::Sha1;
+use crate::pieces::{BF, BS};
+use crate::torrent::TorrentMetadata;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
+
+/// What a check works on.
+pub struct CheckContext<'a> {
+    pub metadata: &'a TorrentMetadata,
+    pub files: &'a dyn TorrentStorage,
+    /// The torrent's folder.
+    pub output_folder: &'a Path,
+    /// Files the user renamed: file index → path inside `output_folder`.
+    pub renamed: &'a HashMap<usize, PathBuf>,
+    /// Bytes checked so far, shown as progress while the torrent checks.
+    pub checked_bytes: &'a AtomicU64,
+    /// Set when the torrent is paused: a full check then stops with [`CheckPaused`].
+    pub pause_requested: &'a AtomicBool,
+}
+
+/// What a full check stops with when the torrent is paused during it.
+#[derive(Debug, thiserror::Error)]
+#[error("initial check paused")]
+pub struct CheckPaused;
+
+/// Checks a torrent's files as it starts. Every call blocks, on a blocking thread.
+pub trait TorrentChecker: Send + Sync {
+    /// Saved progress says the `have` pieces are done: fail ("files missing: …") if a file
+    /// holding any of them is gone or empty, instead of quietly downloading it again.
+    fn ensure_files_present(&self, cx: &CheckContext<'_>, have: &BS) -> anyhow::Result<()>;
+
+    /// Hashes a sample of the `have` pieces; false if any is wrong and the saved progress
+    /// can't be trusted.
+    fn spot_check(&self, cx: &CheckContext<'_>, have: &BS) -> bool;
+
+    /// Hashes every piece; the ones complete and correct.
+    fn full_check(&self, cx: &CheckContext<'_>) -> anyhow::Result<BF>;
+}
 
 /// Pieces sampled at most when checking saved progress, besides one per file.
 const SPOT_CHECKS: usize = 64;
@@ -68,7 +107,7 @@ impl TorrentChecker for Checker {
         let mut reader = PieceReader::new(cx);
         for piece in 0..count {
             if cx.pause_requested.load(Ordering::Relaxed) {
-                return Err(crate::bt::storage::check::CheckPaused.into());
+                return Err(CheckPaused.into());
             }
             have.set(piece, reader.piece_is_good(piece));
             cx.checked_bytes
