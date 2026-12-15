@@ -771,6 +771,16 @@ example keeps it measured.
   uTP still come from librqbit crates), the notices stay where the code is.
 - Docs: how the engine is built, in `docs/engine`.
 
+**Done.** The race (every scenario, seeds 1-5, against v0.1.0 and seven other engines) is on
+[Engine race](Engine-race.md#end-of-shalidors-insights-2026-12-15): Membrane fastest or level
+in every scenario, 7-15 MiB throughout. The real-swarm check: a 795 MB installer in 232 s at
+3.4 MB/s (cap 4 MB/s), peak 13.6 MiB, as the bench's load test says. `bt/` is gone; the
+librqbit notice is `crates/membrane-engine/LICENSE-librqbit` for the files still derived from
+it. The engine's map is `docs/engine/README.md`.
+
+Left for later: the real download stalled twice early on (6 s and 12 s) while a build ran on
+the same machine; `realswarm.py` doesn't log peers, so whether those were Membrane's is open.
+
 ## After Shalidor's Insights
 
 - **DHT** (BEP 5) and **uTP** (BEP 29, with LEDBAT): the last librqbit crates. Both need a

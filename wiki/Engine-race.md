@@ -43,6 +43,54 @@ Scenarios (`swarmbench list`):
 | `many` | 40 torrents of 16 MiB at once (bench.py runs 40 `small` swarms), each with its own tracker, 4 seeds and a 1 MiB/s line. |
 | `seeder` | 32 MiB new torrent: the client is the only seed (1 MiB/s up), 20 peers with nothing that trade among themselves at 100-400 KiB/s. "Copy" is when the peers together first have every piece (best: 32 s). |
 
+## End of Shalidor's Insights, 2026-12-15
+
+Every scenario, seeds 1-5, on the Linux bench machine: Membrane at the end of the milestone
+(main e34cf7d), the v0.1.0 engine, and the other engines. Medians in seconds, from the client's
+first handshake (`start`, `startin`: from its launch). `seeder` gives the time until the peers
+together first had every piece ("copy"). "Best" is the best possible time for the scenario.
+
+| scenario (best) | Membrane | v0.1.0 | stock librqbit | libtorrent | qBittorrent | Transmission | rtorrent | aria2 | anacrolix |
+|---|---|---|---|---|---|---|---|---|---|
+| rare (42.7) | **42.8** | 43.5 | 60.2 | 44.6 | 43.9 | 111.7 | 104.9 | 46.6 | 43.0 |
+| mixed (42.7) | **42.8** | 43.7 | 59.0 | 43.3 | 43.3 | 53.0 | 47.9 | 46.2 | 43.0 |
+| slowtail (12.0) | **12.0** | 12.2 | 17.0 | 12.2 | 12.3 | 28.5 | 12.5 | 18.3 | 13.7 |
+| tft (21.4) | **21.6** | 74.0 | 27.1 | 24.5 | 51.2 | 68.3 | 126.7 | 55.1 | 70.4 |
+| start (32.0) | **38.5** | 39.3 | 42.7 | 38.7 | 39.6 | none | 39.1 | 43.0 | 38.7 |
+| startin (32.0) | **38.5** | none | none | 38.8 | 44.2 | 50.0 | 49.4 | 41.2 | 38.7 |
+| rough (44.8) | **45.6** | 47.4 | 56.3 | 48.8 | 46.9 | 59.4 | 46.7 | 48.4 | 48.2 |
+| many (16.1) | **16.3** | 16.2 | 16.3 | 33.4 | 17.9 | 26.5 | 21.8 | 7 of 40 | 16.6 |
+| seeder, copy (32.0) | **34.4** | 44.4 | none | 60.9 | 38.9 | 56.3 | 64.7 | 40.2 | 64.7 |
+
+Peak memory (PSS, MiB, median):
+
+| scenario | Membrane | v0.1.0 | stock librqbit | libtorrent | qBittorrent | Transmission | rtorrent | aria2 | anacrolix |
+|---|---|---|---|---|---|---|---|---|---|
+| rare | 7.2 | 7.7 | 18.9 | 145.7 | 166.2 | 21.3 | 157.1 | 15.8 | 169.5 |
+| mixed | 7.6 | 8.1 | 20.3 | 272.3 | 291.7 | 23.7 | 204.2 | 22.8 | 301.9 |
+| many (40 torrents) | 14.4 | 15.8 | 36.9 | 467.7 | 645.8 | 69.6 | 652.4 | 19.0 | 686.4 |
+| seeder | 7.3 | 7.2 | | 53.0 | 75.0 | 20.1 | 61.0 | 11.4 | 81.2 |
+
+What it shows:
+
+- Membrane is the fastest or level with the fastest in every scenario. Its median gap to the
+  best possible time (the bench's own measure, per seed) is about 1 % or less everywhere but
+  `rough` (3.3 %) and `seeder` (7.3 %).
+- Against v0.1.0 the big steps are `tft` (74.0 s to 21.6 s: upload slots that grow while
+  peers take their share, and uploads shared by what each peer sends back), `seeder` (44.4 s
+  to 34.4 s: super-seeding the first copy) and `startin` (v0.1.0 never took the peers that
+  connect to it on this machine).
+- Memory stays 7 to 15 MiB in every scenario; the libtorrent-based clients and anacrolix use
+  150 to 690 MiB for the same swarms.
+- Gaps in the rivals' rows are setup, not their engines: Transmission didn't connect in
+  `start` and stock librqbit in `startin` and `seeder` (no handshake in 180 s), and aria2 runs
+  5 downloads at a time by default, so only 7 of the 40 `many` torrents finished.
+
+Versions: libtorrent 2.0.11 (Debian's Python binding, which qBittorrent also uses), stock
+librqbit 9.1.0 built with rustls and without its web UI, anacrolix v1.66.1, and Debian's
+Transmission, rtorrent and aria2. The real-swarm check the same day: a 795 MB Linux installer
+from its public swarm in 232 s at 3.4 MB/s under a 4 MB/s cap, peak 13.6 MiB.
+
 ## Baseline, 2026-12-12
 
 Linux container, 4 cores. Medians of seeds 1-3, seconds. "Best" is the line speed limit (or

@@ -101,14 +101,14 @@ committed. What the recordings taught so far is in the 6b and 7b sections of
 
 ## What is next
 
-- **Step 9, rough swarms** ([plan](Shalidors-Insights.md#9-rough-swarms)): request queues
-  sized from each peer's lowest round trip instead of a fixed 2 s; a stalled peer hands its
-  blocks over at once; a returning peer keeps its history. Judge it on `rough`, and keep `start`, `rare` and `real-seeds` the same.
-- **Step 10**: own storage, sockets, local discovery and UPnP are done (`bt/` is gone);
-  the start-time check is next.
-- **Step 11**: close the milestone: seeds 1-5 against the rivals, one small real-swarm check
-  (asked for first).
-- **Then DHT and uTP of Membrane's own, with hole punching** (BEP 55). They need a bench of
+- **Shalidor's Insights is complete** (steps 9-11: rough swarms, own storage, sockets, local
+  discovery and UPnP, the closing race on
+  [Engine race](Engine-race.md#end-of-shalidors-insights-2026-12-15) and
+  `docs/engine/README.md`).
+- **Open**: the real download in the closing check stalled twice early on (6 s, 12 s) while a
+  build ran on the same machine. `realswarm.py` doesn't log peers yet; worth adding before the
+  next real-swarm check.
+- **Next milestone: DHT and uTP of Membrane's own, with hole punching** (BEP 55). They need a bench of
   their own first.
 - Left over from v0.1 and open questions: [Roadmap](Roadmap.md).
 
