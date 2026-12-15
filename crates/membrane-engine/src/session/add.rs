@@ -11,12 +11,12 @@ use std::{
 };
 
 use crate::bencode::Encoder;
-use crate::bt::storage::BoxStorageFactory;
 use crate::exchange::{MetadataFetch, MetadataFetched};
 use crate::meta::CreateTorrentOptions;
 use crate::meta::CreateTorrentResult;
 use crate::meta::create_torrent;
 use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
+use crate::storage::BoxStorageFactory;
 use crate::store::SavedTorrent;
 use crate::torrent::Torrent;
 use crate::torrent::TorrentShared;

@@ -468,9 +468,9 @@ impl Engine {
                 ipv4_only,
                 disable_pex: !opts.enable_pex,
                 disable_local_service_discovery: !opts.enable_lsd,
-                default_storage_factory: Some(
-                    membrane_engine::bt::storage::StorageFactoryExt::boxed(storage),
-                ),
+                default_storage_factory: Some(membrane_engine::storage::StorageFactoryExt::boxed(
+                    storage,
+                )),
                 peer_id: Some(membrane_engine::identity::peer_id_for(&opts.client_version)),
                 client_name_and_version: Some(membrane_engine::identity::client_name_for(
                     &opts.client_version,

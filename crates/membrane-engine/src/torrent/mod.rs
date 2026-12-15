@@ -25,11 +25,11 @@ use bytes::Bytes;
 use parking_lot::RwLock;
 use tokio::sync::Notify;
 
-use crate::bt::storage::BoxStorageFactory;
 use crate::bt::stream_connect::StreamConnector;
 use crate::meta::{FileInfo, FileInfos, Id20, Lengths, TorrentInfo};
 use crate::session::Session;
 use crate::session::TorrentId;
+use crate::storage::BoxStorageFactory;
 use crate::tasks::BlockingSpawner;
 use crate::torrent::info::{MembraneTorrentInfo, PeerSource, SwarmDetail};
 use crate::traffic::LimitsConfig;
@@ -39,7 +39,7 @@ pub use check::{CheckKind, CheckingTorrent};
 /// Peer addresses as trackers, DHT and the user find them.
 pub type PeerStream = futures::stream::BoxStream<'static, SocketAddr>;
 /// A torrent's files on disk.
-pub(crate) type FileStorage = Box<dyn crate::bt::storage::TorrentStorage>;
+pub(crate) type FileStorage = Box<dyn crate::storage::TorrentStorage>;
 pub use live::LiveTorrent;
 pub use live::stats::{TorrentStats, TorrentStatsState};
 pub use paused::PausedTorrent;

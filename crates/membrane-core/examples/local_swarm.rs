@@ -15,9 +15,10 @@
 
 use std::{io::Write, path::PathBuf};
 
-use membrane_engine::bt::{ListenerMode, ListenerOptions, storage::StorageFactoryExt};
+use membrane_engine::bt::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{Session, SessionOptions};
+use membrane_engine::storage::StorageFactoryExt;
 
 const NAMES: [&str; 6] = [
     "Moonforge OS 25.04 desktop amd64.iso",

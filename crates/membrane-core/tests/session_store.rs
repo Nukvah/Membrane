@@ -7,10 +7,10 @@ use std::{
     sync::Arc,
 };
 
-use membrane_engine::bt::storage::StorageFactoryExt;
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::TorrentIdOrHash;
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::storage::StorageFactoryExt;
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()

@@ -4,9 +4,9 @@
 use anyhow::{Context, bail};
 use tracing::warn;
 
-use crate::bt::storage::TorrentStorage;
 use crate::meta::sha1::Sha1;
 use crate::meta::{ChunkInfo, FileInfo, TorrentInfo, ValidPieceIndex};
+use crate::storage::TorrentStorage;
 use crate::wire::msg::{Piece, Split};
 
 /// The torrent's files seen as one run of bytes.
@@ -144,7 +144,7 @@ mod tests {
     use std::{io::IoSlice, path::Path};
 
     use super::FileOps;
-    use crate::bt::storage::TorrentStorage;
+    use crate::storage::TorrentStorage;
     use crate::torrent::{TorrentMetadata, TorrentShared};
 
     /// Remembers which files each read and write touched, and how many bytes.

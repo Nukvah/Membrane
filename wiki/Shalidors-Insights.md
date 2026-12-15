@@ -23,7 +23,7 @@ Still from librqbit:
 |---|---|---|
 | The running torrent: the download loop, peer tasks, which blocks are asked of whom, endgame | `bt/torrent_state` | 5,200 lines |
 | Which blocks and pieces we have and have queued (replaced in step 6) | `bt/chunk_tracker.rs`, `bt/piece_tracker.rs` | 1,150 lines |
-| Reading and writing pieces, hash checks, fast resume bitfields | `bt/file_ops.rs`, `bt/storage`, `bt/bitv*.rs` | 1,200 lines |
+| Reading and writing pieces, hash checks, fast resume bitfields (now Membrane's own, step 10) | `bt/file_ops.rs`, `bt/storage`, `bt/bitv*.rs` | 1,200 lines |
 | Sockets: listening and connecting, IPv4 and IPv6 | `bt/listen.rs`, `bt/stream_connect.rs`, `librqbit-dualstack-sockets` | 450 lines + crate |
 | Creating .torrent files | `bt/create_torrent_file.rs` | 330 lines |
 | Smaller glue: API names, errors, stats, spawn helpers | the rest of `bt/` | 1,900 lines |
@@ -720,6 +720,14 @@ whether the tail of the recording above is gone.
 
 Must improve: start time with 200 saved torrents and the 60,000-file one (window at once,
 restore under 1 s for the 200). Must not regress: every scenario, `many` RAM.
+
+**Storage (done).** The file handling itself was already Membrane's own (`storage/`: files
+opened when used, closed when a file completes, when the torrent pauses and after 30 s
+unused; another program's delete or change stops the torrent instead of being undone). What
+was left of `bt/storage` were the traits the torrent calls it through and the check trait.
+They are now Membrane's own in `storage/seam.rs` and `storage/check.rs`. The storage factory
+is a plain trait object (`create` returns `Box<dyn TorrentStorage>`) instead of a generic
+with type-id lookups that nothing used. No behaviour changes: interop is byte-identical.
 
 ### 11. Close the milestone
 

@@ -35,10 +35,10 @@ use std::{
 
 use crate::bt::{
     listen::ListenerOptions,
-    storage::BoxStorageFactory,
     stream_connect::{ConnectionKind, ConnectionOptions, StreamConnector},
 };
 use crate::meta::Id20;
+use crate::storage::BoxStorageFactory;
 use crate::store::SessionStore;
 use crate::tasks::BlockingSpawner;
 use crate::tasks::spawn_with_cancel;
@@ -151,7 +151,7 @@ pub struct Session {
     /// Saved torrents are still being added back after the start.
     pub(crate) membrane_restoring: std::sync::atomic::AtomicBool,
     /// Checks a torrent's files when it starts.
-    pub(crate) membrane_checker: Arc<dyn crate::bt::storage::check::TorrentChecker>,
+    pub(crate) membrane_checker: Arc<dyn crate::storage::check::TorrentChecker>,
 }
 
 /// Configuration for the DHT subsystem.
@@ -188,7 +188,7 @@ pub struct SessionOptions {
     pub fastresume_folder: Option<PathBuf>,
 
     /// Checks a torrent's files when it starts (membrane-engine). Required.
-    pub membrane_checker: Option<Arc<dyn crate::bt::storage::check::TorrentChecker>>,
+    pub membrane_checker: Option<Arc<dyn crate::storage::check::TorrentChecker>>,
 
     /// Paces and counts traffic (membrane-engine). Required.
     pub membrane_traffic: Option<Arc<dyn TrafficFactory>>,
