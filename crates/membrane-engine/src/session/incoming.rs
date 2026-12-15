@@ -145,8 +145,10 @@ impl Session {
         }
     }
 
-    pub(super) async fn task_upnp_port_forwarder(port: u16) -> anyhow::Result<()> {
-        let pf = librqbit_upnp::UpnpPortForwarder::new(vec![port], None, None)?;
-        pf.run_forever().await
+    pub(super) async fn task_upnp_port_forwarder(
+        port: u16,
+        protos: Vec<crate::net::upnp::Proto>,
+    ) -> anyhow::Result<()> {
+        crate::net::upnp::keep_mapped(port, protos).await
     }
 }

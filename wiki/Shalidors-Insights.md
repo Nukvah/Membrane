@@ -739,6 +739,22 @@ anyway; the signal now keeps until uTP looks. `bt/` is gone; the librqbit notice
 still derived from it (trackers, peer exchange, metadata, the connection) is
 `crates/membrane-engine/LICENSE-librqbit`.
 
+**Local discovery (done).** `net/lsd.rs`, BEP 14: each torrent is announced to
+239.192.152.143:6771 (and ff15::efc0:988f) on every interface at start and every 5 minutes; a
+search heard for a torrent we have gives that peer and is answered at most once a second per
+torrent, so the other side learns of us at once. Own messages are skipped by a random cookie.
+The socket shares port 6771 (SO_REUSEADDR and SO_REUSEPORT), so another client on the same
+machine still hears the group. Several `Infohash` lines in one message are read (BEP 14 allows
+it).
+
+**UPnP (done).** `net/upnp.rs`: an SSDP search for the WAN IP (v2, v1) and PPP connection
+services, the router's description read for the control URL, and `AddPortMapping` for our
+address on the router's side. Two changes from before: UDP is mapped too when uTP listens
+(only TCP was), and the lease is 20 minutes renewed every 10 (was 1 minute every 30 s). A
+router that only takes permanent mappings (error 725) gets one. Tested against a fake router
+(`maps_tcp_and_udp_on_a_router`, `falls_back_to_a_permanent_mapping`); a real router check
+needs the owner's network.
+
 ### 11. Close the milestone
 
 - Bench: every scenario, seeds 1-5, against the v0.1.0 engine and the rivals; results into

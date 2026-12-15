@@ -42,7 +42,7 @@ These come from `CLAUDE.md` and from decisions the owner made. Follow them witho
 
 | Where | What |
 |---|---|
-| `crates/membrane-engine` | The engine, almost all Membrane's own. `torrent/live/download.rs` is the download loop (one task owns requests, endgame, writes, checks); `upload.rs` the upload queues (weighted fair queueing); `superseed.rs`; `choke/`, `picker/`, `pieces.rs`, `wire/`, `tracker/`, `meta/`, `session/`, `record/` (swarm recording), `storage/` (files on disk), `net/` (dual-stack sockets, listening, dialling). |
+| `crates/membrane-engine` | The engine, almost all Membrane's own. `torrent/live/download.rs` is the download loop (one task owns requests, endgame, writes, checks); `upload.rs` the upload queues (weighted fair queueing); `superseed.rs`; `choke/`, `picker/`, `pieces.rs`, `wire/`, `tracker/`, `meta/`, `session/`, `record/` (swarm recording), `storage/` (files on disk), `net/` (dual-stack sockets, listening, dialling, local discovery, UPnP). |
 | `crates/membrane-core` | The API the app uses, plus examples used as test tools: `interop_peer`, `local_swarm`, `crowd`, `soak`. |
 | `crates/membrane-app` | The Slint desktop app: UI, tray, settings, importer, updater. |
 | `tools/swarmbench` | The made-up-swarm benchmark (`bench.py`, `gate.py`, `realswarm.py`) and the swarm recording tools (`dump`, `fit`, `replay`). |
@@ -104,8 +104,8 @@ committed. What the recordings taught so far is in the 6b and 7b sections of
 - **Step 9, rough swarms** ([plan](Shalidors-Insights.md#9-rough-swarms)): request queues
   sized from each peer's lowest round trip instead of a fixed 2 s; a stalled peer hands its
   blocks over at once; a returning peer keeps its history. Judge it on `rough`, and keep `start`, `rare` and `real-seeds` the same.
-- **Step 10**: own storage and sockets are done (`bt/` is gone); local discovery and UPnP
-  are next, then the start-time check.
+- **Step 10**: own storage, sockets, local discovery and UPnP are done (`bt/` is gone);
+  the start-time check is next.
 - **Step 11**: close the milestone: seeds 1-5 against the rivals, one small real-swarm check
   (asked for first).
 - **Then DHT and uTP of Membrane's own, with hole punching** (BEP 55). They need a bench of

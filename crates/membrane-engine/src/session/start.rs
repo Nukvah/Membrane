@@ -10,6 +10,7 @@ use std::{
 
 use crate::net::connect::Connector;
 use crate::net::lsd::{LocalServiceDiscovery, LsdConfig};
+use crate::net::upnp::Proto;
 use crate::tasks::BlockingSpawner;
 use crate::tracker::TrackerContext;
 use anyhow::Context;
@@ -212,6 +213,13 @@ impl Session {
             });
 
             if let Some(mut listen) = listen_result {
+                let upnp_protos: Vec<_> = [
+                    listen.tcp_socket.as_ref().map(|_| Proto::Tcp),
+                    listen.utp_socket.as_ref().map(|_| Proto::Udp),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
                 if let Some(tcp) = listen.tcp_socket.take() {
                     let max_pending_incoming_handshake_checks =
                         listen.max_pending_incoming_handshake_checks;
@@ -249,7 +257,7 @@ impl Session {
                     session.spawn(
                         debug_span!(parent: session.rs(), "upnp_forward", port = announce_port),
                         "upnp_forward",
-                        Self::task_upnp_port_forwarder(announce_port),
+                        Self::task_upnp_port_forwarder(announce_port, upnp_protos),
                     );
                 }
             }
