@@ -1,0 +1,116 @@
+# How Membrane's engine is built
+
+Membrane is three crates:
+
+| crate | what it is |
+|---|---|
+| `membrane-engine` | The BitTorrent engine: sessions, torrents, peers, pieces, files, trackers. No UI. |
+| `membrane-core` | What the app sees of the engine: `Engine::start`, add, pause, snapshots of the list and of one torrent's detail. It owns the async runtime (two worker threads). |
+| `membrane-app` | The Slint desktop app. It only talks to `membrane-core`. |
+
+This page is about `membrane-engine`. Each module's own documentation (`//!` at the top of
+its `mod.rs`) says what it does in detail; this is the map.
+
+## The parts
+
+```
+                    session ─────────── store (state folder)
+                   /   |    \
+     net (listen,    tracker  exchange (metadata, peer exchange)
+     dial, LSD,        |         |          dht (crate)
+     UPnP) ─────────── torrent ──┴──────────┘
+                    /   |    \
+               storage pieces picker   choke   traffic   record
+                        |
+                       wire (one task per peer connection)
+```
+
+- **`session`**: the list of torrents and everything shared between them: the listeners,
+  DHT, local discovery, UPnP, the trackers' sockets, the speed caps. Adding, removing,
+  pausing and bringing saved torrents back at start (in the background: the window doesn't
+  wait).
+- **`torrent`**: one torrent, in one of Checking, Paused, Live or Error. `torrent/live/` runs a
+  started torrent; its `STATE.md` says who owns what.
+- **`wire`**: a peer connection from the first byte to its end: handshakes (plain or
+  encrypted, MSE), messages, keep-alives, timeouts. It doesn't decide anything; what the
+  peer says goes to the torrent.
+- **`pieces`**: the piece map: pieces we have, want, have queued, and the blocks written of
+  those under way.
+- **`picker`**: which piece a peer takes next: files in their order and priority, rarest
+  first, in-order mode for streaming, taking over from a stuck peer.
+- **`choke`**: who we upload to (tit for tat, with a slot count that grows while peers take
+  their share).
+- **`traffic`**: speed caps and byte counts, per torrent and for the session.
+- **`storage`**: the files on disk, opened only while used, never locked against other
+  programs, checked at start.
+- **`tracker`**: HTTP and UDP announces, each tracker on its own schedule.
+- **`exchange`**: what peers swap besides pieces: a magnet link's metadata (BEP 9) and peer
+  lists (BEP 11).
+- **`net`**: dual-stack TCP and UDP sockets, the TCP and uTP listeners, dialling (TCP, then
+  uTP), local service discovery (BEP 14) and UPnP port mapping.
+- **`store`**: what is kept between runs in the state folder: `torrents.json`, each torrent's
+  `.torrent` file and its finished pieces (`.bitv`). Every write is atomic.
+- **`meta`**, **`bencode`**: info hashes, .torrent files, magnet links, and their encoding.
+- **`record`**: swarm recording, a hidden mode that writes down how a real swarm behaves
+  (anonymised), for fitting bench scenarios.
+
+Parts plug into the torrent through traits in their `seam.rs` (`StorageFactory`,
+`PiecePickerFactory`, `ChokerFactory`, `PeerWire`, `MetadataFetcher`, `PeerExchange`,
+`TrackersFactory`). The session is handed one of each in `SessionOptions`; tests swap them for
+fakes.
+
+## A running torrent
+
+One **download loop** task per torrent (`torrent/live/download.rs`) decides everything about
+downloading. Peer connections are tasks of their own that only read and write their socket;
+what a peer says (its pieces, choking, each block it sends) reaches the loop as an event, in
+the order it was sent. Nothing a peer does waits on a lock another peer holds.
+
+How a block comes in:
+
+1. The loop picks a piece for a peer (the picker) and keeps about 2 s of that peer's speed
+   in requests (`REQUEST_QUEUE_SECS`; at least 4, 16 at first).
+2. The block arrives on the peer's connection, which asks the loop whether to write it. A
+   block is written once, by the connection that has it.
+3. When the piece's last block is on disk, it is checked (SHA-1) off the loop. A good piece
+   is announced to peers (HAVE); a bad one counts against the peer that sent it (banned at
+   2), or is fetched again from one peer if several sent parts of it.
+
+Near the end, a block can be handed over: when another peer would deliver it at least twice
+as soon (by its speed and round trip), it is asked there too and the slower request is
+cancelled. A peer that sent nothing for twice its usual gap (at least 0.5 s) counts as
+stalled and its blocks go to others at once.
+
+Uploads have one task per torrent (`upload.rs`): requests wait for the torrent's cap, then
+the session's, and peers take turns by weight (an even share plus the rest by what they send
+us), so a peer with a deep request queue can't take the whole upload.
+
+The rest of the engine (the detail view, bitfields, stats) reads a published copy of the
+piece map (atomics, no lock).
+
+## What still comes from librqbit
+
+The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. Left:
+
+- **Crates used as they are**: `librqbit-dht` (the DHT) and `librqbit-utp` (uTP, which also
+  pulls in `librqbit-dualstack-sockets`). Their own versions are the next milestone.
+- **Files derived from librqbit** (they say so in their first lines): the tracker announces
+  (`tracker/announce.rs`, `http.rs`, `udp.rs`), metadata and peer exchange
+  (`exchange/metadata.rs`, `pex.rs`), the connection (`wire/conn.rs`, `read_buf.rs`) and the
+  session's shape. The notice is `crates/membrane-engine/LICENSE-librqbit`.
+
+## How it is measured
+
+- **`tools/swarmbench`**: made-up swarms on localhost (no internet traffic), from scenarios
+  fitted to real recordings. The swarm measures every client the same way. `bench.py` races
+  clients; `gate.py` compares a build with `docs/engine/baseline.json` (time, distance from
+  the best possible time, memory) and says "same", "better" or "worse" per scenario. The
+  scenarios and the race results are on the wiki's Engine race page.
+- **`tools/interop`**: real qBittorrent and Transmission in Docker, transferring both ways,
+  byte for byte.
+- **`examples/restore_time.rs`**: how long a restart takes with many saved torrents.
+- **`examples/upnp_check.rs`**: one UPnP mapping against the real router, step by step.
+- **Swarm recordings** (`record`): the real swarms the scenarios are fitted to.
+
+Every engine change runs the gate (each scenario, seeds 1-3, twice) and interop before it
+merges; the numbers go in the pull request.
