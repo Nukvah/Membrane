@@ -96,6 +96,11 @@ pub(crate) enum DlEvent {
         addr: SocketAddr,
         chunk: ChunkInfo,
     },
+    /// It said which client it is (peer id or extension handshake).
+    Client {
+        addr: SocketAddr,
+        name: String,
+    },
     /// Its extension handshake said how many requests it takes.
     MaxWindow {
         addr: SocketAddr,
@@ -486,6 +491,14 @@ impl DownloadLoop {
                         .with_peer(addr, |p| p.source)
                         .unwrap_or_default();
                     rec.peer_up(addr, source, flags);
+                    // Its peer id may have named its client before it was up.
+                    let client = self
+                        .state
+                        .peers
+                        .with_peer(addr, |p| p.get_live().and_then(|l| l.client_name.clone()));
+                    if let Some(name) = client.flatten() {
+                        rec.client(addr, &name);
+                    }
                 }
                 let max = self.state.max_request_window();
                 counters.asked.store(0, Ordering::Relaxed);
@@ -644,6 +657,11 @@ impl DownloadLoop {
                     rec.reject(addr);
                 }
                 self.on_reject(addr, chunk)?;
+            }
+            DlEvent::Client { addr, name } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.client(addr, &name);
+                }
             }
             DlEvent::MaxWindow { addr, max } => {
                 if let Some(rec) = &mut self.rec {

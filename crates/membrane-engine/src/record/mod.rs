@@ -126,6 +126,8 @@ struct RecPeer {
     stalled: Option<Instant>,
     /// Why we let it go, if we did.
     dropped: Option<u8>,
+    /// The client name last written.
+    client: Option<String>,
 }
 
 /// Records one torrent's swarm to one file.
@@ -264,6 +266,7 @@ impl Recorder {
                 progress: now,
                 stalled: None,
                 dropped: None,
+                client: None,
             },
         );
         self.put(Record::PeerJoin {
@@ -291,6 +294,20 @@ impl Recorder {
         if let Some(p) = self.peers.get_mut(&addr) {
             p.dropped = Some(if ban { format::LEFT_BAN } else { LEFT_US });
         }
+    }
+
+    /// The client the peer says it is (cut to [`format::CLIENT_MAX`] characters).
+    pub fn client(&mut self, addr: SocketAddr, name: &str) {
+        let name: String = name.chars().take(format::CLIENT_MAX).collect();
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return;
+        };
+        if p.client.as_deref() == Some(name.as_str()) {
+            return;
+        }
+        p.client = Some(name.clone());
+        let n = p.n;
+        self.put(Record::PeerClient { peer: n, name });
     }
 
     pub fn reqq(&mut self, addr: SocketAddr, max: usize) {

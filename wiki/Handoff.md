@@ -83,7 +83,7 @@ same code; check main back to back before treating it as real.
 ## Swarm recordings
 
 `--record-swarm` (or `MEMBRANE_RECORD=1`) makes the app record how each swarm behaves
-(speeds, chokes, round trips, piece spread; no addresses, clients or file names) into `.mbsr`
+(speeds, chokes, round trips, piece spread, the other peers' client names; no addresses or file names) into `.mbsr`
 files. The owner records on real downloads and hands them back; `swarmbench fit` and `replay`
 turn them into the `real-*` scenarios. Recordings stay private: only fitted scenarios are
 committed. What the recordings taught so far is in the 6b and 7b sections of
