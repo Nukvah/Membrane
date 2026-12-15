@@ -9,12 +9,12 @@ use std::{
 };
 
 use crate::net::connect::Connector;
+use crate::net::lsd::{LocalServiceDiscovery, LsdConfig};
 use crate::tasks::BlockingSpawner;
 use crate::tracker::TrackerContext;
 use anyhow::Context;
 use dht::{DhtBuilder, DhtConfig, PersistentDht, dht_listen_addr};
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
-use librqbit_lsd::{LocalServiceDiscovery, LocalServiceDiscoveryOptions};
 use parking_lot::RwLock;
 use tracing::{Instrument, debug_span, error, info, warn};
 
@@ -136,12 +136,8 @@ impl Session {
                 if opts.disable_local_service_discovery {
                     None
                 } else {
-                    LocalServiceDiscovery::new(LocalServiceDiscoveryOptions {
-                        cancel_token: token.clone(),
-                        ..Default::default()
-                    })
-                    .await
-                    .inspect_err(|e| warn!("error starting local service discovery: {e:#}"))
+                    LocalServiceDiscovery::new(LsdConfig::default(), token.clone())
+                        .inspect_err(|e| warn!("error starting local service discovery: {e:#}"))
                     .ok()
                 }
             };

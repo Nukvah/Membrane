@@ -44,7 +44,7 @@ use crate::tracker::Trackers;
 use crate::traffic::{LimitsConfig, Traffic, TrafficFactory};
 use crate::wire::PeerConnectionOptions;
 use dht::{Dht, DhtPersistenceConfig};
-use librqbit_lsd::LocalServiceDiscovery;
+use crate::net::lsd::LocalServiceDiscovery;
 use parking_lot::RwLock;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::debug;

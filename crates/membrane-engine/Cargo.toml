@@ -22,7 +22,7 @@ encoding_rs = "0.8"
 futures = "0.3"
 hex = "0.4"
 itertools = "0.15"
-librqbit-lsd = { version = "9.1", default-features = false }
+network-interface = "2"
 librqbit-upnp = "9.1"
 librqbit-utp = "0.7"
 num-bigint = "0.4"

@@ -2949,26 +2949,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "librqbit-lsd"
-version = "9.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a4c9f1c24581f11813f3ad2a45620be83c01a00f3f99bfc2126c204b523d980"
-dependencies = [
- "anyhow",
- "atoi",
- "bstr",
- "futures",
- "httparse",
- "librqbit-core",
- "librqbit-dualstack-sockets",
- "parking_lot 0.12.5",
- "rand 0.10.4",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
 name = "librqbit-upnp"
 version = "9.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3251,9 +3231,9 @@ dependencies = [
  "hex",
  "itertools",
  "librqbit-dht",
- "librqbit-lsd",
  "librqbit-upnp",
  "librqbit-utp",
+ "network-interface",
  "num-bigint",
  "parking_lot 0.12.5",
  "rand 0.10.4",
