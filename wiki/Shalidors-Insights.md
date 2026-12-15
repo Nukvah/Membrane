@@ -755,6 +755,12 @@ router that only takes permanent mappings (error 725) gets one. Tested against a
 (`maps_tcp_and_udp_on_a_router`, `falls_back_to_a_permanent_mapping`); a real router check
 needs the owner's network.
 
+**Start time (met).** `examples/restore_time.rs` makes 200 small torrents and one of 60,000
+files, all seeding, then times restarts: the engine is up in 70 ms (the window can show),
+every torrent is listed and the restore done at 0.32 s, and all are seeding at 0.44 s (this
+container, 3 runs within 10 ms). The lazy file handling did this before the step began; the
+example keeps it measured.
+
 ### 11. Close the milestone
 
 - Bench: every scenario, seeds 1-5, against the v0.1.0 engine and the rivals; results into
