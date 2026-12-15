@@ -16,14 +16,14 @@
 //! - [`bencode`]: the encoding of torrent files, tracker replies and extended messages.
 //! - [`tasks`]: background tasks and blocking work.
 //! - [`identity`]: the client name and peer id peers and trackers see.
-//! - [`bt`]: derived from librqbit: the files on disk and the sockets.
+//! - [`net`]: dual-stack sockets, the listeners, and dialling peers.
 
 pub mod bencode;
-pub mod bt;
 pub mod choke;
 pub mod exchange;
 pub mod identity;
 pub mod meta;
+pub mod net;
 pub mod picker;
 pub mod pieces;
 pub mod record;

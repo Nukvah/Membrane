@@ -132,7 +132,7 @@ impl Session {
         } else {
             self.lsd.as_ref().map(|lsd| {
                 lsd.announce(
-                    info_hash.into(),
+                    info_hash,
                     if announce { self.announce_port } else { None },
                 )
                 .map(stamp(PeerSource::Lsd))

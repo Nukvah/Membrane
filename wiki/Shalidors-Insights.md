@@ -729,6 +729,38 @@ They are now Membrane's own in `storage/seam.rs` and `storage/check.rs`. The sto
 is a plain trait object (`create` returns `Box<dyn TorrentStorage>`) instead of a generic
 with type-id lookups that nothing used. No behaviour changes: interop is byte-identical.
 
+**Sockets (done).** `net/` replaces `bt/listen.rs`, `bt/stream_connect.rs` and the direct use of
+`librqbit-dualstack-sockets` (uTP still pulls it in until uTP is our own). `net/socket.rs` binds
+one IPv6 socket that takes IPv4 too and hands back v4-mapped addresses (`::ffff:a.b.c.d`) as
+plain IPv4, so a peer is never counted twice; the UDP tracker socket is the same kind. Dialling
+is unchanged: TCP first, uTP beside it after 1 s or once TCP fails, first to connect wins. One
+fix on the way: when TCP failed before uTP had started waiting, uTP waited the full second
+anyway; the signal now keeps until uTP looks. `bt/` is gone; the librqbit notice for the files
+still derived from it (trackers, peer exchange, metadata, the connection) is
+`crates/membrane-engine/LICENSE-librqbit`.
+
+**Local discovery (done).** `net/lsd.rs`, BEP 14: each torrent is announced to
+239.192.152.143:6771 (and ff15::efc0:988f) on every interface at start and every 5 minutes; a
+search heard for a torrent we have gives that peer and is answered at most once a second per
+torrent, so the other side learns of us at once. Own messages are skipped by a random cookie.
+The socket shares port 6771 (SO_REUSEADDR and SO_REUSEPORT), so another client on the same
+machine still hears the group. Several `Infohash` lines in one message are read (BEP 14 allows
+it).
+
+**UPnP (done).** `net/upnp.rs`: an SSDP search for the WAN IP (v2, v1) and PPP connection
+services, the router's description read for the control URL, and `AddPortMapping` for our
+address on the router's side. Two changes from before: UDP is mapped too when uTP listens
+(only TCP was), and the lease is 20 minutes renewed every 10 (was 1 minute every 30 s). A
+router that only takes permanent mappings (error 725) gets one. Tested against a fake router
+(`maps_tcp_and_udp_on_a_router`, `falls_back_to_a_permanent_mapping`); a real router check
+needs the owner's network.
+
+**Start time (met).** `examples/restore_time.rs` makes 200 small torrents and one of 60,000
+files, all seeding, then times restarts: the engine is up in 70 ms (the window can show),
+every torrent is listed and the restore done at 0.32 s, and all are seeding at 0.44 s (this
+container, 3 runs within 10 ms). The lazy file handling did this before the step began; the
+example keeps it measured.
+
 ### 11. Close the milestone
 
 - Bench: every scenario, seeds 1-5, against the v0.1.0 engine and the rivals; results into

@@ -46,7 +46,7 @@ impl LiveTorrent {
                     client: live.client_name.clone(),
                     utp: matches!(
                         live.connection_kind,
-                        crate::bt::stream_connect::ConnectionKind::Utp
+                        crate::net::ConnectionKind::Utp
                     ),
                     crypto: live.crypto,
                     source: peer.source,

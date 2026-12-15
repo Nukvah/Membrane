@@ -17,7 +17,7 @@ use anyhow::Context;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace, warn};
 
-use crate::bt::stream_connect::ConnectionKind;
+use crate::net::ConnectionKind;
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::storage::OutsideChange;
 use crate::tasks::spawn_with_cancel;

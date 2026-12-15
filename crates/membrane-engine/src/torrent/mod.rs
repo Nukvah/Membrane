@@ -25,7 +25,7 @@ use bytes::Bytes;
 use parking_lot::RwLock;
 use tokio::sync::Notify;
 
-use crate::bt::stream_connect::StreamConnector;
+use crate::net::connect::Connector;
 use crate::meta::{FileInfo, FileInfos, Id20, Lengths, TorrentInfo};
 use crate::session::Session;
 use crate::session::TorrentId;
@@ -145,7 +145,7 @@ pub struct TorrentShared {
     pub(crate) options: TorrentOptions,
     /// Where the files are; Move changes it in place.
     pub(crate) output_folder: RwLock<PathBuf>,
-    pub(crate) connector: Arc<StreamConnector>,
+    pub(crate) connector: Arc<Connector>,
     pub(crate) storage_factory: BoxStorageFactory,
     pub(crate) session: Weak<Session>,
     /// The magnet link's "dn", shown until the metadata names the torrent.

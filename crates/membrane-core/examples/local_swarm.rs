@@ -15,7 +15,7 @@
 
 use std::{io::Write, path::PathBuf};
 
-use membrane_engine::bt::{ListenerMode, ListenerOptions};
+use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{Session, SessionOptions};
 use membrane_engine::storage::StorageFactoryExt;

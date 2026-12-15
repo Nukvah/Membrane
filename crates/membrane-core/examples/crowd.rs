@@ -10,7 +10,7 @@
 
 use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
 
-use membrane_engine::bt::{ListenerMode, ListenerOptions};
+use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 use membrane_engine::storage::StorageFactoryExt;
 use membrane_engine::traffic::LimitsConfig;

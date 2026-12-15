@@ -1,6 +1,6 @@
 //! Membrane's torrent session: the list of torrents, the listeners, DHT,
 //! local discovery and UPnP, and what the app asks of its torrents. It grew out of
-//! librqbit's `Session` (Apache-2.0, see `bt/LICENSE`); the running torrents themselves are
+//! librqbit's `Session` (Apache-2.0, see `LICENSE-librqbit` in this crate); the running torrents themselves are
 //! [`crate::torrent`]'s. Saved torrents come from the store (`crate::store`) through
 //! `SessionOptions::membrane_store`.
 //!
@@ -33,10 +33,7 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::{
-    listen::ListenerOptions,
-    stream_connect::{ConnectionKind, ConnectionOptions, StreamConnector},
-};
+use crate::net::{ConnectionKind, ConnectionOptions, ListenerOptions, connect::Connector};
 use crate::meta::Id20;
 use crate::storage::BoxStorageFactory;
 use crate::store::SessionStore;
@@ -47,7 +44,7 @@ use crate::tracker::Trackers;
 use crate::traffic::{LimitsConfig, Traffic, TrafficFactory};
 use crate::wire::PeerConnectionOptions;
 use dht::{Dht, DhtPersistenceConfig};
-use librqbit_lsd::LocalServiceDiscovery;
+use crate::net::lsd::LocalServiceDiscovery;
 use parking_lot::RwLock;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::debug;
@@ -96,7 +93,7 @@ pub struct Session {
     announce_port: Option<u16>,
     listen_addr: Option<SocketAddr>,
     dht: Option<Dht>,
-    pub(crate) connector: Arc<StreamConnector>,
+    pub(crate) connector: Arc<Connector>,
     reqwest_client: reqwest::Client,
     membrane_trackers: Arc<dyn Trackers>,
     disable_trackers: bool,

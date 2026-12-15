@@ -52,8 +52,8 @@ Membrane's engine (`crates/membrane-engine`) grew out of [librqbit](https://gith
 Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
 option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` with cargo-about.
 
-- librqbit is Apache-2.0. Its code, with Membrane's changes, lives in `crates/membrane-engine/src/bt`
-  (notice in `bt/LICENSE`); patched crates are listed in [vendor/README.md](vendor/README.md).
+- librqbit is Apache-2.0. Engine files derived from it say so in their first lines (notice in
+  `crates/membrane-engine/LICENSE-librqbit`); patched crates are listed in [vendor/README.md](vendor/README.md).
 - Slint is used under its royalty-free desktop licence; the app credits it in Settings › About.
 - The Funnel Sans and Roboto Mono fonts are under the SIL Open Font License, see
   [crates/membrane-app/ui/fonts](crates/membrane-app/ui/fonts/README.md).

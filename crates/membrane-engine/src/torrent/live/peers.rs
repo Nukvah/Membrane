@@ -23,7 +23,7 @@ use serde::Serialize;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
 
-use crate::bt::stream_connect::ConnectionKind;
+use crate::net::ConnectionKind;
 use crate::picker::PieceAvailability;
 use crate::torrent::info::PeerSource;
 use crate::wire::Error;

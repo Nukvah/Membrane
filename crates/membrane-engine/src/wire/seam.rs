@@ -11,7 +11,7 @@ use std::{fmt::Debug, future::Future, net::SocketAddr, pin::Pin, time::Duration}
 use crate::meta::{ChunkInfo, Id20, ValidPieceIndex};
 use crate::wire::msg::{ExtendedHandshake, Handshake, Message, MetadataOut, PexOut};
 
-pub use crate::bt::stream_connect::ConnectionKind;
+pub use crate::net::ConnectionKind;
 pub use crate::wire::PeerConnectionOptions;
 pub use crate::wire::io::{
     AsyncReadVectored, AsyncReadVectoredExt, BoxAsyncReadVectored, BoxAsyncWrite,
@@ -102,13 +102,13 @@ pub trait WireConnect: Send + Sync {
     ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>;
 }
 
-impl WireConnect for crate::bt::stream_connect::StreamConnector {
+impl WireConnect for crate::net::connect::Connector {
     fn connect(
         &self,
         addr: SocketAddr,
     ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>
     {
-        Box::pin(crate::bt::stream_connect::StreamConnector::connect(
+        Box::pin(crate::net::connect::Connector::connect(
             self, addr,
         ))
     }

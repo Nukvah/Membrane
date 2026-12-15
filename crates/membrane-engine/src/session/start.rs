@@ -8,13 +8,14 @@ use std::{
     },
 };
 
-use crate::bt::stream_connect::{StreamConnector, StreamConnectorArgs};
+use crate::net::connect::Connector;
+use crate::net::lsd::{LocalServiceDiscovery, LsdConfig};
+use crate::net::upnp::Proto;
 use crate::tasks::BlockingSpawner;
 use crate::tracker::TrackerContext;
 use anyhow::Context;
 use dht::{DhtBuilder, DhtConfig, PersistentDht, dht_listen_addr};
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
-use librqbit_lsd::{LocalServiceDiscovery, LocalServiceDiscoveryOptions};
 use parking_lot::RwLock;
 use tracing::{Instrument, debug_span, error, info, warn};
 
@@ -114,13 +115,12 @@ impl Session {
                 .context("error building HTTP(S) client")?;
 
             let stream_connector = Arc::new(
-                StreamConnector::new(StreamConnectorArgs {
-                    enable_tcp: opts.connect.as_ref().map(|c| c.enable_tcp).unwrap_or(true),
-                    utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
-                    ipv4_only: opts.ipv4_only,
-                })
-                .await
-                .context("error creating stream connector")?,
+                Connector::new(
+                    opts.connect.as_ref().map(|c| c.enable_tcp).unwrap_or(true),
+                    listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
+                    opts.ipv4_only,
+                )
+                .context("error creating peer connector")?,
             );
 
             let membrane_trackers = opts
@@ -137,12 +137,8 @@ impl Session {
                 if opts.disable_local_service_discovery {
                     None
                 } else {
-                    LocalServiceDiscovery::new(LocalServiceDiscoveryOptions {
-                        cancel_token: token.clone(),
-                        ..Default::default()
-                    })
-                    .await
-                    .inspect_err(|e| warn!("error starting local service discovery: {e:#}"))
+                    LocalServiceDiscovery::new(LsdConfig::default(), token.clone())
+                        .inspect_err(|e| warn!("error starting local service discovery: {e:#}"))
                     .ok()
                 }
             };
@@ -217,6 +213,13 @@ impl Session {
             });
 
             if let Some(mut listen) = listen_result {
+                let upnp_protos: Vec<_> = [
+                    listen.tcp_socket.as_ref().map(|_| Proto::Tcp),
+                    listen.utp_socket.as_ref().map(|_| Proto::Udp),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
                 if let Some(tcp) = listen.tcp_socket.take() {
                     let max_pending_incoming_handshake_checks =
                         listen.max_pending_incoming_handshake_checks;
@@ -254,7 +257,7 @@ impl Session {
                     session.spawn(
                         debug_span!(parent: session.rs(), "upnp_forward", port = announce_port),
                         "upnp_forward",
-                        Self::task_upnp_port_forwarder(announce_port),
+                        Self::task_upnp_port_forwarder(announce_port, upnp_protos),
                     );
                 }
             }
