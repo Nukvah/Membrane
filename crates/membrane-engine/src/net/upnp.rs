@@ -286,6 +286,49 @@ impl std::fmt::Display for Refused {
     }
 }
 
+/// Sends one SOAP action to the router's connection service and returns the reply.
+async fn soap(
+    http: &reqwest::Client,
+    gw: &Gateway,
+    action: &str,
+    args: &[(&str, String)],
+) -> Result<String, Refused> {
+    let mut inner = String::new();
+    for (name, value) in args {
+        inner.push_str(&format!("<{name}>{value}</{name}>"));
+    }
+    let body = format!(
+        "<?xml version=\"1.0\"?>\r\n\
+         <s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
+         s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>\
+         <u:{action} xmlns:u=\"{service}\">{inner}</u:{action}></s:Body></s:Envelope>",
+        service = gw.service,
+    );
+    let refused = |e: reqwest::Error| Refused {
+        code: None,
+        what: format!("{e:#}"),
+    };
+    let reply = http
+        .post(gw.control.clone())
+        .header("Content-Type", "text/xml; charset=\"utf-8\"")
+        .header("SOAPAction", format!("\"{}#{action}\"", gw.service))
+        .body(body)
+        .send()
+        .await
+        .map_err(refused)?;
+    let status = reply.status();
+    let text = reply.text().await.map_err(refused)?;
+    if status.is_success() {
+        return Ok(text);
+    }
+    Err(Refused {
+        code: element(&text, "errorCode").and_then(|c| c.trim().parse().ok()),
+        what: element(&text, "errorDescription")
+            .map(|d| d.trim().to_owned())
+            .unwrap_or_else(|| status.to_string()),
+    })
+}
+
 pub(crate) async fn add_mapping(
     http: &reqwest::Client,
     gw: &Gateway,
@@ -294,46 +337,159 @@ pub(crate) async fn add_mapping(
     proto: Proto,
     lease: Duration,
 ) -> Result<(), Refused> {
-    let body = format!(
-        "<?xml version=\"1.0\"?>\r\n\
-         <s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
-         s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>\
-         <u:AddPortMapping xmlns:u=\"{service}\">\
-         <NewRemoteHost></NewRemoteHost>\
-         <NewExternalPort>{port}</NewExternalPort>\
-         <NewProtocol>{proto}</NewProtocol>\
-         <NewInternalPort>{port}</NewInternalPort>\
-         <NewInternalClient>{local}</NewInternalClient>\
-         <NewEnabled>1</NewEnabled>\
-         <NewPortMappingDescription>{DESCRIPTION}</NewPortMappingDescription>\
-         <NewLeaseDuration>{lease}</NewLeaseDuration>\
-         </u:AddPortMapping></s:Body></s:Envelope>",
-        service = gw.service,
-        proto = proto.as_str(),
-        lease = lease.as_secs(),
-    );
-    let reply = http
-        .post(gw.control.clone())
-        .header("Content-Type", "text/xml; charset=\"utf-8\"")
-        .header("SOAPAction", format!("\"{}#AddPortMapping\"", gw.service))
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| Refused {
-            code: None,
-            what: format!("{e:#}"),
-        })?;
-    let status = reply.status();
-    if status.is_success() {
-        return Ok(());
+    let args = [
+        ("NewRemoteHost", String::new()),
+        ("NewExternalPort", port.to_string()),
+        ("NewProtocol", proto.as_str().into()),
+        ("NewInternalPort", port.to_string()),
+        ("NewInternalClient", local.to_string()),
+        ("NewEnabled", "1".into()),
+        ("NewPortMappingDescription", DESCRIPTION.into()),
+        ("NewLeaseDuration", lease.as_secs().to_string()),
+    ];
+    soap(http, gw, "AddPortMapping", &args).await.map(|_| ())
+}
+
+async fn delete_mapping(
+    http: &reqwest::Client,
+    gw: &Gateway,
+    port: u16,
+    proto: Proto,
+) -> Result<(), Refused> {
+    let args = [
+        ("NewRemoteHost", String::new()),
+        ("NewExternalPort", port.to_string()),
+        ("NewProtocol", proto.as_str().into()),
+    ];
+    soap(http, gw, "DeletePortMapping", &args).await.map(|_| ())
+}
+
+/// Where the router says a mapped port goes: `(internal address, internal port)`.
+async fn mapped_to(
+    http: &reqwest::Client,
+    gw: &Gateway,
+    port: u16,
+    proto: Proto,
+) -> Result<(String, String), Refused> {
+    let args = [
+        ("NewRemoteHost", String::new()),
+        ("NewExternalPort", port.to_string()),
+        ("NewProtocol", proto.as_str().into()),
+    ];
+    let reply = soap(http, gw, "GetSpecificPortMappingEntry", &args).await?;
+    let field = |name| element(&reply, name).unwrap_or("").trim().to_owned();
+    Ok((field("NewInternalClient"), field("NewInternalPort")))
+}
+
+async fn external_ip(http: &reqwest::Client, gw: &Gateway) -> Result<String, Refused> {
+    let reply = soap(http, gw, "GetExternalIPAddress", &[]).await?;
+    Ok(element(&reply, "NewExternalIPAddress")
+        .unwrap_or("")
+        .trim()
+        .to_owned())
+}
+
+/// Whether an address the router calls its outside one is really on the internet. A
+/// shared (CGNAT, 100.64.0.0/10) or private one means the provider puts another router in
+/// front: a mapping on ours then reaches nobody outside.
+pub fn reachable_from_internet(ip: &str) -> Option<bool> {
+    let ip: Ipv4Addr = ip.parse().ok()?;
+    let [a, b, ..] = ip.octets();
+    let shared = a == 100 && (64..128).contains(&b);
+    Some(
+        !(shared
+            || ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()),
+    )
+}
+
+/// Tries UPnP once on the real network and says what happened at each step, for a person
+/// to read: the routers found, our address, the router's outside address, a mapping of
+/// `port` for `protos` made, read back and removed again.
+pub async fn check(port: u16, protos: &[Proto]) -> Vec<String> {
+    check_via(SSDP, port, protos).await
+}
+
+pub(crate) async fn check_via(ssdp: SocketAddr, port: u16, protos: &[Proto]) -> Vec<String> {
+    let mut out = Vec::new();
+    let http = match client() {
+        Ok(c) => c,
+        Err(e) => return vec![format!("no HTTP client: {e:#}")],
+    };
+    let gateways = match find(&http, ssdp).await {
+        Ok(g) => g,
+        Err(e) => return vec![format!("search failed: {e:#}")],
+    };
+    if gateways.is_empty() {
+        out.push(format!(
+            "no router answered the UPnP search in {}s: UPnP is off on the router, or blocked",
+            SEARCH_WAIT.as_secs()
+        ));
+        return out;
     }
-    let text = reply.text().await.unwrap_or_default();
-    Err(Refused {
-        code: element(&text, "errorCode").and_then(|c| c.trim().parse().ok()),
-        what: element(&text, "errorDescription")
-            .map(|d| d.trim().to_owned())
-            .unwrap_or_else(|| status.to_string()),
-    })
+    for gw in &gateways {
+        out.push(format!("router: {} ({})", gw.control, gw.service));
+    }
+    let gw = &gateways[0];
+    let local = match local_ip_towards(&gw.control) {
+        Ok(ip) => ip,
+        Err(e) => {
+            out.push(format!(
+                "our address on the router's network: unknown ({e:#})"
+            ));
+            return out;
+        }
+    };
+    out.push(format!("our address on the router's network: {local}"));
+    match external_ip(&http, gw).await {
+        Ok(ip) => {
+            let verdict = match reachable_from_internet(&ip) {
+                Some(true) => "a public address: peers outside can reach a mapped port",
+                Some(false) => {
+                    "NOT public (shared or private): the provider has its own router in front, \
+                     so a mapping here reaches nobody outside"
+                }
+                None => "not an IPv4 address",
+            };
+            out.push(format!("router's outside address: {ip}, {verdict}"));
+        }
+        Err(e) => out.push(format!("router's outside address: not given ({e})")),
+    }
+    for &proto in protos {
+        let name = proto.as_str();
+        let mut lease = Duration::from_secs(120);
+        let mut added = add_mapping(&http, gw, local, port, proto, lease).await;
+        if let Err(Refused {
+            code: Some(725), ..
+        }) = added
+        {
+            lease = Duration::ZERO;
+            added = add_mapping(&http, gw, local, port, proto, lease).await;
+        }
+        match added {
+            Ok(()) => out.push(format!(
+                "map {name} {port}: done (lease {} s)",
+                lease.as_secs()
+            )),
+            Err(e) => {
+                out.push(format!("map {name} {port}: refused ({e})"));
+                continue;
+            }
+        }
+        match mapped_to(&http, gw, port, proto).await {
+            Ok((ip, p)) => out.push(format!("read back {name} {port}: goes to {ip}:{p}")),
+            Err(e) => out.push(format!("read back {name} {port}: not readable ({e})")),
+        }
+        match delete_mapping(&http, gw, port, proto).await {
+            Ok(()) => out.push(format!("remove {name} {port}: done")),
+            Err(e) => out.push(format!(
+                "remove {name} {port}: refused ({e}); it runs out by itself"
+            )),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -454,6 +610,17 @@ mod tests {
                     let req = String::from_utf8(req).unwrap();
                     let (status, body) = if req.starts_with("GET /rootDesc.xml") {
                         ("200 OK", DESC.to_string())
+                    } else if req.contains("#GetExternalIPAddress") {
+                        ("200 OK", "<s:Envelope><s:Body><u:GetExternalIPAddressResponse><NewExternalIPAddress>100.72.1.2</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>".to_string())
+                    } else if req.contains("#GetSpecificPortMappingEntry") {
+                        ("200 OK", "<s:Envelope><s:Body><u:GetSpecificPortMappingEntryResponse><NewInternalPort>51413</NewInternalPort><NewInternalClient>127.0.0.1</NewInternalClient></u:GetSpecificPortMappingEntryResponse></s:Body></s:Envelope>".to_string())
+                    } else if req.contains("#DeletePortMapping") {
+                        log.lock().unwrap().push(format!(
+                            "delete {} {}",
+                            element(&req, "NewProtocol").unwrap(),
+                            element(&req, "NewExternalPort").unwrap(),
+                        ));
+                        ("200 OK", String::new())
                     } else if req.starts_with("POST /ctl/IPConn") {
                         let lease = element(&req, "NewLeaseDuration").unwrap().to_string();
                         if permanent_only && lease != "0" {
@@ -531,5 +698,41 @@ mod tests {
             *router.mapped.lock().unwrap(),
             vec!["TCP 6881 -> 127.0.0.1:6881 lease 0".to_string()]
         );
+    }
+
+    #[tokio::test]
+    async fn check_reports_each_step_and_cleans_up() {
+        let router = fake_router(false).await;
+        let report = check_via(router.ssdp, 51413, &[Proto::Tcp]).await;
+        let text = report.join("\n");
+        assert!(
+            text.contains("our address on the router's network: 127.0.0.1"),
+            "{text}"
+        );
+        assert!(text.contains("100.72.1.2, NOT public"), "{text}");
+        assert!(text.contains("map TCP 51413: done (lease 120 s)"), "{text}");
+        assert!(
+            text.contains("read back TCP 51413: goes to 127.0.0.1:51413"),
+            "{text}"
+        );
+        assert!(text.contains("remove TCP 51413: done"), "{text}");
+        assert_eq!(
+            *router.mapped.lock().unwrap(),
+            vec![
+                "TCP 51413 -> 127.0.0.1:51413 lease 120".to_string(),
+                "delete TCP 51413".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn tells_public_from_shared_addresses() {
+        assert_eq!(reachable_from_internet("203.0.113.7"), Some(true));
+        assert_eq!(reachable_from_internet("100.64.0.1"), Some(false));
+        assert_eq!(reachable_from_internet("100.127.255.1"), Some(false));
+        assert_eq!(reachable_from_internet("100.128.0.1"), Some(true));
+        assert_eq!(reachable_from_internet("192.168.0.2"), Some(false));
+        assert_eq!(reachable_from_internet("10.1.1.1"), Some(false));
+        assert_eq!(reachable_from_internet(""), None);
     }
 }
