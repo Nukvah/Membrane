@@ -13,12 +13,23 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc::unbounded_channel};
 use tracing::{Instrument, debug, debug_span};
 
 use crate::exchange::HeldPeer;
+use crate::net::connect::Punch;
 use crate::session::CheckedIncomingConnection;
 use crate::wire::Error;
 use crate::wire::PeerConnectionOptions;
-use crate::wire::WirePeer;
+use crate::wire::{WireConnect, WirePeer};
 
-use super::{LiveTorrent, handler::PeerHandler};
+use super::{
+    LiveTorrent,
+    handler::{PeerHandler, dial_failure},
+    peers::PeerState,
+};
+
+/// The dial didn't reach the peer at all (as opposed to a failed handshake).
+fn couldnt_reach(e: &Error) -> bool {
+    use crate::record::{DIAL_REFUSED, DIAL_TIMEOUT};
+    matches!(dial_failure(e), DIAL_REFUSED | DIAL_TIMEOUT)
+}
 
 /// Held for as long as a peer connection lives.
 pub(crate) struct PeerPermit {
@@ -74,8 +85,24 @@ impl LiveTorrent {
         if let Some(e) = &error {
             debug!("peer connection ended: {e:#}");
         }
+        let relay = match &error {
+            Some(e) if !handler.punch && couldnt_reach(e) => handler
+                .state
+                .peers
+                .with_peer(handler.addr, |p| {
+                    matches!(p.get_state(), PeerState::Connecting(_))
+                        .then_some(p.introducer)
+                        .flatten()
+                })
+                .flatten(),
+            _ => None,
+        };
         handler.on_peer_died(error)?;
         drop(permit);
+        // Maybe it is behind a router: ask the peer that named it for a rendezvous.
+        if let Some(relay) = relay {
+            handler.state.ask_rendezvous(relay, handler.addr);
+        }
         Ok(())
     }
 
@@ -162,11 +189,13 @@ impl LiveTorrent {
         Ok(())
     }
 
-    /// Dials a queued peer (the download loop decides when).
+    /// Dials a queued peer (the download loop decides when). `punch`: over uTP only, to
+    /// punch a hole at a relay's word (BEP 55).
     pub(crate) async fn dial_peer(
         self: Arc<Self>,
         addr: SocketAddr,
         permit: PeerPermit,
+        punch: bool,
     ) -> crate::wire::Result<()> {
         let Some((rx, tx)) = self.peers.mark_peer_connecting(addr)? else {
             debug!(
@@ -182,8 +211,15 @@ impl LiveTorrent {
         counters
             .outgoing_connection_attempts
             .fetch_add(1, Ordering::Relaxed);
-        let handler = PeerHandler::new(&self, addr, false, tx, counters);
+        let mut handler = PeerHandler::new(&self, addr, false, tx, counters);
+        handler.punch = punch;
         let _stop = handler.cancel.clone().drop_guard();
+        let punching = Punch(&self.shared.connector);
+        let connector: &dyn WireConnect = if punch {
+            &punching
+        } else {
+            &*self.shared.connector
+        };
         let error = self
             .shared
             .membrane
@@ -191,7 +227,7 @@ impl LiveTorrent {
             .outgoing(
                 self.wire_peer(addr),
                 &handler,
-                &*self.shared.connector,
+                connector,
                 rx,
                 self.have_broadcast_tx.subscribe(),
             )

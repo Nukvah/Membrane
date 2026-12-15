@@ -5,13 +5,14 @@
 //! peer ours. The torrent decides when to use them (not for private torrents, not when the user
 //! turned peer exchange off). The implementations are in `crate::exchange`.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::meta::Id20;
 use crate::wire::msg::UtPex;
+use crate::wire::msg::ext::PexPeerInfo;
 use bytes::Bytes;
 use futures::stream::BoxStream;
 use tokio::sync::mpsc::UnboundedSender;
@@ -86,14 +87,15 @@ pub trait MetadataFetcher: Send + Sync + Debug {
     fn fetch(&self, fetch: MetadataFetch) -> BoxFuture<'static, MetadataFetched>;
 }
 
-/// The torrent's connected peers, by the address others can reach them on.
+/// The torrent's connected peers, by the address others can reach them on, with their
+/// peer exchange flags (`crate::wire::msg::ext::pex_flags`).
 pub trait LivePeers: Send + Sync {
-    fn live_peers(&self, out: &mut HashSet<SocketAddr>);
+    fn live_peers(&self, out: &mut HashMap<SocketAddr, u8>);
 }
 
 pub trait PeerExchange: Send + Sync + Debug {
-    /// The peers worth trying from a peer list `from` sent.
-    fn received(&self, from: SocketAddr, msg: &UtPex<'_>) -> Vec<SocketAddr>;
+    /// The peers worth trying from a peer list `from` sent, with their flags.
+    fn received(&self, from: SocketAddr, msg: &UtPex<'_>) -> Vec<PexPeerInfo>;
 
     /// Sends peer `to` our peer list now and then (the peers it hasn't heard of, and the ones
     /// that left), until the connection ends. Runs as the connection's own task.

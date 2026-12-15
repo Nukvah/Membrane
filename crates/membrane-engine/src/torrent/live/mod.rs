@@ -7,6 +7,7 @@
 //! - Blocks peers ask of us wait in the upload queue (`upload`) for the upload caps.
 //! - The peer table (`peers`) holds every known peer's state for the detail view, peer
 //!   exchange and the connection limits.
+//! - Peers that can't reach each other directly meet through a third (`holepunch`, BEP 55).
 //!
 //! See `STATE.md` for who owns what.
 
@@ -14,6 +15,7 @@ pub(crate) mod connect;
 mod detail;
 pub(crate) mod download;
 mod handler;
+mod holepunch;
 pub mod peers;
 pub mod stats;
 mod superseed;
@@ -147,7 +149,6 @@ impl LiveTorrent {
             peers: PeerStates {
                 stats: Default::default(),
                 states: Default::default(),
-                live_outgoing_peers: Default::default(),
                 availability: Some(picker.availability()),
             },
             shared: paused.shared.clone(),
@@ -457,8 +458,8 @@ impl LiveTorrent {
 }
 
 impl crate::exchange::LivePeers for LiveTorrent {
-    fn live_peers(&self, out: &mut HashSet<SocketAddr>) {
-        out.clear();
-        out.extend(self.peers.live_outgoing_peers.read().iter().copied());
+    fn live_peers(&self, out: &mut HashMap<SocketAddr, u8>) {
+        self.peers
+            .pex_peers(self.lengths.total_pieces() as usize, out);
     }
 }

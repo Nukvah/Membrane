@@ -143,6 +143,11 @@ pub(crate) enum DlEvent {
         addr: SocketAddr,
         after: Duration,
     },
+    /// A relay told us to connect to this peer now, which dials us at the same moment: dial
+    /// it over uTP at once to punch a hole (BEP 55).
+    Punch {
+        addr: SocketAddr,
+    },
 }
 
 /// How long a peer with nothing to fetch waits before looking for a slow piece to take over.
@@ -707,6 +712,7 @@ impl DownloadLoop {
                 self.reconnects
                     .push(Reverse((Instant::now() + after, addr)));
             }
+            DlEvent::Punch { addr } => self.punch(addr),
             DlEvent::FileOrder { order, first } => {
                 self.order = order;
                 self.first_files = first;
@@ -861,13 +867,49 @@ impl DownloadLoop {
                 return;
             };
             self.dial.pop_front();
-            let state = &self.state;
-            state.spawn(
-                tracing::debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
-                format!("[{}][addr={addr}]manage_peer", state.shared.id),
-                state.clone().dial_peer(addr, permit),
-            );
+            self.spawn_dial(addr, permit, false);
         }
+    }
+
+    fn spawn_dial(&self, addr: SocketAddr, permit: super::connect::PeerPermit, punch: bool) {
+        let state = &self.state;
+        state.spawn(
+            tracing::debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr, punch),
+            format!("[{}][addr={addr}]manage_peer", state.shared.id),
+            state.clone().dial_peer(addr, permit, punch),
+        );
+    }
+
+    /// Dials a peer at once to punch a hole (`DlEvent::Punch`), unless it is connected or
+    /// being dialed already. Without a free connection slot, the chance is let go: the peer
+    /// dials us at this moment, and later would be too late.
+    fn punch(&mut self, addr: SocketAddr) {
+        let Some(session) = self.state.shared.session.upgrade() else {
+            return;
+        };
+        if session.ipv4_only && addr.is_ipv6() {
+            return;
+        }
+        let ready = self
+            .state
+            .peers
+            .with_peer_mut(addr, "punch", |peer| match peer.get_state() {
+                PeerState::Dead => {
+                    peer.set_state(PeerState::Queued, &self.state.peers);
+                    true
+                }
+                PeerState::Queued | PeerState::NotNeeded => true,
+                PeerState::Connecting(_) | PeerState::Live(_) => false,
+            })
+            .unwrap_or(false);
+        if !ready {
+            return;
+        }
+        let Some(permit) = self.state.try_acquire_peer_permit() else {
+            debug!(?addr, "at the peer limit, not punching a hole to the peer");
+            return;
+        };
+        self.spawn_dial(addr, permit, true);
     }
 
     /// Failed peers whose backoff has passed go back to the dial queue, unless they came

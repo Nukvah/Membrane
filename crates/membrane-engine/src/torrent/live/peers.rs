@@ -7,7 +7,7 @@
 
 use crate::pieces::BF;
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     net::SocketAddr,
     sync::{
         Arc,
@@ -18,7 +18,6 @@ use std::{
 
 use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use dashmap::{DashMap, mapref::entry::Entry};
-use parking_lot::RwLock;
 use serde::Serialize;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
@@ -235,6 +234,9 @@ pub(crate) struct LivePeerState {
     /// block or a reject.
     pub fast: bool,
     pub connection_kind: ConnectionKind,
+    /// Its extension handshake named hole punching (BEP 55), and we speak it with this
+    /// torrent: it can be a relay for us, and we for it.
+    pub holepunch: bool,
 }
 
 impl LivePeerState {
@@ -247,6 +249,7 @@ impl LivePeerState {
             tx,
             fast: false,
             connection_kind,
+            holepunch: false,
         }
     }
 
@@ -279,6 +282,9 @@ pub(crate) struct Peer {
     /// the port its extension handshake named.
     pub outgoing_address: Option<SocketAddr>,
     pub(crate) source: PeerSource,
+    /// The peer whose peer exchange named it as speaking hole punching: if dialing it fails,
+    /// that peer can be asked for a rendezvous (BEP 55).
+    pub introducer: Option<SocketAddr>,
 }
 
 impl Peer {
@@ -300,27 +306,61 @@ impl Peer {
         }
     }
 
-    /// Moves it to `new`, keeping the counts, the rarest-first counts and the list of
-    /// live peers we dialed (for peer exchange) right. Returns the old state.
+    /// Moves it to `new`, keeping the counts and the rarest-first counts right. Returns the
+    /// old state.
     pub fn set_state(&mut self, new: PeerState, table: &PeerStates) -> PeerState {
         table.leaving(&self.state);
         table.stats.leave(&self.state);
         table.stats.enter(&new);
-        if let Some(addr) = self.outgoing_address {
-            if matches!(self.state, PeerState::Live(_)) {
-                table.live_outgoing_peers.write().remove(&addr);
-            }
-            let dialed = self
-                .stats
-                .counters
-                .outgoing_connections
-                .load(Ordering::Relaxed)
-                > 0;
-            if matches!(new, PeerState::Live(_)) && dialed {
-                table.live_outgoing_peers.write().insert(addr);
+        std::mem::replace(&mut self.state, new)
+    }
+
+    /// We reached it by dialing it.
+    fn dialed(&self) -> bool {
+        self.stats
+            .counters
+            .outgoing_connections
+            .load(Ordering::Relaxed)
+            > 0
+    }
+
+    /// Where other peers can reach it, and its flags, for peer exchange; `None` if it isn't
+    /// live or nobody could reach it. A peer we dialed is reachable where we dialed it. One
+    /// that connected to us may be behind a router: it is named only if it speaks hole
+    /// punching, at the address a rendezvous through us finds it under (see
+    /// [`PeerStates::find_for_rendezvous`]): where its uTP comes from, or for TCP where it
+    /// listens.
+    fn pex_entry(&self, total_pieces: usize) -> Option<(SocketAddr, u8)> {
+        use crate::wire::msg::ext::pex_flags as f;
+        let live = self.get_live()?;
+        let utp = live.connection_kind == ConnectionKind::Utp;
+        let mut flags = 0;
+        for (on, flag) in [
+            (live.holepunch, f::HOLEPUNCH),
+            (utp, f::UTP),
+            (live.has_full_torrent(total_pieces), f::SEED),
+            (live.crypto != WireCrypto::Plain, f::ENCRYPTION),
+        ] {
+            if on {
+                flags |= flag;
             }
         }
-        std::mem::replace(&mut self.state, new)
+        if self.dialed() {
+            return Some((self.outgoing_address?, flags | f::REACHABLE));
+        }
+        if !live.holepunch {
+            return None;
+        }
+        Some((self.punch_address()?, flags))
+    }
+
+    /// Where its uTP reaches it: the address its uTP connection comes from, or for TCP the
+    /// port it listens on (its uTP port too, unless a router changes it).
+    pub fn punch_address(&self) -> Option<SocketAddr> {
+        match self.get_live().map(|l| l.connection_kind) {
+            Some(ConnectionKind::Utp) => Some(self.addr),
+            _ => self.outgoing_address,
+        }
     }
 
     pub fn take_state(&mut self, table: &PeerStates) -> PeerState {
@@ -386,8 +426,6 @@ impl Peer {
 pub(crate) struct AlreadyActive;
 
 pub(crate) struct PeerStates {
-    /// Live peers we dialed, for peer exchange.
-    pub live_outgoing_peers: RwLock<HashSet<SocketAddr>>,
     pub stats: AggregatePeerStatsAtomic,
     pub states: DashMap<SocketAddr, Peer>,
     /// How many live peers have each piece, for the picker's rarest first. Kept with every
@@ -400,9 +438,6 @@ impl Drop for PeerStates {
         for (_, p) in std::mem::take(&mut self.states) {
             self.leaving(&p.state);
             self.stats.leave(&p.state);
-            if let (Some(addr), PeerState::Live(_)) = (p.outgoing_address, &p.state) {
-                self.live_outgoing_peers.write().remove(&addr);
-            }
         }
     }
 }
@@ -447,6 +482,7 @@ impl PeerStates {
             stats: Default::default(),
             outgoing_address: Some(addr),
             source,
+            introducer: None,
         });
         up(&self.stats.queued);
         up(&self.stats.seen);
@@ -476,6 +512,7 @@ impl PeerStates {
                     stats: Default::default(),
                     outgoing_address: None,
                     source: PeerSource::Incoming,
+                    introducer: None,
                 };
                 let counters = peer.stats.counters.clone();
                 e.insert(peer);
@@ -514,6 +551,30 @@ impl PeerStates {
     ) -> Option<R> {
         self.with_peer_mut(addr, why, |p| p.get_live_mut().map(f))
             .flatten()
+    }
+
+    /// Our live peers others can reach, with their flags, for peer exchange.
+    pub fn pex_peers(&self, total_pieces: usize, out: &mut HashMap<SocketAddr, u8>) {
+        out.clear();
+        for p in self.states.iter() {
+            if let Some((addr, flags)) = p.value().pex_entry(total_pieces) {
+                out.insert(addr, flags);
+            }
+        }
+    }
+
+    /// The live peer a rendezvous names (BEP 55): by its address, or by the one our peer
+    /// exchange gave for it (see [`Peer::pex_entry`]). Its key in the table, and whether it
+    /// speaks hole punching.
+    pub fn find_for_rendezvous(&self, addr: SocketAddr) -> Option<(SocketAddr, bool)> {
+        let holepunch = |p: &Peer| p.get_live().map(|l| (p.addr, l.holepunch));
+        if let Some(found) = self.with_peer(addr, holepunch).flatten() {
+            return Some(found);
+        }
+        self.states
+            .iter()
+            .find(|p| p.value().get_live().is_some() && p.value().punch_address() == Some(addr))
+            .and_then(|p| holepunch(p.value()))
     }
 
     pub fn drop_peer(&self, addr: SocketAddr) -> Option<Peer> {
@@ -581,7 +642,6 @@ mod tests {
 
     fn table() -> PeerStates {
         PeerStates {
-            live_outgoing_peers: Default::default(),
             stats: Default::default(),
             states: Default::default(),
             availability: None,
@@ -689,5 +749,72 @@ mod tests {
         assert_eq!((s.seen, s.live, s.live_utp), (1, 1, 1));
         assert!(peers.add_incoming(addr, tx, ConnectionKind::Utp).is_err());
         assert_eq!(peers.stats().live, 1);
+    }
+
+    #[test]
+    fn peer_exchange_names_reachable_and_punchable_peers() {
+        use crate::wire::msg::ext::pex_flags as f;
+        let peers = table();
+        let addr = |s: &str| -> SocketAddr { s.parse().unwrap() };
+        let mut rxs = Vec::new();
+        let mut live = |a: &str, kind, holepunch| {
+            let (tx, rx) = unbounded_channel();
+            rxs.push(rx);
+            peers.add_incoming(addr(a), tx, kind).unwrap();
+            peers.with_live_mut(addr(a), "test", |l| l.holepunch = holepunch);
+        };
+        // Dialed by us: reachable where we dialed it.
+        live("198.51.100.1:1000", ConnectionKind::Tcp, false);
+        peers.with_peer_mut(addr("198.51.100.1:1000"), "test", |p| {
+            p.outgoing_address = Some(p.addr);
+            p.stats
+                .counters
+                .outgoing_connections
+                .store(1, Ordering::Relaxed);
+        });
+        // Came to us over uTP, speaks hole punching: named where its uTP comes from.
+        live("198.51.100.2:2000", ConnectionKind::Utp, true);
+        // Came to us over TCP, speaks hole punching: named where it listens.
+        live("198.51.100.3:3000", ConnectionKind::Tcp, true);
+        peers.with_peer_mut(addr("198.51.100.3:3000"), "test", |p| {
+            p.outgoing_address = Some(addr("198.51.100.3:6881"))
+        });
+        // Came to us and can't be punched: not named.
+        live("198.51.100.4:4000", ConnectionKind::Utp, false);
+        // Over TCP without a listen port: nowhere to name it.
+        live("198.51.100.5:5000", ConnectionKind::Tcp, true);
+
+        let mut out = HashMap::new();
+        peers.pex_peers(TOTAL_PIECES, &mut out);
+        let want: HashMap<SocketAddr, u8> = [
+            (addr("198.51.100.1:1000"), f::REACHABLE),
+            (addr("198.51.100.2:2000"), f::HOLEPUNCH | f::UTP),
+            (addr("198.51.100.3:6881"), f::HOLEPUNCH),
+        ]
+        .into();
+        assert_eq!(out, want);
+
+        // A rendezvous finds a peer by its address or by the one peer exchange gave.
+        let find = |a| peers.find_for_rendezvous(addr(a));
+        assert_eq!(
+            find("198.51.100.2:2000"),
+            Some((addr("198.51.100.2:2000"), true))
+        );
+        assert_eq!(
+            find("198.51.100.3:6881"),
+            Some((addr("198.51.100.3:3000"), true))
+        );
+        assert_eq!(
+            find("198.51.100.4:4000"),
+            Some((addr("198.51.100.4:4000"), false))
+        );
+        assert_eq!(find("198.51.100.9:9000"), None);
+        // Not once it left.
+        peers
+            .with_peer_mut(addr("198.51.100.3:3000"), "test", |p| {
+                p.set_not_needed(&peers)
+            })
+            .unwrap();
+        assert_eq!(find("198.51.100.3:6881"), None);
     }
 }

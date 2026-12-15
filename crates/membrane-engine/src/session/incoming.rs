@@ -45,9 +45,15 @@ impl Session {
             .await?;
         let h = &accepted.handshake;
         trace!("received handshake from {addr}: {:?}", h);
-        if crate::torrent::info::is_public_ip(addr.ip()) {
+        // A peer on the internet reached our port. Over uTP that proves nothing: a hole
+        // punched connection (BEP 55) comes in over uTP from a peer that couldn't reach us
+        // otherwise. So uTP counts only where TCP is off.
+        if crate::torrent::info::is_public_ip(addr.ip())
+            && (kind == ConnectionKind::Tcp || !self.connector.tcp_enabled())
+        {
             self.membrane_incoming_public
                 .fetch_add(1, Ordering::Relaxed);
+            self.connector.mark_reached();
         }
 
         if h.peer_id == self.peer_id {

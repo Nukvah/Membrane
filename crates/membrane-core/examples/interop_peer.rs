@@ -55,7 +55,9 @@ fn main() -> anyhow::Result<()> {
     // (tools/swarmbench/realswarm.py). Port mapping stays off.
     let public = std::env::var("MEMBRANE_PUBLIC").is_ok_and(|v| v == "1");
     opts.enable_dht = public;
-    opts.enable_pex = public;
+    // MEMBRANE_PEX=1: peer exchange (and with it hole punching) on alone, for the NAT test
+    // (tools/interop/holepunch.py).
+    opts.enable_pex = public || std::env::var("MEMBRANE_PEX").is_ok_and(|v| v == "1");
     opts.enable_lsd = public;
     opts.upnp = false;
     // MEMBRANE_RECORD=<dir>: record the swarm there (swarmbench dump reads it).
