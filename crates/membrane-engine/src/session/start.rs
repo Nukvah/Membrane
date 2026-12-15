@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use crate::bt::stream_connect::{StreamConnector, StreamConnectorArgs};
+use crate::net::connect::Connector;
 use crate::tasks::BlockingSpawner;
 use crate::tracker::TrackerContext;
 use anyhow::Context;
@@ -114,13 +114,12 @@ impl Session {
                 .context("error building HTTP(S) client")?;
 
             let stream_connector = Arc::new(
-                StreamConnector::new(StreamConnectorArgs {
-                    enable_tcp: opts.connect.as_ref().map(|c| c.enable_tcp).unwrap_or(true),
-                    utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
-                    ipv4_only: opts.ipv4_only,
-                })
-                .await
-                .context("error creating stream connector")?,
+                Connector::new(
+                    opts.connect.as_ref().map(|c| c.enable_tcp).unwrap_or(true),
+                    listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
+                    opts.ipv4_only,
+                )
+                .context("error creating peer connector")?,
             );
 
             let membrane_trackers = opts

@@ -34,15 +34,15 @@ These come from `CLAUDE.md` and from decisions the owner made. Follow them witho
   owner's capped home line: under 2 GB each, asked for first. The test machine can't take
   incoming connections, so upload and incoming-peer paths are tested locally (bench
   `startin`, interop) instead.
-- Licence: MIT OR Apache-2.0. Files derived from librqbit (Apache-2.0) keep the notice
-  `// Derived from librqbit 9.1.0 (Apache-2.0, see bt/LICENSE); changed by Membrane.`
+- Licence: MIT OR Apache-2.0. Files derived from librqbit (Apache-2.0) say so in their first
+  lines; the notice is `crates/membrane-engine/LICENSE-librqbit`.
 - No milestone or history notes in code comments; history belongs in PRs and the wiki.
 
 ## The code
 
 | Where | What |
 |---|---|
-| `crates/membrane-engine` | The engine, almost all Membrane's own. `torrent/live/download.rs` is the download loop (one task owns requests, endgame, writes, checks); `upload.rs` the upload queues (weighted fair queueing); `superseed.rs`; `choke/`, `picker/`, `pieces.rs`, `wire/`, `tracker/`, `meta/`, `session/`, `record/` (swarm recording). `bt/` keeps only storage, listening and connecting (step 10 replaces them). |
+| `crates/membrane-engine` | The engine, almost all Membrane's own. `torrent/live/download.rs` is the download loop (one task owns requests, endgame, writes, checks); `upload.rs` the upload queues (weighted fair queueing); `superseed.rs`; `choke/`, `picker/`, `pieces.rs`, `wire/`, `tracker/`, `meta/`, `session/`, `record/` (swarm recording), `storage/` (files on disk), `net/` (dual-stack sockets, listening, dialling). |
 | `crates/membrane-core` | The API the app uses, plus examples used as test tools: `interop_peer`, `local_swarm`, `crowd`, `soak`. |
 | `crates/membrane-app` | The Slint desktop app: UI, tray, settings, importer, updater. |
 | `tools/swarmbench` | The made-up-swarm benchmark (`bench.py`, `gate.py`, `realswarm.py`) and the swarm recording tools (`dump`, `fit`, `replay`). |
@@ -104,10 +104,10 @@ committed. What the recordings taught so far is in the 6b and 7b sections of
 - **Step 9, rough swarms** ([plan](Shalidors-Insights.md#9-rough-swarms)): request queues
   sized from each peer's lowest round trip instead of a fixed 2 s; a stalled peer hands its
   blocks over at once; a returning peer keeps its history. Judge it on `rough`, and keep `start`, `rare` and `real-seeds` the same.
-- **Step 10**: own storage (files opened lazily, never locked against other programs),
-  sockets, local discovery, UPnP.
+- **Step 10**: own storage and sockets are done (`bt/` is gone); local discovery and UPnP
+  are next, then the start-time check.
 - **Step 11**: close the milestone: seeds 1-5 against the rivals, one small real-swarm check
-  (asked for first), remove `bt/`.
+  (asked for first).
 - **Then DHT and uTP of Membrane's own, with hole punching** (BEP 55). They need a bench of
   their own first.
 - Left over from v0.1 and open questions: [Roadmap](Roadmap.md).

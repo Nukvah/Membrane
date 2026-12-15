@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use crate::bt::{listen::Accept, stream_connect::ConnectionKind};
+use crate::net::{ConnectionKind, listen::Accept};
 use crate::exchange::IncomingPeer;
 use crate::meta::Id20;
 use crate::torrent::LiveTorrent;

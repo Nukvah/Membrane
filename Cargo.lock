@@ -3251,7 +3251,6 @@ dependencies = [
  "hex",
  "itertools",
  "librqbit-dht",
- "librqbit-dualstack-sockets",
  "librqbit-lsd",
  "librqbit-upnp",
  "librqbit-utp",

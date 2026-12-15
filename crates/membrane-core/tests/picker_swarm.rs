@@ -10,7 +10,7 @@ use std::{
 };
 
 use membrane_core::{Engine, EngineOptions, Status};
-use membrane_engine::bt::{ListenerMode, ListenerOptions};
+use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::session::{Session, SessionOptions};
 use membrane_engine::storage::StorageFactoryExt;

@@ -729,6 +729,16 @@ They are now Membrane's own in `storage/seam.rs` and `storage/check.rs`. The sto
 is a plain trait object (`create` returns `Box<dyn TorrentStorage>`) instead of a generic
 with type-id lookups that nothing used. No behaviour changes: interop is byte-identical.
 
+**Sockets (done).** `net/` replaces `bt/listen.rs`, `bt/stream_connect.rs` and the direct use of
+`librqbit-dualstack-sockets` (uTP still pulls it in until uTP is our own). `net/socket.rs` binds
+one IPv6 socket that takes IPv4 too and hands back v4-mapped addresses (`::ffff:a.b.c.d`) as
+plain IPv4, so a peer is never counted twice; the UDP tracker socket is the same kind. Dialling
+is unchanged: TCP first, uTP beside it after 1 s or once TCP fails, first to connect wins. One
+fix on the way: when TCP failed before uTP had started waiting, uTP waited the full second
+anyway; the signal now keeps until uTP looks. `bt/` is gone; the librqbit notice for the files
+still derived from it (trackers, peer exchange, metadata, the connection) is
+`crates/membrane-engine/LICENSE-librqbit`.
+
 ### 11. Close the milestone
 
 - Bench: every scenario, seeds 1-5, against the v0.1.0 engine and the rivals; results into

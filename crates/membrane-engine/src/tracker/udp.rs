@@ -11,7 +11,7 @@ use std::{
 
 use crate::{meta::Id20, tasks::spawn_with_cancel};
 use anyhow::{Context, bail};
-use librqbit_dualstack_sockets::UdpSocket;
+use crate::net::socket::UdpSocket;
 use parking_lot::RwLock;
 use rand::RngExt;
 use tokio_util::sync::CancellationToken;
@@ -270,7 +270,7 @@ impl UdpTrackerClient {
         // Dual-stack where IPv6 exists, IPv4 only where it doesn't (a kernel
         // booted with IPv6 off, some containers), instead of failing the whole session.
         let bind = |addr: SocketAddr| {
-            UdpSocket::bind_udp(addr, librqbit_dualstack_sockets::BindOpts::default())
+            UdpSocket::bind(addr, true)
                 .with_context(|| format!("error creating UDP socket at {addr}"))
         };
         let sock = bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0))

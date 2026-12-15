@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::Context;
-use membrane_engine::bt::{ListenerMode, ListenerOptions};
+use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::session::{AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
 use membrane_engine::torrent::Torrent;
 use membrane_engine::torrent::TorrentStatsState;
