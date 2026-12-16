@@ -303,7 +303,7 @@ impl PeerHandler {
         // ends before it is (this future is dropped), the loop must hear so, or nobody
         // would ever fetch that block again and the piece would never finish.
         let unwritten = Unwritten {
-            tx: self.state.dl_tx.clone(),
+            tx: Some(self.state.dl_tx.clone()),
             addr: self.addr,
             chunk,
         };
@@ -311,11 +311,11 @@ impl PeerHandler {
             Ok(Ok(true)) => {}
             // Not wanted any more, or the torrent stopped.
             Ok(Ok(false)) | Err(_) => {
-                std::mem::forget(unwritten);
+                unwritten.disarm();
                 return Ok(());
             }
             Ok(Err(e)) => {
-                std::mem::forget(unwritten);
+                unwritten.disarm();
                 anyhow::bail!("{e}: {chunk:?}")
             }
         }
@@ -325,7 +325,7 @@ impl PeerHandler {
             .spawner
             .block_in_place_with_semaphore(|| self.state.file_ops().write_chunk(&piece, &chunk))
             .await;
-        std::mem::forget(unwritten);
+        unwritten.disarm();
         self.dl(DlEvent::Written {
             addr: self.addr,
             chunk,
@@ -710,17 +710,26 @@ impl WireHandler for PeerHandler {
 /// never got written: dropped with the connection's reader, between the loop's answer and
 /// the write. Forgotten once the block is written or turned down.
 struct Unwritten {
-    tx: super::download::DlTx,
+    tx: Option<super::download::DlTx>,
     addr: SocketAddr,
     chunk: ChunkInfo,
 }
 
+impl Unwritten {
+    /// Written, or turned down: nothing to report.
+    fn disarm(mut self) {
+        self.tx = None;
+    }
+}
+
 impl Drop for Unwritten {
     fn drop(&mut self) {
-        let _ = self.tx.send(DlEvent::NotWritten {
-            addr: self.addr,
-            chunk: self.chunk,
-        });
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(DlEvent::NotWritten {
+                addr: self.addr,
+                chunk: self.chunk,
+            });
+        }
     }
 }
 
@@ -786,7 +795,7 @@ mod tests {
         let chunk = chunk();
         // The connection ends between the loop's answer and the write.
         drop(Unwritten {
-            tx: tx.clone(),
+            tx: Some(tx.clone()),
             addr,
             chunk,
         });
@@ -794,8 +803,16 @@ mod tests {
             Ok(DlEvent::NotWritten { addr: a, chunk: c }) => assert_eq!((a, c), (addr, chunk)),
             _ => panic!("expected NotWritten"),
         }
-        // Written (or turned down): nothing to report.
-        std::mem::forget(Unwritten { tx, addr, chunk });
-        assert!(rx.try_recv().is_err());
+        // Written (or turned down): nothing to report, and the sender is let go.
+        Unwritten {
+            tx: Some(tx),
+            addr,
+            chunk,
+        }
+        .disarm();
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+        ));
     }
 }
