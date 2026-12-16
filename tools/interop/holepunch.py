@@ -24,7 +24,8 @@ everywhere; peer exchange is on. A and B start once R's torrent runs.
 Each of R, A, B is qBittorrent (linuxserver/qbittorrent, driven through its Web API) or
 Membrane (the `interop_peer` example of membrane-core, release build of this repo, run in
 a debian:trixie-slim container with the binary mounted, MEMBRANE_PEX=1, its trace in
-WORK/<peer>/ctl/membrane.log; HP_TRACE=<filter> to trace something else). --roles R,A,B,
+WORK/<peer>/ctl/membrane.log; HP_TRACE=<filter> to trace something else;
+MEMBRANE_ENCRYPTION passes through). --roles R,A,B,
 default qbit,qbit,qbit.
 
 Pass: B has the whole file, byte for byte, within --timeout seconds, and at least half of
@@ -366,6 +367,9 @@ class Membrane:
         env = {"MEMBRANE_PEX": "1",
                "MEMBRANE_TRACE": os.environ.get(
                    "HP_TRACE", "membrane_engine::torrent::live=debug,membrane_engine::net=debug")}
+        # MEMBRANE_ENCRYPTION=off|allowed|required passes through (default: the engine's).
+        if os.environ.get("MEMBRANE_ENCRYPTION"):
+            env["MEMBRANE_ENCRYPTION"] = os.environ["MEMBRANE_ENCRYPTION"]
         if up_cap:
             env["MEMBRANE_UP_LIMIT"] = str(up_cap)
         if down_cap:

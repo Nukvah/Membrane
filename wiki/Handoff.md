@@ -8,7 +8,7 @@ is released (Windows installer, `.deb`, signed apt repository, in-app updater). 
 engine is entirely Membrane's own, the project takes only bug fixes and engine work, no new
 features. The engine milestone [Shalidor's Insights](Shalidors-Insights.md) has steps 1 to 8
 done; **step 9 (rough swarms) is next**, then 10 (own storage, sockets, LSD, UPnP) and 11
-(close). After that comes the DHT/uTP milestone with hole punching.
+(close). After that comes the DHT/uTP milestone (hole punching is in already).
 
 ## Rules that hold everywhere
 
@@ -108,8 +108,13 @@ committed. What the recordings taught so far is in the 6b and 7b sections of
 - **Open**: the real download in the closing check stalled twice early on (6 s, 12 s) while a
   build ran on the same machine. `realswarm.py` doesn't log peers yet; worth adding before the
   next real-swarm check.
-- **Next milestone: DHT and uTP of Membrane's own, with hole punching** (BEP 55). They need a bench of
-  their own first.
+- **Hole punching** (BEP 55) is in, on librqbit's uTP: Membrane relays rendezvous, asks for one
+  when a dial to a punchable peer fails, and punches when told to. While nobody on the internet
+  has reached our TCP port, uTP goes first to internet peers, so they know us by our uTP
+  address. `tools/interop/holepunch.py` tests it in Docker behind two made-up home routers, with
+  Membrane or qBittorrent in each role. Not yet seen on a real swarm from behind CGNAT: worth a
+  small real-swarm check (asked for first).
+- **Next milestone: DHT and uTP of Membrane's own.** They need a bench of their own first.
 - Left over from v0.1 and open questions: [Roadmap](Roadmap.md).
 
 ## Lessons that cost time
