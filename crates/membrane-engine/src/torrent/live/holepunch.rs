@@ -113,11 +113,7 @@ impl LiveTorrent {
     /// Target (or initiator, answered): relay `via` tells us to connect to `addr` now.
     pub(super) fn on_punch_connect(&self, via: SocketAddr, addr: SocketAddr) {
         // A relay on the internet doesn't get us to dial into our own network.
-        let me = self
-            .shared
-            .session
-            .upgrade()
-            .is_some_and(|s| s.is_me(addr));
+        let me = self.shared.session.upgrade().is_some_and(|s| s.is_me(addr));
         let ok = dialable(addr)
             && !me
             && (is_local(via.ip()) || !is_local(addr.ip()))
@@ -127,7 +123,7 @@ impl LiveTorrent {
             return;
         }
         self.peers
-            .add_if_not_seen(addr, crate::torrent::info::PeerSource::Pex);
+            .add_if_not_seen(addr, crate::torrent::info::PeerSource::Pex, false);
         let _ = self.dl_tx.send(DlEvent::Punch { addr });
     }
 }

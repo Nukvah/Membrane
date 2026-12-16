@@ -285,6 +285,9 @@ pub(crate) struct Peer {
     /// The peer whose peer exchange named it as speaking hole punching: if dialing it fails,
     /// that peer can be asked for a rendezvous (BEP 55).
     pub introducer: Option<SocketAddr>,
+    /// It had every piece when it was last live: once we have them too, there is nothing to
+    /// trade, and dialing it again only wastes a connection.
+    pub seed: bool,
 }
 
 impl Peer {
@@ -309,6 +312,9 @@ impl Peer {
     /// Moves it to `new`, keeping the counts and the rarest-first counts right. Returns the
     /// old state.
     pub fn set_state(&mut self, new: PeerState, table: &PeerStates) -> PeerState {
+        if let PeerState::Live(l) = &self.state {
+            self.seed = l.seeder;
+        }
         table.leaving(&self.state);
         table.stats.leave(&self.state);
         table.stats.enter(&new);
@@ -455,8 +461,13 @@ impl PeerStates {
     }
 
     /// Adds a peer to dial, unless known. `None` if it was known (or the table is full of
-    /// peers we still need).
-    pub fn add_if_not_seen(&self, addr: SocketAddr, source: PeerSource) -> Option<SocketAddr> {
+    /// peers we still need). `seeding`: we have every piece, so seeds are of no use to us.
+    pub fn add_if_not_seen(
+        &self,
+        addr: SocketAddr,
+        source: PeerSource,
+        seeding: bool,
+    ) -> Option<SocketAddr> {
         // Most addresses that trackers, the DHT and peer exchange name are known already.
         // `entry` reserves room before it looks, and on a table where peers come and go
         // that grew or rebuilt it again and again: memory the allocator never gave back.
@@ -465,12 +476,21 @@ impl PeerStates {
         }
         // A bounded table: unreachable peers leave after a few failed dials, and peers we
         // are done with make room, or a finished torrent would run out of peers to seed to.
+        // While seeding, a seed we let go stays: forgotten, the next tracker reply or peer
+        // exchange that names it has us dial it again, only to part at once (thousands of
+        // times an hour in a swarm of seeds).
         if self.states.len() >= MAX_KNOWN_PEERS {
-            let done_with = self
-                .states
-                .iter()
-                .find(|e| matches!(e.value().state, PeerState::NotNeeded))
-                .map(|e| *e.key())?;
+            let done_with = |seed_too: bool| {
+                self.states
+                    .iter()
+                    .find(|e| {
+                        let p = e.value();
+                        matches!(p.state, PeerState::NotNeeded) && (seed_too || !p.seed)
+                    })
+                    .map(|e| *e.key())
+            };
+            let done_with =
+                done_with(false).or_else(|| (!seeding).then(|| done_with(true)).flatten())?;
             self.drop_peer(done_with);
         }
         let Entry::Vacant(e) = self.states.entry(addr) else {
@@ -483,6 +503,7 @@ impl PeerStates {
             outgoing_address: Some(addr),
             source,
             introducer: None,
+            seed: false,
         });
         up(&self.stats.queued);
         up(&self.stats.seen);
@@ -513,6 +534,7 @@ impl PeerStates {
                     outgoing_address: None,
                     source: PeerSource::Incoming,
                     introducer: None,
+                    seed: false,
                 };
                 let counters = peer.stats.counters.clone();
                 e.insert(peer);
@@ -651,7 +673,9 @@ mod tests {
     /// A known peer that connected to us; the receiver keeps its channel open.
     fn add_live_peer(peers: &PeerStates, addr: &str) -> (SocketAddr, PeerRx) {
         let addr: SocketAddr = addr.parse().unwrap();
-        peers.add_if_not_seen(addr, Default::default()).unwrap();
+        peers
+            .add_if_not_seen(addr, Default::default(), false)
+            .unwrap();
         let (tx, rx) = unbounded_channel();
         peers.add_incoming(addr, tx, ConnectionKind::Tcp).unwrap();
         (addr, rx)
@@ -710,6 +734,59 @@ mod tests {
             .with_peer_mut(addr, "test", |p| p.set_not_needed(&peers))
             .unwrap();
         assert_eq!(live_seeders(&peers), 0);
+    }
+
+    #[test]
+    fn a_full_table_keeps_seeds_we_let_go_while_seeding() {
+        let peers = table();
+        let let_go = |addr: SocketAddr, seed: bool| {
+            let (tx, _rx) = unbounded_channel();
+            peers
+                .add_if_not_seen(addr, Default::default(), false)
+                .unwrap();
+            peers.add_incoming(addr, tx, ConnectionKind::Tcp).unwrap();
+            let b = if seed { bits(0xff) } else { bits(0x0f) };
+            peers.update_bitfield(addr, b, TOTAL_PIECES).unwrap();
+            peers
+                .with_peer_mut(addr, "test", |p| p.set_not_needed(&peers))
+                .unwrap();
+        };
+        let addr = |i: usize| SocketAddr::from(([10, 0, (i >> 8) as u8, i as u8], 6881));
+        for i in 0..MAX_KNOWN_PEERS - 1 {
+            let_go(addr(i), true);
+        }
+        let leecher = addr(MAX_KNOWN_PEERS - 1);
+        let_go(leecher, false);
+        assert!(peers.with_peer(addr(0), |p| p.seed).unwrap());
+
+        // A new peer takes the place of one that isn't a seed first.
+        let new = |i: usize| SocketAddr::from(([192, 0, 2, i as u8], 6881));
+        assert!(
+            peers
+                .add_if_not_seen(new(1), Default::default(), true)
+                .is_some()
+        );
+        assert!(peers.with_peer(leecher, |_| ()).is_none());
+        // Seeding, with only seeds to let go: the seeds stay, and the newcomer waits.
+        peers
+            .with_peer_mut(new(1), "test", |p| p.set_not_needed(&peers))
+            .unwrap();
+        peers
+            .with_peer_mut(new(1), "test", |p| p.seed = true)
+            .unwrap();
+        assert!(
+            peers
+                .add_if_not_seen(new(2), Default::default(), true)
+                .is_none()
+        );
+        assert_eq!(peers.states.len(), MAX_KNOWN_PEERS);
+        // Downloading, a seed we let go makes room as before.
+        assert!(
+            peers
+                .add_if_not_seen(new(2), Default::default(), false)
+                .is_some()
+        );
+        assert_eq!(peers.states.len(), MAX_KNOWN_PEERS);
     }
 
     #[test]

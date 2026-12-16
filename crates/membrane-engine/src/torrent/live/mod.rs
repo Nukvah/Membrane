@@ -328,7 +328,12 @@ impl LiveTorrent {
         addr: SocketAddr,
         source: PeerSource,
     ) -> crate::wire::Result<bool> {
-        if self.is_banned(addr.ip()) || self.peers.add_if_not_seen(addr, source).is_none() {
+        if self.is_banned(addr.ip())
+            || self
+                .peers
+                .add_if_not_seen(addr, source, self.is_finished())
+                .is_none()
+        {
             return Ok(false);
         }
         self.dl_tx
