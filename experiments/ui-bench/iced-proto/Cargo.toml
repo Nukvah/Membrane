@@ -1,0 +1,15 @@
+[package]
+name = "iced-proto"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["software"]
+# CPU renderer only, like the Slint build.
+software = ["iced/tiny-skia"]
+# GPU renderer (wgpu), with tiny-skia as the fallback.
+gpu = ["iced/wgpu", "iced/tiny-skia"]
+
+[dependencies]
+iced = { version = "0.14", default-features = false, features = ["x11", "wayland", "crisp", "thread-pool"] }
