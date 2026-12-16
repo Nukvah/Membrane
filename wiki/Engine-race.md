@@ -337,6 +337,18 @@ A Membrane run counts as finished only when Membrane says it has every piece (`e
 run where every block went out but Membrane never said so (`end: sent`) is a hang: `bench.py`
 gives it no finish time, and `gate.py` fails the scenario if any of its runs hung.
 
+The engine also checks itself (`DownloadLoop::self_check`, once a second) for states that
+should never last, and logs each as an error starting with `self-check failed`:
+
+- a block still "being written" after 10 s (what PR 131 fixed);
+- a peer that unchoked us and has a piece we want, with no request from us for 30 s.
+
+`interop_peer` logs errors to stderr. `bench.py` stops a Membrane run at its first such line
+(no need to wait out the swarm), gives it no finish time and records the count and the first
+line (`self_checks`, `self_check_first`); `gate.py` fails a scenario with any. With the PR 131
+fix switched off, a `drops` run fails in about 14 s instead of hanging until the swarm gives
+up at about 47 s.
+
 `best_possible_s` now also counts one round trip to the quickest peer there at the start: no
 client gets its first block sooner. The line-only figure is kept as `best_line_s`.
 
