@@ -31,6 +31,12 @@ its `mod.rs`) says what it does in detail; this is the map.
   wait).
 - **`torrent`**: one torrent, in one of Checking, Paused, Live or Error. `torrent/live/` runs a
   started torrent; its `STATE.md` says who owns what.
+- **Hole punching** (BEP 55, `torrent/live/holepunch.rs`): two peers that can't reach each
+  other (both behind routers or a provider's shared address) meet through a peer connected to
+  both. As relay we tell each of two of our peers to connect to the other; when a dial fails
+  to a peer whose exchange flag says it can be punched, we ask the peer that named it for a
+  rendezvous; told to connect, we dial over uTP at once while the other side dials us, so
+  both routers open. Off with peer exchange (and for private torrents).
 - **`wire`**: a peer connection from the first byte to its end: handshakes (plain or
   encrypted, MSE), messages, keep-alives, timeouts. It doesn't decide anything; what the
   peer says goes to the torrent.
@@ -45,9 +51,11 @@ its `mod.rs`) says what it does in detail; this is the map.
   programs, checked at start.
 - **`tracker`**: HTTP and UDP announces, each tracker on its own schedule.
 - **`exchange`**: what peers swap besides pieces: a magnet link's metadata (BEP 9) and peer
-  lists (BEP 11).
+  lists (BEP 11), with each peer's flags (seed, uTP, hole punching, reachable).
 - **`net`**: dual-stack TCP and UDP sockets, the TCP and uTP listeners, dialling (TCP, then
-  uTP), local service discovery (BEP 14) and UPnP port mapping.
+  uTP; uTP first to internet peers while nobody from the internet has reached our TCP port;
+  uTP only, with repeated SYNs, to punch a hole), local service discovery (BEP 14) and UPnP
+  port mapping.
 - **`store`**: what is kept between runs in the state folder: `torrents.json`, each torrent's
   `.torrent` file and its finished pieces (`.bitv`). Every write is atomic.
 - **`meta`**, **`bencode`**: info hashes, .torrent files, magnet links, and their encoding.
@@ -108,6 +116,9 @@ The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. 
   scenarios and the race results are on the wiki's Engine race page.
 - **`tools/interop`**: real qBittorrent and Transmission in Docker, transferring both ways,
   byte for byte.
+- **`tools/interop/holepunch.py`**: two made-up home routers (Linux NAT) in Docker, a relay on a
+  made-up internet, and a seed and a downloader behind the routers that can only meet by
+  punching a hole; each role played by Membrane or qBittorrent.
 - **`examples/restore_time.rs`**: how long a restart takes with many saved torrents.
 - **`examples/upnp_check.rs`**: one UPnP mapping against the real router, step by step.
 - **Swarm recordings** (`record`): the real swarms the scenarios are fitted to.

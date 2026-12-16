@@ -6,6 +6,7 @@
 use std::{
     net::SocketAddr,
     sync::{Arc, atomic::Ordering},
+    time::Duration,
 };
 
 use anyhow::Context;
@@ -24,6 +25,11 @@ use super::{
     handler::{PeerHandler, dial_failure},
     peers::PeerState,
 };
+
+/// The wire's connect timeout when the session sets none.
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Dialing a peer that can be hole punched gives up this soon (see `dial_peer`).
+const PUNCHABLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// The dial didn't reach the peer at all (as opposed to a failed handshake).
 fn couldnt_reach(e: &Error) -> bool {
@@ -62,12 +68,16 @@ impl LiveTorrent {
     }
 
     fn wire_peer(&self, addr: SocketAddr) -> WirePeer {
+        self.wire_peer_with(addr, self.shared.options.peer_connect_timeout)
+    }
+
+    fn wire_peer_with(&self, addr: SocketAddr, connect_timeout: Option<Duration>) -> WirePeer {
         WirePeer {
             addr,
             info_hash: self.shared.info_hash,
             peer_id: self.shared.peer_id,
             options: PeerConnectionOptions {
-                connect_timeout: self.shared.options.peer_connect_timeout,
+                connect_timeout,
                 read_write_timeout: self.shared.options.peer_read_write_timeout,
                 ..Default::default()
             },
@@ -204,10 +214,17 @@ impl LiveTorrent {
             );
             return Ok(());
         };
-        let counters = self
+        let (counters, punchable) = self
             .peers
-            .with_peer(addr, |p| p.stats.counters.clone())
+            .with_peer(addr, |p| (p.stats.counters.clone(), p.introducer.is_some()))
             .ok_or(Error::BugPeerNotFound)?;
+        // A peer that may be behind a router gets less time: if it doesn't answer, a hole
+        // punch through the peer that named it comes sooner.
+        let mut connect_timeout = self.shared.options.peer_connect_timeout;
+        if punchable && !punch {
+            let t = connect_timeout.unwrap_or(DEFAULT_CONNECT_TIMEOUT);
+            connect_timeout = Some(t.min(PUNCHABLE_CONNECT_TIMEOUT));
+        }
         counters
             .outgoing_connection_attempts
             .fetch_add(1, Ordering::Relaxed);
@@ -225,7 +242,7 @@ impl LiveTorrent {
             .membrane
             .wire
             .outgoing(
-                self.wire_peer(addr),
+                self.wire_peer_with(addr, connect_timeout),
                 &handler,
                 connector,
                 rx,

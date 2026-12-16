@@ -33,6 +33,10 @@ impl ListenerMode {
     }
 }
 
+/// How long a uTP connection may go without a packet from the peer: past the 2 minutes
+/// between keep-alives that BEP 3 allows.
+const UTP_INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(150);
+
 /// Incoming connections still in their handshake, at most, before the listener waits.
 pub const DEFAULT_MAX_PENDING_INCOMING_HANDSHAKE_CHECKS: usize = 256;
 
@@ -104,6 +108,12 @@ impl ListenerOptions {
             opts.cancellation_token = cancel;
             opts.parent_span = parent_span;
             opts.dont_wait_for_lastack = true;
+            // librqbit_utp drops a connection the peer sent nothing on for 10 s. A quiet
+            // connection is normal (both sides choked or done), and peers send keep-alives
+            // only every minute or two: such a uTP connection, a relay for hole punching
+            // among them, was lost after 10 s. Stalls are the wire's read timeout's job.
+            opts.remote_inactivity_timeout
+                .get_or_insert(UTP_INACTIVITY_TIMEOUT);
             match UtpSocketUdp::new_udp_with_opts(
                 addr,
                 opts,

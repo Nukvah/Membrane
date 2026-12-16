@@ -630,6 +630,20 @@ impl WireHandler for PeerHandler {
         if !self.state.holepunch_allowed() {
             hs.m.ut_holepunch = None;
         }
+        // Where we listen, for the peer's exchange. Not on a uTP connection we opened: it
+        // comes from our listening port already, and the port a router gave it is the one
+        // others must use to reach (or punch through to) us there.
+        let outgoing_utp = !self.incoming
+            && self
+                .state
+                .peers
+                .with_live(self.addr, |l| l.connection_kind == ConnectionKind::Utp)
+                .unwrap_or(false);
+        if !outgoing_utp
+            && let Some(session) = self.state.shared.session.upgrade()
+        {
+            hs.p = session.announce_port().map(u32::from);
+        }
         Ok(())
     }
 
