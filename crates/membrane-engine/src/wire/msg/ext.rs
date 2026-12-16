@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV
 
 use bytes::Bytes;
 
-use super::{BLOCK, EncodeError, Split};
+use super::{EncodeError, Split, BLOCK};
 use crate::bencode::{self, Encoder, SliceEncoder, Value};
 
 /// Our ids for the extensions we receive.
@@ -560,6 +560,12 @@ impl HolepunchError {
     }
 
     fn from_code(c: u32) -> Self {
+        // Some clients send the code little-endian (1 arrives as 0x01000000).
+        let c = if c > 0xff && c.swap_bytes() <= 0xff {
+            c.swap_bytes()
+        } else {
+            c
+        };
         match c {
             1 => Self::NoSuchPeer,
             2 => Self::NotConnected,
@@ -749,7 +755,7 @@ impl<'a> ExtendedMessage<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{MAX_MSG_LEN, Message};
+    use super::super::{Message, MAX_MSG_LEN};
     use super::*;
 
     fn mine() -> PeerExtendedMessageIds {
@@ -939,6 +945,20 @@ mod tests {
         assert_eq!(
             Holepunch::decode(&e).unwrap(),
             Holepunch::Error(want.addr(), HolepunchError::NotConnected)
+        );
+        // Some clients send the code little-endian: it still reads as the same error.
+        let le = [2, 0, 198, 51, 100, 7, 0x1a, 0xe1, 3, 0, 0, 0];
+        assert_eq!(
+            Holepunch::decode(&le).unwrap(),
+            Holepunch::Error(want.addr(), HolepunchError::NoSupport)
+        );
+        assert_eq!(
+            HolepunchError::from_code(0x0400_0000),
+            HolepunchError::NoSelf
+        );
+        assert_eq!(
+            HolepunchError::from_code(0x0102),
+            HolepunchError::Other(0x0102)
         );
         // Too short, or an unknown family or type.
         for bad in [

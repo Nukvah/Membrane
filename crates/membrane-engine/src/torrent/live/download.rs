@@ -863,7 +863,7 @@ impl DownloadLoop {
                 self.dial.pop_front();
                 continue;
             }
-            let Some(permit) = self.state.try_acquire_peer_permit() else {
+            let Some(permit) = self.state.try_acquire_dial_permit() else {
                 return;
             };
             self.dial.pop_front();
