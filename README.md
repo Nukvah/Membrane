@@ -8,11 +8,6 @@
   A light BitTorrent client for Windows and Linux, written in Rust.<br>
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/overview-light.png" width="49%" alt="Torrent list with the Overview tab, light theme">
-  <img src="docs/screenshots/overview-dark.png" width="49%" alt="Torrent list with the Overview tab, dark theme">
-</p>
-
 ## Licences
 
 Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
