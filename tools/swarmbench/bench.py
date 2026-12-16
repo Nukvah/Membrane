@@ -398,6 +398,14 @@ def combine(results):
 SLOW_WRITES = {"drops": 20}
 
 
+def self_checked(client):
+    """Whether Membrane logged a "self-check failed" line yet (see run_once)."""
+    if not isinstance(client, Membrane):
+        return False
+    log = client.work / "client.log"
+    return log.exists() and b"self-check failed" in log.read_bytes()
+
+
 def run_once(client_cls, scenario, seed, out: Path, args):
     work = Path(tempfile.mkdtemp(prefix=f"sb-{client_cls.name}-", dir=args.work))
     (work / "dl").mkdir()
@@ -422,20 +430,29 @@ def run_once(client_cls, scenario, seed, out: Path, args):
     client.slow_writes = SLOW_WRITES.get(scenario)
     peak, cpu = 0, 0.0
     launched = time.time()
+    aborted = False
     try:
         client.start(sources)
         while any(sw.poll() is None for sw, _, _, _ in swarms):
             pids = client.pids()
             peak = max(peak, sum(pss_kib(p) for p in pids))
             cpu = max(cpu, sum(cpu_s(p) for p in pids))
+            if self_checked(client):
+                # The run already failed: no need to wait out the swarm's timeout.
+                aborted = True
+                break
             time.sleep(0.5)
     finally:
         client.stop()
         for sw, _, _, _ in swarms:
             if sw.poll() is None:
                 sw.kill()
-    results = [json.loads((work / f"swarm{i}/result.json").read_text()) for i in range(len(swarms))]
-    result = combine(results) if scenario == "many" else results[0]
+    if aborted:
+        # A swarm killed early writes no result.
+        result = {"finish_s": None, "copy_s": None, "end": "self-check"}
+    else:
+        results = [json.loads((work / f"swarm{i}/result.json").read_text()) for i in range(len(swarms))]
+        result = combine(results) if scenario == "many" else results[0]
     result["scenario"] = scenario
     if scenario != "many" and result.get("t0_unix"):
         # From the client's launch, not its first handshake (which starts the swarm's clock).
@@ -449,6 +466,14 @@ def run_once(client_cls, scenario, seed, out: Path, args):
         # that it has them all means it never finished: it hung, however soon the last block
         # went out.
         result["finish_s"] = None
+    if client_cls is Membrane:
+        # The engine logs each state that should never last as "self-check failed" (see
+        # DownloadLoop::self_check): a run with any did not go right, however fast it was.
+        log = (work / "client.log").read_text(errors="replace").splitlines()
+        failed = [line for line in log if "self-check failed" in line]
+        result["self_checks"] = len(failed)
+        if failed:
+            result["self_check_first"] = failed[0][-300:]
     add_gaps(result)
     name = args.membrane_label if client_cls is Membrane else client_cls.name
     result.update(client=name, peak_pss_mib=round(peak / 1024, 1), cpu_s=round(cpu, 1))
@@ -533,8 +558,10 @@ def main():
                 rows.append(r)
                 extra = " ".join(f"{HEAD.get(k, k)} {r.get(k)}" for k in EXTRA.get(scenario, []))
                 print(f"{scenario:9} seed {seed} {r['client']:13} finish {r['finish_s']}s gap {r.get('gap_pct')}% {extra} "
-                      f"waste {r['waste_pct']}% pss {r['peak_pss_mib']} MiB cpu {r['cpu_s']}s "
-                      f"({r['end']}, {time.time() - t:.0f}s)", flush=True)
+                      f"waste {r.get('waste_pct')}% pss {r['peak_pss_mib']} MiB cpu {r['cpu_s']}s "
+                      f"({r['end']}, {time.time() - t:.0f}s)"
+                      + (f" self-checks {r['self_checks']}: {r['self_check_first']}" if r.get("self_checks") else ""),
+                      flush=True)
     summary = []
     for scenario in a.scenarios.split(","):
         for name in a.clients.split(","):

@@ -166,6 +166,11 @@ const TICK: Duration = Duration::from_millis(25);
 const CHOKE_ROUND: Duration = Duration::from_secs(10);
 /// How often finished torrents look for peers to drop.
 const HOUSEKEEPING: Duration = Duration::from_secs(1);
+/// A block's write should take well under this, even on a busy disk (`self_check`).
+const WRITE_TOO_LONG: Duration = Duration::from_secs(10);
+/// A peer that has a piece we want and unchoked us gets a request well within this
+/// (`self_check`).
+const IDLE_TOO_LONG: Duration = Duration::from_secs(30);
 /// How often the pieces in flight are published for the detail view, when they changed.
 const PUBLISH_INFLIGHT: Duration = Duration::from_millis(250);
 
@@ -312,6 +317,18 @@ struct DlPeer {
     cursor: Option<Cursor>,
     /// Nothing to fetch: look again then.
     retry_at: Option<Instant>,
+    /// Since when it has had a piece we want, unchoked us, and had no request from us
+    /// (`self_check`); `None` while it hasn't.
+    idle_since: Option<Instant>,
+}
+
+/// A block being written.
+struct Writing {
+    /// The peer whose connection writes it.
+    addr: SocketAddr,
+    since: Instant,
+    /// `self_check` said it took too long.
+    reported: bool,
 }
 
 impl DlPeer {
@@ -395,9 +412,8 @@ pub(crate) struct DownloadLoop {
     state: Arc<LiveTorrent>,
     rx: UnboundedReceiver<DlEvent>,
     peers: HashMap<SocketAddr, DlPeer>,
-    /// Blocks being written now.
     /// Blocks being written, and the peer whose connection writes each.
-    writing: HashMap<ChunkInfo, SocketAddr>,
+    writing: HashMap<ChunkInfo, Writing>,
     /// Who wrote blocks of each piece not yet checked.
     /// Who wrote each block of each piece not yet checked.
     writers: HashMap<ValidPieceIndex, Vec<Option<SocketAddr>>>,
@@ -533,6 +549,7 @@ impl DownloadLoop {
                         flow: Flow::new(max),
                         cursor: None,
                         retry_at: None,
+                        idle_since: None,
                     },
                 );
                 // Super-seeding: a peer with nothing may never send a bitfield, and hears
@@ -1010,6 +1027,9 @@ impl DownloadLoop {
 
     /// Finished: drop peers that neither need us nor have anything for us.
     fn on_housekeeping(&mut self) {
+        if let Err(e) = self.self_check() {
+            debug!("self-check skipped: {e:#}");
+        }
         if !self.finished {
             return;
         }
@@ -1023,6 +1043,64 @@ impl DownloadLoop {
                 let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
             }
         }
+    }
+
+    /// Looks for states that should never last, and logs each as an error starting with
+    /// "self-check failed": a block written for too long, or a peer that has a piece we
+    /// want, unchoked us, and gets no request from us. Either one stops a download short of
+    /// 100% for good if it lasts (a block stuck "being written" did, before PR 131). Only
+    /// reports: a fix here would hide the bug. The bench counts these lines and fails a run
+    /// with any.
+    fn self_check(&mut self) -> crate::wire::Result<()> {
+        let now = Instant::now();
+        let id = self.state.shared.id;
+        for (chunk, w) in &mut self.writing {
+            let age = now.duration_since(w.since);
+            if !w.reported && age >= WRITE_TOO_LONG {
+                w.reported = true;
+                error!(
+                    id,
+                    addr = ?w.addr,
+                    piece = chunk.piece_index.get(),
+                    offset = chunk.offset,
+                    "self-check failed: block still being written after {}s",
+                    age.as_secs()
+                );
+            }
+        }
+        let map = self.state.pieces()?;
+        for (addr, p) in &mut self.peers {
+            let wanted = (!self.finished && p.known && !p.choked && p.requests.is_empty())
+                .then(|| map.first_wanted_of(&p.bitfield))
+                .flatten()
+                .filter(|_| !self.paced.iter().any(|(_, a, _)| a == addr));
+            let Some(piece) = wanted else {
+                p.idle_since = None;
+                continue;
+            };
+            let since = *p.idle_since.get_or_insert(now);
+            let idle = now.duration_since(since);
+            if idle < IDLE_TOO_LONG {
+                continue;
+            }
+            // Again in another while, if it stays so.
+            p.idle_since = Some(now);
+            let blocks_writing = self
+                .writing
+                .keys()
+                .filter(|c| c.piece_index.get() == piece)
+                .count();
+            error!(
+                id,
+                ?addr,
+                piece,
+                fetchers = ?self.picker.fetchers(piece),
+                blocks_writing,
+                "self-check failed: peer idle for {}s though it unchoked us and has a piece we want",
+                idle.as_secs()
+            );
+        }
+        Ok(())
     }
 
     fn on_interest(&mut self, addr: SocketAddr, interested: bool) {
@@ -1180,7 +1258,7 @@ impl DownloadLoop {
     /// Left marked as being written, it would be turned down from every peer, and its
     /// piece could never finish nor be taken over.
     fn on_not_written(&mut self, addr: SocketAddr, chunk: ChunkInfo) -> crate::wire::Result<()> {
-        if self.writing.get(&chunk) != Some(&addr) {
+        if self.writing.get(&chunk).map(|w| w.addr) != Some(addr) {
             return Ok(());
         }
         self.writing.remove(&chunk);
@@ -1291,7 +1369,14 @@ impl DownloadLoop {
             trace!(?chunk, late, "block no longer needed");
             return Ok(Ok(false));
         }
-        self.writing.insert(*chunk, addr);
+        self.writing.insert(
+            *chunk,
+            Writing {
+                addr,
+                since: Instant::now(),
+                reported: false,
+            },
+        );
         // The other peers asked for it need not send it.
         for (a, other) in &mut self.peers {
             if *a != addr {

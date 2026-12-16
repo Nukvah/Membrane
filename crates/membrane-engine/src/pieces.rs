@@ -208,6 +208,15 @@ impl PieceMap {
             .any(|i| !have[i] && peer_has.get(i).is_some_and(|b| *b))
     }
 
+    /// The first piece `peer_has` has that we want and don't have.
+    pub(crate) fn first_wanted_of(&self, peer_has: &BitSlice<u8, Msb0>) -> Option<u32> {
+        let have = self.have.bits();
+        self.selected
+            .iter_ones()
+            .find(|&i| !have[i] && peer_has.get(i).is_some_and(|b| *b))
+            .and_then(|i| u32::try_from(i).ok())
+    }
+
     /// A peer starts on `piece`: off the queue.
     pub(crate) fn take(&mut self, piece: ValidPieceIndex) {
         self.queued.set(piece.get_usize(), false);

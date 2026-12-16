@@ -66,7 +66,11 @@ def summarize(scenario, by_seed):
     """Per-seed medians, the scenario's median of those, its band and memory."""
     per_seed, spreads, pss, gaps = {}, [], [], []
     best = None
+    checks, first_check = 0, None
     for seed, rs in by_seed.items():
+        for r in rs:
+            checks += r.get("self_checks") or 0
+            first_check = first_check or r.get("self_check_first")
         times = [main_time(r) for r in rs]
         if any(t is None for t in times):
             per_seed[str(seed)] = None
@@ -89,6 +93,8 @@ def summarize(scenario, by_seed):
         "gap_pct": round(statistics.median(gaps), 1) if gaps else None,
         "best_possible_s": best,
         "peak_pss_mib": round(max(pss), 1) if pss else None,
+        "self_checks": checks,
+        "self_check_first": first_check,
     }
 
 
@@ -105,6 +111,9 @@ def compare(base, now):
     """better / worse / same for the time, and whether memory grew past the slack."""
     if now["time_s"] is None:
         return "worse", "did not finish"
+    if now.get("self_checks"):
+        # The engine caught itself in a state that should never last; finishing anyway was luck.
+        return "worse", f"{now['self_checks']} self-check errors, first: {now['self_check_first']}"
     if base.get("time_s") is None:
         return "new", ""
     diff = now["time_s"] - base["time_s"]
