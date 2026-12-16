@@ -4,8 +4,8 @@
 //! - BEP 3: the handshake, choke, unchoke, interested, not interested, have, bitfield,
 //!   request, piece, cancel and keep-alive.
 //! - BEP 6, the fast extension: have all, have none, reject, suggest, allowed fast.
-//! - BEP 10, extended messages, with BEP 9 (magnet metadata) and BEP 11 (peer exchange):
-//!   see [`ext`].
+//! - BEP 10, extended messages, with BEP 9 (magnet metadata), BEP 11 (peer exchange) and
+//!   BEP 55 (hole punching): see [`ext`].
 //!
 //! A connection reads into a ring buffer, so a message may wrap around its end: [`decode`]
 //! takes the two halves. Blocks of a piece come back as the two slices they sit in, never
@@ -17,8 +17,8 @@ pub mod ext;
 use crate::meta::Id20;
 
 pub use ext::{
-    ExtendedHandshake, ExtendedMessage, MetadataOut, PeerExtendedMessageIds, PexOut, UtMetadata,
-    UtMetadataData, UtPex,
+    ExtendedHandshake, ExtendedMessage, Holepunch, HolepunchError, MetadataOut,
+    PeerExtendedMessageIds, PexOut, UtMetadata, UtMetadataData, UtPex,
 };
 
 /// A block: the unit peers ask for, 16 KiB.

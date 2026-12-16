@@ -114,6 +114,16 @@ impl WireConnect for crate::net::connect::Connector {
     }
 }
 
+impl WireConnect for crate::net::connect::Punch<'_> {
+    fn connect(
+        &self,
+        addr: SocketAddr,
+    ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>
+    {
+        Box::pin(self.0.punch(addr))
+    }
+}
+
 /// Who a connection is with, and its timeouts.
 pub struct WirePeer {
     pub addr: SocketAddr,

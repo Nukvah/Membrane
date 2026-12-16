@@ -9,6 +9,7 @@
 | `MEMBRANE_UP_LIMIT=bytes_per_sec` | Cap the upload speed (wins over Settings). |
 | `MEMBRANE_THEME=light\|dark` | Force the light or dark theme instead of the theme setting. |
 | `MEMBRANE_PUBLIC=1` | `interop_peer` only: turn on DHT, peer exchange and local discovery, to download a public torrent. |
+| `MEMBRANE_PEX=1` | `interop_peer` only: turn on peer exchange (and with it hole punching) alone, for `tools/interop/holepunch.py`. |
 | `MEMBRANE_TEST_LOCAL_IS_PUBLIC=1` | Count peers on local addresses as "from the internet" for the port check. |
 | `SLINT_SCALE_FACTOR=1.5` | Interface scale while Settings › Interface size is Auto. |
 | `RUST_LOG=...` | Log filter (defaults to warnings, plus Membrane's own info lines such as the start timings). |

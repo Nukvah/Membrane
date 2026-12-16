@@ -205,6 +205,7 @@ impl Session {
                 membrane_incoming_public: AtomicU64::new(0),
                 membrane_fetching: Default::default(),
                 membrane_restoring: Default::default(),
+                membrane_my_public_ips: Default::default(),
                 membrane_checker: opts
                     .membrane_checker
                     .context("no checker: set SessionOptions::membrane_checker")?,

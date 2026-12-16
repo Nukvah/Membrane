@@ -6,14 +6,16 @@
 //! only sent to peers on our network too (librqbit meant to, but sent them anyway); a
 //! peer's dropped list is no longer taken as peers to try; and from a peer on the internet,
 //! addresses on its own network (which we can't reach) and unusable ones (port 0, multicast)
-//! are skipped.
+//! are skipped. Each peer goes with its flags (BEP 11), the hole punching one included, so
+//! a peer that can't reach one of ours can ask us for a rendezvous (BEP 55).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::exchange::{LivePeers, PeerExchange};
+use crate::wire::msg::ext::PexPeerInfo;
 use crate::wire::msg::{PexOut, UtPex};
 use crate::wire::{BoxFuture, WriterRequest};
 use tokio::sync::mpsc::UnboundedSender;
@@ -53,12 +55,14 @@ fn usable(addr: SocketAddr) -> bool {
         && !matches!(ip, IpAddr::V4(a) if a.is_broadcast())
 }
 
-/// The added peers of a message worth trying.
-pub(crate) fn peers_to_try(from: SocketAddr, msg: &UtPex<'_>) -> Vec<SocketAddr> {
+/// The added peers of a message worth trying, with their flags.
+pub(crate) fn peers_to_try(from: SocketAddr, msg: &UtPex<'_>) -> Vec<PexPeerInfo> {
     let from_local = is_local(from.ip());
     msg.added_peers()
-        .map(|p| p.addr)
-        .filter(|a| *a != from && usable(*a) && (from_local || !is_local(a.ip())))
+        .filter(|p| {
+            let a = p.addr;
+            a != from && usable(a) && (from_local || !is_local(a.ip()))
+        })
         // A message may say more than BEP 11 allows; take no more than twice that.
         .take(2 * MAX_PER_MESSAGE)
         .collect()
@@ -71,22 +75,25 @@ pub(crate) struct Told {
 }
 
 impl Told {
-    /// The next message, from our live peers now, or None if nothing changed. `to` is the
-    /// peer it goes to.
-    pub(crate) fn next(&mut self, to: SocketAddr, live: &HashSet<SocketAddr>) -> Option<PexOut> {
+    /// The next message, from our live peers now (with their flags), or None if nothing
+    /// changed. `to` is the peer it goes to.
+    pub(crate) fn next(
+        &mut self,
+        to: SocketAddr,
+        live: &HashMap<SocketAddr, u8>,
+    ) -> Option<PexOut> {
         let to_local = is_local(to.ip());
-        let shown = |a: &&SocketAddr| **a != to && (to_local || !is_local(a.ip()));
-        let added: Vec<SocketAddr> = live
+        let shown = |a: &SocketAddr| *a != to && (to_local || !is_local(a.ip()));
+        let added: Vec<(SocketAddr, u8)> = live
             .iter()
-            .filter(shown)
-            .filter(|a| !self.peers.contains(a))
+            .filter(|(a, _)| shown(a) && !self.peers.contains(a))
             .take(MAX_PER_MESSAGE)
-            .copied()
+            .map(|(a, f)| (*a, *f))
             .collect();
         let dropped: Vec<SocketAddr> = self
             .peers
             .iter()
-            .filter(|a| !live.contains(a))
+            .filter(|a| !live.contains_key(a))
             .take(MAX_PER_MESSAGE)
             .copied()
             .collect();
@@ -96,7 +103,7 @@ impl Told {
         for a in &dropped {
             self.peers.remove(a);
         }
-        self.peers.extend(added.iter().copied());
+        self.peers.extend(added.iter().map(|(a, _)| *a));
         trace!(%to, added = added.len(), dropped = dropped.len(), "peer exchange");
         Some(PexOut::from_addrs(
             added.iter().copied(),
@@ -106,7 +113,7 @@ impl Told {
 }
 
 impl PeerExchange for Pex {
-    fn received(&self, from: SocketAddr, msg: &UtPex<'_>) -> Vec<SocketAddr> {
+    fn received(&self, from: SocketAddr, msg: &UtPex<'_>) -> Vec<PexPeerInfo> {
         peers_to_try(from, msg)
     }
 
@@ -119,7 +126,7 @@ impl PeerExchange for Pex {
         Box::pin(async move {
             tokio::time::sleep(FIRST_DELAY).await;
             let mut told = Told::default();
-            let mut now = HashSet::new();
+            let mut now = HashMap::new();
             let mut interval = tokio::time::interval(INTERVAL);
             loop {
                 interval.tick().await;
@@ -146,6 +153,15 @@ mod tests {
         s.parse().unwrap()
     }
 
+    /// Live peers without flags.
+    fn plain<const N: usize>(addrs: [SocketAddr; N]) -> HashMap<SocketAddr, u8> {
+        addrs.into_iter().map(|a| (a, 0)).collect()
+    }
+
+    fn addrs(peers: Vec<PexPeerInfo>) -> Vec<SocketAddr> {
+        peers.into_iter().map(|p| p.addr).collect()
+    }
+
     fn roundtrip(msg: &PexOut) -> (Vec<SocketAddr>, Vec<SocketAddr>) {
         let b = msg.as_received();
         let mut added: Vec<_> = b.added_peers().map(|p| p.addr).collect();
@@ -159,14 +175,14 @@ mod tests {
     fn added_then_dropped_then_nothing() {
         let to = a("203.0.113.9:6881");
         let mut told = Told::default();
-        let live: HashSet<_> = [a("198.51.100.1:1000"), a("198.51.100.2:2000"), to].into();
+        let live = plain([a("198.51.100.1:1000"), a("198.51.100.2:2000"), to]);
         let (added, dropped) = roundtrip(&told.next(to, &live).unwrap());
         // Not the peer itself.
         assert_eq!(added, vec![a("198.51.100.1:1000"), a("198.51.100.2:2000")]);
         assert!(dropped.is_empty());
         assert!(told.next(to, &live).is_none());
 
-        let live: HashSet<_> = [a("198.51.100.2:2000"), a("198.51.100.3:3000")].into();
+        let live = plain([a("198.51.100.2:2000"), a("198.51.100.3:3000")]);
         let (added, dropped) = roundtrip(&told.next(to, &live).unwrap());
         assert_eq!(added, vec![a("198.51.100.3:3000")]);
         assert_eq!(dropped, vec![a("198.51.100.1:1000")]);
@@ -174,7 +190,7 @@ mod tests {
 
     #[test]
     fn local_addresses_stay_local() {
-        let live: HashSet<_> = [a("192.168.1.20:5000"), a("198.51.100.1:1000")].into();
+        let live = plain([a("192.168.1.20:5000"), a("198.51.100.1:1000")]);
         let mut to_internet = Told::default();
         let (added, _) = roundtrip(&to_internet.next(a("203.0.113.9:6881"), &live).unwrap());
         assert_eq!(added, vec![a("198.51.100.1:1000")]);
@@ -189,8 +205,13 @@ mod tests {
     #[test]
     fn at_most_fifty_at_a_time() {
         let to = a("203.0.113.9:6881");
-        let live: HashSet<_> = (1..=120u16)
-            .map(|i| SocketAddr::from(([198, 51, 100, (i % 250) as u8], 1000 + i)))
+        let live: HashMap<_, _> = (1..=120u16)
+            .map(|i| {
+                (
+                    SocketAddr::from(([198, 51, 100, (i % 250) as u8], 1000 + i)),
+                    0,
+                )
+            })
             .collect();
         let mut told = Told::default();
         let mut total = 0;
@@ -213,18 +234,19 @@ mod tests {
                 a("224.0.0.1:3000"),
                 from,
             ]
-            .into_iter(),
+            .into_iter()
+            .map(|a| (a, 0)),
             [a("198.51.100.7:7000")].into_iter(),
         );
         // Only the usable added peer; never the dropped one.
         assert_eq!(
-            peers_to_try(from, &msg.as_received()),
+            addrs(peers_to_try(from, &msg.as_received())),
             vec![a("198.51.100.1:1000")]
         );
         // From a peer on our network, its network's addresses are fine.
         let lan = a("10.0.0.9:6881");
         assert_eq!(
-            peers_to_try(lan, &msg.as_received()),
+            addrs(peers_to_try(lan, &msg.as_received())),
             vec![a("198.51.100.1:1000"), a("10.0.0.5:2000"), from]
         );
     }

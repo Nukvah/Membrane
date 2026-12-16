@@ -786,7 +786,8 @@ the same machine; `realswarm.py` doesn't log peers, so whether those were Membra
 - **DHT** (BEP 5) and **uTP** (BEP 29, with LEDBAT): the last librqbit crates. Both need a
   bench of their own first (a made-up DHT, uTP under loss and delay), so they are a milestone
   of their own.
-- **Hole punching** (BEP 55, `ut_holepunch`) in that same milestone, on our own uTP. A real
+- **Hole punching** (BEP 55, `ut_holepunch`): done ahead of the milestone, on librqbit's uTP
+  (see [Handoff](Handoff.md)), with `tools/interop/holepunch.py` as its test. Why it was wanted: a real
   recording of a fresh swarm (277 MiB, owner behind CGNAT) got nothing for 887 s: none of the
   124 peers we reached had a piece, 956 dials failed, and the seeds the trackers counted were
   never reached. A peer connected to both sides can help two peers behind NATs open a direct

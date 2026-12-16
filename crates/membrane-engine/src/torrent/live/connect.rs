@@ -6,6 +6,7 @@
 use std::{
     net::SocketAddr,
     sync::{Arc, atomic::Ordering},
+    time::Duration,
 };
 
 use anyhow::Context;
@@ -13,12 +14,28 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc::unbounded_channel};
 use tracing::{Instrument, debug, debug_span};
 
 use crate::exchange::HeldPeer;
+use crate::net::connect::Punch;
 use crate::session::CheckedIncomingConnection;
 use crate::wire::Error;
 use crate::wire::PeerConnectionOptions;
-use crate::wire::WirePeer;
+use crate::wire::{WireConnect, WirePeer};
 
-use super::{LiveTorrent, handler::PeerHandler};
+use super::{
+    LiveTorrent,
+    handler::{PeerHandler, dial_failure},
+    peers::PeerState,
+};
+
+/// The wire's connect timeout when the session sets none.
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Dialing a peer that can be hole punched gives up this soon (see `dial_peer`).
+const PUNCHABLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// The dial didn't reach the peer at all (as opposed to a failed handshake).
+fn couldnt_reach(e: &Error) -> bool {
+    use crate::record::{DIAL_REFUSED, DIAL_TIMEOUT};
+    matches!(dial_failure(e), DIAL_REFUSED | DIAL_TIMEOUT)
+}
 
 /// Held for as long as a peer connection lives.
 pub(crate) struct PeerPermit {
@@ -51,12 +68,16 @@ impl LiveTorrent {
     }
 
     fn wire_peer(&self, addr: SocketAddr) -> WirePeer {
+        self.wire_peer_with(addr, self.shared.options.peer_connect_timeout)
+    }
+
+    fn wire_peer_with(&self, addr: SocketAddr, connect_timeout: Option<Duration>) -> WirePeer {
         WirePeer {
             addr,
             info_hash: self.shared.info_hash,
             peer_id: self.shared.peer_id,
             options: PeerConnectionOptions {
-                connect_timeout: self.shared.options.peer_connect_timeout,
+                connect_timeout,
                 read_write_timeout: self.shared.options.peer_read_write_timeout,
                 ..Default::default()
             },
@@ -74,8 +95,24 @@ impl LiveTorrent {
         if let Some(e) = &error {
             debug!("peer connection ended: {e:#}");
         }
+        let relay = match &error {
+            Some(e) if !handler.punch && couldnt_reach(e) => handler
+                .state
+                .peers
+                .with_peer(handler.addr, |p| {
+                    matches!(p.get_state(), PeerState::Connecting(_))
+                        .then_some(p.introducer)
+                        .flatten()
+                })
+                .flatten(),
+            _ => None,
+        };
         handler.on_peer_died(error)?;
         drop(permit);
+        // Maybe it is behind a router: ask the peer that named it for a rendezvous.
+        if let Some(relay) = relay {
+            handler.state.ask_rendezvous(relay, handler.addr);
+        }
         Ok(())
     }
 
@@ -162,11 +199,13 @@ impl LiveTorrent {
         Ok(())
     }
 
-    /// Dials a queued peer (the download loop decides when).
+    /// Dials a queued peer (the download loop decides when). `punch`: over uTP only, to
+    /// punch a hole at a relay's word (BEP 55).
     pub(crate) async fn dial_peer(
         self: Arc<Self>,
         addr: SocketAddr,
         permit: PeerPermit,
+        punch: bool,
     ) -> crate::wire::Result<()> {
         let Some((rx, tx)) = self.peers.mark_peer_connecting(addr)? else {
             debug!(
@@ -175,23 +214,37 @@ impl LiveTorrent {
             );
             return Ok(());
         };
-        let counters = self
+        let (counters, punchable) = self
             .peers
-            .with_peer(addr, |p| p.stats.counters.clone())
+            .with_peer(addr, |p| (p.stats.counters.clone(), p.introducer.is_some()))
             .ok_or(Error::BugPeerNotFound)?;
+        // A peer that may be behind a router gets less time: if it doesn't answer, a hole
+        // punch through the peer that named it comes sooner.
+        let mut connect_timeout = self.shared.options.peer_connect_timeout;
+        if punchable && !punch {
+            let t = connect_timeout.unwrap_or(DEFAULT_CONNECT_TIMEOUT);
+            connect_timeout = Some(t.min(PUNCHABLE_CONNECT_TIMEOUT));
+        }
         counters
             .outgoing_connection_attempts
             .fetch_add(1, Ordering::Relaxed);
-        let handler = PeerHandler::new(&self, addr, false, tx, counters);
+        let mut handler = PeerHandler::new(&self, addr, false, tx, counters);
+        handler.punch = punch;
         let _stop = handler.cancel.clone().drop_guard();
+        let punching = Punch(&self.shared.connector);
+        let connector: &dyn WireConnect = if punch {
+            &punching
+        } else {
+            &*self.shared.connector
+        };
         let error = self
             .shared
             .membrane
             .wire
             .outgoing(
-                self.wire_peer(addr),
+                self.wire_peer_with(addr, connect_timeout),
                 &handler,
-                &*self.shared.connector,
+                connector,
                 rx,
                 self.have_broadcast_tx.subscribe(),
             )

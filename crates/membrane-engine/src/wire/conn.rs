@@ -52,7 +52,11 @@ pub(super) struct PeerConnection<'a> {
     pub encryption: Encryption,
 }
 
+/// Between keep-alives on a quiet uTP connection.
+const UTP_KEEP_ALIVE: Duration = Duration::from_secs(20);
+
 struct ManagePeerArgs {
+    kind: ConnectionKind,
     handshake_supports_extended: bool,
     /// Both handshakes offer the fast extension (BEP 6).
     fast: bool,
@@ -121,6 +125,7 @@ impl PeerConnection<'_> {
             .map_err(Error::Anyhow)?;
 
         self.manage_peer(ManagePeerArgs {
+            kind,
             handshake_supports_extended,
             fast,
             info,
@@ -241,6 +246,7 @@ impl PeerConnection<'_> {
             self.handler.on_handshake(h, ckind).map_err(Error::Anyhow)?;
 
             self.manage_peer(ManagePeerArgs {
+                kind: ckind,
                 handshake_supports_extended,
                 fast,
                 info,
@@ -258,6 +264,7 @@ impl PeerConnection<'_> {
 
     async fn manage_peer(&self, args: ManagePeerArgs) -> Result<()> {
         let ManagePeerArgs {
+            kind,
             handshake_supports_extended,
             fast,
             info,
@@ -333,7 +340,13 @@ impl PeerConnection<'_> {
                 .keep_alive_interval
                 // 60 s instead of 120 s. With choking, quiet connections are
                 // normal, and some clients close one that has been quiet for 2 minutes.
-                .unwrap_or_else(|| Duration::from_secs(60));
+                // Over uTP 20 s: a home router forgets a quiet UDP flow after 30 s or so,
+                // and then drops what the peer sends us (a relay for hole punching lost its
+                // peers behind routers that way).
+                .unwrap_or_else(|| match kind {
+                    ConnectionKind::Tcp => Duration::from_secs(60),
+                    ConnectionKind::Utp => UTP_KEEP_ALIVE,
+                });
 
             // No unchoke here: the choker sends it (see crate::choke).
 

@@ -22,6 +22,7 @@ use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::storage::OutsideChange;
 use crate::tasks::spawn_with_cancel;
 use crate::torrent::info::PeerSource;
+use crate::wire::msg::ext::pex_flags;
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, Piece, Request,
     UtMetadata, UtPex,
@@ -47,6 +48,8 @@ pub(super) struct PeerHandler {
     /// Stops the tasks tied to this connection (peer exchange) when it ends.
     pub(super) cancel: CancellationToken,
     pub(super) client_name: String,
+    /// We dialed it to punch a hole (BEP 55), at a relay's word.
+    pub(super) punch: bool,
 }
 
 impl PeerHandler {
@@ -66,6 +69,7 @@ impl PeerHandler {
             first_message: AtomicBool::new(false),
             cancel: state.cancellation_token.child_token(),
             client_name: state.shared.client_name_and_version().to_owned(),
+            punch: false,
         }
     }
 
@@ -348,13 +352,23 @@ impl PeerHandler {
         let Some(session) = self.state.shared.session.upgrade() else {
             return;
         };
-        for addr in session.membrane_pex.received(self.addr, msg) {
+        for p in session.membrane_pex.received(self.addr, msg) {
+            let addr = p.addr;
+            if session.is_me(addr) {
+                continue;
+            }
             if let Err(e) = self.state.add_peer_if_not_seen(addr, PeerSource::Pex) {
                 warn!(
                     id = self.state.shared.id,
                     ?addr,
                     "couldn't add a peer from peer exchange: {e:#}"
                 );
+            }
+            // If dialing it fails, this peer can be asked for a rendezvous (BEP 55).
+            if p.flags & pex_flags::HOLEPUNCH != 0 {
+                self.state
+                    .peers
+                    .with_peer_mut(addr, "introducer", |peer| peer.introducer = Some(self.addr));
             }
         }
     }
@@ -427,6 +441,20 @@ impl PeerHandler {
                     self.warn_private("peer exchange");
                 } else if self.pex_allowed() {
                     self.on_pex(&pex);
+                }
+            }
+            // Only from a peer that named it in its extension handshake: one that didn't
+            // couldn't be answered.
+            Message::Extended(ExtendedMessage::UtHolepunch(h)) => {
+                let speaks = self
+                    .state
+                    .peers
+                    .with_live(addr, |l| l.holepunch)
+                    .unwrap_or(false);
+                if speaks {
+                    self.state.on_holepunch(addr, h);
+                } else {
+                    trace!(?addr, "ignoring {h:?}: hole punching is off with it");
                 }
             }
             other => trace!(?addr, "ignoring {other:?}"),
@@ -517,6 +545,20 @@ impl WireHandler for PeerHandler {
                     .send_to(self.addr, self.state.clone(), self.tx.clone()),
             );
         }
+        // Where it sees us, if it is on the internet: so peer exchange doesn't have us dial
+        // ourselves.
+        if let Some(ip) = hs.yourip
+            && crate::torrent::info::is_public_ip(self.addr.ip())
+            && let Some(session) = self.state.shared.session.upgrade()
+        {
+            session.seen_as(ip);
+        }
+        // It can be a relay for us and we for it (BEP 55).
+        if hs.m.ut_holepunch.is_some() && self.state.holepunch_allowed() {
+            self.state
+                .peers
+                .with_live_mut(self.addr, "holepunch", |l| l.holepunch = true);
+        }
         // Where a peer that connected to us listens, for peer exchange.
         if self.incoming
             && let Some(port) = hs.port()
@@ -596,6 +638,23 @@ impl WireHandler for PeerHandler {
         if !info.is_empty() {
             hs.metadata_size = u32::try_from(info.len()).ok();
         }
+        if !self.state.holepunch_allowed() {
+            hs.m.ut_holepunch = None;
+        }
+        // Where we listen, for the peer's exchange. Not on a uTP connection we opened: it
+        // comes from our listening port already, and the port a router gave it is the one
+        // others must use to reach (or punch through to) us there.
+        let outgoing_utp = !self.incoming
+            && self
+                .state
+                .peers
+                .with_live(self.addr, |l| l.connection_kind == ConnectionKind::Utp)
+                .unwrap_or(false);
+        if !outgoing_utp
+            && let Some(session) = self.state.shared.session.upgrade()
+        {
+            hs.p = session.announce_port().map(u32::from);
+        }
         Ok(())
     }
 
@@ -639,7 +698,7 @@ fn why_left(error: Option<&crate::wire::Error>) -> u8 {
 }
 
 /// Why a dial failed, for swarm recordings.
-fn dial_failure(error: &crate::wire::Error) -> u8 {
+pub(super) fn dial_failure(error: &crate::wire::Error) -> u8 {
     use crate::record::{DIAL_HANDSHAKE, DIAL_OTHER, DIAL_REFUSED, DIAL_TIMEOUT};
     use crate::wire::Error as E;
     match error {
