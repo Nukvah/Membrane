@@ -78,6 +78,8 @@ pub struct EngineOptions {
     /// Record the swarm of every torrent that downloads into this folder (hidden; see
     /// `membrane_engine::record`). `None`: off.
     pub record_swarm: Option<PathBuf>,
+    /// Every block write waits this long first, like a busy disk (hidden; for the bench).
+    pub slow_writes: Option<std::time::Duration>,
 }
 
 impl EngineOptions {
@@ -100,6 +102,7 @@ impl EngineOptions {
             encryption: Encryption::Allowed,
             client_version: env!("CARGO_PKG_VERSION").to_owned(),
             record_swarm: None,
+            slow_writes: None,
         }
     }
 }
@@ -476,6 +479,7 @@ impl Engine {
                     &opts.client_version,
                 )),
                 record_swarm: opts.record_swarm.clone(),
+                slow_writes: opts.slow_writes,
                 ..Default::default()
             };
             // The DHT routing table goes in the state folder with everything else, which an

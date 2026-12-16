@@ -32,7 +32,7 @@ import bench  # noqa: E402
 
 ROOT = bench.ROOT
 BASELINE = ROOT / "docs/engine/baseline.json"
-SCENARIOS = "rare,mixed,slowtail,tft,start,startin,rough,many,seeder,real-seeds,real-tft"
+SCENARIOS = "rare,mixed,slowtail,tft,start,startin,rough,many,seeder,real-seeds,real-tft,drops"
 # The smallest band, whatever the measured spread: 2 % of the time, and 0.3 s.
 MIN_BAND_PCT = 2.0
 MIN_BAND_S = 0.3
@@ -77,7 +77,8 @@ def summarize(scenario, by_seed):
         gaps += [r["gap_pct"] for r in rs if r.get("gap_pct") is not None]
         best = best or rs[0].get("best_possible_s")
     done = [t for t in per_seed.values() if t is not None]
-    median = round(statistics.median(done), 2) if done else None
+    # One run that never finished fails the scenario: a hang is no slower time to average out.
+    median = round(statistics.median(done), 2) if done and len(done) == len(per_seed) else None
     band = None
     if median is not None:
         band = round(max(max(spreads, default=0.0), median * MIN_BAND_PCT / 100, MIN_BAND_S), 2)
@@ -102,10 +103,10 @@ def ram_load(minutes):
 
 def compare(base, now):
     """better / worse / same for the time, and whether memory grew past the slack."""
-    if base.get("time_s") is None:
-        return "new", ""
     if now["time_s"] is None:
         return "worse", "did not finish"
+    if base.get("time_s") is None:
+        return "new", ""
     diff = now["time_s"] - base["time_s"]
     band = base["band_s"]
     verdict = "better" if diff < -band else "worse" if diff > band else "same"

@@ -135,6 +135,8 @@ pub struct Session {
     pub(crate) membrane_record_swarm: Option<PathBuf>,
     /// Super-seeding (`torrent::live::superseed`) switched off.
     pub(crate) membrane_no_super_seed: bool,
+    /// Block writes wait this long first (`SessionOptions::slow_writes`).
+    pub(crate) membrane_slow_writes: Option<Duration>,
     client_name_and_version: String,
     /// Peer exchange switched off.
     pub(crate) membrane_disable_pex: bool,
@@ -271,6 +273,10 @@ pub struct SessionOptions {
     /// Never super-seed: a torrent that starts complete says "have all" at once (see
     /// `torrent::live::superseed`). For tests of the plain seeding messages.
     pub no_super_seed: bool,
+
+    /// Every block write waits this long first, like a busy disk. For the bench: a peer
+    /// that drops while a block waits to be written must not lose the block.
+    pub slow_writes: Option<Duration>,
 }
 
 impl Default for SessionOptions {
@@ -304,6 +310,7 @@ impl Default for SessionOptions {
             disable_pex: false,
             ipv4_only: false,
             no_super_seed: false,
+            slow_writes: None,
             client_name_and_version: None,
             record_swarm: None,
         }

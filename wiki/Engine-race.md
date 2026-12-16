@@ -326,6 +326,17 @@ to them, and peers with deep request queues that only take. It is the one scenar
 the client's own upload cap (600 KiB/s): swarmbench prints it on its `ready` line and
 `bench.py` hands it to Membrane (`MEMBRANE_UP_LIMIT`); the other clients run uncapped there.
 
+`drops` is the first scenario about finishing rather than speed: 6 seeds that reset the
+connection (TCP RST) right after a block now and then, and come back. `bench.py` slows the
+client's disk for it (`MEMBRANE_SLOW_WRITES=20`, 20 ms before each block write), as a busy
+disk does, so that some connections end while a block of theirs waits to be written. Main
+before the fix hung there 6 times out of 6, like a real download that stopped at 1051 of 1052
+pieces; with it, 6 out of 6 finish.
+
+A Membrane run counts as finished only when Membrane says it has every piece (`end: have`). A
+run where every block went out but Membrane never said so (`end: sent`) is a hang: `bench.py`
+gives it no finish time, and `gate.py` fails the scenario if any of its runs hung.
+
 `best_possible_s` now also counts one round trip to the quickest peer there at the start: no
 client gets its first block sooner. The line-only figure is kept as `best_line_s`.
 

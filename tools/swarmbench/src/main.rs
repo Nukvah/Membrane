@@ -481,6 +481,12 @@ async fn dialer(sw: Arc<Swarm>, idx: usize) {
 
 async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> anyhow::Result<()> {
     s.set_nodelay(true)?;
+    if sw.sc.peers[idx].drops > 0.0 {
+        // Closing then resets the connection (RST) instead of ending it in order. A zero
+        // linger doesn't block on drop, which is what the deprecation warns of.
+        #[allow(deprecated)]
+        s.set_linger(Some(Duration::ZERO))?;
+    }
     let mut ours = Vec::with_capacity(68);
     ours.push(19);
     ours.extend(b"BitTorrent protocol");
@@ -786,6 +792,8 @@ async fn writer(
 ) -> anyhow::Result<()> {
     loop {
         match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await {
+            // Empty: reset the connection now, after what was sent before (see `drops`).
+            Ok(Some(m)) if m.is_empty() => return Ok(()),
             Ok(Some(m)) => wr.write_all(&m).await?,
             Ok(None) => return Ok(()),
             Err(_) => wr.write_all(&[0, 0, 0, 0]).await?,
@@ -858,6 +866,10 @@ async fn blocks(sw: &Swarm, idx: usize, conn: &Conn) -> anyhow::Result<()> {
             return Ok(());
         }
         sw.record_block(idx, req.piece, req.begin, req.len, bad);
+        if spec.drops > 0.0 && st.rng.lock().unwrap().chance(spec.drops) {
+            let _ = conn.tx.send(Vec::new());
+            return std::future::pending().await;
+        }
     }
 }
 

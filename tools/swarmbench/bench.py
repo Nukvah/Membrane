@@ -92,6 +92,8 @@ class Client:
         self.args = args
         self.proc = None
         self.up_limit = None
+        # Milliseconds each block write waits, like a busy disk (Membrane only).
+        self.slow_writes = None
 
     def start(self, sources):
         """Add the torrents (paths or magnet links) and start; data already in work/dl is seeded."""
@@ -123,7 +125,8 @@ class Membrane(Client):
             [str(exe), str(self.work / "dl"), str(CLIENT_PORT), *map(str, sources)],
             stdin=subprocess.PIPE,
             env={**os.environ, "RUST_LOG": "warn",
-                 **({"MEMBRANE_UP_LIMIT": str(self.up_limit)} if self.up_limit else {})},
+                 **({"MEMBRANE_UP_LIMIT": str(self.up_limit)} if self.up_limit else {}),
+                 **({"MEMBRANE_SLOW_WRITES": str(self.slow_writes)} if self.slow_writes else {})},
         )
 
     def stop(self):
@@ -392,6 +395,9 @@ def combine(results):
     }
 
 
+SLOW_WRITES = {"drops": 20}
+
+
 def run_once(client_cls, scenario, seed, out: Path, args):
     work = Path(tempfile.mkdtemp(prefix=f"sb-{client_cls.name}-", dir=args.work))
     (work / "dl").mkdir()
@@ -411,6 +417,9 @@ def run_once(client_cls, scenario, seed, out: Path, args):
     client = client_cls(work, args)
     # Only Membrane takes the cap for now (MEMBRANE_UP_LIMIT); the others run uncapped.
     client.up_limit = swarms[0][3]
+    # Peers that drop at any moment, against a disk slow enough that some drop while a block
+    # of theirs waits to be written (as on a busy Windows disk).
+    client.slow_writes = SLOW_WRITES.get(scenario)
     peak, cpu = 0, 0.0
     launched = time.time()
     try:
@@ -435,6 +444,11 @@ def run_once(client_cls, scenario, seed, out: Path, args):
         for k in ("metadata_s", "first_block_s", "first_piece_s"):
             if result.get(k) is not None:
                 result[k + "_launch"] = round(result[k] + hs, 2)
+    if client_cls is Membrane and "sent" in result.get("end", "").split(","):
+        # Membrane tells its peers each piece it gets (HAVE). Every block sent but no word
+        # that it has them all means it never finished: it hung, however soon the last block
+        # went out.
+        result["finish_s"] = None
     add_gaps(result)
     name = args.membrane_label if client_cls is Membrane else client_cls.name
     result.update(client=name, peak_pss_mib=round(peak / 1024, 1), cpu_s=round(cpu, 1))

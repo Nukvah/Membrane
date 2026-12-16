@@ -35,6 +35,9 @@ pub struct PeerSpec {
     pub stalls: f64,
     /// Share of pieces it sends wrong (every block of those).
     pub corrupt: f64,
+    /// Share of blocks after which it resets the connection at once (TCP RST), as a peer
+    /// that crashes or loses its line does; it comes back a few seconds later.
+    pub drops: f64,
     /// On for the first, then away for the second number of seconds, over and over.
     pub cycle: Option<(f64, f64)>,
     /// Speaks the fast extension (BEP 6): refuses requests it won't serve with REJECT (on a
@@ -131,6 +134,10 @@ pub const NAMES: &[(&str, &str)] = &[
         "real-tft",
         "256 MiB in 1 MiB pieces, shaped on a recorded real download among leechers: two partial peers give most and choke the client unless it gives back, three take with long request queues and give nothing. Client capped at 600 KiB/s up, 5 MiB/s line.",
     ),
+    (
+        "drops",
+        "64 MiB. 6 seeds that reset the connection right after a block, now and then (a crash, a lost line), and come back; bench.py makes the client's disk slow (20 ms a block). 4 MiB/s line.",
+    ),
 ];
 
 /// The profile behind `real-seeds`, made by `swarmbench fit` from the owner's recordings.
@@ -152,6 +159,7 @@ impl PeerSpec {
             jitter: Duration::ZERO,
             stalls: 0.0,
             corrupt: 0.0,
+            drops: 0.0,
             cycle: None,
             fast: false,
             reqq: None,
@@ -454,6 +462,35 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 line_cap: Some(3.0 * MIB),
                 peers,
                 timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
+                client_up_limit: None,
+            }
+        }
+        "drops" => {
+            let (size, piece_len) = (64 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..6)
+                .map(|_| {
+                    let mut p = PeerSpec::new("seed", n)
+                        .seed()
+                        .rate(rng.log_range(500.0 * KIB, 1.5 * MIB))
+                        .rtt_ms(rng.range(20.0, 120.0));
+                    p.drops = 0.004;
+                    p.fast = true;
+                    p
+                })
+                .collect();
+            peers.push(watcher(n));
+            Scenario {
+                name: "drops",
+                about: NAMES[11].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(4.0 * MIB),
+                peers,
+                timeout: 300.0,
                 up_cap: None,
                 magnet: false,
                 client_seeds: false,
