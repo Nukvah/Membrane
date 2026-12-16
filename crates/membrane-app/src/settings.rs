@@ -315,6 +315,9 @@ pub struct AppOptions {
     pub short_file_names: bool,
     /// Width of the details panel on the right, in logical px (scales with the interface).
     pub inspector_width: f32,
+    /// Record how each download's swarm behaves (`membrane_engine::record`), into
+    /// `recordings` in the state folder. Read at start.
+    pub record_downloads: bool,
 }
 
 impl Default for AppOptions {
@@ -327,6 +330,7 @@ impl Default for AppOptions {
             interface_size: 0,
             short_file_names: true,
             inspector_width: 400.0,
+            record_downloads: false,
         }
     }
 }

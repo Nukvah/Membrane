@@ -28,7 +28,7 @@ use std::{
 };
 
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
-use tracing::{debug, error, info_span, trace, warn};
+use tracing::{debug, error, info, info_span, trace, warn};
 
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::picker::{Pick, PickRequest, PiecePicker};
@@ -171,6 +171,9 @@ const WRITE_TOO_LONG: Duration = Duration::from_secs(10);
 /// A peer that has a piece we want and unchoked us gets a request well within this
 /// (`self_check`).
 const IDLE_TOO_LONG: Duration = Duration::from_secs(30);
+/// Nothing downloaded for this long while peers have pieces we want is marked as stuck
+/// (`self_check`).
+const STUCK_AFTER: Duration = Duration::from_secs(60);
 /// How often the pieces in flight are published for the detail view, when they changed.
 const PUBLISH_INFLIGHT: Duration = Duration::from_millis(250);
 
@@ -441,6 +444,10 @@ pub(crate) struct DownloadLoop {
     rec: Option<crate::record::Recorder>,
     /// Super-seeding, while it lasts (`super::superseed`).
     superseed: Option<super::superseed::SuperSeed>,
+    /// When a block was last written (`self_check`).
+    progress_at: Instant,
+    /// Marked stuck: since the last block before it (`self_check`).
+    stuck_since: Option<Instant>,
 }
 
 impl DownloadLoop {
@@ -471,6 +478,8 @@ impl DownloadLoop {
             superseed: state
                 .is_super_seeding()
                 .then(|| super::superseed::SuperSeed::new(state.lengths.total_pieces() as usize)),
+            progress_at: Instant::now(),
+            stuck_since: None,
         }
     }
 
@@ -518,7 +527,15 @@ impl DownloadLoop {
                         .peers
                         .with_peer(addr, |p| p.source)
                         .unwrap_or_default();
-                    rec.peer_up(addr, source, flags);
+                    rec.peer_up(
+                        addr,
+                        source,
+                        flags,
+                        (
+                            counters.fetched_bytes.load(Ordering::Relaxed),
+                            counters.uploaded_bytes.load(Ordering::Relaxed),
+                        ),
+                    );
                     // Its peer id may have named its client before it was up.
                     let client = self
                         .state
@@ -1052,29 +1069,45 @@ impl DownloadLoop {
     /// reports: a fix here would hide the bug. The bench counts these lines and fails a run
     /// with any.
     fn self_check(&mut self) -> crate::wire::Result<()> {
+        use crate::record::format::{CHECK_PEER_IDLE, CHECK_WRITE_STUCK};
         let now = Instant::now();
         let id = self.state.shared.id;
+        // The recording that covers this moment, so a log line points at it.
+        let recording = self.rec.as_ref().map(|r| r.file_name()).unwrap_or_default();
+        // (what, peer, piece, seconds) for the recording.
+        let mut found = Vec::new();
         for (chunk, w) in &mut self.writing {
             let age = now.duration_since(w.since);
             if !w.reported && age >= WRITE_TOO_LONG {
                 w.reported = true;
+                let piece = chunk.piece_index.get();
                 error!(
                     id,
                     addr = ?w.addr,
-                    piece = chunk.piece_index.get(),
+                    piece,
                     offset = chunk.offset,
+                    recording,
                     "self-check failed: block still being written after {}s",
                     age.as_secs()
                 );
+                found.push((CHECK_WRITE_STUCK, w.addr, piece, age.as_secs()));
             }
         }
         let map = self.state.pieces()?;
+        // Peers with a piece we want, and how many of them unchoke us.
+        let (mut with, mut unchoked_with) = (0, 0);
         for (addr, p) in &mut self.peers {
-            let wanted = (!self.finished && p.known && !p.choked && p.requests.is_empty())
+            let first_wanted = (!self.finished && p.known)
                 .then(|| map.first_wanted_of(&p.bitfield))
-                .flatten()
+                .flatten();
+            if first_wanted.is_some() {
+                with += 1;
+                unchoked_with += usize::from(!p.choked);
+            }
+            let idle = first_wanted
+                .filter(|_| !p.choked && p.requests.is_empty())
                 .filter(|_| !self.paced.iter().any(|(_, a, _)| a == addr));
-            let Some(piece) = wanted else {
+            let Some(piece) = idle else {
                 p.idle_since = None;
                 continue;
             };
@@ -1096,9 +1129,35 @@ impl DownloadLoop {
                 piece,
                 fetchers = ?self.picker.fetchers(piece),
                 blocks_writing,
+                recording,
                 "self-check failed: peer idle for {}s though it unchoked us and has a piece we want",
                 idle.as_secs()
             );
+            found.push((CHECK_PEER_IDLE, *addr, piece, idle.as_secs()));
+        }
+        drop(map);
+        // Nothing downloaded for a while though peers have what we want: not always our
+        // fault (they may all choke us), so a warning and a mark in the recording, not a
+        // failed check. A new kind of hang shows up here even if no check above fires.
+        let quiet = now.duration_since(self.progress_at);
+        if !self.finished && self.stuck_since.is_none() && quiet >= STUCK_AFTER && with > 0 {
+            self.stuck_since = Some(self.progress_at);
+            warn!(
+                id,
+                peers_with = with,
+                unchoked_with,
+                recording,
+                "nothing downloaded for {}s though peers have pieces we want",
+                quiet.as_secs()
+            );
+            if let Some(rec) = &mut self.rec {
+                rec.stuck(with, unchoked_with);
+            }
+        }
+        if let Some(rec) = &mut self.rec {
+            for (what, addr, piece, secs) in found {
+                rec.self_check(what, Some(addr), piece, secs);
+            }
         }
         Ok(())
     }
@@ -1402,6 +1461,18 @@ impl DownloadLoop {
             let _ = self.state.on_fatal_error(e);
             return Err(Error::TorrentIsNotLive);
         }
+        let now = Instant::now();
+        if let Some(since) = self.stuck_since.take() {
+            info!(
+                id = self.state.shared.id,
+                "downloading again after {}s",
+                now.duration_since(since).as_secs()
+            );
+            if let Some(rec) = &mut self.rec {
+                rec.unstuck(now.duration_since(since));
+            }
+        }
+        self.progress_at = now;
         let piece = chunk.piece_index;
         let w = self.writers.entry(piece).or_default();
         let i = chunk.chunk_index as usize;

@@ -298,9 +298,14 @@ counts as worse past +10 % of the baseline's peak PSS, and the load test past +1
 
 ## Swarm recordings
 
-Membrane started with `--record-swarm` (or `MEMBRANE_RECORD=1`) records how the swarm of each
-downloading torrent behaves, with no addresses or names, to fit bench scenarios to real swarms
-(see [Shalidor's Insights](Shalidors-Insights.md), step 6b). The bench's Membrane does it with
+With Settings > App > Record downloads on (or started with `--record-swarm`, or
+`MEMBRANE_RECORD=1`), Membrane records how the swarm of each downloading torrent behaves, with
+no addresses or names, to find what went wrong in a real download and to fit bench scenarios
+to real swarms (see [Shalidor's Insights](Shalidors-Insights.md), step 6b). Recordings are
+kept two weeks (and 500 MB at most). Format 2 also records the engine's failed self-checks and
+each minute with nothing downloaded while peers had pieces we want; `dump` lists those, and
+whether the download never finished, before the records. Every warning and error also goes to
+`membrane.log` in the state folder, and a self-check line there names its recording. The bench's Membrane does it with
 `MEMBRANE_RECORD=DIR`. To read one:
 
 ```sh

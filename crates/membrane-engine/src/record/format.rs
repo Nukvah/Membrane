@@ -9,7 +9,9 @@
 use std::io::{self, Read, Write};
 
 pub const MAGIC: &[u8; 4] = b"MBSR";
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
+/// The oldest format still read: version 2 only added records.
+pub const VERSION_OLDEST: u8 = 1;
 
 /// The operating system the recording was made on.
 pub const OS_OTHER: u8 = 0;
@@ -64,6 +66,16 @@ pub const END_SEEDED: u8 = 1;
 /// Reached its size limit.
 pub const END_FULL: u8 = 2;
 pub const END_ERROR: u8 = 3;
+
+/// What a [`Record::SelfCheck`] found (the engine's "self-check failed" log lines).
+pub const CHECK: [&str; 2] = [
+    "block stuck being written",
+    "peer idle though it unchoked us",
+];
+/// A block was still being written after 10 s.
+pub const CHECK_WRITE_STUCK: u8 = 0;
+/// A peer that unchoked us and has a piece we want got no request for 30 s.
+pub const CHECK_PEER_IDLE: u8 = 1;
 
 /// A peer's choking and interest, and ours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,28 +264,61 @@ fn get_list(r: &mut &[u8]) -> io::Result<Vec<u32>> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Record {
     /// A peer connected. `source` indexes [`SOURCES`]; `flags` are the `PEER_*` bits.
-    PeerJoin { peer: u32, source: u8, flags: u8 },
+    PeerJoin {
+        peer: u32,
+        source: u8,
+        flags: u8,
+    },
     /// How many requests it takes (its extension handshake's `reqq`).
-    PeerReqq { peer: u32, max: u32 },
+    PeerReqq {
+        peer: u32,
+        max: u32,
+    },
     /// The client it says it is, with its version ("BitComet 2.07"), from its extension
     /// handshake or its peer id; at most [`CLIENT_MAX`] characters.
-    PeerClient { peer: u32, name: String },
+    PeerClient {
+        peer: u32,
+        name: String,
+    },
     /// Its pieces when it connected.
-    PeerPieces { peer: u32, set: PieceSet },
+    PeerPieces {
+        peer: u32,
+        set: PieceSet,
+    },
     /// Pieces it got since (HAVE messages), collected over about a second, ascending.
-    Haves { peer: u32, pieces: Vec<u32> },
-    Flag { peer: u32, flag: Flag },
+    Haves {
+        peer: u32,
+        pieces: Vec<u32>,
+    },
+    Flag {
+        peer: u32,
+        flag: Flag,
+    },
     /// It refused a request (fast extension).
-    Reject { peer: u32 },
+    Reject {
+        peer: u32,
+    },
     /// It stopped sending: no block for twice its usual time while it had requests.
-    Stall { peer: u32 },
+    Stall {
+        peer: u32,
+    },
     /// It sent again after a stall, `waited_ms` after its last block.
-    StallEnd { peer: u32, waited_ms: u32 },
+    StallEnd {
+        peer: u32,
+        waited_ms: u32,
+    },
     /// It sent data that failed the check; `clear`: the piece came from it alone, or its
     /// blocks were found to be the bad ones. Not clear: one of several senders.
-    BadData { peer: u32, clear: bool },
+    BadData {
+        peer: u32,
+        clear: bool,
+    },
     /// It left: `why` indexes [`LEFT`]; it was connected `lived_ms`.
-    PeerLeft { peer: u32, why: u8, lived_ms: u32 },
+    PeerLeft {
+        peer: u32,
+        why: u8,
+        lived_ms: u32,
+    },
     /// Its speed to us (`down`) and ours to it (`up`), each a [`speed_byte`], present only
     /// when it changed. `busy`: it had our requests all the time since its last sample.
     Speed {
@@ -283,9 +328,16 @@ pub enum Record {
         up: Option<u8>,
     },
     /// Request to block, over the last few seconds.
-    Rtt { peer: u32, min_ms: u32, median_ms: u32 },
+    Rtt {
+        peer: u32,
+        min_ms: u32,
+        median_ms: u32,
+    },
     /// Dials that failed over the last 10 s, for one reason ([`DIAL`]).
-    DialFailed { why: u8, count: u32 },
+    DialFailed {
+        why: u8,
+        count: u32,
+    },
     /// A tracker's answer. Trackers are numbers from 0 in the torrent's list.
     Tracker {
         tracker: u32,
@@ -295,9 +347,14 @@ pub enum Record {
         interval_s: u32,
     },
     /// New peer addresses heard of over the last minute, from one source ([`SOURCES`]).
-    PeersFound { source: u8, count: u32 },
+    PeersFound {
+        source: u8,
+        count: u32,
+    },
     /// We finished a piece (it passed its check).
-    PieceDone { piece: u32 },
+    PieceDone {
+        piece: u32,
+    },
     /// Our speed caps (bytes a second, 0 for none) and connection limits, at the start and
     /// when they change.
     Limits {
@@ -313,7 +370,29 @@ pub enum Record {
     Lean,
     /// The recording ends: `why` indexes [`END`]; `incoming` peers from the internet
     /// had connected to us by then (any at all: reachable).
-    End { why: u8, incoming: u32 },
+    End {
+        why: u8,
+        incoming: u32,
+    },
+    /// The engine caught itself in a state that should never last (`what` indexes
+    /// [`CHECK`]), `secs` long, about `piece` and the peer (0: none). Version 2.
+    SelfCheck {
+        what: u8,
+        peer: u32,
+        piece: u32,
+        secs: u32,
+    },
+    /// Nothing downloaded for a minute while unfinished: `peers_with` connected peers have
+    /// a piece we want, `unchoked_with` of them unchoke us. Version 2.
+    Stuck {
+        peers_with: u32,
+        unchoked_with: u32,
+    },
+    /// Something downloaded again after [`Record::Stuck`], `waited_s` after the last block
+    /// before it. Version 2.
+    Unstuck {
+        waited_s: u32,
+    },
 }
 
 const K_PEER_JOIN: u8 = 1;
@@ -339,6 +418,9 @@ const K_FINISHED: u8 = 30;
 const K_LEAN: u8 = 31;
 const K_END: u8 = 32;
 const K_PEER_CLIENT: u8 = 33;
+const K_SELF_CHECK: u8 = 34;
+const K_STUCK: u8 = 35;
+const K_UNSTUCK: u8 = 36;
 
 /// The longest client name kept, in characters.
 pub const CLIENT_MAX: usize = 40;
@@ -477,6 +559,30 @@ impl Record {
                 out.push(*why);
                 put(out, u64::from(*incoming));
             }
+            Record::SelfCheck {
+                what,
+                peer,
+                piece,
+                secs,
+            } => {
+                out.push(K_SELF_CHECK);
+                out.push(*what);
+                for v in [peer, piece, secs] {
+                    put(out, u64::from(*v));
+                }
+            }
+            Record::Stuck {
+                peers_with,
+                unchoked_with,
+            } => {
+                out.push(K_STUCK);
+                put(out, u64::from(*peers_with));
+                put(out, u64::from(*unchoked_with));
+            }
+            Record::Unstuck { waited_s } => {
+                out.push(K_UNSTUCK);
+                put(out, u64::from(*waited_s));
+            }
         }
     }
 
@@ -585,6 +691,19 @@ impl Record {
                 why: byte(r)?,
                 incoming: get32(r)?,
             },
+            K_SELF_CHECK => Record::SelfCheck {
+                what: byte(r)?,
+                peer: get32(r)?,
+                piece: get32(r)?,
+                secs: get32(r)?,
+            },
+            K_STUCK => Record::Stuck {
+                peers_with: get32(r)?,
+                unchoked_with: get32(r)?,
+            },
+            K_UNSTUCK => Record::Unstuck {
+                waited_s: get32(r)?,
+            },
             k => return Err(bad(&format!("unknown record kind {k}"))),
         };
         Ok((dt, rec))
@@ -616,7 +735,13 @@ impl Header {
         put(&mut out, self.app_version.len() as u64);
         out.extend_from_slice(self.app_version.as_bytes());
         out.push(self.os);
-        for v in [self.piece_len, self.pieces, self.flags, self.have, self.wanted] {
+        for v in [
+            self.piece_len,
+            self.pieces,
+            self.flags,
+            self.have,
+            self.wanted,
+        ] {
             put(&mut out, u64::from(v));
         }
         w.write_all(&out)
@@ -628,7 +753,7 @@ impl Header {
         if &magic[..4] != MAGIC {
             return Err(bad("not a Membrane swarm recording"));
         }
-        if magic[4] != VERSION {
+        if !(VERSION_OLDEST..=VERSION).contains(&magic[4]) {
             return Err(bad(&format!("recording format {} not known", magic[4])));
         }
         let n = read_varint(r)?;
@@ -836,6 +961,17 @@ mod tests {
                 interval_s: 1800,
             },
             Record::Lean,
+            Record::SelfCheck {
+                what: CHECK_PEER_IDLE,
+                peer: 7,
+                piece: 1051,
+                secs: 30,
+            },
+            Record::Stuck {
+                peers_with: 12,
+                unchoked_with: 3,
+            },
+            Record::Unstuck { waited_s: 95 },
             Record::End {
                 why: END_SEEDED,
                 incoming: 0,
@@ -858,7 +994,10 @@ mod tests {
     fn piece_sets_take_the_smallest_form() {
         let n = 1000;
         assert_eq!(PieceSet::from_bits((0..n).map(|_| true), n), PieceSet::All);
-        assert_eq!(PieceSet::from_bits((0..n).map(|_| false), n), PieceSet::None);
+        assert_eq!(
+            PieceSet::from_bits((0..n).map(|_| false), n),
+            PieceSet::None
+        );
         // A short bitfield lacks the rest.
         assert_eq!(PieceSet::from_bits(std::iter::empty(), n), PieceSet::None);
         assert_eq!(

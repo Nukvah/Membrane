@@ -19,9 +19,11 @@
 //! overriding the limits in Settings (local swarm testing).
 //! Set `MEMBRANE_THEME=light` or `dark` to override the theme setting.
 //!
-//! Hidden: `--record-swarm` (or `MEMBRANE_RECORD=1`) records how the swarm of each
-//! downloading torrent behaves, with no addresses or names, into `recordings` in the state
-//! folder, to fit the engine bench to real swarms (see `membrane_engine::record`).
+//! Settings > App > Record downloads (or `--record-swarm`, or `MEMBRANE_RECORD=1`) records
+//! how the swarm of each downloading torrent behaves, with no addresses or names, into
+//! `recordings` in the state folder, to find what went wrong in a download and to fit the
+//! engine bench to real swarms (see `membrane_engine::record`). Recordings are kept two
+//! weeks. Warnings and errors also go to `membrane.log` in the state folder (`logfile`).
 //!
 //! Settings are kept in `settings.toml` (see `settings::default_path`); with `--state DIR`
 //! they are kept in that folder instead, and `--no-state` keeps nothing.
@@ -38,6 +40,7 @@ mod import;
 mod import_view;
 mod instance;
 mod list;
+mod logfile;
 mod menus;
 mod notify;
 mod open;
@@ -84,6 +87,41 @@ slint::include_modules!();
 /// How long a notice stays at the bottom of the list.
 const NOTICE_TIME: Duration = Duration::from_secs(8);
 
+/// Recordings are kept this long,
+const KEEP_RECORDINGS: Duration = Duration::from_secs(14 * 24 * 3600);
+/// and the newest of them up to this many bytes in all.
+const KEEP_RECORDINGS_BYTES: u64 = 500 * 1024 * 1024;
+
+/// Deletes swarm recordings past two weeks old, then the oldest past 500 MB in all.
+fn prune_recordings(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "mbsr"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
+    // Newest first.
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    let now = std::time::SystemTime::now();
+    let mut total = 0;
+    for (modified, len, path) in files {
+        total += len;
+        let old = now
+            .duration_since(modified)
+            .is_ok_and(|age| age > KEEP_RECORDINGS);
+        if (old || total > KEEP_RECORDINGS_BYTES)
+            && let Err(e) = std::fs::remove_file(&path)
+        {
+            tracing::debug!("can't delete the old recording {}: {e}", path.display());
+        }
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let launched = Instant::now();
     // A hidden window (closed to the tray) gives back its pixel buffer: Slint drops the
@@ -91,12 +129,23 @@ fn main() -> anyhow::Result<()> {
     // SAFETY: set before any other thread is started.
     unsafe { std::env::set_var("SLINT_DESTROY_WINDOW_ON_HIDE", "1") };
     attach_console();
-    tracing_subscriber::fmt()
-        .with_env_filter(
+    {
+        use tracing_subscriber::util::SubscriberInitExt as _;
+        use tracing_subscriber::{Layer as _, filter::LevelFilter, layer::SubscriberExt as _};
+        let console = tracing_subscriber::fmt::layer().with_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "warn,membrane=info".into()),
-        )
-        .init();
+        );
+        // Warnings and errors also go to membrane.log once the state folder is known.
+        let file = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(logfile::Writer)
+            .with_filter(LevelFilter::WARN);
+        tracing_subscriber::registry()
+            .with(console)
+            .with(file)
+            .init();
+    }
     // Test aid: check that notifications reach the desktop without waiting for a cap.
     if std::env::var_os("MEMBRANE_TEST_NOTIFY").is_some() {
         notify::send("Membrane", "Notifications work.");
@@ -174,7 +223,10 @@ fn main() -> anyhow::Result<()> {
                 tracing::info!("handed over to the running Membrane");
                 return Ok(());
             }
-            instance::Claim::First(guard) => guard,
+            instance::Claim::First(guard) => {
+                logfile::open(dir);
+                guard
+            }
         },
         None => instance::Guard::none(),
     };
@@ -204,13 +256,15 @@ fn main() -> anyhow::Result<()> {
             env_limit("MEMBRANE_DOWN_LIMIT"),
             env_limit("MEMBRANE_UP_LIMIT"),
         ),
-        record_swarm: record_swarm
+        record_swarm: (record_swarm || store.settings.app.record_downloads)
             .then(|| state.clone().or_else(paths::state_dir))
             .flatten()
             .map(|d| d.join("recordings")),
     };
     if let Some(d) = &base.record_swarm {
         tracing::info!("recording swarms into {}", d.display());
+        let d = d.clone();
+        std::thread::spawn(move || prune_recordings(&d));
     }
     let engine = Rc::new(Engine::start(base.options(&store.settings))?);
     // Saved torrents come back in the background; the log says when they're all in.

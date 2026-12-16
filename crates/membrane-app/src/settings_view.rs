@@ -177,6 +177,7 @@ impl SettingsView {
         d.set_open_at_login(s.app.open_at_login);
         d.set_close_to_tray(s.app.close_to_tray);
         d.set_notify_finished(s.app.notify_finished);
+        d.set_record_downloads(s.app.record_downloads);
         d.set_theme(theme_index(s.app.theme));
         d.set_interface_size(crate::scale::size_index(s.app.interface_size));
 
@@ -281,6 +282,7 @@ impl SettingsView {
         s.app.open_at_login = d.get_open_at_login();
         s.app.close_to_tray = d.get_close_to_tray();
         s.app.notify_finished = d.get_notify_finished();
+        s.app.record_downloads = d.get_record_downloads();
         s.app.theme = match d.get_theme() {
             0 => Theme::Light,
             1 => Theme::Dark,

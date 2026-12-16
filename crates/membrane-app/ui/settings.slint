@@ -123,6 +123,8 @@ export global SettingsData {
     in-out property <int> theme: 2; // 0 light, 1 dark, 2 follow system
     // 0 auto (the system's scale), then 100 %, 150 %, 200 %, 300 %. Read at start.
     in-out property <int> interface-size: 0;
+    // Record each download's swarm (no addresses or names), for finding what went wrong.
+    in-out property <bool> record-downloads: false;
 
     // Remote. 0 standalone, 1 linked to another Membrane (not working yet), 2 web interface.
     in-out property <int> remote-mode: 0;
@@ -726,12 +728,18 @@ component AppGroup inherits Group {
         inset: 18px;
         label: "Interface size";
         hint: "Auto follows the system scale. Applies after a restart.";
-        last: true;
         Segmented {
             options: ["Auto", "100%", "150%", "200%", "300%"];
             current <=> SettingsData.interface-size;
             picked => { SettingsData.changed(); }
         }
+    }
+    SettingRow {
+        inset: 18px;
+        label: "Record downloads";
+        hint: "Writes how each download's peers behave, with no addresses or names, to the recordings folder next to the settings. Kept for two weeks. Applies after a restart.";
+        last: true;
+        Toggle { label: "Record downloads"; on <=> SettingsData.record-downloads; toggled => { SettingsData.changed(); } }
     }
 }
 

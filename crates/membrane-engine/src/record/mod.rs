@@ -243,7 +243,16 @@ impl Recorder {
         self.peers.get(&addr).map(|p| p.n)
     }
 
-    pub fn peer_up(&mut self, addr: SocketAddr, source: PeerSource, flags: u8) {
+    /// A peer is up. `fetched` and `uploaded` are its byte counters now: they count over
+    /// all its connections, so a peer back after a reconnect starts from them, not from 0
+    /// (which once showed a speed of thousands of MiB/s for its first second back).
+    pub fn peer_up(
+        &mut self,
+        addr: SocketAddr,
+        source: PeerSource,
+        flags: u8,
+        (fetched, uploaded): (u64, u64),
+    ) {
         let n = self.number(addr);
         let now = Instant::now();
         let flags = flags | if addr.is_ipv6() { format::PEER_IPV6 } else { 0 };
@@ -253,8 +262,8 @@ impl Recorder {
                 n,
                 joined: now,
                 haves: Vec::new(),
-                fetched: 0,
-                uploaded: 0,
+                fetched,
+                uploaded,
                 looked: now,
                 down: None,
                 up: None,
@@ -395,6 +404,44 @@ impl Recorder {
 
     pub fn found(&mut self, source: PeerSource) {
         self.found[source as usize] += 1;
+    }
+
+    /// The file's name, for log lines that point at the recording.
+    pub fn file_name(&self) -> String {
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// The engine caught itself in a state that should never last (`format::CHECK_*`).
+    pub fn self_check(&mut self, what: u8, addr: Option<SocketAddr>, piece: u32, secs: u64) {
+        // By its number even if it has left since (a stuck write outlives its peer).
+        let peer = addr
+            .and_then(|a| self.numbers.get(&a).copied())
+            .unwrap_or(0);
+        self.put(Record::SelfCheck {
+            what,
+            peer,
+            piece,
+            secs: u32::try_from(secs).unwrap_or(u32::MAX),
+        });
+    }
+
+    /// Nothing downloaded for a while though peers have pieces we want.
+    pub fn stuck(&mut self, peers_with: usize, unchoked_with: usize) {
+        let n = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+        self.put(Record::Stuck {
+            peers_with: n(peers_with),
+            unchoked_with: n(unchoked_with),
+        });
+    }
+
+    /// Downloading again after [`Recorder::stuck`].
+    pub fn unstuck(&mut self, waited: Duration) {
+        self.put(Record::Unstuck {
+            waited_s: u32::try_from(waited.as_secs()).unwrap_or(u32::MAX),
+        });
     }
 
     pub fn piece_done(&mut self, piece: u32) {
@@ -750,8 +797,8 @@ mod tests {
         .unwrap();
         let starfall: SocketAddr = "10.1.2.3:6881".parse().unwrap();
         let moonforge: SocketAddr = "[2001:db8::7]:51413".parse().unwrap();
-        r.peer_up(starfall, PeerSource::Tracker, format::PEER_FAST);
-        r.peer_up(moonforge, PeerSource::Dht, 0);
+        r.peer_up(starfall, PeerSource::Tracker, format::PEER_FAST, (0, 0));
+        r.peer_up(moonforge, PeerSource::Dht, 0, (0, 0));
         r.pieces(starfall, (0..64).map(|_| true));
         r.have(moonforge, 9, false);
         r.have(moonforge, 3, false);
@@ -772,7 +819,7 @@ mod tests {
         r.dropping(moonforge, true);
         r.peer_gone(moonforge, LEFT_THEM);
         // The same address again keeps its number.
-        r.peer_up(moonforge, PeerSource::Pex, 0);
+        r.peer_up(moonforge, PeerSource::Pex, 0, (0, 0));
         let path = r.path.clone();
         drop(r);
 
@@ -853,7 +900,7 @@ mod tests {
         )
         .unwrap();
         let a: SocketAddr = "10.0.0.1:1".parse().unwrap();
-        r.peer_up(a, PeerSource::Tracker, 0);
+        r.peer_up(a, PeerSource::Tracker, 0, (0, 0));
         // HAVEs all over a huge torrent hardly compress.
         let mut x: u32 = 1;
         let mut seconds = 0;
@@ -895,7 +942,7 @@ mod tests {
         )
         .unwrap();
         let a: SocketAddr = "10.0.0.1:1".parse().unwrap();
-        r.peer_up(a, PeerSource::Tracker, 0);
+        r.peer_up(a, PeerSource::Tracker, 0, (0, 0));
         r.compress().unwrap();
         let path = r.path.clone();
         // Killed: no end, no drop.
@@ -903,5 +950,62 @@ mod tests {
         let rec = read(&path);
         assert!(!rec.complete);
         assert_eq!(rec.records.len(), 1);
+    }
+
+    #[test]
+    fn a_peer_back_after_a_reconnect_shows_no_burst_of_speed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = Recorder::start(
+            dir.path(),
+            RecordingStart {
+                piece_len: 16384,
+                pieces: 64,
+                flags: 0,
+                have: 0,
+                wanted: 64,
+                app_version: "9.9.9".into(),
+            },
+        )
+        .unwrap();
+        let mirelle: SocketAddr = "10.4.5.6:6881".parse().unwrap();
+        // Its counters already hold 50 MiB from its first connection.
+        let before = 50 * 1024 * 1024;
+        r.peer_up(mirelle, PeerSource::Tracker, 0, (before, 0));
+        std::thread::sleep(Duration::from_millis(20));
+        let now = PeerNow {
+            addr: mirelle,
+            choked: false,
+            asked: 4,
+            rate: 0.0,
+            fetched: before + 16384,
+            uploaded: 0,
+        };
+        r.second(&[now], &[], [0, 0, 100, 500], 0);
+        r.peer_gone(mirelle, LEFT_THEM);
+        r.self_check(format::CHECK_WRITE_STUCK, Some(mirelle), 7, 10);
+        r.stuck(3, 1);
+        r.unstuck(Duration::from_secs(75));
+        let path = r.path.clone();
+        drop(r);
+
+        let rec = read(&path);
+        for (_, x) in &rec.records {
+            if let Record::Speed { down: Some(d), .. } = x {
+                // 16 KiB in about 20 ms is under 1 MiB/s; 50 MiB in 20 ms would be 2.5 GiB/s.
+                assert!(*d <= format::speed_byte(1024.0 * 1024.0), "speed byte {d}");
+            }
+        }
+        let recs: Vec<&Record> = rec.records.iter().map(|(_, r)| r).collect();
+        assert!(recs.contains(&&Record::SelfCheck {
+            what: format::CHECK_WRITE_STUCK,
+            peer: 1,
+            piece: 7,
+            secs: 10
+        }));
+        assert!(recs.contains(&&Record::Stuck {
+            peers_with: 3,
+            unchoked_with: 1
+        }));
+        assert!(recs.contains(&&Record::Unstuck { waited_s: 75 }));
     }
 }

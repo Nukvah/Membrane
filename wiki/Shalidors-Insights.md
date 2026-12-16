@@ -407,9 +407,10 @@ so the recorder is one call per event there and touches nothing else.
 
 #### Turning it on
 
-- Hidden: nothing in the window or the settings. Start Membrane with `--record-swarm` (or set
-  `MEMBRANE_RECORD=1`); every torrent that downloads while it runs is recorded. Membrane must
-  not be running already: a second start only hands its links to the running one.
+- Settings > App > Record downloads (read at start), or start Membrane with `--record-swarm`
+  (or set `MEMBRANE_RECORD=1`); every torrent that downloads while it runs is recorded.
+  Membrane must not be running already: a second start only hands its links to the running
+  one. Recordings are kept two weeks, and 500 MB at most.
 - One file per torrent per run, in a `recordings` folder next to the log
   (`%APPDATA%\Membrane\recordings` on Windows, `~/.local/share/membrane/recordings` on Debian),
   named by a random number, not the torrent.

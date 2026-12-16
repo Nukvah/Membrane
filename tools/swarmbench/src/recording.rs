@@ -73,6 +73,7 @@ fn to_text(rec: &Recording) -> String {
         h.wanted,
         flags.join(", ")
     );
+    s += &problems(rec);
     for (at, r) in &rec.records {
         let _ = writeln!(s, "{:>10.3}  {}", *at as f64 / 1000.0, line(r, h.pieces));
     }
@@ -326,5 +327,68 @@ fn line(r: &Record, pieces: u32) -> String {
             "end ({}); peers from the internet that reached us: {incoming}",
             name(&format::END, *why)
         ),
+        Record::SelfCheck {
+            what,
+            peer,
+            piece,
+            secs,
+        } => format!(
+            "SELF-CHECK FAILED: {} for {secs} s (piece {piece}, peer {peer})",
+            name(&format::CHECK, *what)
+        ),
+        Record::Stuck {
+            peers_with,
+            unchoked_with,
+        } => format!(
+            "STUCK: nothing downloaded for a minute; {peers_with} peers have pieces we want, \
+             {unchoked_with} of them unchoke us"
+        ),
+        Record::Unstuck { waited_s } => format!("downloading again after {waited_s} s"),
     }
+}
+
+/// What went wrong, before the records: the engine's failed self-checks, the stretches
+/// it got nothing, and whether it never finished. Empty if nothing did.
+fn problems(rec: &Recording) -> String {
+    let mut out = Vec::new();
+    let mut finished = false;
+    for (at, r) in &rec.records {
+        match r {
+            Record::SelfCheck { .. } | Record::Stuck { .. } => {
+                out.push(format!(
+                    "#   at {:.1} s: {}",
+                    *at as f64 / 1000.0,
+                    line(r, rec.header.pieces)
+                ));
+            }
+            Record::Finished => finished = true,
+            _ => {}
+        }
+    }
+    if !finished && rec.header.have < rec.header.wanted {
+        let last = rec
+            .records
+            .iter()
+            .rev()
+            .find(|(_, r)| matches!(r, Record::PieceDone { .. }))
+            .map_or(0.0, |(at, _)| *at as f64 / 1000.0);
+        let end = rec
+            .records
+            .last()
+            .map_or(0.0, |(at, _)| *at as f64 / 1000.0);
+        let done = rec
+            .records
+            .iter()
+            .filter(|(_, r)| matches!(r, Record::PieceDone { .. }))
+            .count() as u32
+            + rec.header.have;
+        out.push(format!(
+            "#   never finished: {done} of {} pieces; the last at {last:.1} s, the recording ends at {end:.1} s",
+            rec.header.wanted
+        ));
+    }
+    if out.is_empty() {
+        return "# problems: none\n".into();
+    }
+    format!("# problems:\n{}\n", out.join("\n"))
 }
