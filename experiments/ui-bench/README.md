@@ -28,3 +28,10 @@ It prints frames per second and frame gaps every 5 s.
 - `MEMBRANE_PROTO_SIZE=1920x1080` sets the window size, `MEMBRANE_PROTO_FPS` the animation rate,
   `MEMBRANE_PROTO_SECONDS` quits after that long, `SWARM_NO_LABELS=1` hides the peer labels.
 - Windows: `powershell -File tools\swarm-measure.ps1 -Exe target\release\swarm.exe -Size 1920x1080`
+
+## Tauri
+
+`tauri-proto`: the same window as HTML/CSS in a Tauri 2 web view (WebView2 on Windows,
+WebKitGTK on Linux). `MEMBRANE_PROTO_SCROLL=1` scrolls at a fixed 750 px/s and shows frames per
+second in the corner. On Windows, `tools\measure-tree.ps1` adds up the program and all the
+WebView2 processes it starts, as Task Manager's Memory column counts them.

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Membrane (Tauri prototype)</title>
+<style>
+@font-face { font-family: "Funnel Sans"; font-weight: 400; src: url(fonts/FunnelSans-Regular.ttf); }
+@font-face { font-family: "Funnel Sans"; font-weight: 500; src: url(fonts/FunnelSans-Medium.ttf); }
+@font-face { font-family: "Funnel Sans"; font-weight: 600; src: url(fonts/FunnelSans-SemiBold.ttf); }
+:root {
+  --bg: #0B0B0C; --surface: #111113; --field: #1E1E21; --ink: #ECECEF; --dim: #A3A3AC;
+  --faint: #8C8C95; --line: #232326; --accent: #5B8CF0; --green: #4CC27E; --danger: #F59A8F; --track: #26262A;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
+  font: 13px "Funnel Sans", sans-serif; user-select: none; }
+.app { display: flex; height: 100%; }
+.side { width: 200px; background: var(--surface); border-right: 1px solid var(--line); padding: 10px;
+  display: flex; flex-direction: column; gap: 2px; }
+.brand { height: 40px; line-height: 40px; font-size: 14px; font-weight: 600; }
+.srow { height: 30px; border-radius: 6px; padding: 0 10px; display: flex; align-items: center; gap: 10px; }
+.srow:hover { background: #16161A; } .srow.active { background: var(--field); }
+.srow .mark { width: 12px; height: 12px; border: 1.5px solid var(--dim); border-radius: 3px; }
+.srow .label { flex: 1; } .srow .count { color: var(--faint); font-size: 11px; }
+.heading { color: var(--faint); font-size: 11px; height: 30px; line-height: 30px; }
+.fill { flex: 1; }
+.kv { display: flex; height: 22px; font-size: 11px; } .kv span:first-child { flex: 1; color: var(--faint); }
+.middle { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.toolbar { height: 50px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px; }
+.toolbar .title { font-size: 14px; font-weight: 600; flex: 1; }
+.search { width: 200px; height: 30px; border-radius: 6px; background: var(--field); color: var(--faint); font-size: 12px; padding: 0 10px; line-height: 30px; }
+.add { width: 64px; height: 30px; border-radius: 6px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; text-align: center; line-height: 30px; }
+.list { flex: 1; overflow-y: auto; }
+.row { height: 58px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 14px; padding: 0 16px; }
+.row:hover { background: #141418; }
+.icon { width: 28px; height: 28px; border-radius: 6px; background: var(--field); display: grid; place-items: center; flex: none; }
+.icon i { display: block; width: 10px; height: 10px; border-radius: 5px; background: #C084FC; }
+.icon.folder i { width: 16px; height: 12px; border-radius: 2px; background: #E9B949; }
+.body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.top { display: flex; gap: 8px; }
+.name { flex: 1; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.size { color: var(--dim); font-size: 12px; }
+.bar { height: 3px; border-radius: 1.5px; background: var(--track); }
+.bar i { display: block; height: 100%; border-radius: 1.5px; background: var(--accent); }
+.bar.k1 i { background: var(--faint); } .bar.k2 i { background: var(--danger); }
+.sub { display: flex; gap: 8px; font-size: 11px; } .sub .pct { color: var(--accent); } .sub .st { color: var(--dim); }
+.sub .st.k2 { color: var(--danger); }
+.panel { width: 380px; background: var(--surface); border-left: 1px solid var(--line); padding: 16px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.ptitle { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pmeta { color: var(--dim); font-size: 12px; }
+.graph { height: 130px; border: 1px solid var(--line); border-radius: 8px; position: relative; flex: none; }
+.graph b { position: absolute; left: 12px; top: 10px; color: var(--accent); font-size: 20px; font-weight: 600; }
+.graph i { position: absolute; left: 12px; right: 12px; bottom: 14px; height: 2px; background: var(--green); }
+.pkv { display: flex; height: 20px; font-size: 12px; } .pkv span:first-child { flex: 1; color: var(--dim); }
+.tabs { display: flex; gap: 4px; height: 30px; flex: none; }
+.tabs div { flex: 1; border-radius: 6px; text-align: center; line-height: 30px; font-size: 12px; color: var(--dim); }
+.tabs .on { background: var(--field); color: var(--ink); font-weight: 600; }
+.files { flex: 1; overflow-y: auto; min-height: 0; }
+.file { display: flex; gap: 10px; padding: 6px 0; }
+.file .check { width: 14px; height: 14px; border-radius: 3px; background: var(--accent); flex: none; margin-top: 2px; }
+.file .fn { font-size: 12px; word-break: break-all; }
+.file .fi { display: flex; gap: 8px; align-items: center; font-size: 10px; color: var(--faint); margin-top: 4px; }
+.file .fi i { width: 120px; height: 3px; background: var(--green); } .file .fi .pr { margin-left: auto; font-size: 11px; color: var(--dim); }
+#fps { position: fixed; right: 8px; bottom: 6px; font-size: 11px; color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="side" id="side"></div>
+  <div class="middle">
+    <div class="toolbar"><div class="title">All torrents</div><div class="search">Search</div><div class="add">+ Add</div></div>
+    <div class="list" id="list"></div>
+  </div>
+  <div class="panel" id="panel"></div>
+</div>
+<div id="fps"></div>
+<script>
+// Placeholder data: the same as data.rs (61 torrents, 12 files).
+const WORDS = ["Starfall","Moonforge","Mirelle","Harbor","Lantern","Quiet","Orbit","Cinder","Velvet","Northwind","Glass","Paper","Ember","Tidewater","Hollow","Saffron"];
+const torrents = [];
+for (let i = 0; i < 61; i++) {
+  const n = 3 + (i * 7) % 9;
+  let name = `[Group${i % 5}] `;
+  for (let w = 0; w < n; w++) name += WORDS[(i * 3 + w * 5) % 16] + (w % 3 === 2 ? "." : " ");
+  name += i % 3 === 0 ? "(1080p) [Batch]" : "1080p.mkv";
+  const [progress, status, kind] = i % 6 === 1 ? [0, "Files missing", 2] : i % 6 === 3 ? [0, "Paused", 1] : [1, "Completed", 0];
+  torrents.push({ name, size: `${1 + (i * 13) % 90}.${i % 10} GB`, progress, status, kind, folder: i % 3 === 0 });
+}
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const srow = (l, c, on) => `<div class="srow${on ? " active" : ""}"><span class="mark"></span><span class="label">${l}</span><span class="count">${c}</span></div>`;
+document.getElementById("side").innerHTML =
+  `<div class="brand">Membrane</div>` +
+  [["All torrents","61"],["Downloading","0"],["Seeding","0"],["Paused","6"],["Completed","48"],["Errors","7"]].map(([l,c],i) => srow(l,c,i===0)).join("") +
+  `<div style="height:14px"></div>` + srow("Create torrent","") + srow("Statistics","") +
+  `<div class="heading">Folders</div>` + srow("Starfall","22") + srow("Moonforge","2") + `<div class="fill"></div>` +
+  [["Download","0 B/s"],["Upload","0 B/s"],["Free space","2.0 TB"],["This month","28.3 GB"]].map(([k,v]) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`).join("") +
+  srow("Settings","");
+document.getElementById("list").innerHTML = torrents.map(t => `
+  <div class="row"><div class="icon${t.folder ? " folder" : ""}"><i></i></div><div class="body">
+    <div class="top"><span class="name">${esc(t.name)}</span><span class="size">${t.size}</span></div>
+    <div class="bar k${t.kind}"><i style="width:${t.progress * 100}%"></i></div>
+    <div class="sub"><span class="pct">${Math.round(t.progress * 100)}%</span><span class="st k${t.kind}">${t.status}</span></div>
+  </div></div>`).join("");
+let files = "";
+for (let i = 1; i <= 12; i++) {
+  const ep = String(i).padStart(2, "0");
+  files += `<div class="file"><span class="check"></span><div style="flex:1;min-width:0"><div class="fn">…S01E${ep}.1080p.Placeholder.Release.Group.Name.x265-STARFALL.mkv</div>
+    <div class="fi"><span>1.${i} GB · 100%</span><i></i><span class="pr">Normal</span></div></div></div>`;
+}
+document.getElementById("panel").innerHTML =
+  `<div class="ptitle">${esc(torrents[0].name)}</div><div class="pmeta">18.2 GB · added Oct 8</div>
+   <div class="graph"><b>0 B/s</b><i></i></div>` +
+  [["Progress","100% · completed"],["Peers","-"],["Ratio","0.00"],["Save to","~/Downloads"]].map(([k,v]) => `<div class="pkv"><span>${k}</span><span>${v}</span></div>`).join("") +
+  `<div class="tabs"><div>Overview</div><div>Trackers</div><div>Peers</div><div class="on">Files</div></div>
+   <div class="search" style="width:auto;flex:none">Search files</div><div class="files">${files}</div>`;
+
+// Auto-scroll at a fixed 750 px/s, up and down, with a frame counter.
+if (window.PROTO_SCROLL) {
+  const list = document.getElementById("list"), fps = document.getElementById("fps");
+  let dir = 1, y = 0, last = 0, frames = 0, gaps = [], windowStart = 0;
+  function frame(t) {
+    if (last) {
+      const dt = t - last;
+      gaps.push(dt);
+      const max = list.scrollHeight - list.clientHeight;
+      y = Math.min(max, Math.max(0, y + dir * 0.75 * dt));
+      if (y <= 0 || y >= max) dir = -dir;
+      list.scrollTop = y;
+    } else windowStart = t;
+    last = t; frames++;
+    if (t - windowStart >= 2000) {
+      gaps.sort((a, b) => a - b);
+      fps.textContent = `${(frames * 1000 / (t - windowStart)).toFixed(0)} fps · gap p95 ${gaps[Math.floor(gaps.length * 0.95)].toFixed(1)} ms · max ${gaps[gaps.length - 1].toFixed(1)} ms`;
+      frames = 0; gaps = []; windowStart = t;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

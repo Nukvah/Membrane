@@ -2,7 +2,7 @@
 # data, built twice (Slint and iced) to compare memory. Not part of the main workspace.
 [workspace]
 resolver = "3"
-members = ["slint-proto", "iced-proto"]
+members = ["slint-proto", "iced-proto", "tauri-proto"]
 
 [workspace.package]
 publish = false

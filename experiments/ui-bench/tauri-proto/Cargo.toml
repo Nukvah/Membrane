@@ -1,0 +1,12 @@
+[package]
+name = "tauri-proto"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# custom-protocol: serve dist/ from the program itself (what `tauri build` turns on).
+tauri = { version = "2", features = ["custom-protocol"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
