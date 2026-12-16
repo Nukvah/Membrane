@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV
 
 use bytes::Bytes;
 
-use super::{EncodeError, Split, BLOCK};
+use super::{BLOCK, EncodeError, Split};
 use crate::bencode::{self, Encoder, SliceEncoder, Value};
 
 /// Our ids for the extensions we receive.
@@ -755,7 +755,7 @@ impl<'a> ExtendedMessage<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Message, MAX_MSG_LEN};
+    use super::super::{MAX_MSG_LEN, Message};
     use super::*;
 
     fn mine() -> PeerExtendedMessageIds {

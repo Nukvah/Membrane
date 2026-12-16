@@ -5,13 +5,13 @@
 
 use std::{
     net::SocketAddr,
-    sync::{atomic::Ordering, Arc},
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use anyhow::Context;
-use tokio::sync::{mpsc::unbounded_channel, OwnedSemaphorePermit};
-use tracing::{debug, debug_span, Instrument};
+use tokio::sync::{OwnedSemaphorePermit, mpsc::unbounded_channel};
+use tracing::{Instrument, debug, debug_span};
 
 use crate::exchange::HeldPeer;
 use crate::net::connect::Punch;
@@ -21,9 +21,9 @@ use crate::wire::PeerConnectionOptions;
 use crate::wire::{WireConnect, WirePeer};
 
 use super::{
-    handler::{dial_failure, PeerHandler},
-    peers::PeerState,
     LiveTorrent,
+    handler::{PeerHandler, dial_failure},
+    peers::PeerState,
 };
 
 /// The wire's connect timeout when the session sets none.

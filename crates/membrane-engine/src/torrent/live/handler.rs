@@ -17,8 +17,8 @@ use anyhow::Context;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace, warn};
 
-use crate::net::ConnectionKind;
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
+use crate::net::ConnectionKind;
 use crate::storage::OutsideChange;
 use crate::tasks::spawn_with_cancel;
 use crate::torrent::info::PeerSource;
@@ -354,7 +354,9 @@ impl PeerHandler {
         };
         for p in session.membrane_pex.received(self.addr, msg) {
             let addr = p.addr;
-            if session.is_me(addr) {
+            // A seed has nothing for us once we have every piece either.
+            let seed = p.flags & pex_flags::SEED != 0;
+            if session.is_me(addr) || (seed && self.state.is_finished()) {
                 continue;
             }
             if let Err(e) = self.state.add_peer_if_not_seen(addr, PeerSource::Pex) {
@@ -650,9 +652,7 @@ impl WireHandler for PeerHandler {
                 .peers
                 .with_live(self.addr, |l| l.connection_kind == ConnectionKind::Utp)
                 .unwrap_or(false);
-        if !outgoing_utp
-            && let Some(session) = self.state.shared.session.upgrade()
-        {
+        if !outgoing_utp && let Some(session) = self.state.shared.session.upgrade() {
             hs.p = session.announce_port().map(u32::from);
         }
         Ok(())
