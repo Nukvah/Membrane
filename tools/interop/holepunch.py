@@ -77,6 +77,10 @@ ROUTERS = {"hp-nat-a": ((WAN, 2), (LAN_A, 2)), "hp-nat-b": ((WAN, 3), (LAN_B, 2)
 PEERS = {"R": (WAN, 10, None), "A": (LAN_A, 10, "hp-nat-a"), "B": (LAN_B, 10, "hp-nat-b")}
 
 
+# No IPv6 in the containers, where the kernel has it at all (it would let peers around the NATs).
+NO_V6 = ["--sysctl", "net.ipv6.conf.all.disable_ipv6=1"] if Path("/proc/sys/net/ipv6").exists() else []
+
+
 def ip(net: str, last: int) -> str:
     return f"{NETS[net]}.{last}"
 
@@ -120,7 +124,7 @@ def start_routers(no_punch: bool):
     for name, ((wnet, wlast), (lnet, llast)) in ROUTERS.items():
         docker("create", "--name", name, "--network", wnet, "--ip", ip(wnet, wlast),
                "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW",
-               "--sysctl", "net.ipv4.ip_forward=1", "--sysctl", "net.ipv6.conf.all.disable_ipv6=1",
+               "--sysctl", "net.ipv4.ip_forward=1", *NO_V6,
                ROUTER_IMAGE, "sleep", "infinity")
         docker("network", "connect", "--ip", ip(lnet, llast), lnet, name)
         docker("start", name)
@@ -237,8 +241,7 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
 
 def peer_create_args(peer: str):
     net, last, _ = PEERS[peer]
-    return ["--name", cname(peer), "--network", net, "--ip", ip(net, last),
-            "--sysctl", "net.ipv6.conf.all.disable_ipv6=1"]
+    return ["--name", cname(peer), "--network", net, "--ip", ip(net, last), *NO_V6]
 
 
 class Qbit:
