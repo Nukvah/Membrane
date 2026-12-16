@@ -139,7 +139,7 @@ impl Session {
                 } else {
                     LocalServiceDiscovery::new(LsdConfig::default(), token.clone())
                         .inspect_err(|e| warn!("error starting local service discovery: {e:#}"))
-                    .ok()
+                        .ok()
                 }
             };
 

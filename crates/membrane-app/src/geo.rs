@@ -116,8 +116,8 @@ pub fn flag_png(code: Country) -> Option<&'static [u8]> {
     None
 }
 
-/// Decodes a flag into a Slint image.
-pub fn flag_image(code: Country) -> Option<slint::Image> {
+/// Decodes a flag into an image for the window.
+pub fn flag_image(code: Country) -> Option<crate::view::Image> {
     let data = flag_png(code)?;
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
@@ -127,12 +127,12 @@ pub fn flag_image(code: Country) -> Option<slint::Image> {
     if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
         return None;
     }
-    let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+    let pixels = crate::view::SharedPixelBuffer::clone_from_slice(
         &buf[..info.buffer_size()],
         info.width,
         info.height,
     );
-    Some(slint::Image::from_rgba8(pixels))
+    Some(crate::view::Image::from_rgba8(pixels))
 }
 
 pub fn code_str(code: Country) -> String {

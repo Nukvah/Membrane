@@ -5,8 +5,8 @@
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration, time::Instant};
 
 use membrane_core::{Encryption, Engine, EngineOptions, Status};
-use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
+use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::session::{Session, SessionOptions};
 use membrane_engine::storage::StorageFactoryExt;
 

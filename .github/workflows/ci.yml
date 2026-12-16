@@ -24,7 +24,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/membrane-app/ui/package-lock.json
+      - name: Window (Svelte)
+        working-directory: crates/membrane-app/ui
+        run: npm ci && npm run check && npm run build
       - name: Build
         run: cargo build --release --locked -p membrane-app
       - name: Test

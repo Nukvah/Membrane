@@ -1,10 +1,9 @@
 //! The interface scale, picked before the window opens.
 //!
-//! Slint takes the scale from winit. On Windows and under Wayland that is the system's own
-//! scale. Under X11 winit reads `Xft.dpi`, but GNOME (and Cinnamon) scale windows with a
-//! separate setting and can leave `Xft.dpi` at 96, so a TV at 300 % showed the app at 100 %.
-//! There the desktop's window scale is read here and handed to Slint through
-//! `SLINT_SCALE_FACTOR`. The Interface size setting (Settings › General › App) wins over both.
+//! The web view takes the system's scale. Under X11, GNOME (and Cinnamon) scale windows with a
+//! separate setting and can leave `Xft.dpi` at 96, so a TV at 300 % could show the app at
+//! 100 %; there the desktop's window scale is read here. The Interface size setting
+//! (Settings › General › App) wins over both. Either way the window is zoomed to match.
 
 /// The Interface size choices, in percent; 0 follows the system.
 pub const SIZES: [u32; 5] = [0, 100, 150, 200, 300];
@@ -22,26 +21,28 @@ pub fn size_value(index: i32) -> u32 {
         .unwrap_or(0)
 }
 
-/// Sets `SLINT_SCALE_FACTOR` for this run when the setting asks for a size, or when the
-/// desktop is scaled in a way winit does not see. Must run before any thread is started.
+static FACTOR: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+
+/// Picks this run's interface scale: the setting when it asks for a size, else the desktop's
+/// scale where the web view would miss it. `None` follows the system.
 pub fn apply(setting: u32) {
-    if let Ok(v) = std::env::var("SLINT_SCALE_FACTOR") {
-        tracing::info!("interface scale {v} from SLINT_SCALE_FACTOR");
-        return;
-    }
     let factor = if (50..=400).contains(&setting) {
         Some(setting as f32 / 100.0)
     } else {
         desktop_scale()
     };
     match factor {
-        Some(f) => {
-            tracing::info!("interface scale {f}");
-            // SAFETY: called from main before other threads exist (see the doc comment).
-            unsafe { std::env::set_var("SLINT_SCALE_FACTOR", format!("{f}")) };
-        }
+        Some(f) => tracing::info!("interface scale {f}"),
         None => tracing::info!("interface scale from the system"),
     }
+    let _ = FACTOR.set(factor);
+}
+
+/// The zoom for a window on a screen at `system` scale, if it shouldn't be 1.
+pub fn zoom(system: f64) -> Option<f64> {
+    let f = (*FACTOR.get()?)? as f64;
+    let z = f / system.max(0.1);
+    ((z - 1.0).abs() > 0.01).then_some(z)
 }
 
 #[cfg(target_os = "linux")]

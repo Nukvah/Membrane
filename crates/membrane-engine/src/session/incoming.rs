@@ -7,9 +7,9 @@ use std::{
     time::Duration,
 };
 
-use crate::net::{ConnectionKind, listen::Accept};
 use crate::exchange::IncomingPeer;
 use crate::meta::Id20;
+use crate::net::{ConnectionKind, listen::Accept};
 use crate::torrent::LiveTorrent;
 use anyhow::{Context, bail};
 use futures::{StreamExt, TryFutureExt, stream::FuturesUnordered};

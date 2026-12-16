@@ -44,8 +44,9 @@ The [wiki](https://github.com/Nukvah/membrane/wiki) has how to [build and run](h
 The design is in [docs/design](docs/design/README.md).
 
 Membrane's engine (`crates/membrane-engine`) grew out of [librqbit](https://github.com/ikatson/rqbit)
-(Apache-2.0); librqbit's DHT, uTP and UPnP crates are used as they are. The UI is
-[Slint](https://slint.dev) with its software renderer (`crates/membrane-app`).
+(Apache-2.0); librqbit's DHT, uTP and UPnP crates are used as they are. The window is
+[Tauri](https://tauri.app) with a [Svelte](https://svelte.dev) frontend (`crates/membrane-app`,
+frontend in `crates/membrane-app/ui`); the move from Slint is under way for 0.2.0.
 
 ## Licences
 
@@ -53,8 +54,8 @@ Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-
 option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` with cargo-about.
 
 - librqbit is Apache-2.0. Engine files derived from it say so in their first lines (notice in
-  `crates/membrane-engine/LICENSE-librqbit`); patched crates are listed in [vendor/README.md](vendor/README.md).
-- Slint is used under its royalty-free desktop licence; the app credits it in Settings › About.
+  `crates/membrane-engine/LICENSE-librqbit`).
+- Tauri and Svelte are MIT (Tauri also Apache-2.0).
 - The Funnel Sans and Roboto Mono fonts are under the SIL Open Font License, see
-  [crates/membrane-app/ui/fonts](crates/membrane-app/ui/fonts/README.md).
+  [crates/membrane-app/ui/public/fonts](crates/membrane-app/ui/public/fonts/README.md).
 - Country data and flags: see [crates/membrane-app/data](crates/membrane-app/data/README.md).

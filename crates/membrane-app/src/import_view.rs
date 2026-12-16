@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
 };
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use crate::view::{ModelRc, SharedString, VecModel};
 
 use crate::{
     AppWindow, ImportChip, ImportData, ImportPlace, ImportRow, ImportSource, ImportTile, format,
@@ -93,10 +93,12 @@ impl Job {
     pub fn push(&self, ui: &AppWindow) {
         let d = ui.global::<ImportData>();
         d.set_busy(self.shown && !self.hidden);
-        d.set_busy_title(format!("Importing from {}", self.outcome.client.name()).into());
-        d.set_busy_count(
-            format!("{} of {} added", self.done, plural(self.total, "torrent")).into(),
-        );
+        d.set_busy_title(format!("Importing from {}", self.outcome.client.name()));
+        d.set_busy_count(format!(
+            "{} of {} added",
+            self.done,
+            plural(self.total, "torrent")
+        ));
         d.set_busy_progress(if self.total == 0 {
             1.0
         } else {
@@ -108,17 +110,14 @@ impl Job {
             .values()
             .map(|(it, ..)| it)
             .max_by_key(|it| it.files);
-        d.set_busy_detail(
-            match big {
-                Some(it) if it.files >= 1000 => format!(
-                    "Setting up {} files of {}. This takes a moment.",
-                    thousands(it.files),
-                    it.display_name.as_ref().unwrap_or(&it.name)
-                ),
-                _ => "Adding them to your list, in the same folders as before.".to_owned(),
-            }
-            .into(),
-        );
+        d.set_busy_detail(match big {
+            Some(it) if it.files >= 1000 => format!(
+                "Setting up {} files of {}. This takes a moment.",
+                thousands(it.files),
+                it.display_name.as_ref().unwrap_or(&it.name)
+            ),
+            _ => "Adding them to your list, in the same folders as before.".to_owned(),
+        });
     }
 }
 
@@ -446,8 +445,8 @@ impl ImportView {
                 ImportSource {
                     name: c.name().into(),
                     mono: mono.into(),
-                    sub: sub.into(),
-                    path: path.into(),
+                    sub,
+                    path,
                     found: !places.is_empty(),
                 }
             })
@@ -458,12 +457,12 @@ impl ImportView {
         let places: Vec<ImportPlace> = mine
             .iter()
             .map(|p| ImportPlace {
-                title: p.label.clone().into(),
-                path: p.dir.display().to_string().into(),
+                title: p.label.clone(),
+                path: p.dir.display().to_string(),
                 count: if p.database {
                     "database".into()
                 } else {
-                    plural(import::count(p), "torrent").into()
+                    plural(import::count(p), "torrent")
                 },
                 on: !self.off.contains(&p.dir),
             })
@@ -488,13 +487,12 @@ impl ImportView {
         } else {
             String::new()
         };
-        d.set_note(note.into());
+        d.set_note(note);
         d.set_running(
             self.running
                 .as_ref()
                 .map(|r| format!("{r} is still open."))
-                .unwrap_or_default()
-                .into(),
+                .unwrap_or_default(),
         );
         let (hint, cmd) = match self.running.as_deref() {
             Some("transmission-daemon") if cfg!(unix) => (
@@ -547,7 +545,7 @@ impl ImportView {
             .collect();
         crate::sync_model(&self.rows, rows);
         d.set_more(if shown.len() < matching.len() {
-            format!("Show all {}", matching.len()).into()
+            format!("Show all {}", matching.len())
         } else {
             SharedString::new()
         });
@@ -574,26 +572,25 @@ impl ImportView {
         if self.entries.is_empty() {
             d.set_summary_bold(SharedString::new());
         } else {
-            d.set_summary_bold(format!("{} of {}", picked.len(), pickable).into());
+            d.set_summary_bold(format!("{} of {}", picked.len(), pickable));
             let mut s = format!("selected · {}", format::size(bytes));
             s += &if again > 0 {
                 format!(" · {} downloads again", format::size(again))
             } else {
                 " · nothing to download again".to_owned()
             };
-            d.set_summary(s.into());
+            d.set_summary(s);
         }
         d.set_blocked(
             self.running
                 .as_ref()
                 .map(|r| format!("Close {r} to import"))
-                .unwrap_or_default()
-                .into(),
+                .unwrap_or_default(),
         );
         d.set_can_import(
             !picked.is_empty() && self.running.is_none() && !self.scanning && self.job.is_none(),
         );
-        d.set_import_label(format!("Import {}", plural(picked.len(), "torrent")).into());
+        d.set_import_label(format!("Import {}", plural(picked.len(), "torrent")));
 
         let label_word = if client == Client::Qbit {
             "Keep categories and tags"
@@ -606,40 +603,34 @@ impl ImportView {
             .filter(|e| e.item.have.is_some())
             .map(|e| e.item.total_bytes)
             .sum();
-        d.set_trust_hint(
-            format!(
-                "Trust starts right away from {}'s saved progress. Recheck reads all {} first.",
-                client.name(),
-                format::size(checked_bytes)
-            )
-            .into(),
-        );
+        d.set_trust_hint(format!(
+            "Trust starts right away from {}'s saved progress. Recheck reads all {} first.",
+            client.name(),
+            format::size(checked_bytes)
+        ));
         let mut folders: Vec<PathBuf> = Vec::new();
         for e in &picked {
             if !folders.contains(&e.item.save_dir) && !existing_folders.contains(&e.item.save_dir) {
                 folders.push(e.item.save_dir.clone());
             }
         }
-        d.set_star_hint(
-            match folders.len() {
-                0 => "Their folders are starred already".to_owned(),
-                1 => format!("{} shows in the left menu", folders[0].display()),
-                2 => format!(
-                    "{} and {} show in the left menu",
-                    folders[0].display(),
-                    folders[1].display()
-                ),
-                n => format!(
-                    "{}, {} and {} more show in the left menu",
-                    folders[0].display(),
-                    folders[1].display(),
-                    n - 2
-                ),
-            }
-            .into(),
-        );
+        d.set_star_hint(match folders.len() {
+            0 => "Their folders are starred already".to_owned(),
+            1 => format!("{} shows in the left menu", folders[0].display()),
+            2 => format!(
+                "{} and {} show in the left menu",
+                folders[0].display(),
+                folders[1].display()
+            ),
+            n => format!(
+                "{}, {} and {} more show in the left menu",
+                folders[0].display(),
+                folders[1].display(),
+                n - 2
+            ),
+        });
         let dupes = self.entries.iter().filter(|e| e.dupe).count();
-        d.set_dupes_hint(format!("Matched by info hash · {dupes} found").into());
+        d.set_dupes_hint(format!("Matched by info hash · {dupes} found"));
         if !self.done {
             d.set_phase(0);
         }
@@ -649,37 +640,30 @@ impl ImportView {
         self.done = true;
         let d = ui.global::<ImportData>();
         d.set_phase(1);
-        d.set_done_title(
-            format!(
-                "{} imported from {}",
-                plural(o.added, "torrent"),
-                o.client.name()
-            )
-            .into(),
-        );
+        d.set_done_title(format!(
+            "{} imported from {}",
+            plural(o.added, "torrent"),
+            o.client.name()
+        ));
         d.set_done_hint(
             "They are in your list now, in the same folders as before. The other app was not changed: remove them there once you're happy, so they aren't seeded twice."
                 .into(),
         );
         let tiles = vec![
             ImportTile {
-                value: o.added.to_string().into(),
+                value: o.added.to_string(),
                 label: "Imported".into(),
             },
             ImportTile {
-                value: o
-                    .added
-                    .saturating_sub(o.checked + o.magnets)
-                    .to_string()
-                    .into(),
+                value: o.added.saturating_sub(o.checked + o.magnets).to_string(),
                 label: "Started from saved progress".into(),
             },
             ImportTile {
-                value: o.checked.to_string().into(),
+                value: o.checked.to_string(),
                 label: "Checking their files".into(),
             },
             ImportTile {
-                value: o.paused.to_string().into(),
+                value: o.paused.to_string(),
                 label: "Kept paused".into(),
             },
         ];
@@ -772,21 +756,17 @@ fn row(e: &Entry, client: Client) -> ImportRow {
         on: e.on,
         locked: e.dupe,
         kind,
-        name: it
-            .display_name
-            .clone()
-            .unwrap_or_else(|| it.name.clone())
-            .into(),
+        name: it.display_name.clone().unwrap_or_else(|| it.name.clone()),
         size: if it.total_bytes > 0 {
-            format::size(it.total_bytes).into()
+            format::size(it.total_bytes)
         } else {
             "size unknown".into()
         },
-        folder: it.save_dir.display().to_string().into(),
-        label1: it.labels.first().cloned().unwrap_or_default().into(),
-        label2: it.labels.get(1).cloned().unwrap_or_default().into(),
-        extra: extra.join(" · ").into(),
-        state: state.into(),
+        folder: it.save_dir.display().to_string(),
+        label1: it.labels.first().cloned().unwrap_or_default(),
+        label2: it.labels.get(1).cloned().unwrap_or_default(),
+        extra: extra.join(" · "),
+        state,
         tone,
         progress: it.progress,
         why: why.into(),

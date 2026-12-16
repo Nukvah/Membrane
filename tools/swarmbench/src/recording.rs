@@ -126,7 +126,11 @@ fn by_client(rec: &Recording) -> String {
         return String::new();
     }
     let mut sums: BTreeMap<String, Sum> = BTreeMap::new();
-    let fam = |peer: u32| client.get(&peer).map_or("unknown".to_owned(), |n| family(n));
+    let fam = |peer: u32| {
+        client
+            .get(&peer)
+            .map_or("unknown".to_owned(), |n| family(n))
+    };
     let mut seen: HashMap<u32, ()> = HashMap::new();
     for (t, r) in &rec.records {
         let t = *t;
@@ -163,7 +167,9 @@ fn by_client(rec: &Recording) -> String {
             _ => {}
         }
     }
-    let mut s = String::from("# by client: peers, about how many MiB from them (from speed samples), top speed, stalls, refused requests, chokes, bad data\n");
+    let mut s = String::from(
+        "# by client: peers, about how many MiB from them (from speed samples), top speed, stalls, refused requests, chokes, bad data\n",
+    );
     let mut rows: Vec<_> = sums.into_iter().collect();
     rows.sort_by(|a, b| b.1.bytes.total_cmp(&a.1.bytes));
     for (name, v) in rows {

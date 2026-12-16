@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use membrane_core::{Engine, EngineOptions, Status, TrackerStatus, Want};
-use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
+use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::session::{Session, SessionOptions};
 use membrane_engine::storage::StorageFactoryExt;
 

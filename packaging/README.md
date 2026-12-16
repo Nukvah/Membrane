@@ -68,7 +68,7 @@ Users get past it with **More info › Run anyway**. Options, none taken yet:
 | Option | Cost | Fits Membrane? |
 |---|---|---|
 | Stay unsigned | Free | Works; the warning stays for new releases until they gain reputation. |
-| [SignPath Foundation](https://signpath.org/terms) | Free for open source | Needs every component under an OSI licence. Slint is used under its royalty-free licence, which is not OSI, so this would mean using Slint under GPL-3.0 instead. Also needs MFA for the team, a code-signing policy page and a manual approval per release. |
+| [SignPath Foundation](https://signpath.org/terms) | Free for open source | Needs every component under an OSI licence, which holds since Slint was dropped (0.2.0). Also needs MFA for the team, a code-signing policy page and a manual approval per release. |
 | [Azure Artifact Signing](https://azure.microsoft.com/en-us/pricing/details/artifact-signing/) (was Trusted Signing) | Monthly fee | Individual developers can only sign up from the USA or Canada; organisations from the EU too. Not open to a private developer in the EU today. |
 | OV certificate from a CA | Yearly fee, hardware token or cloud HSM | Signs, but since 2024 neither OV nor EV skips SmartScreen's reputation check, so the warning still shows at first. |
 

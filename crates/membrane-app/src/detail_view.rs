@@ -11,8 +11,8 @@ use std::{
     time::Duration,
 };
 
+use crate::view::{Color, Image, ModelRc, SharedString, StyledText, VecModel};
 use membrane_core::{Detail, Engine, Priority, Status, TorrentRow, Tracker, TrackerStatus, Want};
-use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, StyledText, VecModel};
 
 use crate::{
     AppWindow, CountryChip, DetailData, PeerItem, PieceDot, SourceCard, Tokens, TrackerItem,
@@ -241,7 +241,7 @@ impl DetailView {
             .hit_ink
             .set(ui.global::<Tokens>().get_rare_ink());
         d.set_title(row.name.as_str().into());
-        d.set_subtitle(subtitle(row, chrono::Local::now()).into());
+        d.set_subtitle(subtitle(row, chrono::Local::now()));
         d.set_live(detail.live);
         self.speed(row, &d);
         self.key_values(row, &detail, &d);
@@ -286,28 +286,25 @@ impl DetailView {
         let empty = VecDeque::new();
         let h = self.history.get(&row.id).unwrap_or(&empty);
         let (down, up) = h.back().copied().unwrap_or_default();
-        d.set_down_now(format::speed(down).into());
-        d.set_up_now(format!("↑ {}", format::speed(up)).into());
+        d.set_down_now(format::speed(down));
+        d.set_up_now(format!("↑ {}", format::speed(up)));
         let size = (d.get_chart_width() as f64, d.get_chart_height() as f64);
         let c = chart(h, self.limits, size);
-        d.set_down_line(c.down.into());
-        d.set_down_area(c.down_area.into());
-        d.set_up_line(c.up.into());
-        d.set_down_limit_line(c.down_limit.into());
-        d.set_up_limit_line(c.up_limit.into());
+        d.set_down_line(c.down);
+        d.set_down_area(c.down_area);
+        d.set_up_line(c.up);
+        d.set_down_limit_line(c.down_limit);
+        d.set_up_limit_line(c.up_limit);
     }
 
     fn key_values(&self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
-        d.set_kv_progress(progress_text(row).into());
-        d.set_kv_peers(
-            if detail.live {
-                format!("{} connected of {}", row.peers_live, row.peers_seen)
-            } else {
-                "–".to_owned()
-            }
-            .into(),
-        );
-        d.set_kv_ratio(format!("{:.2}", row.ratio()).into());
+        d.set_kv_progress(progress_text(row));
+        d.set_kv_peers(if detail.live {
+            format!("{} connected of {}", row.peers_live, row.peers_seen)
+        } else {
+            "–".to_owned()
+        });
+        d.set_kv_ratio(format!("{:.2}", row.ratio()));
         // The save folder, not the torrent's own folder inside it (multi-file torrents
         // get one; the name can't tell, as the list name may have been renamed).
         let own_folder = detail.file_count > 1
@@ -319,7 +316,7 @@ impl DetailView {
             Some(parent) if own_folder => parent,
             _ => &detail.save_path,
         };
-        d.set_kv_save(short_path(save).into());
+        d.set_kv_save(short_path(save));
     }
 
     // ---- Overview ----
@@ -378,20 +375,17 @@ impl DetailView {
             })
             .collect();
         sync_model(&self.models.dots, dots);
-        d.set_pieces_summary(
-            format!(
-                "{} of {}",
-                thousands(detail.have_pieces),
-                thousands(detail.total_pieces)
-            )
-            .into(),
-        );
+        d.set_pieces_summary(format!(
+            "{} of {}",
+            thousands(detail.have_pieces),
+            thousands(detail.total_pieces)
+        ));
     }
 
     // ---- Trackers ----
 
     fn trackers(&mut self, detail: &Detail, d: &DetailData) {
-        d.set_tracker_head(format!("Trackers · {}", detail.trackers.len()).into());
+        d.set_tracker_head(format!("Trackers · {}", detail.trackers.len()));
         let mut list: Vec<&Tracker> = detail.trackers.iter().collect();
         let by = self.tracker_sort;
         list.sort_by(|a, b| {
@@ -405,7 +399,7 @@ impl DetailView {
         let card = |title: &str, src: Option<membrane_core::SourceCount>| match src {
             Some(c) => SourceCard {
                 title: title.into(),
-                value: c.known.to_string().into(),
+                value: c.known.to_string(),
                 on: true,
             },
             None => SourceCard {
@@ -432,21 +426,20 @@ impl DetailView {
         let seed = p.progress >= 1.0;
         PeerItem {
             flag: c.map(|c| self.flag(c)).unwrap_or_default(),
-            country: c.map(geo::code_str).unwrap_or_default().into(),
-            address: format!("{} · {}", address(p.addr.ip()), transport(p.utp, p.crypto)).into(),
-            client: client_name(&p.client).into(),
+            country: c.map(geo::code_str).unwrap_or_default(),
+            address: format!("{} · {}", address(p.addr.ip()), transport(p.utp, p.crypto)),
+            client: client_name(&p.client),
             progress: p.progress,
             has: if seed {
                 "Seed".to_owned()
             } else {
                 format!("{:.0}%", (p.progress * 100.0).floor())
-            }
-            .into(),
+            },
             seed,
-            down: format::speed(p.down_speed).into(),
-            up: format::speed(p.up_speed).into(),
-            down_total: format::size(p.fetched).into(),
-            up_total: format::size(p.uploaded).into(),
+            down: format::speed(p.down_speed),
+            up: format::speed(p.up_speed),
+            down_total: format::size(p.fetched),
+            up_total: format::size(p.uploaded),
             // Under 1 B/s reads as nothing.
             down_idle: p.down_speed < 1.0,
             up_idle: p.up_speed < 1.0,
@@ -475,18 +468,15 @@ impl DetailView {
                 .then(b.0.down_speed.total_cmp(&a.0.down_speed))
                 .then(a.0.addr.cmp(&b.0.addr))
         });
-        d.set_peer_head(
-            if detail.live {
-                format!(
-                    "Peers · {} of {}",
-                    peers.len(),
-                    row.peers_seen.max(peers.len() as u32)
-                )
-            } else {
-                "Peers".to_owned()
-            }
-            .into(),
-        );
+        d.set_peer_head(if detail.live {
+            format!(
+                "Peers · {} of {}",
+                peers.len(),
+                row.peers_seen.max(peers.len() as u32)
+            )
+        } else {
+            "Peers".to_owned()
+        });
 
         let mut by_country: Vec<(Country, usize)> = Vec::new();
         for c in peers.iter().filter_map(|(_, c)| *c) {
@@ -512,7 +502,7 @@ impl DetailView {
         }
         self.chips = by_country.iter().map(|(c, _)| *c).collect();
         let chip = |s: &mut Self, &(c, n): &(Country, usize)| CountryChip {
-            code: geo::code_str(c).into(),
+            code: geo::code_str(c),
             flag: s.flag(c),
             count: n as i32,
         };
@@ -583,15 +573,12 @@ impl DetailView {
         }
         {
             let t = model.tree.borrow();
-            d.set_file_head(
-                format!(
-                    "Files · {} of {} · {}",
-                    thousands(t.checked_count() as u32),
-                    thousands(t.file_count() as u32),
-                    format::size(t.checked_bytes())
-                )
-                .into(),
-            );
+            d.set_file_head(format!(
+                "Files · {} of {} · {}",
+                thousands(t.checked_count() as u32),
+                thousands(t.file_count() as u32),
+                format::size(t.checked_bytes())
+            ));
         }
         self.push_matches(d);
         self.push_selection(d);
@@ -686,7 +673,7 @@ impl DetailView {
             match tree.match_count() {
                 0 => "none".into(),
                 1 => "1 file".into(),
-                n => format!("{} files", thousands(n as u32)).into(),
+                n => format!("{} files", thousands(n as u32)),
             }
         });
     }
@@ -772,8 +759,8 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
         url: t.url.as_str().into(),
         status,
         label: label.into(),
-        line: line.into(),
-        next: next.into(),
+        line,
+        next,
     }
 }
 
@@ -828,13 +815,13 @@ fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
     TreeItem {
         depth: l.depth as i32,
         name: l.name.as_str().into(),
-        shown: breakable(&l.name).into(),
+        shown: breakable(&l.name),
         folder: l.folder,
         expanded: l.expanded,
         checked: l.checked as i32,
-        line: format!("{size} · {percent}").into(),
-        size: size.into(),
-        percent: percent.into(),
+        line: format!("{size} · {percent}"),
+        size,
+        percent,
         progress,
         priority: match l.priority {
             Some(Priority::High) => 0,
@@ -844,7 +831,7 @@ fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
         },
         complete: l.done >= l.len,
         tail: if skip > 0 {
-            breakable(&l.name[skip..]).into()
+            breakable(&l.name[skip..])
         } else {
             SharedString::new()
         },

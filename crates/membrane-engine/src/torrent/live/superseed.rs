@@ -97,7 +97,9 @@ impl SuperSeed {
 
     /// Whether we told this peer about a piece (to leave it out when super-seeding ends).
     pub(super) fn told(&self, addr: &SocketAddr, piece: u32) -> bool {
-        self.peers.get(addr).is_some_and(|p| p.told.contains(&piece))
+        self.peers
+            .get(addr)
+            .is_some_and(|p| p.told.contains(&piece))
     }
 
     fn add(&mut self, piece: u32) {
@@ -149,7 +151,11 @@ impl SuperSeed {
         }
         // Offers the peer got meanwhile (from a trade, or in a bitfield) are done.
         let got: Vec<u32> = self.peers.get(&addr).map_or(Vec::new(), |p| {
-            p.offers.iter().map(|o| o.piece).filter(|&q| has(q)).collect()
+            p.offers
+                .iter()
+                .map(|o| o.piece)
+                .filter(|&q| has(q))
+                .collect()
         });
         for q in got {
             self.finish(&addr, q, now);
@@ -200,7 +206,10 @@ impl SuperSeed {
         for p in old {
             self.remove(p);
         }
-        let given = self.peers.get_mut(&addr).map(|p| std::mem::take(&mut p.given));
+        let given = self
+            .peers
+            .get_mut(&addr)
+            .map(|p| std::mem::take(&mut p.given));
         for &p in new {
             // A piece we gave it in full is counted already.
             if !given.as_ref().is_some_and(|g| g.contains(&p)) {
@@ -373,7 +382,10 @@ mod tests {
         assert_eq!(next, vec![1 - first]);
         // Once the other one is sent too, every piece is out.
         s.on_sent(addr(1), 1 - first, 0, 2, t, |_| false);
-        assert_eq!(s.on_sent(addr(1), 1 - first, 1, 2, t, |_| false), Step::Done);
+        assert_eq!(
+            s.on_sent(addr(1), 1 - first, 1, 2, t, |_| false),
+            Step::Done
+        );
     }
 
     #[test]

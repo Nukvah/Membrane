@@ -1,8 +1,8 @@
 //! Moves settings between `settings::Settings` and the settings pages (`SettingsData`),
 //! and fills in the live parts: data used this month, current speeds, the port check.
 
+use crate::view::{ModelRc, SharedString, VecModel};
 use chrono::{Datelike, NaiveDate};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
 use crate::{
@@ -47,7 +47,7 @@ const TILE_WORDS: [&str; 13] = [
     "remote mode how membrane runs standalone linked web interface webui web ui browser server control another computer",
     "linked pair pairing remote control another computer name code password sign in web interface webui browser server address port network",
     "import qbittorrent transmission move migrate switch bring over other app client torrents fastresume resume",
-    "about version licenses licence slint librqbit funnel sans roboto mono fonts credits files folder settings data usage",
+    "about version licenses licence tauri svelte librqbit funnel sans roboto mono fonts credits files folder settings data usage",
 ];
 
 impl SettingsView {
@@ -66,13 +66,10 @@ impl SettingsView {
             (
                 "librqbit 9.1",
                 "Apache-2.0",
-                "The torrent engine, with Membrane's changes (vendor/README.md)",
+                "The torrent engine, with Membrane's changes",
             ),
-            (
-                "Slint 1.19",
-                "Royalty-free 2.0",
-                "The user interface toolkit",
-            ),
+            ("Tauri 2", "MIT or Apache-2.0", "The window"),
+            ("Svelte 5", "MIT", "The window's interface"),
             ("Funnel Sans", "SIL OFL 1.1", "The font"),
             ("Roboto Mono", "SIL OFL 1.1", "The font for the info hash"),
             ("flag-icons 7.6", "MIT", "Country flags in the Peers tab"),
@@ -100,7 +97,7 @@ impl SettingsView {
     pub fn push(&self, ui: &AppWindow, s: &Settings, folder: &std::path::Path) {
         let d = ui.global::<SettingsData>();
         d.set_cap_on(s.cap.on);
-        d.set_cap_value(number(s.cap.value).into());
+        d.set_cap_value(number(s.cap.value));
         d.set_cap_unit(match s.cap.unit {
             CapUnit::Gb => 0,
             CapUnit::Tb => 1,
@@ -113,43 +110,40 @@ impl SettingsView {
         d.set_cap_count_up(s.cap.count_uploads);
 
         d.set_down_on(s.speed.down_on);
-        d.set_down_value(number(s.speed.down.value).into());
+        d.set_down_value(number(s.speed.down.value));
         d.set_down_unit(unit_index(s.speed.down.unit));
         d.set_down_pos(slider_pos(s.speed.down));
         d.set_up_on(s.speed.up_on);
-        d.set_up_value(number(s.speed.up.value).into());
+        d.set_up_value(number(s.speed.up.value));
         d.set_up_unit(unit_index(s.speed.up.unit));
         d.set_up_pos(slider_pos(s.speed.up));
 
         d.set_sched_on(s.schedule.on);
-        d.set_sched_from(settings::clock(s.schedule.from).into());
-        d.set_sched_to(settings::clock(s.schedule.to).into());
+        d.set_sched_from(settings::clock(s.schedule.from));
+        d.set_sched_to(settings::clock(s.schedule.to));
         crate::sync_model(&self.sched_days, s.schedule.days.to_vec());
-        d.set_sched_down(number(s.schedule.down.value).into());
+        d.set_sched_down(number(s.schedule.down.value));
         d.set_sched_down_unit(unit_index(s.schedule.down.unit));
-        d.set_sched_up(number(s.schedule.up.value).into());
+        d.set_sched_up(number(s.schedule.up.value));
         d.set_sched_up_unit(unit_index(s.schedule.up.unit));
 
-        d.set_per_torrent(s.connections.per_torrent.to_string().into());
-        d.set_total(s.connections.total.to_string().into());
-        d.set_active(s.connections.active_downloads.to_string().into());
+        d.set_per_torrent(s.connections.per_torrent.to_string());
+        d.set_total(s.connections.total.to_string());
+        d.set_active(s.connections.active_downloads.to_string());
 
-        d.set_folder(folder.display().to_string().into());
+        d.set_folder(folder.display().to_string());
         d.set_separate(s.downloads.separate_unfinished);
-        d.set_separate_note(
-            format!(
-                "Kept in {} until complete, then moved",
-                s.downloads.unfinished_folder(folder).display()
-            )
-            .into(),
-        );
+        d.set_separate_note(format!(
+            "Kept in {} until complete, then moved",
+            s.downloads.unfinished_folder(folder).display()
+        ));
         d.set_start_now(s.downloads.start_now);
         d.set_preallocate(s.downloads.preallocate);
 
         d.set_port(if s.network.port == 0 {
             SharedString::new()
         } else {
-            s.network.port.to_string().into()
+            s.network.port.to_string()
         });
         d.set_upnp(s.network.upnp);
         d.set_discovery(s.network.discovery);
@@ -160,12 +154,12 @@ impl SettingsView {
         });
 
         d.set_seed_ratio(if s.seeding.ratio > 0.0 {
-            number(s.seeding.ratio).into()
+            number(s.seeding.ratio)
         } else {
             SharedString::new()
         });
         d.set_seed_days(if s.seeding.days > 0.0 {
-            number(s.seeding.days).into()
+            number(s.seeding.days)
         } else {
             SharedString::new()
         });
@@ -185,11 +179,11 @@ impl SettingsView {
             RemoteMode::Linked => 1,
             RemoteMode::Web => 2,
         });
-        d.set_web_port(s.remote.web_port.to_string().into());
+        d.set_web_port(s.remote.web_port.to_string());
         d.set_local_only(s.remote.local_only);
         d.set_computer_name(s.remote.computer_name.as_str().into());
         d.set_allow_control(s.remote.allow_control);
-        d.set_link_port(s.remote.link_port.to_string().into());
+        d.set_link_port(s.remote.link_port.to_string());
     }
 
     /// The settings as the pages show them now. Text that doesn't read as a valid value
@@ -320,12 +314,12 @@ impl SettingsView {
         let rate = slider_rate(pos);
         let d = ui.global::<SettingsData>();
         if which == 0 {
-            d.set_down_value(number(rate.value).into());
+            d.set_down_value(number(rate.value));
             d.set_down_unit(unit_index(rate.unit));
             d.set_down_pos(slider_pos(rate));
             d.set_down_on(true);
         } else {
-            d.set_up_value(number(rate.value).into());
+            d.set_up_value(number(rate.value));
             d.set_up_unit(unit_index(rate.unit));
             d.set_up_pos(slider_pos(rate));
             d.set_up_on(true);
@@ -333,15 +327,15 @@ impl SettingsView {
     }
 
     pub fn toggle_day(&self, i: usize) {
-        if let Some(v) = slint::Model::row_data(&*self.sched_days, i) {
-            slint::Model::set_row_data(&*self.sched_days, i, !v);
+        if let Some(v) = crate::view::Model::row_data(&*self.sched_days, i) {
+            crate::view::Model::set_row_data(&*self.sched_days, i, !v);
         }
     }
 
     pub fn sched_days(&self) -> [bool; 7] {
         let mut out = [false; 7];
         for (i, v) in out.iter_mut().enumerate() {
-            *v = slint::Model::row_data(&*self.sched_days, i).unwrap_or(false);
+            *v = crate::view::Model::row_data(&*self.sched_days, i).unwrap_or(false);
         }
         out
     }
@@ -371,49 +365,40 @@ impl SettingsView {
         let count_up = s.cap.count_uploads;
         let used = month.used(count_up);
         let cap = s.cap.bytes().max(1);
-        d.set_cap_used(format::size(used).into());
-        d.set_cap_of(
-            format!(
-                "of {} {} used",
-                number(s.cap.value),
-                match s.cap.unit {
-                    CapUnit::Gb => "GB",
-                    CapUnit::Tb => "TB",
-                }
-            )
-            .into(),
-        );
+        d.set_cap_used(format::size(used));
+        d.set_cap_of(format!(
+            "of {} {} used",
+            number(s.cap.value),
+            match s.cap.unit {
+                CapUnit::Gb => "GB",
+                CapUnit::Tb => "TB",
+            }
+        ));
         let days_total = usage::days_in_month(today);
         let first = today.with_day(1).unwrap();
         let last = today.with_day(days_total).unwrap();
         let left = days_total - today.day() + 1;
-        d.set_cap_first(format::day(first).into());
-        d.set_cap_last(format::day(last).into());
-        d.set_cap_line(
-            format!(
-                "{} – {} · resets in {left} {} · on pace for {}",
-                format::day(first),
-                format::day(last),
-                if left == 1 { "day" } else { "days" },
-                format::size(month.projection(today, count_up))
-            )
-            .into(),
-        );
+        d.set_cap_first(format::day(first));
+        d.set_cap_last(format::day(last));
+        d.set_cap_line(format!(
+            "{} – {} · resets in {left} {} · on pace for {}",
+            format::day(first),
+            format::day(last),
+            if left == 1 { "day" } else { "days" },
+            format::size(month.projection(today, count_up))
+        ));
         d.set_cap_down_share((month.down() as f64 / cap as f64) as f32);
         d.set_cap_up_share(if count_up {
             (month.up() as f64 / cap as f64) as f32
         } else {
             0.0
         });
-        d.set_cap_down_label(format!("Downloaded {}", format::size(month.down())).into());
-        d.set_cap_up_label(
-            format!(
-                "Uploaded {}{}",
-                format::size(month.up()),
-                if count_up { "" } else { " (not counted)" }
-            )
-            .into(),
-        );
+        d.set_cap_down_label(format!("Downloaded {}", format::size(month.down())));
+        d.set_cap_up_label(format!(
+            "Uploaded {}{}",
+            format::size(month.up()),
+            if count_up { "" } else { " (not counted)" }
+        ));
         d.set_cap_state(if used >= cap {
             2
         } else if used as f64 >= cap as f64 * 0.8 {
@@ -446,7 +431,6 @@ impl SettingsView {
                             format::size(down),
                             format::size(up)
                         )
-                        .into()
                     },
                 }
             })

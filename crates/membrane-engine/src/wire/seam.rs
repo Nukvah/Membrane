@@ -108,9 +108,7 @@ impl WireConnect for crate::net::connect::Connector {
         addr: SocketAddr,
     ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>
     {
-        Box::pin(crate::net::connect::Connector::connect(
-            self, addr,
-        ))
+        Box::pin(crate::net::connect::Connector::connect(self, addr))
     }
 }
 

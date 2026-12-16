@@ -1,7 +1,7 @@
 // Release builds on Windows are GUI programs: no console window opens with them.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-//! Membrane desktop app: the engine behind a Slint window.
+//! Membrane desktop app: the engine behind a Tauri window (see `view`).
 //!
 //! Usage: `membrane [--dir DOWNLOAD_DIR] [--state STATE_DIR | --no-state] [--background] [MAGNET | URL | FILE.torrent]...`
 //! or `membrane [--state STATE_DIR] --quit`.
@@ -27,7 +27,6 @@
 //! they are kept in that folder instead, and `--no-state` keeps nothing.
 
 mod autostart;
-mod chrome;
 mod detail_view;
 mod file_icons;
 mod format;
@@ -54,8 +53,6 @@ mod tree_model;
 mod update;
 mod update_view;
 mod usage;
-#[cfg(all(unix, not(target_os = "macos")))]
-mod wayland_drop;
 mod welcome;
 mod window_state;
 
@@ -75,21 +72,21 @@ use membrane_core::{
 };
 use settings::{CapAction, SeedAction, Settings};
 use settings_view::SettingsView;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tree::{FileTree, Line};
 use tree_model::TreeModel;
+use view::{Model, ModelRc, SharedString, VecModel};
 
-slint::include_modules!();
+mod view;
+use view::*;
+
+/// The window as the app has always called it.
+type AppWindow = View;
 
 /// How long a notice stays at the bottom of the list.
 const NOTICE_TIME: Duration = Duration::from_secs(8);
 
 fn main() -> anyhow::Result<()> {
     let launched = Instant::now();
-    // A hidden window (closed to the tray) gives back its pixel buffer: Slint drops the
-    // native window and its software-rendering surface, and makes a new one when shown.
-    // SAFETY: set before any other thread is started.
-    unsafe { std::env::set_var("SLINT_DESTROY_WINDOW_ON_HIDE", "1") };
     attach_console();
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -181,7 +178,6 @@ fn main() -> anyhow::Result<()> {
     step("single instance checked");
     let store = settings::Store::load(settings_path);
     scale::apply(store.settings.app.interface_size);
-    chrome::select_backend();
     step("settings read");
     let env_limit = |k: &str| {
         std::env::var(k)
@@ -217,8 +213,20 @@ fn main() -> anyhow::Result<()> {
     step("engine up");
     let today = chrono::Local::now().date_naive();
 
+    // The window's runtime. Nothing is shown until `ui.show()`.
+    let tauri_app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            view::view_all,
+            view::view_call,
+            view::view_set,
+            view::window_frame
+        ])
+        .build(tauri::generate_context!())?;
+    view::set_handle(tauri_app.handle().clone());
+    step("window runtime up");
+
     let ui = AppWindow::new()?;
-    step("window made");
+    view::install(&ui);
     ui.set_app_icon(app_icon());
     let icons: file_icons::SharedIcons = Default::default();
     let mut app = App {
@@ -250,7 +258,6 @@ fn main() -> anyhow::Result<()> {
         favorites_model: Rc::new(VecModel::default()),
         notice_until: None,
         native_dialog_open: false,
-        drops: Vec::new(),
         remove_ids: Vec::new(),
         detail: DetailView::new(icons),
         import: Default::default(),
@@ -335,8 +342,7 @@ fn main() -> anyhow::Result<()> {
         with_app(|app, _| app.hidden = true);
     } else {
         ui.show()?;
-        chrome::fit_to_screen();
-        step("window shown");
+        step("window made");
     }
     if let Some(client) = open_import {
         with_app(move |app, ui| app.open_import(ui, Some(client)));
@@ -345,18 +351,21 @@ fn main() -> anyhow::Result<()> {
         with_app(move |app, ui| app.open_sources(ui, sources, false));
     }
 
-    let timer = slint::Timer::default();
-    timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
-        with_app(|app, ui| app.refresh(ui))
-    });
+    let timer = crate::view::Timer::default();
+    timer.start(
+        crate::view::TimerMode::Repeated,
+        Duration::from_secs(1),
+        || with_app(|app, ui| app.refresh(ui)),
+    );
 
     let _rss_timer = rss_logger(ui.as_weak());
     // Runs once the event loop is going: the window has had its first paint by then.
-    slint::Timer::single_shot(Duration::ZERO, move || {
+    crate::view::Timer::single_shot(Duration::ZERO, move || {
         tracing::info!("start: ready at {} ms", launched.elapsed().as_millis())
     });
 
-    slint::run_event_loop_until_quit()?;
+    let code = tauri_app.run_return(on_window_event);
+    tracing::info!("event loop ended ({code})");
     drop(timer);
     // Save what was counted, then drop the UI state and the engine.
     let mut on_exit = update_view::OnExit::Nothing;
@@ -405,14 +414,14 @@ fn attach_console() {
     }
 }
 
-fn app_icon() -> slint::Image {
+fn app_icon() -> crate::view::Image {
     let (size, px) = icon::rgba(icon::Kind::App, 64);
-    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
-    slint::Image::from_rgba8(buf)
+    let buf = crate::view::SharedPixelBuffer::clone_from_slice(&px, size, size);
+    crate::view::Image::from_rgba8(buf)
 }
 
 thread_local! {
-    static APP: RefCell<Option<(App, slint::Weak<AppWindow>)>> = const { RefCell::new(None) };
+    static APP: RefCell<Option<(App, crate::view::Weak)>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` with the app state on the UI thread. If the state is busy (a property change
@@ -432,16 +441,16 @@ fn with_app(f: impl FnOnce(&mut App, &AppWindow) + 'static) {
         Some(f) => f,
         None => return,
     };
-    slint::Timer::single_shot(Duration::ZERO, move || with_app(f));
+    crate::view::Timer::single_shot(Duration::ZERO, move || with_app(f));
 }
 
 /// Same, from any thread.
 fn with_app_later(f: impl FnOnce(&mut App, &AppWindow) + Send + 'static) {
-    let _ = slint::invoke_from_event_loop(move || with_app(f));
+    let _ = crate::view::invoke_from_event_loop(move || with_app(f));
 }
 
 fn after(delay: Duration, f: impl FnOnce(&mut App, &AppWindow) + 'static) {
-    slint::Timer::single_shot(delay, move || with_app(f));
+    crate::view::Timer::single_shot(delay, move || with_app(f));
 }
 
 fn wire(ui: &AppWindow) {
@@ -612,7 +621,7 @@ fn wire(ui: &AppWindow) {
                 .ok()
                 .and_then(|i| app.favorites.list.get(i))
             {
-                ui.set_add_save_dir(p.display().to_string().into());
+                ui.set_add_save_dir(p.display().to_string());
                 app.push_add(ui);
             }
         })
@@ -629,15 +638,10 @@ fn wire(ui: &AppWindow) {
     ui.on_add_confirm(|| with_app(|app, ui| app.confirm_add(ui)));
     ui.on_add_cancel(|| with_app(|app, ui| app.close_add(ui)));
 
-    ui.window().on_close_requested(|| {
-        with_app(|app, ui| app.close_requested(ui));
-        slint::CloseRequestResponse::KeepWindowShown
-    });
+    ui.on_close_requested(|| with_app(|app, ui| app.close_requested(ui)));
 
-    chrome::wire(ui);
     wire_detail(ui);
     menus::wire(ui);
-    wire_drops(ui);
     wire_settings(ui);
 }
 
@@ -743,41 +747,40 @@ fn wire_detail(ui: &AppWindow) {
     });
 }
 
-/// Files dragged onto the window. winit reports one event per file and nothing for
-/// dragged text, so magnet links come in through Ctrl+V or the add dialog. Under Wayland
-/// winit reports nothing; `wayland_drop` takes drops there (dragged links too).
-fn wire_drops(ui: &AppWindow) {
-    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
-    ui.window().on_winit_window_event(|_, event| {
-        match event {
-            // Moved and Focused too: a window can leave the maximized state without
-            // a size change winit tells about (Windows), and the buttons must follow.
-            WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_) => {
-                with_app(|_, ui| chrome::sync(ui))
+/// What the window runtime reports: the window's ✕, files dragged onto it, its size and
+/// state. The window is only ever closed by the app (to the tray or to quit).
+fn on_window_event(_h: &tauri::AppHandle, event: tauri::RunEvent) {
+    use tauri::{DragDropEvent, RunEvent, WindowEvent};
+    match event {
+        // The last window closed: Membrane keeps running in the tray. `quit` ends it with a code.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        RunEvent::WindowEvent { label, event, .. } if label == view::MAIN => match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                with_app(|app, ui| app.close_requested(ui));
             }
-            WindowEvent::HoveredFile(_) => with_app(|_, ui| ui.set_drop_hover(true)),
-            WindowEvent::HoveredFileCancelled => with_app(|_, ui| ui.set_drop_hover(false)),
-            WindowEvent::DroppedFile(path) => {
-                let path = path.clone();
-                with_app(move |app, _| {
-                    if app.drops.is_empty() {
-                        // The rest of a multi-file drop arrives in the same burst.
-                        after(Duration::from_millis(60), |app, ui| app.take_drops(ui));
-                    }
-                    app.drops.push(path);
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_) => {
+                with_app(|_, ui| ui.set_window_maximized(ui.is_maximized()))
+            }
+            WindowEvent::DragDrop(DragDropEvent::Enter { .. } | DragDropEvent::Over { .. }) => {
+                with_app(|_, ui| ui.set_drop_hover(true))
+            }
+            WindowEvent::DragDrop(DragDropEvent::Leave) => {
+                with_app(|_, ui| ui.set_drop_hover(false))
+            }
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                with_app(move |app, ui| {
+                    ui.set_drop_hover(false);
+                    app.dropped(ui, paths, Vec::new());
                 });
             }
-            _ => {}
-        }
-        EventResult::Propagate
-    });
-    #[cfg(all(unix, not(target_os = "macos")))]
-    wayland_drop::listen(|event| {
-        with_app_later(move |app, ui| match event {
-            wayland_drop::Event::Hover(on) => ui.set_drop_hover(on),
-            wayland_drop::Event::Dropped { files, links } => app.dropped(ui, files, links),
-        })
-    });
+            _ => return,
+        },
+        _ => return,
+    }
+    view::flush();
 }
 
 #[derive(Default)]
@@ -903,7 +906,6 @@ struct App {
     favorites_model: Rc<VecModel<SaveFolder>>,
     notice_until: Option<Instant>,
     native_dialog_open: bool,
-    drops: Vec<PathBuf>,
     remove_ids: Vec<usize>,
     detail: DetailView,
     /// Settings › Import.
@@ -1030,18 +1032,15 @@ impl App {
                 paths::free_space(self.engine().download_dir()),
             ),
         };
-        ui.set_total_down(format::speed(shown_down).into());
-        ui.set_total_up(format::speed(shown_up).into());
-        ui.set_month_used(format::size(used).into());
-        ui.set_month_cap(
-            if cap_bytes > 0 {
-                format!("of {}", format::size(cap_bytes).replace(".0 ", " "))
-            } else {
-                String::new()
-            }
-            .into(),
-        );
-        ui.set_free_space(free.map(format::size).unwrap_or_default().into());
+        ui.set_total_down(format::speed(shown_down));
+        ui.set_total_up(format::speed(shown_up));
+        ui.set_month_used(format::size(used));
+        ui.set_month_cap(if cap_bytes > 0 {
+            format!("of {}", format::size(cap_bytes).replace(".0 ", " "))
+        } else {
+            String::new()
+        });
+        ui.set_free_space(free.map(format::size).unwrap_or_default());
         if ui.get_view() == 1 {
             self.push_live(ui, down, up);
         }
@@ -1074,7 +1073,7 @@ impl App {
     }
 
     fn notice(&mut self, ui: &AppWindow, text: String) {
-        ui.set_notice(text.into());
+        ui.set_notice(text);
         self.notice_until = Some(Instant::now() + NOTICE_TIME);
     }
 
@@ -1146,7 +1145,7 @@ impl App {
             .zip(labels)
             .enumerate()
             .map(|(i, (f, label))| SideItem {
-                label: label.into(),
+                label,
                 count: count(&Filter::Folder(f.clone())),
                 key: (list::FOLDER_KEY + i) as i32,
             })
@@ -1170,13 +1169,13 @@ impl App {
         sync_model(&self.statuses_model, statuses);
         sync_model(&self.folders_model, folders);
         ui.set_filter(key as i32);
-        ui.set_list_title(title.into());
+        ui.set_list_title(title);
     }
 
     fn push_list(&mut self, ui: &AppWindow) {
         self.push_sidebar(ui);
         // List icons are 16 px; asked for at the window's scale so they stay sharp.
-        let px = (16.0 * ui.window().scale_factor()).ceil() as u32;
+        let px = (16.0 * ui.scale_factor()).ceil() as u32;
         let mut icons = self.file_icons.borrow_mut();
         icons.px = px;
         let items: Vec<TorrentItem> = self
@@ -1205,7 +1204,7 @@ impl App {
             many => format!("Remove {} torrents?", many.len()),
         };
         self.remove_ids = rows.iter().map(|r| r.id).collect();
-        ui.set_remove_title(title.into());
+        ui.set_remove_title(title);
         ui.set_remove_detail(
             "It leaves the list. Downloaded files stay on disk unless you tick the box below."
                 .into(),
@@ -1320,7 +1319,7 @@ impl App {
         ui.set_add_source(SharedString::new());
         ui.set_add_paste(paste);
         ui.set_add_handoff(false);
-        ui.set_add_save_dir(self.default_save_dir().display().to_string().into());
+        ui.set_add_save_dir(self.default_save_dir().display().to_string());
         ui.set_add_start_now(self.settings.settings.downloads.start_now);
         ui.set_add_in_order(false);
         self.push_add(ui);
@@ -1426,7 +1425,7 @@ impl App {
             ),
             _ => (hint, is_error),
         };
-        ui.set_add_hint(hint.into());
+        ui.set_add_hint(hint);
         ui.set_add_hint_is_error(is_error);
 
         let tree = self.files_model.tree.borrow();
@@ -1434,30 +1433,27 @@ impl App {
             (false, _) => SharedString::new(),
             (true, 0) => "No files match".into(),
             (true, 1) => "1 file".into(),
-            (true, n) => format!("{n} files").into(),
+            (true, n) => format!("{n} files"),
         });
         let (checked, total) = (tree.checked_count(), tree.file_count());
         let selected = tree.checked_bytes();
         ui.set_add_selected_size(match a.preview {
-            Some(_) => format::size(selected).into(),
+            Some(_) => format::size(selected),
             None => "–".into(),
         });
-        ui.set_add_files_picked(format!("{checked} of {total} selected").into());
-        ui.set_add_summary(
-            match &a.preview {
-                Some(p) => {
-                    let size: u64 = p.files.iter().map(|f| f.len).sum();
-                    let files = if p.files.len() == 1 {
-                        "1 file".to_owned()
-                    } else {
-                        format!("{} files", p.files.len())
-                    };
-                    format!("{} · {} · {files}", p.name, format::size(size))
-                }
-                None => String::new(),
+        ui.set_add_files_picked(format!("{checked} of {total} selected"));
+        ui.set_add_summary(match &a.preview {
+            Some(p) => {
+                let size: u64 = p.files.iter().map(|f| f.len).sum();
+                let files = if p.files.len() == 1 {
+                    "1 file".to_owned()
+                } else {
+                    format!("{} files", p.files.len())
+                };
+                format!("{} · {} · {files}", p.name, format::size(size))
             }
-            .into(),
-        );
+            None => String::new(),
+        });
         ui.set_add_source_ok(a.preview.is_some() && a.error.is_none());
         let save_dir = PathBuf::from(ui.get_add_save_dir().trim());
         let labels = paths::favorite_labels(&self.favorites.list);
@@ -1467,8 +1463,8 @@ impl App {
             .iter()
             .zip(labels)
             .map(|(p, label)| SaveFolder {
-                label: label.into(),
-                path: p.display().to_string().into(),
+                label,
+                path: p.display().to_string(),
                 current: paths::same_folder(p, &save_dir),
             })
             .collect();
@@ -1477,10 +1473,9 @@ impl App {
         let disk = paths::disk_space(&save_dir);
         ui.set_add_free_space(
             disk.map(|d| format::size(d.0))
-                .unwrap_or_else(|| "–".into())
-                .into(),
+                .unwrap_or_else(|| "–".into()),
         );
-        ui.set_add_disk_size(disk.map(|d| format::size(d.1)).unwrap_or_default().into());
+        ui.set_add_disk_size(disk.map(|d| format::size(d.1)).unwrap_or_default());
         let (used, picked) = match disk {
             Some((free, all)) if all > 0 => (
                 (all.saturating_sub(free)) as f32 / all as f32,
@@ -1586,19 +1581,13 @@ impl App {
                 if let Some(path) = picked
                     && ui.get_add_open()
                 {
-                    ui.set_add_save_dir(path.display().to_string().into());
+                    ui.set_add_save_dir(path.display().to_string());
                     app.push_add(ui);
                 }
             });
         });
     }
 
-    fn take_drops(&mut self, ui: &AppWindow) {
-        let files = std::mem::take(&mut self.drops);
-        self.dropped(ui, files, Vec::new());
-    }
-
-    /// Files (and, under Wayland, links) dropped on the window.
     fn dropped(&mut self, ui: &AppWindow, files: Vec<PathBuf>, links: Vec<String>) {
         ui.set_drop_hover(false);
         // On the Create torrent page a drop is the file or folder to share.
@@ -1687,7 +1676,7 @@ pub(crate) fn set_row<T: Clone + PartialEq + 'static>(model: &VecModel<T>, i: us
     }
 }
 
-/// Update rows in place so Slint only re-renders what changed.
+/// Update rows in place, so only the rows that changed are sent to the window.
 pub(crate) fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
     let n = items.len();
     for (i, item) in items.into_iter().enumerate() {
@@ -1772,7 +1761,7 @@ fn row_tone(r: &TorrentRow) -> i32 {
     }
 }
 
-fn to_item(r: &TorrentRow, selected: bool, icon: Option<slint::Image>) -> TorrentItem {
+fn to_item(r: &TorrentRow, selected: bool, icon: Option<crate::view::Image>) -> TorrentItem {
     let live = matches!(
         r.status,
         Status::Downloading | Status::Seeding | Status::Stalled
@@ -1783,37 +1772,36 @@ fn to_item(r: &TorrentRow, selected: bool, icon: Option<slint::Image>) -> Torren
         size: if r.total_bytes == 0 {
             "–".into()
         } else {
-            format::size(r.total_bytes).into()
+            format::size(r.total_bytes)
         },
         progress: r.progress(),
         percent: if r.pending {
             "–".into()
         } else {
-            format!("{:.0}%", (r.progress() * 100.0).floor()).into()
+            format!("{:.0}%", (r.progress() * 100.0).floor())
         },
         status: status_code(r.status),
         down: if live && r.status != Status::Seeding {
-            format::speed(r.down_speed).into()
+            format::speed(r.down_speed)
         } else {
             "–".into()
         },
         up: if live && r.up_speed >= 1.0 {
-            format::speed(r.up_speed).into()
+            format::speed(r.up_speed)
         } else {
             "–".into()
         },
-        eta: when(r).into(),
+        eta: when(r),
         peers: if live {
             format!(
                 "{} {}",
                 r.peers_live,
                 if r.peers_live == 1 { "peer" } else { "peers" }
             )
-            .into()
         } else {
             "".into()
         },
-        line: row_line(r).into(),
+        line: row_line(r),
         tone: row_tone(r),
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
@@ -1821,7 +1809,7 @@ fn to_item(r: &TorrentRow, selected: bool, icon: Option<slint::Image>) -> Torren
         ratio: if r.pending {
             "–".into()
         } else {
-            format!("{:.2}", r.ratio()).into()
+            format!("{:.2}", r.ratio())
         },
         error: r.error.as_deref().unwrap_or_default().into(),
         selected,
@@ -1830,12 +1818,12 @@ fn to_item(r: &TorrentRow, selected: bool, icon: Option<slint::Image>) -> Torren
 
 /// Prints memory and peers to stderr every 5 s when MEMBRANE_RSS_LOG is set.
 /// Linux: RSS and PSS. Windows: Working Set and Private Bytes.
-fn rss_logger(ui: slint::Weak<AppWindow>) -> Option<slint::Timer> {
+fn rss_logger(ui: crate::view::Weak) -> Option<crate::view::Timer> {
     std::env::var_os("MEMBRANE_RSS_LOG")?;
     let start = std::time::Instant::now();
-    let t = slint::Timer::default();
+    let t = crate::view::Timer::default();
     t.start(
-        slint::TimerMode::Repeated,
+        crate::view::TimerMode::Repeated,
         Duration::from_secs(5),
         move || {
             let Some(engine) = APP.with(|a| a.try_borrow().ok()?.as_ref()?.0.engine.clone()) else {
@@ -1852,11 +1840,12 @@ fn rss_logger(ui: slint::Weak<AppWindow>) -> Option<slint::Timer> {
                 .collect();
             let window = ui
                 .upgrade()
+                .filter(|u| u.is_open())
                 .map(|u| {
-                    let s = u.window().size();
-                    format!("{}x{}", s.width, s.height)
+                    let ((w, h), _) = u.geometry();
+                    format!("{w}x{h}")
                 })
-                .unwrap_or_default();
+                .unwrap_or_else(|| "closed".into());
             let kib = |v: Option<u64>| v.map_or_else(|| "?".into(), |b| (b / 1024).to_string());
             let m = membrane_core::process_memory();
             eprintln!(
@@ -2366,36 +2355,30 @@ impl App {
             (1, "Off", String::new())
         };
         let web = r.mode == settings::RemoteMode::Web;
-        d.set_web_address(format!("http://{host}:{}", r.web_port).into());
+        d.set_web_address(format!("http://{host}:{}", r.web_port));
         d.set_web_has_password(!r.web_password.is_empty());
         d.set_web_state(if web { state } else { 1 });
         d.set_web_state_label(if web { label } else { "Off" }.into());
-        d.set_web_note(
-            if web && running {
-                "Open it in a browser on the same network".to_owned()
-            } else if web {
-                note.clone()
-            } else {
-                String::new()
-            }
-            .into(),
-        );
+        d.set_web_note(if web && running {
+            "Open it in a browser on the same network".to_owned()
+        } else if web {
+            note.clone()
+        } else {
+            String::new()
+        });
 
-        d.set_system_name(remote::link::system_name().into());
-        d.set_link_address(format!("{host}:{}", r.link_port).into());
+        d.set_system_name(remote::link::system_name());
+        d.set_link_address(format!("{host}:{}", r.link_port));
         let linked = r.mode == settings::RemoteMode::Linked;
         d.set_link_state(if linked { state } else { 1 });
         d.set_link_state_label(if linked { label } else { "Off" }.into());
-        d.set_link_note(
-            if linked && running {
-                "Type it on the other computer when pairing".to_owned()
-            } else if linked {
-                note
-            } else {
-                String::new()
-            }
-            .into(),
-        );
+        d.set_link_note(if linked && running {
+            "Type it on the other computer when pairing".to_owned()
+        } else if linked {
+            note
+        } else {
+            String::new()
+        });
         let today = chrono::Local::now().date_naive();
         let rows: Vec<ControllerRow> = r
             .controllers
@@ -2411,8 +2394,7 @@ impl App {
                             format!("Paired {}", day.format("%-d %b %Y"))
                         }
                     })
-                    .unwrap_or_default()
-                    .into(),
+                    .unwrap_or_default(),
             })
             .collect();
         sync_model(&self.controllers_model, rows);
@@ -2430,7 +2412,7 @@ impl App {
                 };
                 ControllerRow {
                     name: m.name.as_str().into(),
-                    note: format!("{} · {state}", m.address).into(),
+                    note: format!("{} · {state}", m.address),
                 }
             })
             .collect();
@@ -2454,15 +2436,12 @@ impl App {
         match &self.pairing {
             Some((code, until)) => {
                 let left = until.saturating_duration_since(Instant::now()).as_secs();
-                d.set_pairing_code(remote::link::show_code(code).into());
-                d.set_pairing_note(
-                    format!(
-                        "Type it on the other computer, with this one's address · {}:{:02} left",
-                        left / 60,
-                        left % 60
-                    )
-                    .into(),
-                );
+                d.set_pairing_code(remote::link::show_code(code));
+                d.set_pairing_note(format!(
+                    "Type it on the other computer, with this one's address · {}:{:02} left",
+                    left / 60,
+                    left % 60
+                ));
             }
             None => {
                 d.set_pairing_code(SharedString::new());
@@ -2801,7 +2780,7 @@ impl App {
         let mut items = Vec::new();
         if self.linked_on() && !r.remotes.is_empty() {
             items.push(SideComputer {
-                label: self.computer_name().into(),
+                label: self.computer_name(),
                 key: -1,
                 state: 0,
             });
@@ -2839,10 +2818,9 @@ impl App {
             Some((m, _)) => (m.name.clone(), String::new()),
             None => (String::new(), String::new()),
         };
-        ui.global::<DetailData>()
-            .set_elsewhere(shown.clone().into());
-        ui.set_remote_name(shown.into());
-        ui.set_list_note(note.into());
+        ui.global::<DetailData>().set_elsewhere(shown.clone());
+        ui.set_remote_name(shown);
+        ui.set_list_note(note);
     }
 
     /// A new password typed on the Remote page.
@@ -2892,14 +2870,12 @@ impl App {
                 .as_ref()
                 .map_or("memory only (--no-state)".into(), |p| {
                     p.display().to_string()
-                })
-                .into(),
+                }),
         );
         d.set_state_folder(
             self.state
                 .as_ref()
-                .map_or(String::new(), |p| p.display().to_string())
-                .into(),
+                .map_or(String::new(), |p| p.display().to_string()),
         );
         self.push_remote(ui);
         self.push_skip_note(ui);
@@ -2912,8 +2888,8 @@ impl App {
         self.settings_view
             .push_usage(ui, s, &self.usage.month, now.date_naive());
         let d = ui.global::<SettingsData>();
-        d.set_down_now(format::speed(down).into());
-        d.set_up_now(format::speed(up).into());
+        d.set_down_now(format::speed(down));
+        d.set_up_now(format::speed(up));
         d.set_sched_active(rules::schedule_active(&s.schedule, now.naive_local()));
         let st = self.engine().port_status();
         let (state, label, note) = if st.port == 0 {
@@ -2942,7 +2918,7 @@ impl App {
         };
         d.set_port_state(state);
         d.set_port_label(label.into());
-        d.set_port_note(note.into());
+        d.set_port_note(note);
         d.set_network_note(if self.restart_at.is_some() {
             "Reconnecting with the new settings…".into()
         } else {
@@ -2952,7 +2928,7 @@ impl App {
         if self.base.env_limits != (None, None) {
             notes.push("MEMBRANE_DOWN_LIMIT / MEMBRANE_UP_LIMIT override these limits.".to_owned());
         }
-        d.set_limits_note(notes.join(" ").into());
+        d.set_limits_note(notes.join(" "));
     }
 
     /// Something on the settings pages changed. Apply what can be applied at once; a new
@@ -3305,31 +3281,31 @@ impl App {
     /// fits the window's scale, so it stays sharp at 150% and 200%. Redone when the window
     /// moves to a screen with another scale.
     fn sync_logo(&mut self, ui: &AppWindow) {
-        let scale = ui.window().scale_factor();
+        let scale = ui.scale_factor();
         if scale == self.logo_scale {
             return;
         }
         self.logo_scale = scale;
         let (size, px) = icon::rgba(icon::Kind::App, (44.0 * scale).ceil() as u32);
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&px, size, size);
         ui.global::<Tokens>()
-            .set_logo(slint::Image::from_rgba8(buf));
+            .set_logo(crate::view::Image::from_rgba8(buf));
         let (size, px) = icon::rgba(icon::Kind::TrayBlack, (18.0 * scale).ceil() as u32);
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&px, size, size);
         ui.global::<Tokens>()
-            .set_mark(slint::Image::from_rgba8(buf));
+            .set_mark(crate::view::Image::from_rgba8(buf));
         let (size, px) = icon::rgba(icon::Kind::TrayBlack, (64.0 * scale).ceil() as u32);
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&px, size, size);
         ui.global::<Tokens>()
-            .set_mark_large(slint::Image::from_rgba8(buf));
+            .set_mark_large(crate::view::Image::from_rgba8(buf));
         let (size, px) = icon::rgba(icon::Kind::TrayWhite, (18.0 * scale).ceil() as u32);
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&px, size, size);
         ui.global::<Tokens>()
-            .set_mark_white(slint::Image::from_rgba8(buf));
+            .set_mark_white(crate::view::Image::from_rgba8(buf));
         let (size, px) = icon::rgba(icon::Kind::TrayWhite, (64.0 * scale).ceil() as u32);
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, size, size);
+        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&px, size, size);
         ui.global::<Tokens>()
-            .set_mark_large_white(slint::Image::from_rgba8(buf));
+            .set_mark_large_white(crate::view::Image::from_rgba8(buf));
     }
 
     /// Tray icon on while "Close to tray" is on, if the desktop has a tray.
@@ -3428,17 +3404,14 @@ impl App {
     }
 
     fn show_window(&mut self, ui: &AppWindow) {
-        use slint::winit_030::WinitWindowAccessor;
         let was_hidden = self.hidden;
         self.hidden = false;
+        if !ui.is_open() {
+            self.window.apply(ui);
+        }
         if let Err(e) = ui.show() {
             tracing::warn!("showing the window: {e}");
         }
-        chrome::fit_to_screen();
-        ui.window().with_winit_window(|w| {
-            w.set_minimized(false);
-            w.focus_window();
-        });
         if was_hidden {
             self.push_list(ui);
         }
@@ -3455,7 +3428,7 @@ impl App {
         if let Err(e) = ui.hide() {
             tracing::warn!("hiding the window: {e}");
         }
-        // Once the window and its buffers are gone, hand the freed memory back.
+        // Once the window and its web view are gone, hand the freed memory back.
         after(Duration::from_millis(500), |_, _| release_free_memory());
         self.tell_about_tray();
     }
@@ -3480,7 +3453,7 @@ impl App {
             self.window.remember(ui);
         }
         let _ = ui.hide();
-        let _ = slint::quit_event_loop();
+        crate::view::quit_event_loop();
     }
 
     /// Another start of Membrane handed over its arguments: show the window, add them.
@@ -3775,7 +3748,7 @@ fn file_row(l: &Line, icons: &file_icons::SharedIcons) -> FileRow {
         icon: icon.unwrap_or_default(),
         depth: l.depth as i32,
         name: l.name.as_str().into(),
-        size: format::size(l.len).into(),
+        size: format::size(l.len),
         checked: l.checked as i32,
         folder: l.folder,
         expanded: l.expanded,
