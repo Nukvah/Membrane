@@ -101,6 +101,9 @@ pub struct LiveTorrent {
     /// Live peer connections of this torrent, and of the whole session (if it has a limit).
     peer_semaphore: Arc<Semaphore>,
     global_peer_semaphore: Option<Arc<Semaphore>>,
+    /// Slots of each limit that dials leave to incoming peers (`connect::incoming_reserve`).
+    dial_reserve: usize,
+    global_dial_reserve: usize,
     finished_notify: Notify,
     /// Where peer connections send what they hear (see `download`).
     dl_tx: download::DlTx,
@@ -145,6 +148,7 @@ impl LiveTorrent {
         let (dl_tx, dl_rx) = unbounded_channel();
         let (upload_tx, upload_rx) = unbounded_channel();
 
+        let peer_limit = paused.shared.options.peer_limit.unwrap_or(128);
         let state = Arc::new(LiveTorrent {
             peers: PeerStates {
                 stats: Default::default(),
@@ -159,10 +163,12 @@ impl LiveTorrent {
             fatal_errors_tx: Mutex::new(Some(fatal_errors_tx)),
             files: paused.files,
             lengths,
-            peer_semaphore: Arc::new(Semaphore::new(
-                paused.shared.options.peer_limit.unwrap_or(128),
-            )),
+            peer_semaphore: Arc::new(Semaphore::new(peer_limit)),
             global_peer_semaphore: session.global_peer_semaphore.clone(),
+            dial_reserve: connect::incoming_reserve(peer_limit),
+            global_dial_reserve: session
+                .membrane_peer_limit_total
+                .map_or(0, |n| connect::incoming_reserve(n.max(1))),
             finished_notify: Notify::new(),
             dl_tx,
             bad_data: Mutex::new(HashMap::new()),

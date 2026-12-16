@@ -5,13 +5,13 @@
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
     time::Duration,
 };
 
 use anyhow::Context;
-use tokio::sync::{OwnedSemaphorePermit, mpsc::unbounded_channel};
-use tracing::{Instrument, debug, debug_span};
+use tokio::sync::{mpsc::unbounded_channel, OwnedSemaphorePermit};
+use tracing::{debug, debug_span, Instrument};
 
 use crate::exchange::HeldPeer;
 use crate::net::connect::Punch;
@@ -21,9 +21,9 @@ use crate::wire::PeerConnectionOptions;
 use crate::wire::{WireConnect, WirePeer};
 
 use super::{
-    LiveTorrent,
-    handler::{PeerHandler, dial_failure},
+    handler::{dial_failure, PeerHandler},
     peers::PeerState,
+    LiveTorrent,
 };
 
 /// The wire's connect timeout when the session sets none.
@@ -43,7 +43,28 @@ pub(crate) struct PeerPermit {
     _global: Option<OwnedSemaphorePermit>,
 }
 
+/// Slots out of a peer limit that our own dials leave free, so that peers that reach us
+/// (and peers we punch a hole to) still find room: a dial in progress takes a slot too,
+/// and behind a carrier-grade NAT an incoming peer is a rare chance.
+pub(crate) fn incoming_reserve(limit: usize) -> usize {
+    limit / 8
+}
+
 impl LiveTorrent {
+    /// A slot for one more peer we dial ourselves, leaving the incoming reserve free.
+    pub(crate) fn try_acquire_dial_permit(&self) -> Option<PeerPermit> {
+        let room = |s: &tokio::sync::Semaphore, reserve: usize| s.available_permits() > reserve;
+        if !room(&self.peer_semaphore, self.dial_reserve)
+            || self
+                .global_peer_semaphore
+                .as_ref()
+                .is_some_and(|g| !room(g, self.global_dial_reserve))
+        {
+            return None;
+        }
+        self.try_acquire_peer_permit()
+    }
+
     /// A slot for one more live peer, within both the torrent's and the session's limit.
     pub(crate) fn try_acquire_peer_permit(&self) -> Option<PeerPermit> {
         let torrent = self.peer_semaphore.clone().try_acquire_owned().ok()?;
@@ -57,13 +78,13 @@ impl LiveTorrent {
         })
     }
 
-    /// At the peer limit, with known peers waiting for a connection.
+    /// At the peer limit (no slot left to dial), with known peers waiting for a connection.
     pub(crate) fn is_crowded(&self) -> bool {
-        let full = self.peer_semaphore.available_permits() == 0
+        let full = self.peer_semaphore.available_permits() <= self.dial_reserve
             || self
                 .global_peer_semaphore
                 .as_ref()
-                .is_some_and(|s| s.available_permits() == 0);
+                .is_some_and(|s| s.available_permits() <= self.global_dial_reserve);
         full && self.peers.stats().queued > 0
     }
 
@@ -252,5 +273,18 @@ impl LiveTorrent {
             .await
             .err();
         Self::peer_ended(&handler, error, permit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::incoming_reserve;
+
+    #[test]
+    fn dials_leave_room_for_incoming_peers() {
+        assert_eq!(incoming_reserve(128), 16);
+        assert_eq!(incoming_reserve(50), 6);
+        // A tiny limit is all for dials.
+        assert_eq!(incoming_reserve(4), 0);
     }
 }
