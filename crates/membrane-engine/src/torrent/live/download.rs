@@ -96,6 +96,12 @@ pub(crate) enum DlEvent {
         addr: SocketAddr,
         chunk: ChunkInfo,
     },
+    /// A block `Block` may have handed to its connection to write was not written: the
+    /// connection ended first.
+    NotWritten {
+        addr: SocketAddr,
+        chunk: ChunkInfo,
+    },
     /// It said which client it is (peer id or extension handshake).
     Client {
         addr: SocketAddr,
@@ -390,7 +396,8 @@ pub(crate) struct DownloadLoop {
     rx: UnboundedReceiver<DlEvent>,
     peers: HashMap<SocketAddr, DlPeer>,
     /// Blocks being written now.
-    writing: HashSet<ChunkInfo>,
+    /// Blocks being written, and the peer whose connection writes each.
+    writing: HashMap<ChunkInfo, SocketAddr>,
     /// Who wrote blocks of each piece not yet checked.
     /// Who wrote each block of each piece not yet checked.
     writers: HashMap<ValidPieceIndex, Vec<Option<SocketAddr>>>,
@@ -431,7 +438,7 @@ impl DownloadLoop {
             state: state.clone(),
             rx,
             peers: HashMap::new(),
-            writing: HashSet::new(),
+            writing: HashMap::new(),
             writers: HashMap::new(),
             suspects: HashMap::new(),
             paced: VecDeque::new(),
@@ -663,6 +670,7 @@ impl DownloadLoop {
                 }
                 self.on_reject(addr, chunk)?;
             }
+            DlEvent::NotWritten { addr, chunk } => self.on_not_written(addr, chunk)?,
             DlEvent::Client { addr, name } => {
                 if let Some(rec) = &mut self.rec {
                     rec.client(addr, &name);
@@ -1168,6 +1176,28 @@ impl DownloadLoop {
         Ok(())
     }
 
+    /// The connection that was to write a block ended first: the block is missing again.
+    /// Left marked as being written, it would be turned down from every peer, and its
+    /// piece could never finish nor be taken over.
+    fn on_not_written(&mut self, addr: SocketAddr, chunk: ChunkInfo) -> crate::wire::Result<()> {
+        if self.writing.get(&chunk) != Some(&addr) {
+            return Ok(());
+        }
+        self.writing.remove(&chunk);
+        debug!(?addr, ?chunk, "block not written, the connection ended");
+        // Whoever holds the piece asks for it again.
+        self.wake_idle();
+        if let Some(holder) = self
+            .picker
+            .inflight(chunk.piece_index.get())
+            .map(|f| f.peer)
+            && holder != addr
+        {
+            self.fill(holder)?;
+        }
+        Ok(())
+    }
+
     /// The peer won't send a block we asked for. The piece goes back to the queue, with
     /// the rest of its requests to this peer cancelled, so that any peer can fetch what is
     /// missing.
@@ -1255,13 +1285,13 @@ impl DownloadLoop {
             } else {
                 fetchers.contains(&addr)
             };
-            fetching && !self.writing.contains(chunk) && !self.state.pieces()?.is_written(chunk)
+            fetching && !self.writing.contains_key(chunk) && !self.state.pieces()?.is_written(chunk)
         };
         if !accept {
             trace!(?chunk, late, "block no longer needed");
             return Ok(Ok(false));
         }
-        self.writing.insert(*chunk);
+        self.writing.insert(*chunk, addr);
         // The other peers asked for it need not send it.
         for (a, other) in &mut self.peers {
             if *a != addr {
@@ -1569,7 +1599,7 @@ impl DownloadLoop {
                 }
                 continue;
             }
-            if self.writing.contains(&chunk) || self.state.pieces()?.is_written(&chunk) {
+            if self.writing.contains_key(&chunk) || self.state.pieces()?.is_written(&chunk) {
                 continue;
             }
             if helping {
@@ -1718,7 +1748,7 @@ impl DownloadLoop {
                 file_have_bytes: map.per_file(),
                 peer_has: &|piece| p.has(piece),
                 // A block of it being written would land after the takeover.
-                can_steal: &|piece| !writing.iter().any(|c| c.piece_index.get() == piece),
+                can_steal: &|piece| !writing.keys().any(|c| c.piece_index.get() == piece),
                 sequential: self.state.shared.membrane.sequential(),
             });
             let valid = |p: u32| lengths.validate_piece_index(p);
@@ -1822,7 +1852,7 @@ impl DownloadLoop {
                 .lengths
                 .iter_chunk_infos(piece)
                 .filter(|c| {
-                    !self.writing.contains(c)
+                    !self.writing.contains_key(c)
                         && !map.is_written(c)
                         && !self.peers.values().any(|p| p.requests.contains(c))
                 })

@@ -299,11 +299,25 @@ impl PeerHandler {
             chunk,
             reply,
         });
+        // From here the loop may count the block as being written by us. If the connection
+        // ends before it is (this future is dropped), the loop must hear so, or nobody
+        // would ever fetch that block again and the piece would never finish.
+        let unwritten = Unwritten {
+            tx: Some(self.state.dl_tx.clone()),
+            addr: self.addr,
+            chunk,
+        };
         match answer.await {
             Ok(Ok(true)) => {}
             // Not wanted any more, or the torrent stopped.
-            Ok(Ok(false)) | Err(_) => return Ok(()),
-            Ok(Err(e)) => anyhow::bail!("{e}: {chunk:?}"),
+            Ok(Ok(false)) | Err(_) => {
+                unwritten.disarm();
+                return Ok(());
+            }
+            Ok(Err(e)) => {
+                unwritten.disarm();
+                anyhow::bail!("{e}: {chunk:?}")
+            }
         }
         let result = self
             .state
@@ -311,6 +325,7 @@ impl PeerHandler {
             .spawner
             .block_in_place_with_semaphore(|| self.state.file_ops().write_chunk(&piece, &chunk))
             .await;
+        unwritten.disarm();
         self.dl(DlEvent::Written {
             addr: self.addr,
             chunk,
@@ -691,6 +706,33 @@ impl WireHandler for PeerHandler {
     }
 }
 
+/// Tells the download loop that a block it may have handed to this connection to write
+/// never got written: dropped with the connection's reader, between the loop's answer and
+/// the write. Forgotten once the block is written or turned down.
+struct Unwritten {
+    tx: Option<super::download::DlTx>,
+    addr: SocketAddr,
+    chunk: ChunkInfo,
+}
+
+impl Unwritten {
+    /// Written, or turned down: nothing to report.
+    fn disarm(mut self) {
+        self.tx = None;
+    }
+}
+
+impl Drop for Unwritten {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(DlEvent::NotWritten {
+                addr: self.addr,
+                chunk: self.chunk,
+            });
+        }
+    }
+}
+
 /// Who ended a live connection, for swarm recordings.
 fn why_left(error: Option<&crate::wire::Error>) -> u8 {
     use crate::record::{LEFT_ERROR, LEFT_THEM, LEFT_TIMEOUT, LEFT_US};
@@ -732,4 +774,45 @@ fn io_closed(e: &std::io::Error) -> bool {
         e.kind(),
         K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe | K::UnexpectedEof
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk() -> ChunkInfo {
+        let lengths = crate::meta::Lengths::new(1 << 20, 1 << 18).unwrap();
+        lengths
+            .iter_chunk_infos(lengths.validate_piece_index(0).unwrap())
+            .next()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_block_dropped_before_its_write_is_reported() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let addr: SocketAddr = "10.0.0.1:6881".parse().unwrap();
+        let chunk = chunk();
+        // The connection ends between the loop's answer and the write.
+        drop(Unwritten {
+            tx: Some(tx.clone()),
+            addr,
+            chunk,
+        });
+        match rx.try_recv() {
+            Ok(DlEvent::NotWritten { addr: a, chunk: c }) => assert_eq!((a, c), (addr, chunk)),
+            _ => panic!("expected NotWritten"),
+        }
+        // Written (or turned down): nothing to report, and the sender is let go.
+        Unwritten {
+            tx: Some(tx),
+            addr,
+            chunk,
+        }
+        .disarm();
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+        ));
+    }
 }
