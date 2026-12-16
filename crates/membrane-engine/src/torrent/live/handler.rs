@@ -129,8 +129,15 @@ impl PeerHandler {
                 addr,
                 why: why_left(error.as_ref()),
             }),
+            // Let go while live (a seed, when we finished): the download loop still counts
+            // it, and would keep telling the closed connection to go every second.
             PeerState::NotNeeded => {
                 entry.value_mut().set_state(PeerState::NotNeeded, peers);
+                drop(entry);
+                self.dl(DlEvent::PeerGone {
+                    addr,
+                    why: why_left(error.as_ref()),
+                });
                 return Ok(());
             }
             s @ (PeerState::Queued | PeerState::Dead) => {
