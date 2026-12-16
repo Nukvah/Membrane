@@ -18,3 +18,13 @@ python3 tools/measure.py slint target/release/slint-proto
 # Windows
 powershell -File tools\measure.ps1 -Label slint -Exe target\release\slint-proto.exe
 ```
+
+## Swarm view (iced Canvas, CPU renderer)
+
+`cargo run --release -p iced-proto --bin swarm`: peers around you in 3D, pieces flying both
+ways, drag to rotate, click a peer to inspect it. Placeholder peers (documentation addresses).
+It prints frames per second and frame gaps every 5 s.
+
+- `MEMBRANE_PROTO_SIZE=1920x1080` sets the window size, `MEMBRANE_PROTO_FPS` the animation rate,
+  `MEMBRANE_PROTO_SECONDS` quits after that long, `SWARM_NO_LABELS=1` hides the peer labels.
+- Windows: `powershell -File tools\swarm-measure.ps1 -Exe target\release\swarm.exe -Size 1920x1080`

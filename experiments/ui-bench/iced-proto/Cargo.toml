@@ -12,4 +12,4 @@ software = ["iced/tiny-skia"]
 gpu = ["iced/wgpu", "iced/tiny-skia"]
 
 [dependencies]
-iced = { version = "0.14", default-features = false, features = ["x11", "wayland", "crisp", "thread-pool"] }
+iced = { version = "0.14", default-features = false, features = ["x11", "wayland", "crisp", "thread-pool", "canvas", "image-without-codecs"] }
