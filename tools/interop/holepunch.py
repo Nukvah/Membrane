@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hole punching through two home NATs (BEP 55), in Docker, without any internet traffic.
 
-    python3 tools/interop/holepunch.py [--roles R,A,B] [--no-punch] [--keep] [--work DIR]
+    python3 tools/interop/holepunch.py [--roles R,A,B] [--no-punch] [--a-delay S] [--keep] [--work DIR]
 
 A made-up internet, `hp-wan` (198.51.100.0/24: not a private range, on purpose, since
 clients treat private addresses as LAN), and two home networks behind it:
@@ -511,8 +511,15 @@ def run(a) -> bool:
         clients["R"].add(raw)
         wait_for("R's torrent", lambda: clients["R"].running(ih))
         t0 = time.time()
-        for p in "AB":
-            clients[p].add(raw)
+        # --a-delay: B first, A later, so B's first dial to A misses and B has to ask R for a
+        # rendezvous (otherwise both often reach each other by dialing at the same moment).
+        if a.a_delay:
+            clients["B"].add(raw)
+            time.sleep(a.a_delay)
+            clients["A"].add(raw)
+        else:
+            for p in "AB":
+                clients[p].add(raw)
 
         a_wan = ip(*ROUTERS["hp-nat-a"][0])
         b, saw_a, prog = clients["B"], set(), 0.0
@@ -572,6 +579,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--roles", default="qbit,qbit,qbit", help="clients for R,A,B: qbit or membrane each")
     ap.add_argument("--no-punch", action="store_true", help="drop everything between the two routers")
+    ap.add_argument("--a-delay", type=int, default=0, help="start A this many seconds after B")
     ap.add_argument("--size-mb", type=int, default=20)
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "membrane-holepunch")
