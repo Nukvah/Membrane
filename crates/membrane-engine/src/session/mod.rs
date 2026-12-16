@@ -147,6 +147,9 @@ pub struct Session {
     >,
     /// Saved torrents are still being added back after the start.
     pub(crate) membrane_restoring: std::sync::atomic::AtomicBool,
+    /// Our address on the internet, as peers on it say they see us (`yourip`): peer exchange
+    /// names it back to us, and dialing it would reach ourselves.
+    pub(crate) membrane_my_public_ips: parking_lot::Mutex<Vec<std::net::IpAddr>>,
     /// Checks a torrent's files when it starts.
     pub(crate) membrane_checker: Arc<dyn crate::storage::check::TorrentChecker>,
 }
@@ -429,6 +432,27 @@ impl Session {
 
     pub fn announce_port(&self) -> Option<u16> {
         self.announce_port
+    }
+
+    /// A peer on the internet says it sees us at `ip`. A few are kept (a peer may be wrong,
+    /// and we may have more than one, IPv4 and IPv6).
+    pub(crate) fn seen_as(&self, ip: std::net::IpAddr) {
+        if !crate::torrent::info::is_public_ip(ip) {
+            return;
+        }
+        let mut mine = self.membrane_my_public_ips.lock();
+        if !mine.contains(&ip) {
+            if mine.len() >= 4 {
+                mine.remove(0);
+            }
+            mine.push(ip);
+        }
+    }
+
+    /// `addr` is us: our public address with our port.
+    pub(crate) fn is_me(&self, addr: SocketAddr) -> bool {
+        let port = self.announce_port.or(self.listen_addr.map(|a| a.port()));
+        Some(addr.port()) == port && self.membrane_my_public_ips.lock().contains(&addr.ip())
     }
 }
 

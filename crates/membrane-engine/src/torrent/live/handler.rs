@@ -354,6 +354,9 @@ impl PeerHandler {
         };
         for p in session.membrane_pex.received(self.addr, msg) {
             let addr = p.addr;
+            if session.is_me(addr) {
+                continue;
+            }
             if let Err(e) = self.state.add_peer_if_not_seen(addr, PeerSource::Pex) {
                 warn!(
                     id = self.state.shared.id,
@@ -541,6 +544,14 @@ impl WireHandler for PeerHandler {
                     .membrane_pex
                     .send_to(self.addr, self.state.clone(), self.tx.clone()),
             );
+        }
+        // Where it sees us, if it is on the internet: so peer exchange doesn't have us dial
+        // ourselves.
+        if let Some(ip) = hs.yourip
+            && crate::torrent::info::is_public_ip(self.addr.ip())
+            && let Some(session) = self.state.shared.session.upgrade()
+        {
+            session.seen_as(ip);
         }
         // It can be a relay for us and we for it (BEP 55).
         if hs.m.ut_holepunch.is_some() && self.state.holepunch_allowed() {
