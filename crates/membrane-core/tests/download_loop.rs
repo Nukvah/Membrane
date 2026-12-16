@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
+use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 use membrane_engine::storage::StorageFactoryExt;
 

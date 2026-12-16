@@ -25,8 +25,8 @@ use bytes::Bytes;
 use parking_lot::RwLock;
 use tokio::sync::Notify;
 
-use crate::net::connect::Connector;
 use crate::meta::{FileInfo, FileInfos, Id20, Lengths, TorrentInfo};
+use crate::net::connect::Connector;
 use crate::session::Session;
 use crate::session::TorrentId;
 use crate::storage::BoxStorageFactory;

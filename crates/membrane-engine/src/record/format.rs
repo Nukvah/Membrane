@@ -252,28 +252,61 @@ fn get_list(r: &mut &[u8]) -> io::Result<Vec<u32>> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Record {
     /// A peer connected. `source` indexes [`SOURCES`]; `flags` are the `PEER_*` bits.
-    PeerJoin { peer: u32, source: u8, flags: u8 },
+    PeerJoin {
+        peer: u32,
+        source: u8,
+        flags: u8,
+    },
     /// How many requests it takes (its extension handshake's `reqq`).
-    PeerReqq { peer: u32, max: u32 },
+    PeerReqq {
+        peer: u32,
+        max: u32,
+    },
     /// The client it says it is, with its version ("BitComet 2.07"), from its extension
     /// handshake or its peer id; at most [`CLIENT_MAX`] characters.
-    PeerClient { peer: u32, name: String },
+    PeerClient {
+        peer: u32,
+        name: String,
+    },
     /// Its pieces when it connected.
-    PeerPieces { peer: u32, set: PieceSet },
+    PeerPieces {
+        peer: u32,
+        set: PieceSet,
+    },
     /// Pieces it got since (HAVE messages), collected over about a second, ascending.
-    Haves { peer: u32, pieces: Vec<u32> },
-    Flag { peer: u32, flag: Flag },
+    Haves {
+        peer: u32,
+        pieces: Vec<u32>,
+    },
+    Flag {
+        peer: u32,
+        flag: Flag,
+    },
     /// It refused a request (fast extension).
-    Reject { peer: u32 },
+    Reject {
+        peer: u32,
+    },
     /// It stopped sending: no block for twice its usual time while it had requests.
-    Stall { peer: u32 },
+    Stall {
+        peer: u32,
+    },
     /// It sent again after a stall, `waited_ms` after its last block.
-    StallEnd { peer: u32, waited_ms: u32 },
+    StallEnd {
+        peer: u32,
+        waited_ms: u32,
+    },
     /// It sent data that failed the check; `clear`: the piece came from it alone, or its
     /// blocks were found to be the bad ones. Not clear: one of several senders.
-    BadData { peer: u32, clear: bool },
+    BadData {
+        peer: u32,
+        clear: bool,
+    },
     /// It left: `why` indexes [`LEFT`]; it was connected `lived_ms`.
-    PeerLeft { peer: u32, why: u8, lived_ms: u32 },
+    PeerLeft {
+        peer: u32,
+        why: u8,
+        lived_ms: u32,
+    },
     /// Its speed to us (`down`) and ours to it (`up`), each a [`speed_byte`], present only
     /// when it changed. `busy`: it had our requests all the time since its last sample.
     Speed {
@@ -283,9 +316,16 @@ pub enum Record {
         up: Option<u8>,
     },
     /// Request to block, over the last few seconds.
-    Rtt { peer: u32, min_ms: u32, median_ms: u32 },
+    Rtt {
+        peer: u32,
+        min_ms: u32,
+        median_ms: u32,
+    },
     /// Dials that failed over the last 10 s, for one reason ([`DIAL`]).
-    DialFailed { why: u8, count: u32 },
+    DialFailed {
+        why: u8,
+        count: u32,
+    },
     /// A tracker's answer. Trackers are numbers from 0 in the torrent's list.
     Tracker {
         tracker: u32,
@@ -295,9 +335,14 @@ pub enum Record {
         interval_s: u32,
     },
     /// New peer addresses heard of over the last minute, from one source ([`SOURCES`]).
-    PeersFound { source: u8, count: u32 },
+    PeersFound {
+        source: u8,
+        count: u32,
+    },
     /// We finished a piece (it passed its check).
-    PieceDone { piece: u32 },
+    PieceDone {
+        piece: u32,
+    },
     /// Our speed caps (bytes a second, 0 for none) and connection limits, at the start and
     /// when they change.
     Limits {
@@ -313,7 +358,10 @@ pub enum Record {
     Lean,
     /// The recording ends: `why` indexes [`END`]; `incoming` peers from the internet
     /// had connected to us by then (any at all: reachable).
-    End { why: u8, incoming: u32 },
+    End {
+        why: u8,
+        incoming: u32,
+    },
 }
 
 const K_PEER_JOIN: u8 = 1;
@@ -616,7 +664,13 @@ impl Header {
         put(&mut out, self.app_version.len() as u64);
         out.extend_from_slice(self.app_version.as_bytes());
         out.push(self.os);
-        for v in [self.piece_len, self.pieces, self.flags, self.have, self.wanted] {
+        for v in [
+            self.piece_len,
+            self.pieces,
+            self.flags,
+            self.have,
+            self.wanted,
+        ] {
             put(&mut out, u64::from(v));
         }
         w.write_all(&out)
@@ -858,7 +912,10 @@ mod tests {
     fn piece_sets_take_the_smallest_form() {
         let n = 1000;
         assert_eq!(PieceSet::from_bits((0..n).map(|_| true), n), PieceSet::All);
-        assert_eq!(PieceSet::from_bits((0..n).map(|_| false), n), PieceSet::None);
+        assert_eq!(
+            PieceSet::from_bits((0..n).map(|_| false), n),
+            PieceSet::None
+        );
         // A short bitfield lacks the rest.
         assert_eq!(PieceSet::from_bits(std::iter::empty(), n), PieceSet::None);
         assert_eq!(

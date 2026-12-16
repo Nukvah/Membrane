@@ -555,9 +555,8 @@ impl DownloadLoop {
                 // Super-seeding: a peer with nothing may never send a bitfield, and hears
                 // none from us, so offer it pieces now rather than wait on each other.
                 if let Some(ss) = &mut self.superseed {
-                    let step = ss.on_bitfield(addr, std::iter::empty(), &[], Instant::now(), |_| {
-                        false
-                    });
+                    let step =
+                        ss.on_bitfield(addr, std::iter::empty(), &[], Instant::now(), |_| false);
                     self.super_step(step);
                 }
             }
@@ -1157,14 +1156,7 @@ impl DownloadLoop {
             p.unchoked = want;
             p.counters.unchoked.store(want, Ordering::Relaxed);
             if let Some(rec) = &mut self.rec {
-                rec.flag(
-                    *addr,
-                    if want {
-                        Flag::WeUnchoke
-                    } else {
-                        Flag::WeChoke
-                    },
-                );
+                rec.flag(*addr, if want { Flag::WeUnchoke } else { Flag::WeChoke });
             }
             p.send(if want {
                 Message::Unchoke

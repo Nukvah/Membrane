@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use crate::view::{ModelRc, SharedString, VecModel};
 
 use crate::{
     App, AppWindow, UpdateData, after,
@@ -61,8 +61,8 @@ pub struct Updater {
     exit: Option<OnExit>,
     progress: Arc<AtomicU32>,
     apt_busy: bool,
-    _timer: Option<slint::Timer>,
-    progress_timer: Option<slint::Timer>,
+    _timer: Option<crate::view::Timer>,
+    progress_timer: Option<crate::view::Timer>,
 }
 
 impl Updater {
@@ -107,8 +107,8 @@ impl Updater {
         }
         let dir = u.dir();
         std::thread::spawn(move || update::clean(&dir, None));
-        let timer = slint::Timer::default();
-        timer.start(slint::TimerMode::Repeated, TICK, || {
+        let timer = crate::view::Timer::default();
+        timer.start(crate::view::TimerMode::Repeated, TICK, || {
             with_app(|app, ui| app.updater.maybe_check(ui, false))
         });
         u._timer = Some(timer);
@@ -201,9 +201,9 @@ impl Updater {
             });
         });
         // Show the progress while it runs.
-        let timer = slint::Timer::default();
+        let timer = crate::view::Timer::default();
         timer.start(
-            slint::TimerMode::Repeated,
+            crate::view::TimerMode::Repeated,
             Duration::from_millis(250),
             || {
                 with_app(|app, ui| {
@@ -211,7 +211,7 @@ impl Updater {
                         let p = app.updater.progress.load(Ordering::Relaxed) as f32 / 1000.0;
                         let d = ui.global::<UpdateData>();
                         d.set_progress(p);
-                        d.set_card_text(format!("Downloading… {:.0}%", p * 100.0).into());
+                        d.set_card_text(format!("Downloading… {:.0}%", p * 100.0));
                     }
                 })
             },
@@ -413,8 +413,8 @@ impl Updater {
             ),
             _ => (format!("Version {VERSION}"), "Not checked yet".into()),
         };
-        d.set_status_title(title.into());
-        d.set_status_text(text.into());
+        d.set_status_title(title);
+        d.set_status_text(text);
     }
 
     /// Everything to the UI.
@@ -435,7 +435,7 @@ impl Updater {
         let version = m
             .map(|m| m.version.clone())
             .unwrap_or_else(|| VERSION.into());
-        d.set_version(version.clone().into());
+        d.set_version(version.clone());
         let carry = "Takes a few seconds, your torrents carry on.";
         let (title, text, button) = match (self.phase, self.kind) {
             (Phase::Updated, _) => (
@@ -478,15 +478,15 @@ impl Updater {
                 "Update now".into(),
             ),
         };
-        d.set_card_title(title.into());
-        d.set_card_text(text.into());
-        d.set_card_button(button.into());
+        d.set_card_title(title);
+        d.set_card_text(text);
+        d.set_card_button(button);
 
         if let Some(m) = m {
             let date = chrono::NaiveDate::parse_from_str(&m.date, "%Y-%m-%d")
                 .map(|d| format!(" · released {}", d.format("%-d %B")))
                 .unwrap_or_default();
-            d.set_dialog_sub(format!("You have {VERSION}{date}").into());
+            d.set_dialog_sub(format!("You have {VERSION}{date}"));
             let notes: Vec<SharedString> = m.notes.iter().map(|n| n.as_str().into()).collect();
             d.set_notes(ModelRc::new(VecModel::from(notes)));
             let size = crate::format::size(m.windows.size);
@@ -521,7 +521,7 @@ impl Updater {
                 ),
                 Kind::Manual => (String::new(), "", "", "Later", "Open download page"),
             };
-            d.set_size_text(size.into());
+            d.set_size_text(size);
             d.set_trust_text(trust.into());
             d.set_how_text(how.into());
             d.set_later_text(later.into());

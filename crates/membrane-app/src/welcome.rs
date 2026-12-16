@@ -9,7 +9,7 @@
 
 use std::{path::Path, time::Instant};
 
-use slint::{ComponentHandle, SharedString};
+use crate::view::SharedString;
 
 use crate::{
     App, AppWindow, RESTART_DELAY, SettingsData, UpdateData, WelcomeData, handlers,
@@ -85,18 +85,14 @@ impl App {
             "this computer"
         };
         w.set_client(if client == Client::Qbit { 0 } else { 1 });
-        w.set_found_title(
-            format!(
-                "{name} is on {place} with {}",
-                crate::import_view::plural(n, "torrent")
-            )
-            .into(),
-        );
+        w.set_found_title(format!(
+            "{name} is on {place} with {}",
+            crate::import_view::plural(n, "torrent")
+        ));
         w.set_found_hint(
             format!(
                 "Bring them over with their folders and progress. Nothing downloads again and {name} is left as it is."
-            )
-            .into(),
+            ),
         );
         w.set_found(true);
         self.push_skip_note(ui);
@@ -106,7 +102,7 @@ impl App {
     /// page's line on what Skip leaves.
     pub(crate) fn push_skip_note(&self, ui: &AppWindow) {
         ui.global::<WelcomeData>()
-            .set_folder(short_path(&self.base.folder(&self.settings.settings)).into());
+            .set_folder(short_path(&self.base.folder(&self.settings.settings)));
         let Some(opened) = &self.welcome else { return };
         let s = &opened.settings;
         let folder = self.base.folder(s);
@@ -130,7 +126,7 @@ impl App {
         }
         parts.push("nothing imported".into());
         ui.global::<WelcomeData>()
-            .set_skip_note(format!("Skip keeps these defaults: {}.", parts.join(", ")).into());
+            .set_skip_note(format!("Skip keeps these defaults: {}.", parts.join(", ")));
     }
 
     /// A speed limit box lost focus: empty turns the limit off, a number turns it on in MB/s.
@@ -146,7 +142,7 @@ impl App {
         };
         match read(w.get_down()) {
             Some(v) => {
-                d.set_down_value(number(v).into());
+                d.set_down_value(number(v));
                 d.set_down_unit(1);
                 d.set_down_on(true);
             }
@@ -154,7 +150,7 @@ impl App {
         }
         match read(w.get_up()) {
             Some(v) => {
-                d.set_up_value(number(v).into());
+                d.set_up_value(number(v));
                 d.set_up_unit(1);
                 d.set_up_on(true);
             }
@@ -277,7 +273,7 @@ fn limit_text(on: bool, rate: Rate) -> SharedString {
     if !on {
         return SharedString::new();
     }
-    number(rate.value * rate.unit.bytes() / 1e6).into()
+    number(rate.value * rate.unit.bytes() / 1e6)
 }
 
 /// `~/Downloads/Membrane` for a folder under the home folder on Linux; the full path elsewhere.

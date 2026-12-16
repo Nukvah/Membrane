@@ -9,9 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::net::socket::UdpSocket;
 use crate::{meta::Id20, tasks::spawn_with_cancel};
 use anyhow::{Context, bail};
-use crate::net::socket::UdpSocket;
 use parking_lot::RwLock;
 use rand::RngExt;
 use tokio_util::sync::CancellationToken;

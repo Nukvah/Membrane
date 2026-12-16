@@ -44,10 +44,7 @@ impl LiveTorrent {
                 out.peers.push(SwarmPeer {
                     addr: peer.addr,
                     client: live.client_name.clone(),
-                    utp: matches!(
-                        live.connection_kind,
-                        crate::net::ConnectionKind::Utp
-                    ),
+                    utp: matches!(live.connection_kind, crate::net::ConnectionKind::Utp),
                     crypto: live.crypto,
                     source: peer.source,
                     fetched_bytes: c.fetched_bytes.load(Ordering::Relaxed),

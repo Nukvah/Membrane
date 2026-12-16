@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use slint::{ComponentHandle, LogicalSize};
 
 use crate::AppWindow;
 
@@ -32,31 +31,27 @@ impl WindowState {
         Self { file, saved }
     }
 
-    /// Before the window is first shown.
+    /// Before the window is made.
     pub fn apply(&self, ui: &AppWindow) {
         let s = &self.saved;
         // Smaller than the minimum (or nothing saved): keep the default size.
-        if s.width >= 1180.0 && s.height >= 640.0 && s.width <= 10000.0 && s.height <= 10000.0 {
-            ui.window().set_size(LogicalSize::new(s.width, s.height));
-        }
-        if s.maximized {
-            ui.window().set_maximized(true);
-        }
+        let fits =
+            s.width >= 1180.0 && s.height >= 640.0 && s.width <= 10000.0 && s.height <= 10000.0;
+        ui.set_geometry(
+            fits.then_some((s.width as f64, s.height as f64)),
+            s.maximized,
+        );
     }
 
     /// Note the window as it is now; written when it changed.
     pub fn remember(&mut self, ui: &AppWindow) {
-        let w = ui.window();
-        let maximized = crate::chrome::is_maximized(ui);
+        let ((width, height), maximized) = ui.geometry();
         let mut new = self.saved.clone();
         new.maximized = maximized;
-        // A maximized or minimized window's size says nothing about the size to come back to.
-        if !maximized && !w.is_minimized() {
-            let size = w.size().to_logical(w.scale_factor());
-            if size.width >= 1.0 && size.height >= 1.0 {
-                new.width = size.width.round();
-                new.height = size.height.round();
-            }
+        // A maximized window's size says nothing about the size to come back to.
+        if !maximized {
+            new.width = width.round() as f32;
+            new.height = height.round() as f32;
         }
         if new == self.saved {
             return;

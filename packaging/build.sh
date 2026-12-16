@@ -23,9 +23,9 @@ licenses() {
         printf '\n%s\n' "------------------------------------------------------------------------------------------"
         printf '%s\n' "Fonts: Funnel Sans and Roboto Mono (SIL Open Font License 1.1)"
         printf '%s\n\n' "------------------------------------------------------------------------------------------"
-        cat "$app/ui/fonts/OFL-FunnelSans.txt"
+        cat "$app/ui/public/fonts/OFL-FunnelSans.txt"
         printf '\n\n'
-        cat "$app/ui/fonts/OFL-RobotoMono.txt"
+        cat "$app/ui/public/fonts/OFL-RobotoMono.txt"
         printf '\n%s\n' "------------------------------------------------------------------------------------------"
         printf '%s\n' "Country flags: drawn from flag-icons (MIT)"
         printf '%s\n\n' "------------------------------------------------------------------------------------------"

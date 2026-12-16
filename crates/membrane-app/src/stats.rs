@@ -1,9 +1,9 @@
 //! The Statistics page: a month day by day, months side by side, all-time totals and the
 //! torrents that uploaded the most. Built on the data cap's per-day counts (`usage.rs`).
 
+use crate::view::{ModelRc, SharedString, VecModel};
 use chrono::{Datelike, NaiveDate};
 use membrane_core::{Shape, TorrentRow};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
 use crate::{
@@ -102,7 +102,7 @@ impl StatsView {
         let length = usage::days_in_month(first) as usize;
         let keys = counted_months(usage, false);
         let at = keys.iter().position(|k| *k == key).unwrap_or(0);
-        d.set_month_title(first.format("%B %Y").to_string().into());
+        d.set_month_title(first.format("%B %Y").to_string());
         d.set_can_prev(at > 0);
         d.set_can_next(at + 1 < keys.len());
         d.set_current(current);
@@ -114,18 +114,18 @@ impl StatsView {
         } else {
             length as u64
         };
-        d.set_down(format::size(down).into());
-        d.set_up(format::size(up).into());
-        d.set_down_sub(format!("about {} a day", format::size(down / elapsed.max(1))).into());
-        d.set_up_sub(format!("about {} a day", format::size(up / elapsed.max(1))).into());
-        d.set_ratio(
-            if down > 0 {
-                format!("{:.2}", up as f64 / down as f64)
-            } else {
-                "–".into()
-            }
-            .into(),
-        );
+        d.set_down(format::size(down));
+        d.set_up(format::size(up));
+        d.set_down_sub(format!(
+            "about {} a day",
+            format::size(down / elapsed.max(1))
+        ));
+        d.set_up_sub(format!("about {} a day", format::size(up / elapsed.max(1))));
+        d.set_ratio(if down > 0 {
+            format!("{:.2}", up as f64 / down as f64)
+        } else {
+            "–".into()
+        });
         let busiest = days
             .iter()
             .enumerate()
@@ -133,9 +133,9 @@ impl StatsView {
             .filter(|(_, x)| x[0] + x[1] > 0);
         match busiest {
             Some((i, x)) => {
-                d.set_busiest(format::size(x[0] + x[1]).into());
+                d.set_busiest(format::size(x[0] + x[1]));
                 let day = first.with_day(i as u32 + 1).unwrap_or(first);
-                d.set_busiest_sub(day.format("%A, %b %-d").to_string().into());
+                d.set_busiest_sub(day.format("%A, %b %-d").to_string());
             }
             None => {
                 d.set_busiest("–".into());
@@ -158,13 +158,13 @@ impl StatsView {
                     has_data: !future,
                     current: current && day == today,
                     label: if labels.contains(&(i + 1)) {
-                        (i + 1).to_string().into()
+                        (i + 1).to_string()
                     } else {
                         SharedString::new()
                     },
-                    tip_title: day.format("%a, %b %-d").to_string().into(),
-                    tip_down: format::size(down).into(),
-                    tip_up: format::size(up).into(),
+                    tip_title: day.format("%a, %b %-d").to_string(),
+                    tip_down: format::size(down),
+                    tip_up: format::size(up),
                 }
             })
             .collect();
@@ -188,7 +188,7 @@ impl StatsView {
                 format!("{} {of}", format::size(used))
             }
         };
-        d.set_cap_line(line.into());
+        d.set_cap_line(line);
         d.set_cap_on(cap.on && cap.bytes() > 0);
     }
 
@@ -226,12 +226,9 @@ impl StatsView {
         let (top, ticks) = scale(peak.max(cap.unwrap_or(0)));
         d.set_month_ticks(ModelRc::new(VecModel::from(ticks)));
         d.set_month_cap(cap.map_or(-1.0, |c| (c as f64 / top) as f32));
-        d.set_month_cap_label(
-            cap.map_or(String::new(), |c| {
-                format!("Cap {}", format::size(c).replace(".0 ", " "))
-            })
-            .into(),
-        );
+        d.set_month_cap_label(cap.map_or(String::new(), |c| {
+            format!("Cap {}", format::size(c).replace(".0 ", " "))
+        }));
         let bars = keys
             .iter()
             .zip(&totals)
@@ -248,11 +245,10 @@ impl StatsView {
                     } else {
                         first.format("%b")
                     }
-                    .to_string()
-                    .into(),
-                    tip_title: first.format("%B %Y").to_string().into(),
-                    tip_down: format::size(down).into(),
-                    tip_up: format::size(up).into(),
+                    .to_string(),
+                    tip_title: first.format("%B %Y").to_string(),
+                    tip_down: format::size(down),
+                    tip_up: format::size(up),
                 }
             })
             .collect();
@@ -262,14 +258,14 @@ impl StatsView {
         let not_counted = totals.iter().take_while(|t| t.is_none()).count();
         d.set_not_counted(not_counted as i32);
         d.set_has_past(!usage.history.months.is_empty());
-        d.set_past_note(
-            format!(
-                "Past months show up here once {} is over.",
-                today.format("%B")
-            )
-            .into(),
-        );
-        d.set_since_note(format!("Membrane counts from {}.", since.format("%b %-d, %Y")).into());
+        d.set_past_note(format!(
+            "Past months show up here once {} is over.",
+            today.format("%B")
+        ));
+        d.set_since_note(format!(
+            "Membrane counts from {}.",
+            since.format("%b %-d, %Y")
+        ));
     }
 
     fn push_top(&mut self, d: &StatsData, rows: &[TorrentRow], meta: &rules::Meta) {
@@ -298,16 +294,15 @@ impl StatsView {
                 name: meta
                     .get(&r.info_hash)
                     .and_then(|m| m.name.clone())
-                    .unwrap_or_else(|| r.name.clone())
-                    .into(),
+                    .unwrap_or_else(|| r.name.clone()),
                 folder: r.shape == Shape::Folder,
-                uploaded: format::size(up).into(),
+                uploaded: format::size(up),
                 share: if by_ratio {
                     ratio / best_ratio
                 } else {
                     up as f32 / best_up
                 },
-                ratio: format!("ratio {ratio:.2}").into(),
+                ratio: format!("ratio {ratio:.2}"),
             })
             .collect();
         crate::sync_model(&self.top, items);
@@ -316,24 +311,20 @@ impl StatsView {
 
 fn push_all_time(d: &StatsData, usage: &Usage) {
     let (down, up) = usage.all_time();
-    d.set_all_down(format::size(down).into());
-    d.set_all_up(format::size(up).into());
-    d.set_all_ratio(
-        if down > 0 {
-            format!("{:.2}", up as f64 / down as f64)
-        } else {
-            "–".into()
-        }
-        .into(),
-    );
-    d.set_all_added(usage.history.added.to_string().into());
-    d.set_all_finished(usage.history.finished.to_string().into());
+    d.set_all_down(format::size(down));
+    d.set_all_up(format::size(up));
+    d.set_all_ratio(if down > 0 {
+        format!("{:.2}", up as f64 / down as f64)
+    } else {
+        "–".into()
+    });
+    d.set_all_added(usage.history.added.to_string());
+    d.set_all_finished(usage.history.finished.to_string());
     d.set_all_since(
         usage
             .history
             .since()
-            .map_or(String::new(), |s| s.format("%b %-d, %Y").to_string())
-            .into(),
+            .map_or(String::new(), |s| s.format("%b %-d, %Y").to_string()),
     );
 }
 
@@ -384,7 +375,7 @@ fn scale(peak: u64) -> (f64, Vec<SharedString>) {
             if i == 0 {
                 "0".into()
             } else {
-                tick(step * i as f64).into()
+                tick(step * i as f64)
             }
         })
         .collect();

@@ -8,8 +8,8 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+use crate::view::Image;
 use membrane_core::Shape;
-use slint::Image;
 
 /// One cache for the list and both file trees.
 pub type SharedIcons = Rc<RefCell<FileIcons>>;
@@ -54,8 +54,7 @@ impl FileIcons {
     #[cfg(windows)]
     fn load(&mut self, key: &str, px: u32) -> Option<Image> {
         let (size, rgba) = win::icon(key, px)?;
-        let buf =
-            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, size, size);
+        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&rgba, size, size);
         Some(Image::from_rgba8(buf))
     }
 
@@ -66,11 +65,11 @@ impl FileIcons {
             .get_or_insert_with(xdg::Lookup::new)
             .icon(key, px)?;
         if path.extension().is_some_and(|e| e == "svg") {
-            // Slint draws SVGs at the size they are shown at.
+            // SVGs are drawn at the size they are shown at.
             return Image::load_from_path(&path).ok();
         }
         let (w, h, rgba) = crate::icon::decode_png(&std::fs::read(&path).ok()?)?;
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&rgba, w, h);
         Some(Image::from_rgba8(buf))
     }
 

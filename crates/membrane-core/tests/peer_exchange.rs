@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use membrane_core::{Engine, EngineOptions, PeerSource, Status, Want};
-use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::meta::CreateTorrentOptions;
+use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 use membrane_engine::storage::StorageFactoryExt;
 use membrane_engine::traffic::LimitsConfig;

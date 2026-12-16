@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 
+use crate::view::SharedString;
 use membrane_core::{CreateRequest, Engine, PreviewTask, Priority, Status, TorrentRow};
-use slint::{ComponentHandle, SharedString};
 
 use crate::{
     App, AppWindow, CreateData, DetailData, OptionsData, after, format, open,
@@ -121,12 +121,12 @@ pub fn wire(ui: &AppWindow) {
             let r = slider_rate(pos);
             if which == 0 {
                 o.set_down_on(true);
-                o.set_down_value(number(r.value).into());
+                o.set_down_value(number(r.value));
                 o.set_down_unit(unit_index(r.unit));
                 o.set_down_pos(slider_pos(r));
             } else {
                 o.set_up_on(true);
-                o.set_up_value(number(r.value).into());
+                o.set_up_value(number(r.value));
                 o.set_up_unit(unit_index(r.unit));
                 o.set_up_pos(slider_pos(r));
             }
@@ -414,13 +414,10 @@ impl App {
                         Err(e) => {
                             // Show why in the prompt and let the user try another name.
                             app.prompt = Some(Prompt::File { id, file });
-                            ui.set_prompt_hint(
-                                format!(
-                                    "Could not rename: {}",
-                                    membrane_core::friendly_error(&format!("{e:#}"))
-                                )
-                                .into(),
-                            );
+                            ui.set_prompt_hint(format!(
+                                "Could not rename: {}",
+                                membrane_core::friendly_error(&format!("{e:#}"))
+                            ));
                             ui.set_prompt_open(true);
                         }
                     })
@@ -444,7 +441,7 @@ impl App {
         let m = self.meta.get(&r.info_hash).cloned().unwrap_or_default();
         let o = ui.global::<OptionsData>();
         o.set_name(r.name.as_str().into());
-        o.set_save_dir(dir.display().to_string().into());
+        o.set_save_dir(dir.display().to_string());
         o.set_save_note(
             if has_own_folder(&engine, r.id) {
                 "Changing it moves the torrent's folder there."
@@ -471,7 +468,7 @@ impl App {
             }),
         );
         o.set_down_on(on);
-        o.set_down_value(v.into());
+        o.set_down_value(v);
         o.set_down_unit(u);
         o.set_down_pos(p);
         let (on, v, u, p) = set_rate(
@@ -483,21 +480,21 @@ impl App {
             }),
         );
         o.set_up_on(on);
-        o.set_up_value(v.into());
+        o.set_up_value(v);
         o.set_up_unit(u);
         o.set_up_pos(p);
         let global = &self.settings.settings.seeding;
-        o.set_seed_global(seeding_text(global).into());
+        o.set_seed_global(seeding_text(global));
         let own = m.seeding.clone();
         o.set_seed_mode(i32::from(own.is_some()));
         let s = own.unwrap_or_else(|| global.clone());
         o.set_seed_ratio(if s.ratio > 0.0 {
-            number(s.ratio).into()
+            number(s.ratio)
         } else {
             SharedString::new()
         });
         o.set_seed_days(if s.days > 0.0 {
-            number(s.days).into()
+            number(s.days)
         } else {
             SharedString::new()
         });
@@ -528,7 +525,7 @@ impl App {
                     && ui.get_options_open()
                 {
                     ui.global::<OptionsData>()
-                        .set_save_dir(p.display().to_string().into());
+                        .set_save_dir(p.display().to_string());
                 }
             });
         });
@@ -701,12 +698,16 @@ impl App {
         } else {
             String::new()
         };
-        c.set_source(path.display().to_string().into());
+        c.set_source(path.display().to_string());
         c.set_is_folder(is_folder);
-        c.set_source_title(title.clone().into());
-        c.set_source_info(format!("{count}{} · {}", format::size(bytes), path.display()).into());
-        c.set_name(title.into());
-        c.set_piece_auto(format!("Auto · {}", piece_label(auto_piece_length(bytes))).into());
+        c.set_source_title(title.clone());
+        c.set_source_info(format!(
+            "{count}{} · {}",
+            format::size(bytes),
+            path.display()
+        ));
+        c.set_name(title);
+        c.set_piece_auto(format!("Auto · {}", piece_label(auto_piece_length(bytes))));
         c.set_hint(SharedString::new());
         c.set_hint_is_error(false);
     }
@@ -786,12 +787,9 @@ impl App {
         if let Some(bad) = trackers.iter().find(|t| {
             !(t.starts_with("udp://") || t.starts_with("http://") || t.starts_with("https://"))
         }) {
-            c.set_hint(
-                format!(
-                    "Not a tracker address: {bad}. It starts with udp://, http:// or https://."
-                )
-                .into(),
-            );
+            c.set_hint(format!(
+                "Not a tracker address: {bad}. It starts with udp://, http:// or https://."
+            ));
             c.set_hint_is_error(true);
             return;
         }
@@ -822,7 +820,7 @@ impl App {
         self.create.started = Some(std::time::Instant::now());
         c.set_busy(true);
         c.set_progress(0.0);
-        c.set_progress_label(format!("0 B of {}", format::size(self.create.total)).into());
+        c.set_progress_label(format!("0 B of {}", format::size(self.create.total)));
         c.set_eta(SharedString::new());
         self.create.task = Some(self.engine().create_torrent(
             req,
@@ -853,13 +851,10 @@ impl App {
                             after(Duration::from_millis(250), |app, ui| app.refresh(ui));
                         }
                         Err(e) => {
-                            c.set_hint(
-                                format!(
-                                    "Could not create it: {}",
-                                    membrane_core::friendly_error(&format!("{e:#}"))
-                                )
-                                .into(),
-                            );
+                            c.set_hint(format!(
+                                "Could not create it: {}",
+                                membrane_core::friendly_error(&format!("{e:#}"))
+                            ));
                             c.set_hint_is_error(true);
                         }
                     }
@@ -877,14 +872,11 @@ impl App {
         let total = self.create.total.max(1);
         let c = ui.global::<CreateData>();
         c.set_progress((done as f64 / total as f64) as f32);
-        c.set_progress_label(
-            format!(
-                "{} of {}",
-                format::size(done),
-                format::size(self.create.total)
-            )
-            .into(),
-        );
+        c.set_progress_label(format!(
+            "{} of {}",
+            format::size(done),
+            format::size(self.create.total)
+        ));
         let elapsed = self
             .create
             .started
@@ -895,7 +887,6 @@ impl App {
                 "about {} left",
                 format::eta(Duration::from_secs(left as u64))
             )
-            .into()
         } else {
             SharedString::new()
         });

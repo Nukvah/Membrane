@@ -12,6 +12,7 @@ on:
       - "packaging/**"
       - ".github/workflows/package.yml"
       - "crates/membrane-app/Cargo.toml"
+      - "crates/membrane-app/tauri.conf.json"
   push:
     tags: ["v*"]
 
@@ -23,6 +24,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+        working-directory: crates/membrane-app/ui
       - run: cargo build --release --locked -p membrane-app
       - uses: actions/upload-artifact@v4
         with:
@@ -61,8 +67,13 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git build-essential \
-            pkg-config libfontconfig1-dev libxkbcommon-dev lintian desktop-file-utils appstream
+            pkg-config libwebkit2gtk-4.1-dev libdbus-1-dev lintian desktop-file-utils appstream
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+        working-directory: crates/membrane-app/ui
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
