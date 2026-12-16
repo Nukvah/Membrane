@@ -14,7 +14,9 @@ pub mod timer;
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::OnceLock, time::Instant};
 
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 pub use model::{
     Color, Image, Model, ModelRc, PropSet, SharedPixelBuffer, SharedString, StyledText, VecModel,
@@ -43,6 +45,9 @@ struct Inner {
     on_close: RefCell<Option<Rc<dyn Fn()>>>,
     size: RefCell<(f64, f64)>,
     maximized: RefCell<bool>,
+    /// Where the window was when it was last closed (physical pixels), so it reopens there.
+    /// Not kept between runs: a new run lets the system place it.
+    position: RefCell<Option<(i32, i32)>>,
 }
 
 /// The window as the app sees it. Cheap to clone.
@@ -67,6 +72,7 @@ impl View {
             on_close: Default::default(),
             size: RefCell::new((1280.0, 800.0)),
             maximized: RefCell::new(false),
+            position: RefCell::new(None),
         })))
     }
 
@@ -109,6 +115,12 @@ impl View {
             .maximized(*self.0.maximized.borrow())
             .visible(false)
             .build()?;
+        if !*self.0.maximized.borrow()
+            && let Some((x, y)) = *self.0.position.borrow()
+            && on_a_monitor(&w, x, y)
+        {
+            let _ = w.set_position(PhysicalPosition::new(x, y));
+        }
         if let Some(z) = w.scale_factor().ok().and_then(crate::scale::zoom) {
             let _ = w.set_zoom(z);
         }
@@ -175,6 +187,9 @@ impl View {
             let l = size.to_logical::<f64>(scale);
             if l.width >= 1.0 && l.height >= 1.0 {
                 *self.0.size.borrow_mut() = (l.width, l.height);
+            }
+            if let Ok(p) = w.outer_position() {
+                *self.0.position.borrow_mut() = Some((p.x, p.y));
             }
         }
     }
@@ -320,4 +335,16 @@ pub fn window_frame(window: WebviewWindow, action: String) -> Result<(), String>
         other => return Err(format!("unknown frame action {other}")),
     };
     r.map_err(|e| e.to_string())
+}
+
+/// Whether the top-left corner (plus a bit, so the title bar can still be grabbed) is on a monitor
+/// that is there now: a monitor may have been unplugged since the window was closed.
+fn on_a_monitor(w: &WebviewWindow, x: i32, y: i32) -> bool {
+    let (x, y) = (x + 100, y + 20);
+    w.available_monitors().is_ok_and(|ms| {
+        ms.iter().any(|m| {
+            let (p, s) = (m.position(), m.size());
+            x >= p.x && y >= p.y && x < p.x + s.width as i32 && y < p.y + s.height as i32
+        })
+    })
 }
