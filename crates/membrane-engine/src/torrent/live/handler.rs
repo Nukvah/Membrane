@@ -319,6 +319,15 @@ impl PeerHandler {
                 anyhow::bail!("{e}: {chunk:?}")
             }
         }
+        if let Some(d) = self
+            .state
+            .shared
+            .session
+            .upgrade()
+            .and_then(|s| s.membrane_slow_writes)
+        {
+            tokio::time::sleep(d).await;
+        }
         let result = self
             .state
             .shared

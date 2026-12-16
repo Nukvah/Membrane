@@ -62,6 +62,11 @@ fn main() -> anyhow::Result<()> {
     opts.upnp = false;
     // MEMBRANE_RECORD=<dir>: record the swarm there (swarmbench dump reads it).
     opts.record_swarm = std::env::var_os("MEMBRANE_RECORD").map(Into::into);
+    // MEMBRANE_SLOW_WRITES=<ms>: each block write waits this long, like a busy disk.
+    opts.slow_writes = std::env::var("MEMBRANE_SLOW_WRITES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(Duration::from_millis);
 
     let engine = Engine::start(opts)?;
     for s in &sources {
