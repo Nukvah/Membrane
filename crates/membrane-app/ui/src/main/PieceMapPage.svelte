@@ -111,6 +111,10 @@
     cx.setTransform(dpr, 0, 0, dpr, 0, 0);
     cx.clearRect(0, 0, width, h);
     const C = colours();
+    // Squares start on a whole device pixel and are a whole number of them wide, so at a
+    // display scale like 125 % they all come out the same size.
+    const snap = (v: number) => Math.round(v * dpr) / dpr;
+    const side = Math.round(SQUARE * dpr) / dpr;
     // Area px on screen: from scrollTop - top to that + h.
     const from = scrollTop - top;
     let breathing = false;
@@ -145,11 +149,11 @@
       const start = f.first + l.row * perRow;
       const end = Math.min(f.first + f.count, start + perRow);
       for (let k = start; k < end; k++) {
-        const x = PAD + (k - start) * PITCH;
+        const x = snap(PAD + (k - start) * PITCH);
         const s = states[k] ?? "0";
         cx.globalAlpha = 1;
         if (s === "4") {
-          hatch(cx, x, y, C.missing);
+          hatch(cx, x, snap(y), side, C.missing);
           continue;
         }
         if (s === "2") {
@@ -158,7 +162,7 @@
         }
         cx.fillStyle = s === "1" ? C.have : s === "2" ? C.arriving : s === "3" ? C.rare : C.missing;
         cx.beginPath();
-        cx.roundRect(x, y, SQUARE, SQUARE, 2);
+        cx.roundRect(x, snap(y), side, side, 2);
         cx.fill();
       }
     }
@@ -189,10 +193,10 @@
     return text.slice(0, lo) + "…";
   }
 
-  function hatch(cx: CanvasRenderingContext2D, x: number, y: number, colour: string) {
+  function hatch(cx: CanvasRenderingContext2D, x: number, y: number, side: number, colour: string) {
     cx.save();
     cx.beginPath();
-    cx.roundRect(x, y, SQUARE, SQUARE, 2);
+    cx.roundRect(x, y, side, side, 2);
     cx.clip();
     cx.strokeStyle = colour;
     cx.lineWidth = 1.4;

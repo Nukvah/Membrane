@@ -69,6 +69,15 @@
   function press(t: Torrent, e: MouseEvent) {
     call("row-pressed", t.id, e.ctrlKey || e.metaKey, e.shiftKey);
   }
+  // Space pauses the selected torrents, or resumes them when none is running. Not while typing
+  // or on a focused button, where Space is that control's own key.
+  function spaceKey(e: KeyboardEvent) {
+    if (e.key !== " " || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !selected.length) return;
+    if ((e.target as Element | null)?.closest?.("input, textarea, select, button, [contenteditable]")) return;
+    e.preventDefault();
+    if (view["can-pause"]) call("pause-selected");
+    else if (view["can-resume"]) call("resume-selected");
+  }
   function peersOf(t: Torrent & { peers?: string }) {
     return t.peers ? t.peers.split(" ")[0] : "";
   }
@@ -103,6 +112,7 @@
     }
   }
   function onWindowKey(e: KeyboardEvent) {
+    spaceKey(e);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
       e.preventDefault();
       filterOpen = true;

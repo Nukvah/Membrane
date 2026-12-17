@@ -71,7 +71,7 @@
   });
 </script>
 
-<Sidebar onopen={openInfo} />
+<Sidebar onopen={openInfo} onlist={() => page !== "list" && open("list")} />
 
 <div class="main">
   {#if other === 3}
