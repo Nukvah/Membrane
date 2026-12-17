@@ -64,9 +64,22 @@
   {:else}
     <p class="none">Nothing downloaded yet.</p>
   {/each}
+  {#if big.length}
+    <div class="pf">
+      <button
+        class="all"
+        onclick={() => {
+          call("space-show-all");
+          onclose();
+        }}><Icon name="sort" size={14} />Show all, biggest first</button
+      >
+    </div>
+  {/if}
 </div>
 
 <style>
+  .pf { display: flex; padding-top: 10px; }
+  .all { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 400; }
   .pop {
     position: fixed;
     left: 216px;

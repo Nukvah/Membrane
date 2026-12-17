@@ -319,6 +319,9 @@ pub struct AppOptions {
     pub speed_span: u32,
     /// Peers page: the swarm map dock folded down to its header strip.
     pub swarm_folded: bool,
+    /// The list's sort for each sidebar view that doesn't use its default: "status-2" or
+    /// "folder:D:\\Video" to "size" or "size:rev".
+    pub list_sorts: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for AppOptions {
@@ -333,6 +336,7 @@ impl Default for AppOptions {
             inspector_width: 400.0,
             speed_span: 60,
             swarm_folded: false,
+            list_sorts: Default::default(),
         }
     }
 }

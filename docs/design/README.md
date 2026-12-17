@@ -16,6 +16,7 @@ it first (with `source/`) and get it approved.
 | Create torrent | `create-torrent`, `create-torrent-empty` |
 | Settings | every page, Quick speed limits and Free space in [`source/settings-page/prototype.html`](source/settings-page/prototype.html) (approved and built Dec 2026; the `settings-*` mockups are the old pages) |
 | Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (approved Dec 2026; the old `statistics*` mockups predate the main window style) |
+| Window buttons | circles approved and built Dec 2026; circles and rounded squares side by side in [`source/window-buttons/prototype.html`](source/window-buttons/prototype.html) |
 | Updater | [`updater/`](updater/README.md): sidebar card, What's new, updating, Settings › About › Updates (light only for now) |
 | Welcome | [`welcome/`](welcome/README.md): first start, quick settings, import offer, Skip; empty list |
 
@@ -24,23 +25,48 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 
 ## Rules
 
-- **Own window frame**: no system title bar; minimize, maximize and close sit at the top
-  bar's right end.
+- **Own window frame**: no system title bar. Minimize, maximize and close are 30 px white
+  circles (like the pills, smaller shadow), 6 px apart, centred in the top bar at its right
+  end after a thin divider ([`source/window-buttons/prototype.html`](source/window-buttons/prototype.html),
+  approved Dec 2026). Hover fills them, Close turns red; faint while the window is in the
+  background. Dialogs such as Add torrent have Close only.
 - **Scaling**: the geometry is the same at 1080p, 1440p and on a 4K TV at 300 %. 1280×720
   logical (4K at 300 %) is the smallest layout designed for.
 - **Font**: Funnel Sans, weight 300 by default; its digits are tabular, so live numbers use it
   too. Roboto Mono only where mono is needed (the info hash, pairing codes).
-- **Sidebar** 208 px: status filters with counts, starred save folders as filters (hidden when
+- **Sidebar** 208 px: status filters with counts, favourite save folders (hearts) as filters (hidden when
   none is starred), totals at the bottom and Settings.
 - **Main window** (approved Dec 2026, clickable source in
   [`source/main-window/prototype.html`](source/main-window/prototype.html)): the sidebar, a
   top bar, the torrent list and a bottom bar. No inspector.
-- **Top bar** 52 px: view name and count, then pill buttons Sort, Search and Add.
+- **Top bar** 52 px: view name and count ("7 of 24" while filters are on), then the Sort
+  pill, the Search or filter field and Add.
+- **Sorting and filters** (approved Dec 2026, clickable source in
+  [`source/torrent-list/prototype.html`](source/torrent-list/prototype.html)). Sort opens a
+  popover: Activity, Name, Date added, Size, Progress, Time left, Download speed, Upload speed,
+  Ratio, Peers, each with its icon, then the direction in words that fit the key ("Biggest
+  first / Smallest first"); the pill shows an arrow for it. Activity (the default) has no
+  direction: downloading (soonest done first), file list, stuck, errors, queued, paused, then
+  Finished, uploading ones first. Time left is the old ETA · Done: running ones by time left,
+  then "Not moving", then "Done" by when they finished, latest on top. Each sidebar view keeps
+  its own sort, kept between runs (Seeding starts by upload speed, Downloading by time left,
+  Paused and Completed by date added). Every row ends with the value it is sorted by, in ink
+  with the key's icon, zeros too ("18 of 42 peers", "↓ 0 B/s", "done Dec 14, 21:40"), and
+  leaves out where it would show it otherwise. Quiet labels follow the sort: Date added by
+  day and month; speeds and peers put idle ones under "Not downloading" / "Not uploading" /
+  "No peers". The search field also filters: its popover offers Save folder (a heart makes it
+  a favourite, shown in the sidebar), Tracker (a lock for private ones) and Added (today, this
+  week, this month), each with how many torrents it would leave; typing narrows names and
+  offers the text as a name filter (Enter). Picked filters are chips on a line at the top of
+  the list ("3 of 24 shown", Clear all): two of a kind mean either, different kinds both. They
+  stay across views until cleared, not across restarts. Sidebar counts follow the filters and
+  search, blue where there are matches, faded where none; an empty view offers Show in All
+  torrents and Clear filters. Favourite folders in the sidebar have filled hearts.
 - **List**: two-line rows. Line one: name, file count ("12 files") when there is more than
   one, then on the right "↓ 8.4 MB/s · 24 min left · 19.1 GB" and the percentage. Line two:
-  a 6 px solid bar across the full width, so all bars start and end at the same x. Active
-  torrents first (downloading, stuck, queued, paused), then a quiet "Finished" label and the
-  seeding and done ones. No column headers.
+  a 6 px solid bar across the full width, so all bars start and end at the same x. In the
+  default Activity sort, active torrents first (downloading, stuck, queued, paused), then a
+  quiet "Finished" label and the seeding and done ones. No column headers.
 - **Bars** are flat colours, no gradients. Downloading bars shimmer: a soft light sweeps along
   the fill every ~2 s, each row offset so they don't pulse together; off under reduced motion.
   Queued is an empty track of faint diagonal stripes (like the Statistics pace) that drift

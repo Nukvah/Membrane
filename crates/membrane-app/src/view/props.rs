@@ -245,6 +245,46 @@ pub struct SideComputer {
     pub state: i32,
 }
 
+/// A filter picked in the search field, shown as a chip over the list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct ChipItem {
+    /// "folder", "tracker", "added" or "name".
+    pub kind: SharedString,
+    pub label: SharedString,
+    /// A private tracker (shows a lock).
+    pub private: bool,
+}
+
+/// A save folder or tracker the filter menu offers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct FilterOption {
+    /// What to send back to pick it: the folder or the host.
+    pub value: SharedString,
+    pub label: SharedString,
+    /// The folder's full path; empty for trackers.
+    pub detail: SharedString,
+    /// Torrents in this view it would leave.
+    pub count: i32,
+    pub on: bool,
+    /// A favourite folder, or a private tracker.
+    pub flag: bool,
+}
+
+/// The list's filters: the chips, what the filter menu offers, and how many torrents the
+/// view has before them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct ListFilters {
+    pub chips: Vec<ChipItem>,
+    pub folders: Vec<FilterOption>,
+    pub trackers: Vec<FilterOption>,
+    /// The Added filter on: -1 none, 0 today, 1 this week, 2 this month.
+    pub added: i32,
+    pub view_count: i32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default)]
 pub struct SideItem {
@@ -311,6 +351,11 @@ pub struct TorrentItem {
     pub ratio: SharedString,
     pub error: SharedString,
     pub line: SharedString,
+    /// The value the list is sorted by, as the row shows it ("18 of 42 peers"); empty for
+    /// Activity and Name.
+    pub context: SharedString,
+    /// The quiet label the row sits under for this sort; empty for none.
+    pub group: SharedString,
     pub tone: i32,
     pub icon: Image,
     pub has_icon: bool,
@@ -369,6 +414,7 @@ pub struct RootProps {
     pub torrents: Slot<ModelRc<TorrentItem>>,
     pub side_statuses: Slot<ModelRc<SideItem>>,
     pub side_folders: Slot<ModelRc<SideItem>>,
+    pub list_filters: Slot<ListFilters>,
     pub list_title: Slot<SharedString>,
     pub torrent_count: Slot<i32>,
     pub filter: Slot<i32>,
@@ -456,6 +502,7 @@ impl RootProps {
         self.torrents.collect("torrents", out);
         self.side_statuses.collect("side-statuses", out);
         self.side_folders.collect("side-folders", out);
+        self.list_filters.collect("list-filters", out);
         self.list_title.collect("list-title", out);
         self.torrent_count.collect("torrent-count", out);
         self.filter.collect("filter", out);
@@ -544,6 +591,7 @@ impl RootProps {
             "torrents" => self.torrents.apply(value),
             "side-statuses" => self.side_statuses.apply(value),
             "side-folders" => self.side_folders.apply(value),
+            "list-filters" => self.list_filters.apply(value),
             "list-title" => self.list_title.apply(value),
             "torrent-count" => self.torrent_count.apply(value),
             "filter" => self.filter.apply(value),
@@ -1812,6 +1860,13 @@ impl View {
             .map_err(|e| e.to_string())
         });
     }
+    /// Free space's "Show all, biggest first": All torrents, sorted by size.
+    pub fn on_space_show_all(&self, f: impl Fn() + 'static) {
+        self.props().callbacks.register("space-show-all", move |_| {
+            f();
+            serde_json::to_value(()).map_err(|e| e.to_string())
+        });
+    }
     pub fn on_space_folder(&self, f: impl Fn(i32) + 'static) {
         self.props().callbacks.register("space-folder", move |v| {
             let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
@@ -1885,6 +1940,9 @@ impl View {
     }
     pub fn get_side_statuses(&self) -> ModelRc<SideItem> {
         self.props().root.side_statuses.get()
+    }
+    pub fn set_list_filters(&self, v: ListFilters) {
+        self.props().root.list_filters.set(v)
     }
     pub fn set_side_folders(&self, v: ModelRc<SideItem>) {
         self.props().root.side_folders.set(v)
@@ -2443,6 +2501,19 @@ impl View {
     }
     pub fn invoke_view_changed(&self, a0: i32) {
         self.props().callbacks.call_typed("view-changed", (a0,))
+    }
+    /// The list's filters: ("chip", "folder:<path>" / "tracker:<host>" / "added:0..2" /
+    /// "name:<text>") toggles one, ("remove", index), ("clear", ""), ("favorite", folder).
+    pub fn on_list_filter(&self, f: impl Fn(SharedString, SharedString) + 'static) {
+        self.props().callbacks.register("list-filter", move |v| {
+            let (a0, a1): (SharedString, SharedString) =
+                serde_json::from_value(v).map_err(|e| e.to_string())?;
+            {
+                f(a0, a1);
+                serde_json::to_value(())
+            }
+            .map_err(|e| e.to_string())
+        });
     }
     pub fn on_filter_changed(&self, f: impl Fn(i32) + 'static) {
         self.props().callbacks.register("filter-changed", move |v| {
