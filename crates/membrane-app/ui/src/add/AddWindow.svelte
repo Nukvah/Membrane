@@ -1,12 +1,12 @@
 <!-- The Add torrent window (docs/design/README.md, Add torrent): a floating window of its own.
      Glass top bar with the title, Pieces in order and Torrent settings; the link row (only
      when opened from the Add button); Save to as the favourite folders with hearts; the file
-     tree; a glass bottom bar with Start right away, Cancel and Add torrent. -->
+     tree with checkboxes and Priority; a glass bottom bar with Start right away, Cancel and Add torrent. -->
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "../view.svelte";
   import { followTheme } from "../lib/theme.svelte";
-  import { CaptionButtons, Check, Icon, PillButton, dragWindow } from "../lib/controls";
+  import { CaptionButtons, Check, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
 
   followTheme();
 
@@ -15,6 +15,8 @@
     name: string;
     size: string;
     checked: 0 | 1 | 2;
+    /** 0 high, 1 normal, 2 skip, 3 mixed (a folder), 4 max, as on the Files page. */
+    priority: number;
     folder: boolean;
     expanded: boolean;
     icon: string;
@@ -49,6 +51,15 @@
   ];
   const changed = $derived(settings.filter((s) => String(view[s.key] ?? "").trim()).length);
   let popOpen = $state(false);
+  // The Priority dropdown of one line, as on the Files page: strongest first.
+  const priorities = ["High", "Normal", "Skip", "Mixed", "Max"];
+  const dropdown = [
+    { label: "Max", icon: "bolt", p: 4 },
+    { label: "High", icon: "arrow-up-long", p: 0 },
+    { label: "Normal", icon: "dash", p: 1 },
+    { label: "Skip", icon: "close", p: 2 },
+  ] as const;
+  let menu: { line: number; anchor: HTMLElement } | undefined = $state();
   let query = $state("");
   let sourceInput: HTMLInputElement | undefined = $state();
 
@@ -63,6 +74,8 @@
   }
 
   function key(e: KeyboardEvent) {
+    // The Priority menu handles its own keys (Esc closes only the menu).
+    if (menu || e.defaultPrevented) return;
     if (e.key === "Escape") {
       if (popOpen) popOpen = false;
       else call("add-cancel");
@@ -193,7 +206,7 @@
             </label>
           </div>
           <div class="card tree">
-            <div class="head"><span>Name</span><span>Size</span></div>
+            <div class="head"><span>Name</span><span>Size</span><span>Priority</span></div>
             {#each files as l, i (i)}
               <div class="row" class:fold={l.folder} class:off={l.checked === 0}>
                 <span class="left" style:padding-left="{l.depth * 22}px">
@@ -209,6 +222,13 @@
                   <span class="nm" title={l.name}>{l.name}</span>
                 </span>
                 <span class="meta">{l.size}</span>
+                <span class="pri">
+                  <button class:high={l.priority === 0} class:max={l.priority === 4} class:skip={l.priority === 2}
+                    aria-label="Priority: {priorities[l.priority] ?? ''}"
+                    onclick={(e) => (menu = { line: i, anchor: e.currentTarget as HTMLElement })}>
+                    {#if l.priority === 4}<Icon name="bolt" size={12} weight={2} />{/if}{priorities[l.priority] ?? ""}<Icon name="chevron-down" size={12} />
+                  </button>
+                </span>
               </div>
             {/each}
           </div>
@@ -294,6 +314,18 @@
       disabled={!canAdd} onclick={() => call("add-confirm")} />
   </footer>
 </section>
+
+{#if menu}
+  <Menu
+    anchor={menu.anchor}
+    items={dropdown.map((d) => ({ label: d.label, icon: d.icon, strong: files[menu!.line]?.priority === d.p }))}
+    onpick={(k) => {
+      call("add-file-priority", menu!.line, dropdown[k].p);
+      menu = undefined;
+    }}
+    onclose={() => (menu = undefined)}
+  />
+{/if}
 
 <style>
   .win { position: relative; height: 100%; background: var(--surface); overflow: hidden; }
@@ -453,9 +485,9 @@
   }
   .srch input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font-size: 12.5px; }
   .srch input::placeholder { color: var(--ink-faint); }
-  .head, .row { display: grid; grid-template-columns: minmax(0, 1fr) 84px; align-items: center; padding: 0 16px; }
+  .head, .row { display: grid; grid-template-columns: minmax(0, 1fr) 84px 96px; align-items: center; padding: 0 16px; }
   .head { height: 34px; border-bottom: 1px solid var(--line); color: var(--ink-faint); font-size: 12px; }
-  .head span:last-child, .meta { text-align: right; }
+  .head span:nth-child(n + 2), .meta { text-align: right; }
   .row { height: 36px; border-bottom: 1px solid var(--line-soft); }
   .row:last-child { border-bottom: 0; }
   .row:hover { background: var(--surface-soft); }
@@ -464,6 +496,27 @@
   .fold .nm { font-weight: 500; }
   .off .nm, .off .meta { color: var(--ink-faint); }
   .meta { color: var(--ink-faint); font-size: 12.5px; }
+  /* Priority, as on the Files page: a quiet button that opens the dropdown. */
+  .pri { display: flex; justify-content: flex-end; }
+  .pri button {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 24px;
+    margin-right: -6px;
+    padding: 0 6px 0 9px;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    color: var(--ink-faint);
+    font-size: 12.5px;
+  }
+  .pri button :global(svg) { opacity: 0.7; }
+  .pri button:hover { background: var(--field); color: var(--ink); }
+  .pri button.high { color: var(--pri-high); font-weight: 500; }
+  .pri button.max { color: var(--pri-max); font-weight: 500; }
+  .pri button.max :global(svg:first-child) { opacity: 1; }
+  .pri button.skip { opacity: 0.6; }
   .chev {
     display: grid;
     flex: none;

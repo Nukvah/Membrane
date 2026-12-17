@@ -86,6 +86,8 @@ pub struct FileRow {
     pub name: SharedString,
     pub size: SharedString,
     pub checked: i32,
+    /// 0 high, 1 normal, 2 skip, 3 mixed (a folder), 4 max, as on the Files page.
+    pub priority: i32,
     pub folder: bool,
     pub expanded: bool,
     pub icon: Image,
@@ -3049,6 +3051,18 @@ impl View {
     }
     pub fn invoke_add_toggle_file(&self, a0: i32) {
         self.props().callbacks.call_typed("add-toggle-file", (a0,))
+    }
+    pub fn on_add_file_priority(&self, f: impl Fn(i32 /* line */, i32 /* priority */) + 'static) {
+        self.props()
+            .callbacks
+            .register("add-file-priority", move |v| {
+                let (a0, a1): (i32, i32) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0, a1);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
     }
     pub fn on_add_expand_file(&self, f: impl Fn(i32) + 'static) {
         self.props()

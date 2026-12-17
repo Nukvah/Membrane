@@ -477,8 +477,43 @@ impl FileTree {
         let end = self.nodes[i].end;
         for n in &mut self.nodes[i..end] {
             n.checked = on;
+            // An unticked file shows as Skip; ticked again, it is back to Normal.
+            if n.file.is_some() {
+                if !on {
+                    n.priority = Priority::Skip;
+                } else if n.priority == Priority::Skip {
+                    n.priority = Priority::Normal;
+                }
+            }
         }
         self.recount();
+    }
+
+    /// Add window: the priority of every file under a visible line. Skip unticks them,
+    /// any other priority ticks them.
+    pub fn set_priority(&mut self, line: usize, priority: Priority) {
+        let Some(&i) = self.lines.get(line) else {
+            return;
+        };
+        let end = self.nodes[i].end;
+        for n in &mut self.nodes[i..end] {
+            if n.file.is_some() {
+                n.priority = priority;
+                n.checked = priority != Priority::Skip;
+            }
+        }
+        self.recount();
+    }
+
+    /// Add window: the ticked files with this priority, by index.
+    pub fn files_with(&self, priority: Priority) -> Vec<usize> {
+        let mut v: Vec<usize> = self
+            .files()
+            .filter(|n| n.checked && n.priority == priority)
+            .filter_map(|n| n.file)
+            .collect();
+        v.sort_unstable();
+        v
     }
 
     pub fn expand(&mut self, line: usize) {
@@ -984,6 +1019,32 @@ mod tests {
         t.toggle(0); // everything off
         assert_eq!(t.checked_count(), 0);
         assert_eq!(t.only_files(), Some(vec![]));
+    }
+
+    #[test]
+    fn priorities_when_adding() {
+        let mut t = tree();
+        // Lines: 0 root, 1 previews, 2 a.png, 3 b.png, 4 images-train.tar, 5 LICENSE.txt
+        t.set_priority(1, Priority::High);
+        t.set_priority(4, Priority::Max);
+        assert_eq!(t.files_with(Priority::High), vec![1, 2]);
+        assert_eq!(t.files_with(Priority::Max), vec![0]);
+        assert_eq!(t.lines().nth(1).unwrap().priority, Some(Priority::High));
+        assert_eq!(t.lines().next().unwrap().priority, None); // mixed
+        // Skip unticks; an unticked file is no longer High.
+        t.set_priority(3, Priority::Skip);
+        assert_eq!(t.only_files(), Some(vec![0, 1, 3]));
+        assert_eq!(t.files_with(Priority::High), vec![1]);
+        // The checkbox: off shows Skip, on again is Normal.
+        t.toggle(2);
+        assert_eq!(t.lines().nth(2).unwrap().priority, Some(Priority::Skip));
+        t.toggle(2);
+        assert_eq!(t.lines().nth(2).unwrap().priority, Some(Priority::Normal));
+        assert!(t.files_with(Priority::High).is_empty());
+        // Any priority but Skip ticks a file again.
+        t.set_priority(3, Priority::High);
+        assert_eq!(t.only_files(), None);
+        assert_eq!(t.files_with(Priority::High), vec![2]);
     }
 
     #[test]
