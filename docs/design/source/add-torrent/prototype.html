@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Add torrent window</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-on:#E4E4E7;--field:#F1F1F3;--card:#FFFFFF;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--warn:#C2570C;--warn-fill:#FBE7D9;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-paused:#B8BAC0;--bar-track:#ECECEF;--shine:#FFFFFF99;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;--accent-glow:0 1px 2px #2459D633,0 4px 14px #2459D640;
+  --glass:#F4F4F5B8;--row-hover:#F7F7F8;--row-sel:#EAF0FD;--tile:#DCE6FB;--box:#B4B6BC;--high:#C2570C;--high-fill:#FBE7D9;
+  --win-shadow:0 0 0 1px #00000014,0 24px 70px #14141E4D,0 6px 18px #14141E26;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-on:#1F1F23;--field:#1E1E21;--card:#1A1A1D;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--warn:#F08A4B;--warn-fill:#3A2416;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-paused:#55555D;--bar-track:#26262A;--shine:#FFFFFF59;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;--accent-glow:0 1px 2px #00000066,0 4px 14px #5B8CF040;
+  --glass:#0B0B0CB3;--row-hover:#161618;--row-sel:#16203A;--tile:#1E2C4C;--box:#4A4A52;--high:#F08A4B;--high-fill:#3A2416;
+  --win-shadow:0 0 0 1px #FFFFFF1A,0 24px 70px #000000B3,0 6px 18px #00000080;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input{font:inherit;color:inherit}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:640px;line-height:1.45}.what b{color:var(--ink);font-weight:500}
+
+/* desktop: the main window behind, unfocused */
+.desk{width:1280px;height:760px;margin:0 auto 40px;position:relative}
+.mainwin{position:absolute;inset:0;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33}
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav div{display:flex;align-items:center;gap:11px;padding:7px 10px;border-radius:7px;font-weight:400}
+.nav div.on{background:var(--side-on);font-weight:500}.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.list{flex:1;min-width:0;position:relative}
+.ltop{height:60px;display:flex;align-items:center;gap:10px;padding:0 0 0 24px;border-bottom:1px solid var(--line);background:var(--side)}
+.ltop h1{margin:0;font:500 15px "Funnel Sans"}.ltop .c{color:var(--ink-faint);font-weight:400}
+.lrow{padding:12px 24px 13px;border-bottom:1px solid var(--line-soft)}
+.lrow .l1{display:flex;gap:10px;margin-bottom:8px}.lrow .l1 b{font-weight:400;flex:1}.lrow .l1 span{color:var(--ink-faint);font-size:12.5px}
+.lbar{height:6px;border-radius:3px;background:var(--bar-track);overflow:hidden}.lbar i{display:block;height:100%;border-radius:3px;background:var(--c)}
+
+.sp{flex:1}
+.caps{display:flex;align-self:flex-start;flex:none}.caps button{width:46px;height:36px;display:grid;place-items:center;color:var(--ink-dim)}.caps svg{width:14px;height:14px;stroke-width:1.5}
+.caps button.x:hover{background:#C42B1C;color:#fff}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill.round{width:34px;padding:0;justify-content:center}
+.pill.accent{background:var(--accent);color:#fff;box-shadow:var(--accent-glow)}
+.pill.ghost{background:none;box-shadow:none;color:var(--ink-dim)}
+.pill.ghost:hover{background:var(--field);color:var(--ink)}
+.pill.sm{height:28px;border-radius:14px;padding:0 12px 0 10px;font-size:12.5px;gap:6px}
+.pill:disabled{opacity:.45;cursor:default}
+
+/* the floating Add torrent window */
+.aw{position:absolute;left:260px;top:58px;width:760px;height:640px;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:var(--win-shadow)}
+.aw .scroll{position:absolute;inset:0;overflow:auto;padding:60px 0 72px}
+.aw .scroll::-webkit-scrollbar{width:10px}.aw .scroll::-webkit-scrollbar-thumb{background:var(--box);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.aw .top,.aw .bottom{position:absolute;left:0;right:0;z-index:2;display:flex;align-items:center;gap:10px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4)}
+.aw .top{top:0;height:60px;padding:0 0 0 16px;border-bottom:1px solid var(--line);cursor:grab}
+.aw .bottom{bottom:0;height:60px;padding:0 14px 0 22px;border-top:1px solid var(--line)}
+.tile{width:34px;height:34px;border-radius:9px;background:var(--tile);color:var(--accent);display:grid;place-items:center;flex:none}
+.ttl{min-width:0;margin-left:2px}.ttl h1{margin:0;font:500 15px "Funnel Sans"}
+.ttl div{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
+.ttl .busy{color:var(--accent)}
+
+.sec{padding:18px 24px 0}
+.sh{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-weight:500;font-size:13.5px}
+.sh svg{color:var(--ink-dim)}
+.sh .f{color:var(--ink-faint);font-weight:400;font-size:12.5px;margin-left:2px}
+.sh .sp+*{font-weight:400}
+.frow{display:flex;gap:8px;align-items:center}
+.field{flex:1;min-width:0;height:34px;display:flex;align-items:center;gap:9px;padding:0 12px 0 13px;border-radius:17px;background:var(--field);box-shadow:inset 0 0 0 1px var(--pill-line)}
+.field.focus{box-shadow:inset 0 0 0 1px var(--accent)}
+.field.bad{box-shadow:inset 0 0 0 1px var(--warn)}
+.field svg{color:var(--ink-faint)}
+.field input{flex:1;min-width:0;border:0;outline:0;background:none;padding:0;font-weight:300}
+.field input::placeholder{color:var(--ink-faint)}
+.field .ok{color:var(--up)}
+.field .star{color:var(--ink-faint);display:grid;place-items:center;width:24px;height:24px;border-radius:12px;margin-right:-6px}
+.field .star:hover{background:var(--pill)}
+.field .star.on svg{color:var(--high);fill:currentColor}
+.mono{font-family:"Roboto Mono",ui-monospace,monospace;font-size:12px}
+.hint{color:var(--ink-faint);font-size:12px;margin:7px 0 0 14px}
+.hint.warn{color:var(--warn)}
+
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px 0 9px;border-radius:14px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #0000000a;font-weight:400;font-size:12.5px;color:var(--ink-dim)}
+.chip svg{color:var(--high);fill:currentColor;width:13px;height:13px}
+.chip.on{background:var(--row-sel);color:var(--accent);font-weight:500;box-shadow:inset 0 0 0 1px var(--accent)}
+.chip .c{color:var(--ink-faint);font-weight:400}
+
+.disk{margin-top:14px}
+.dbar{height:6px;border-radius:3px;background:var(--bar-track);display:flex;overflow:hidden}
+.dbar i{height:100%}.dbar .used{background:var(--bar-paused)}.dbar .this{background:var(--accent);border-radius:0 3px 3px 0}
+.dbar.over .this{background:var(--warn)}
+.dline{display:flex;justify-content:space-between;margin-top:7px;font-size:12.5px;color:var(--ink-faint)}
+.dline b{color:var(--ink);font-weight:500}.dline .w{color:var(--warn);display:flex;align-items:center;gap:6px}
+
+/* files: the Files page's dense tree, inside a hairline card */
+.ftools{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.ftools .sh{margin:0}
+.srch{width:210px;height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:15px;background:var(--field);color:var(--ink-faint);box-shadow:inset 0 0 0 1px var(--pill-line)}
+.srch input{border:0;outline:0;background:none;padding:0;flex:1;min-width:0;font-weight:300;font-size:12.5px}
+.srch input::placeholder{color:var(--ink-faint)}
+.card{border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);background:var(--card);overflow:hidden}
+.head,.row{display:grid;grid-template-columns:minmax(0,1fr) 84px 96px;align-items:center}
+.head{padding:9px 16px 8px;color:var(--ink-faint);font-size:12px;border-bottom:1px solid var(--line)}
+.head span:not(:first-child){text-align:right}
+.head .all{display:flex;align-items:center;gap:8px;cursor:pointer}
+.row{height:36px;padding:0 16px;border-bottom:1px solid var(--line-soft);cursor:default}
+.row:last-child{border-bottom:0}
+.row:hover{background:var(--row-hover)}
+.row .left{display:flex;align-items:center;gap:8px;min-width:0;padding-left:calc(var(--d)*22px)}
+.row .meta{text-align:right;color:var(--ink-faint);font-size:12.5px;font-variant-numeric:tabular-nums}
+.row.fold .nm{font-weight:500}
+.row.off .nm,.row.off .meta{color:var(--ink-faint)}
+.nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chk{width:16px;height:16px;border-radius:5px;display:grid;place-items:center;flex:none;box-shadow:inset 0 0 0 1.5px var(--box);cursor:pointer}
+.chk.on,.chk.part{background:var(--accent);box-shadow:none;color:#fff}
+.chk svg{width:12px;height:12px;stroke-width:2.6}
+.chev{width:18px;height:18px;display:grid;place-items:center;color:var(--ink-faint);flex:none;cursor:pointer}
+.chev svg{width:14px;height:14px}.chev.none{cursor:default}
+.fi{width:18px;height:18px;flex:none;display:block}
+[data-theme=dark] .fi path[fill='#FFFFFF']{fill:#E6E6EA}
+.prio{justify-self:end;display:flex;align-items:center;gap:3px;height:24px;padding:0 6px 0 9px;margin-right:-6px;border-radius:12px;font-size:12.5px;color:var(--ink-faint)}
+.prio svg{width:12px;height:12px;opacity:.7}
+.prio:hover{background:var(--field);color:var(--ink)}
+.prio.hi{color:var(--high);font-weight:500}
+.prio.skip{opacity:.6}
+
+/* states in place of the file list */
+.wait{padding:18px 18px 16px}
+.wait .l{display:flex;align-items:center;gap:10px;font-weight:400}
+.wait .l svg{color:var(--accent)}
+.wait p{margin:6px 0 0 27px;color:var(--ink-faint);line-height:1.5;font-size:12.5px}
+.indet{height:4px;border-radius:2px;background:var(--bar-track);overflow:hidden;margin:14px 0 4px 27px;position:relative}
+.indet i{position:absolute;top:0;bottom:0;width:30%;border-radius:2px;background:var(--bar-down);animation:ind 1.6s ease-in-out infinite}
+@keyframes ind{from{left:-30%}to{left:100%}}
+.ghost-row{height:36px;display:flex;align-items:center;gap:10px;padding:0 16px;border-top:1px solid var(--line-soft)}
+.ghost-row i{display:block;height:8px;border-radius:4px;background:var(--bar-track)}
+@media (prefers-reduced-motion:reduce){.indet i{animation:none;left:0;width:100%;opacity:.35}}
+.drop{display:flex;flex-direction:column;align-items:center;gap:9px;padding:46px 24px 44px;text-align:center;border-radius:10px;border:1.5px dashed var(--box);color:var(--ink-faint)}
+.drop.hot{border-color:var(--accent);background:var(--row-sel);color:var(--accent)}
+.drop .ic{width:46px;height:46px;border-radius:12px;background:var(--field);display:grid;place-items:center;margin-bottom:2px}
+.drop h2{margin:0;font:500 14px "Funnel Sans";color:var(--ink)}.drop p{margin:0;max-width:360px;line-height:1.5}
+.banner{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:10px;background:var(--row-sel);margin-top:2px}
+.banner .ic{color:var(--accent);margin-top:1px}
+.banner b{font-weight:500}.banner p{margin:3px 0 10px;color:var(--ink-dim);line-height:1.45}
+.banner .acts{display:flex;gap:8px}
+.opts{display:flex;align-items:center;gap:9px;font-weight:400;cursor:pointer;user-select:none}
+.opts .f{color:var(--ink-faint);font-weight:300}
+.toast{position:absolute;left:50%;bottom:76px;transform:translateX(-50%);z-index:6;padding:8px 14px;border-radius:17px;background:var(--ink);color:var(--surface);font-weight:400;font-size:12.5px;box-shadow:var(--pill-shadow);white-space:nowrap}
+.size{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;cursor:nwse-resize;z-index:3}
+</style></head><body>
+<div class="picker">
+ <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+ <div class="seg" id="scn"><button data-s="empty">From Add, empty</button><button data-s="magnet">Magnet, getting files</button><button data-s="ready" class="on">From Add, ready</button><button data-s="handoff">Handed over</button><button data-s="space">Not enough space</button><button data-s="dupe">Already added</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+<div class="desk" id="desk"></div>
+<script>
+// Icons: copied unchanged from crates/membrane-app/ui/src/lib/icons.ts.
+const P={"alert": "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z", "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5", "arrow-right-long": "M5 12h14M13.5 6.5L19 12l-5.5 5.5", "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5", "chart": "M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3", "check": "M5.5 12.5l4.5 4.5 8.5-9.5", "chevron-down": "M6 9.5l6 6 6-6", "chevron-right": "M9.5 6l6 6-6 6", "close": "M6 6l12 12M18 6L6 18", "dash": "M7 12h10", "download": "M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3", "file": "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5", "file-plus": "M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6", "folder": "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", "gear": "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01", "link": "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", "list": "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10", "pause": "M8.5 5.5v13M15.5 5.5v13", "people": "M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8", "play": "M8 5.5v13l10.5-6.5z", "plus": "M12 5v14M5 12h14", "search": "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5", "sort": "M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3", "star": "M12 4.5l2.35 4.75 5.25.77-3.8 3.7.9 5.23L12 16.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.77z", "window-max": "M6.5 6.5h11v11h-11z", "window-min": "M6 12h12"};
+const ic=(n,s=17,x="")=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px" ${x}><path d="${P[n]}"/></svg>`;
+const FI={
+ folder:`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`,
+ folderOpen:`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M3.6 8h15.4l-1.9 8.5H1.5z" fill="#FFCB4C"/></svg>`,
+ doc:(c,t)=>`<svg viewBox="0 0 20 20" class="fi"><path d="M4 1.5h8l4 4V18.5H4z" fill="#FFFFFF" stroke="#B9BCC4"/><path d="M12 1.5v4h4" fill="#E9EAEE" stroke="#B9BCC4"/>${c?`<rect x="2" y="10" width="11" height="7" rx="1.2" fill="${c}"/><text x="7.5" y="15.3" font-size="5" font-family="Segoe UI,Arial" font-weight="700" fill="#fff" text-anchor="middle">${t}</text>`:`<path d="M6.5 9h7M6.5 11.5h7M6.5 14h5" stroke="#9A9DA6"/>`}</svg>`,
+ img:`<svg viewBox="0 0 20 20" class="fi"><path d="M4 1.5h8l4 4V18.5H4z" fill="#FFFFFF" stroke="#B9BCC4"/><path d="M12 1.5v4h4" fill="#E9EAEE" stroke="#B9BCC4"/><rect x="5.5" y="8.5" width="9" height="7" rx="1.3" fill="#2E9E6B"/><path d="M6.5 14.5l2.5-3 2 2 1.2-1.3 1.8 2.3z" fill="#fff"/></svg>`};
+const fileIcon=n=>{const e=n.split(".").pop();return e==="tar"?FI.doc("#5B6B8C","TAR"):e==="parquet"?FI.doc("#2F7D9E","PQ"):e==="png"||e==="jpg"?FI.img:FI.doc()};
+
+// A made-up torrent.
+const NAME="Mirelle-Open-Dataset-v4";
+const mk=()=>[
+ {id:"root",f:1,d:0,n:NAME,open:1},
+ {d:1,n:"images-train.tar",b:24.2e9,par:"root"},
+ {d:1,n:"images-val.tar",b:5.9e9,par:"root"},
+ {d:1,n:"labels.parquet",b:820e6,par:"root"},
+ {id:"pv",f:1,d:1,n:"previews",open:0,par:"root"},
+ {d:2,n:"grid-0001.png",b:21e6,par:"pv",off:1},
+ {d:2,n:"grid-0002.png",b:22e6,par:"pv",off:1},
+ {d:2,n:"grid-0003.png",b:21e6,par:"pv",off:1},
+ {d:1,n:"README.md",b:12e3,par:"root"},
+ {d:1,n:"LICENSE.txt",b:4e3,par:"root"}];
+const FOLDERS=[{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212e9,disk:465e9,c:3},{n:"OS images",p:"D:\\Downloads\\OS images",free:212e9,disk:465e9,c:2},{n:"Audio",p:"E:\\Media\\Audio",free:18.4e9,disk:931e9,c:5},{n:"Video",p:"E:\\Media\\Video",free:18.4e9,disk:931e9,c:3}];
+const S={t:"light",scn:"ready",tree:mk(),folder:0,starred:true,start:true,q:"",src:"",focus:false,hot:false,toast:null};
+const gb=b=>b>=1e9?(b/1e9).toFixed(1)+" GB":b>=1e6?Math.round(b/1e6)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
+const kids=id=>S.tree.filter(x=>x.par===id);
+const leaves=id=>kids(id).flatMap(x=>x.f?leaves(x.id):[x]);
+const fstate=id=>{const l=leaves(id),on=l.filter(x=>!x.off).length;return on===0?"off":on===l.length?"on":"part"};
+const fsize=id=>leaves(id).reduce((a,x)=>a+x.b,0);
+const allFiles=()=>S.tree.filter(x=>!x.f);
+const selBytes=()=>allFiles().filter(x=>!x.off).reduce((a,x)=>a+x.b,0);
+const visible=x=>{let p=x.par;while(p){const f=S.tree.find(y=>y.id===p);if(!f.open)return false;p=f.par}return true};
+const chk=st=>`<span class="chk ${st}">${st==="on"?ic("check",12):st==="part"?ic("dash",12):""}</span>`;
+
+function treeRows(){const q=S.q.toLowerCase();
+ const rows=q?allFiles().filter(x=>x.n.toLowerCase().includes(q)).map(x=>({...x,d:0})):S.tree.filter(visible);
+ if(!rows.length)return `<div class="row"><span class="nm" style="color:var(--ink-faint)">No file matches “${S.q}”</span></div>`;
+ return rows.map(x=>{const i=S.tree.indexOf(S.tree.find(y=>y.n===x.n&&y.par===x.par));
+  if(x.f){const st=fstate(x.id);return `<div class="row fold ${st==="off"?"off":""}" style="--d:${x.d}"><span class="left"><span class="chev" data-tog="${x.id}">${ic(x.open?"chevron-down":"chevron-right",14)}</span><span data-chk="${i}">${chk(st)}</span>${x.open?FI.folderOpen:FI.folder}<span class="nm">${x.n}</span></span><span class="meta">${gb(fsize(x.id))}</span><span></span></div>`}
+  return `<div class="row ${x.off?"off":""}" style="--d:${x.d}"><span class="left"><span class="chev none"></span><span data-chk="${i}">${chk(x.off?"":"on")}</span>${fileIcon(x.n)}<span class="nm">${x.n}</span></span><span class="meta">${gb(x.b)}</span>
+   <button class="prio ${x.off?"skip":x.hi?"hi":""}" data-prio="${i}" ${x.off?"disabled":""}>${x.off?"Skip":x.hi?"High":"Normal"}${x.off?"":ic("chevron-down",12)}</button></div>`}).join("")}
+
+const WHAT={
+ empty:"<b>Opened from the Add button.</b> A floating window of its own, 760 × 640 (min 640 × 520, resizable, size remembered), centred on the main window. It is a real window, so it can sit beside the main window and two can be open at once. Paste a magnet link (it is read from the clipboard if one is there) or pick a .torrent file; dropping a .torrent anywhere on the window works too. Type “magnet” in the field or press Browse to go on.",
+ magnet:"<b>Magnet link, file list on its way.</b> The name comes from the link. Save to works straight away. While peers send the file list, the files card waits with a quiet bar; Add torrent is already on, and files can be skipped later on the Files page.",
+ ready:"<b>Ready.</b> Same 36 px tree, checkboxes and priority button as the Files page, inside a hairline card. Starred save folders are one click away; the disk bar shows what this torrent takes of the free space. Start right away and the buttons live in the glass bottom bar. Try the checkboxes, folders, priority, search and folder chips.",
+ handoff:"<b>Handed over by the system or a browser.</b> No “Magnet link or .torrent file” row: the window opens straight on Save to. Everything else is the same.",
+ space:"<b>Not enough space.</b> The part this torrent takes turns orange and a line says by how much it is over. Add torrent still works (space may be freed before it fills), but the button says so.",
+ dupe:"<b>Already in the list.</b> The same torrent was added before, so there is nothing to choose: a banner offers Show in list and Add trackers (only the ones it doesn't have yet). Add torrent is off."};
+
+function render(){document.documentElement.dataset.theme=S.t;
+ document.querySelectorAll("#thm button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.t));
+ document.querySelectorAll("#scn button").forEach(b=>b.classList.toggle("on",b.dataset.s===S.scn));
+ document.getElementById("what").innerHTML=WHAT[S.scn];
+ const sc=S.scn,fromAdd=sc!=="handoff",has=sc!=="empty"&&sc!=="dupe",files=sc==="ready"||sc==="handoff"||sc==="space";
+ const F=FOLDERS[S.folder],sel=selBytes(),tot=allFiles().reduce((a,x)=>a+x.b,0),nOn=allFiles().filter(x=>!x.off).length;
+ const free=F.free,over=sel>free,drv=F.p[0]+":";
+ const src=sc==="empty"?S.src:sc==="magnet"||sc==="dupe"?"magnet:?xt=urn:btih:7c41e09b5d2f8a63c1e0b8f44d0e2a91c6b37d55&dn=Mirelle-Open-Dataset-v4":"D:\\Downloads\\Mirelle-Open-Dataset-v4.torrent";
+ const sub=sc==="empty"?"Magnet link or .torrent file":sc==="magnet"?`${NAME} · <span class="busy">getting the file list…</span>`:sc==="dupe"?`${NAME} · 31.0 GB · 9 files`:`${NAME} · ${gb(tot)} · ${allFiles().length} files`;
+
+ const srcSec=fromAdd?`<div class="sec"><div class="sh">${ic("link",16)}Magnet link or .torrent file</div>
+  <div class="frow"><div class="field ${S.focus||sc==="empty"?"focus":""}">${ic(src.startsWith("magnet")||sc==="empty"?"link":"file",16)}<input id="src" class="${sc!=="empty"?"mono":""}" placeholder="Paste a magnet link, or a .torrent file’s path" value="${src.replace(/"/g,"&quot;")}">${sc!=="empty"?`<span class="ok">${ic("check",16)}</span>`:""}</div>
+  <button class="pill" data-act="browse">${ic("folder",16)}Browse…</button></div></div>`:"";
+
+ const saveSec=has?`<div class="sec"><div class="sh">${ic("folder",16)}Save to</div>
+  <div class="frow"><div class="field">${ic("folder",16)}<input value="${F.p}" readonly><button class="star ${S.starred?"on":""}" data-act="star" title="${S.starred?"Unstar":"Star"} this folder">${ic("star",15)}</button></div>
+  <button class="pill" data-act="change">${ic("open",16)}Change…</button></div>
+  <div class="chips">${FOLDERS.map((f,i)=>`<button class="chip ${S.folder===i?"on":""}" data-folder="${i}">${ic("star",13)}${f.n}</button>`).join("")}</div>
+  ${sc==="magnet"?"":`<div class="disk"><div class="dbar ${over?"over":""}"><i class="used" style="width:${(1-free/F.disk)*100}%"></i><i class="this" style="width:${Math.min(free,sel)/F.disk*100}%"></i></div>
+  <div class="dline">${over?`<span class="w">${ic("alert",14)}${gb(sel-free)} more than is free on ${drv} Skip files or pick another folder.</span>`:`<span><b>${gb(sel)}</b> for this torrent</span>`}<span><b>${gb(free)}</b> free on ${drv}</span></div></div>`}</div>`:"";
+
+ const fileSec=files?`<div class="sec" style="padding-bottom:20px"><div class="ftools"><div class="sh">${ic("file",16)}Files<span class="f">${nOn} of ${allFiles().length} · ${gb(sel)}</span></div><div class="sp"></div>
+   <label class="srch">${ic("search",15)}<input id="q" placeholder="Search files" value="${S.q}"></label></div>
+  <div class="card"><div class="head"><span class="all" data-act="all">${chk(nOn===allFiles().length?"on":nOn?"part":"")}Name</span><span>Size</span><span>Priority</span></div>${treeRows()}</div></div>`
+ :sc==="magnet"?`<div class="sec" style="padding-bottom:20px"><div class="sh">${ic("file",16)}Files</div>
+  <div class="card"><div class="wait"><div class="l">${ic("people",17)}Asking 4 peers for the file list…</div><div class="indet"><i></i></div>
+   <p>You can add it now: every file is downloaded, and you can skip files later on the Files page.</p></div>
+   ${[62,48,55].map(w=>`<div class="ghost-row"><i style="width:16px"></i><i style="width:${w}%"></i><span class="sp"></span><i style="width:44px"></i></div>`).join("")}</div></div>`
+ :sc==="empty"?`<div class="sec"><div class="drop ${S.hot?"hot":""}" data-act="browse"><div class="ic">${ic("download",22)}</div><h2>Drop a .torrent file here</h2><p>or paste a magnet link above. The file list and the space it needs show up here.</p></div></div>`
+ :`<div class="sec"><div class="banner"><span class="ic">${ic("info",18)}</span><div><b>Already in your list</b><p>${NAME} was added on 12 Dec and is 63% done. This link has 2 trackers the torrent doesn’t have yet.</p>
+   <div class="acts"><button class="pill sm" data-act="show">${ic("arrow-right-long",14)}Show in list</button><button class="pill sm" data-act="trk">${ic("plus",14)}Add 2 trackers</button></div></div></div></div>`;
+
+ const addOff=sc==="empty"||sc==="dupe";
+ document.getElementById("desk").innerHTML=`
+ <div class="mainwin">
+  <aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+   <div class="nav"><div class="on">${ic("list")}All torrents<span class="n">15</span></div><div>${ic("arrow-down-long")}Downloading<span class="n">7</span></div><div>${ic("arrow-up-long")}Seeding<span class="n">5</span></div><div>${ic("pause")}Paused<span class="n">2</span></div><div>${ic("check")}Completed<span class="n">6</span></div></div>
+   <div class="div"></div><div class="nav"><div>${ic("file-plus")}Create torrent</div><div>${ic("chart")}Statistics</div></div>
+   <div class="grow"></div><div class="nav"><div>${ic("gear")}Settings</div></div></aside>
+  <div class="list"><div class="ltop"><h1>All torrents <span class="c">15</span></h1><div class="sp"></div>
+   <span class="pill">${ic("sort",16)}Sort</span><span class="pill">${ic("search",16)}Search</span><span class="pill accent">${ic("plus",16)}Add</span>
+   <div class="caps"><button>${ic("window-min")}</button><button>${ic("window-max")}</button><button>${ic("close")}</button></div></div>
+   ${[["Moonforge OS 25.04 desktop amd64.iso","↓ 8.4 MB/s · 3 min left · 4.2 GB",63,"--bar-down"],["Starfall Field Recordings","Seeding · 1.1 MB/s",100,"--bar-done"],["Kestrel Engine sample assets","Paused · 2.8 GB",41,"--bar-paused"],["Lumen Archive 2019–2024","↓ 2.1 MB/s · 1 h left · 11.6 GB",22,"--bar-down"],["Harbor Night timelapse","Waiting in queue",0,"--bar-paused"],["Tidewater talks, season 2","Seeding · 240 KB/s",100,"--bar-done"],["Driftwood Sessions Vol. 3","Done",100,"--bar-done"],["Quillmere public-domain scans","↓ 640 KB/s · 41 min left",52,"--bar-down"],["Cobalt Ridge 3D scans","Seeding",100,"--bar-done"],["Northwind mirror, weekly","Paused",77,"--bar-paused"]].map(([n,m,p,c])=>`<div class="lrow"><div class="l1"><b>${n}</b><span>${m}</span><span style="width:36px;text-align:right">${p}%</span></div><div class="lbar"><i style="width:${p}%;--c:var(${c})"></i></div></div>`).join("")}
+  </div></div>
+ <div class="aw" role="dialog" aria-label="Add torrent">
+  <div class="scroll">${S.scn==="dupe"?srcSec+fileSec:srcSec+saveSec+fileSec}</div>
+  <div class="top"><span class="tile">${ic("download",18)}</span><div class="ttl"><h1>Add torrent</h1><div>${sub}</div></div><div class="sp"></div>
+   <div class="caps"><button class="x" data-act="cancel" title="Close">${ic("close")}</button></div></div>
+  <div class="bottom">${S.scn==="dupe"?`<span style="color:var(--ink-faint)">Nothing to add</span>`:`<label class="opts" data-act="start">${chk(S.start?"on":"")}${ic("play",14)}Start right away</label>`}<div class="sp"></div>
+   <button class="pill ghost" data-act="cancel">${ic("close",15)}Cancel</button>
+   <button class="pill accent" data-act="add" ${addOff?"disabled":""}>${ic(over&&files?"alert":"plus",16)}${over&&files?"Add anyway":"Add torrent"}</button></div>
+  ${S.toast?`<div class="toast">${S.toast}</div>`:""}
+ </div>
+`;
+ const q=document.getElementById("q");if(q){q.oninput=()=>{S.q=q.value;const p=q.selectionStart;render();const n=document.getElementById("q");n.focus();n.setSelectionRange(p,p)}}
+ const s=document.getElementById("src");if(s&&S.scn==="empty"){s.oninput=()=>{S.src=s.value;if(/^magnet/i.test(s.value)){S.scn="magnet";render();setTimeout(()=>{if(S.scn==="magnet"){S.scn="ready";render()}},4000)}}}
+}
+function toast(m){S.toast=m;render();clearTimeout(toast.t);toast.t=setTimeout(()=>{S.toast=null;render()},1800)}
+function setAll(id,off){leaves(id).forEach(x=>x.off=off)}
+document.addEventListener("click",e=>{const g=s=>e.target.closest(s);let x;
+ if(x=g("[data-t]"))S.t=x.dataset.t;
+ else if(x=g("[data-s]")){S.scn=x.dataset.s;S.tree=mk();S.q="";S.src="";S.folder=S.scn==="space"?2:0;S.starred=true}
+ else if(x=g("[data-tog]")){const f=S.tree.find(y=>y.id===x.dataset.tog);f.open=!f.open}
+ else if(x=g("[data-chk]")){const it=S.tree[+x.dataset.chk];if(it.f)setAll(it.id,fstate(it.id)!=="off");else it.off=!it.off}
+ else if(x=g("[data-prio]")){const it=S.tree[+x.dataset.prio];it.hi=!it.hi}
+ else if(x=g("[data-folder]")){S.folder=+x.dataset.folder;S.starred=true}
+ else if(x=g("[data-act]")){const a=x.dataset.act;
+  if(a==="browse"&&S.scn==="empty"){S.scn="ready"}
+  else if(a==="browse"||a==="change"){toast("Opens the system file picker");return}
+  else if(a==="star")S.starred=!S.starred;
+  else if(a==="all"){const any=allFiles().some(y=>!y.off);allFiles().forEach(y=>y.off=any)}
+  else if(a==="start")S.start=!S.start;
+  else if(a==="add"){toast(S.start?"Added and started · the window closes":"Added paused · the window closes");return}
+  else if(a==="cancel"){toast("The window closes, nothing is added");return}
+  else if(a==="show"){toast("Main window comes forward with the torrent selected");return}
+  else if(a==="trk"){toast("2 trackers added · the window closes");return}
+  else return}
+ else return;
+ render()});
+document.addEventListener("dragover",e=>{if(S.scn==="empty"){e.preventDefault();if(!S.hot){S.hot=true;render()}}});
+document.addEventListener("drop",e=>{e.preventDefault();S.hot=false;if(S.scn==="empty"){S.scn="ready";render()}});
+render();
+</script></body></html>
