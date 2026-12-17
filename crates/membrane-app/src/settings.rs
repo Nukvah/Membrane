@@ -315,6 +315,8 @@ pub struct AppOptions {
     pub short_file_names: bool,
     /// Width of the details panel on the right, in logical px (scales with the interface).
     pub inspector_width: f32,
+    /// How far back the Info page's speed chart goes, in seconds (60, 300 or 900).
+    pub speed_span: u32,
 }
 
 impl Default for AppOptions {
@@ -327,6 +329,7 @@ impl Default for AppOptions {
             interface_size: 0,
             short_file_names: true,
             inspector_width: 400.0,
+            speed_span: 60,
         }
     }
 }

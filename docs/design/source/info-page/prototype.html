@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<title>Membrane: Info page</title>
+<title>Membrane: Info page and Piece map</title>
 <style>
 @font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
 @font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
@@ -130,10 +130,33 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .sec h3 span{color:var(--ink-faint);font-weight:400;font-size:12.5px}
 .sec h3 .r{margin-left:auto;display:flex;gap:16px}
 .split{display:grid;grid-template-columns:1.4fr 1fr;gap:36px}
-.swarm{position:relative;height:120px;border-radius:10px;background:var(--field);overflow:hidden;display:grid;place-items:center}
-.swarm svg{position:absolute;inset:10px;width:calc(100% - 20px);height:calc(100% - 20px)}
-.swarm .ph{position:relative;padding:4px 10px;border-radius:10px;background:var(--surface);color:var(--ink-faint);font-size:12px;box-shadow:var(--pill-shadow)}
-.chart{height:120px;width:100%;display:block}
+/* Info card: a live, scaled-down piece map */
+.pcard{position:relative;display:grid;grid-template-columns:repeat(42,1fr);gap:1px;width:100%;padding:8px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;text-align:left}
+.pcard:hover,.pcard.hov{box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow)}
+.pcard i{aspect-ratio:1;border-radius:1.5px;background:color-mix(in srgb,var(--bar-done) var(--f,0%),var(--bar-track))}
+.pcard i.f{background:var(--bar-down);animation:arr 1.6s ease-in-out infinite;animation-delay:var(--dl,0s)}
+@keyframes arr{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.pcard i.f,.grid i.f{animation:none}}
+.pcard .go{position:absolute;right:8px;bottom:8px;display:flex;align-items:center;gap:5px;height:26px;padding:0 10px 0 11px;border-radius:13px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-size:12px;font-weight:500;opacity:0;transition:opacity .15s}
+.pcard:hover .go,.pcard.hov .go{opacity:1}
+/* Piece map page: every piece, grouped by file */
+.pm .page{padding:18px 24px 40px}
+.pm .sum{padding:0 0 6px}
+.pm .legend2{margin-left:auto;display:flex;gap:14px;color:var(--ink-faint);font-size:12px}
+.pm .legend2 i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.file{padding:14px 0 0}
+.file .fh{display:flex;align-items:baseline;gap:10px;margin-bottom:8px;font-size:13px}
+.file .fh .nm{font-weight:400}.file .fh .m{color:var(--ink-faint);font-size:12.5px}.file .fh .pc{margin-left:auto;color:var(--ink-faint);font-size:12.5px}
+.file.skip .fh .nm{color:var(--ink-faint)}
+.grid{position:relative;display:flex;flex-wrap:wrap;gap:2px}
+.grid i{width:10px;height:10px;border-radius:2px;background:var(--bar-track)}
+.grid i.h{background:var(--bar-done)}.grid i.f{background:var(--bar-down);animation:arr 1.6s ease-in-out infinite;animation-delay:var(--dl,0s)}
+.grid i.s{background:repeating-linear-gradient(135deg,var(--bar-track) 0 2px,transparent 2px 4px)}
+.grid i.r{background:var(--warn)}
+.grid i.hov{outline:1.5px solid var(--ink);outline-offset:1px;position:relative;z-index:1}
+.ptip{position:absolute;z-index:3;padding:8px 11px;border-radius:9px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-size:12px;white-space:nowrap;pointer-events:none}
+.ptip b{font-weight:500}.ptip div{color:var(--ink-faint);margin-top:2px}
+.chart{height:132px;width:100%;display:block}
 .pcs{display:grid;grid-template-columns:repeat(100,1fr);gap:2px}
 .pcs i{height:10px;border-radius:2px;background:var(--bar-track)}
 .pcs i.h{background:var(--bar-done)}.pcs i.f{background:var(--bar-down)}.pcs i.p{background:color-mix(in srgb,var(--bar-done) 40%,var(--bar-track))}
@@ -160,46 +183,67 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .pnote i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 .pnote .r{margin-left:auto}
 </style></head><body>
-<div class="picker"><div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div></div>
+<div class="picker"><div class="seg" id="vw"><button data-v="info" class="on">Info</button><button data-v="pmap">Piece map</button></div><div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div></div>
 <div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
 <div class="win" id="win"></div>
 <script>
-const P={search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",check:"M5.5 12.5l4.5 4.5 8.5-9.5",larr:"M19 12H5M10.5 6.5L5 12l5.5 5.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upa:"M12 19V5M6.5 10.5L12 5l5.5 5.5",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8",chevd:"M6 9.5l6 6 6-6"};
+const P={search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",check:"M5.5 12.5l4.5 4.5 8.5-9.5",larr:"M19 12H5M10.5 6.5L5 12l5.5 5.5",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upa:"M12 19V5M6.5 10.5L12 5l5.5 5.5",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8",chevd:"M6 9.5l6 6 6-6"};
 const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
 
-const S={t:"light",o:"a",p:"s2"};
+const H=location.hash;const S={t:"light",o:"a",p:"s2",hov:H.includes("hover"),v:H.includes("map")?"pmap":"info"};
 function chart(){let d="",u="",pts=[],up=[];for(let i=0;i<=120;i++){const x=i/120*800;const y=120-(60+38*Math.sin(i/9)+14*Math.sin(i/3.3)+18/(1+Math.exp(-(i-90)/4)))*0.95;pts.push([x,Math.max(8,y)]);up.push([x,120-(12+6*Math.sin(i/5))])}
  d=pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join("");u=up.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join("");
- return `<svg class="chart" viewBox="0 0 800 120" preserveAspectRatio="none"><path d="${d}L800 120L0 120Z" fill="var(--bar-down)" opacity=".10"/><path d="${d}" fill="none" stroke="var(--bar-down)" stroke-width="1.8" vector-effect="non-scaling-stroke"/><path d="${u}" fill="none" stroke="var(--up)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`}
+ return `<svg class="chart" viewBox="0 0 800 120" preserveAspectRatio="none" style="height:132px"><path d="${d}L800 120L0 120Z" fill="var(--bar-down)" opacity=".10"/><path d="${d}" fill="none" stroke="var(--bar-down)" stroke-width="1.8" vector-effect="non-scaling-stroke"/><path d="${u}" fill="none" stroke="var(--up)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`}
 // 2,016 pieces in runs, the way they arrive: a solid start, then stretches with gaps.
-function runs(){const N=2016,st=new Uint8Array(N);let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+function pieceStates(){const N=2016,st=new Uint8Array(N);let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
  let i=0;while(i<N){const head=i<700;const len=Math.floor(head?60+rnd()*200:6+rnd()*40);const v=i===0||head?(rnd()<.93?1:0):(rnd()<.45?1:0);for(let k=i;k<Math.min(N,i+len);k++)st[k]=v;i+=len}
  [1012,1013,1014,1290,1291,1530,1531,1532,1533,1820,1821,1960].forEach(k=>{for(let j=0;j<6;j++)st[k+j]=2});
+ return st}
+function runs(){const N=2016,st=pieceStates();
  const out=[];let s0=0;for(let k=1;k<=N;k++){if(k===N||st[k]!==st[s0]){out.push([s0,k-s0,st[s0]]);s0=k}}return out}
 function pbar(){return `<svg class="pstripes" viewBox="0 0 2016 10" preserveAspectRatio="none">${runs().filter(r=>r[2]).map(([x,w,v])=>`<rect x="${x}" width="${w}" height="10" fill="${v===2?"var(--bar-down)":"var(--bar-done)"}"/>`).join("")}</svg>`}
-function swarm(){let d="";let seed=3;const r=()=>(seed=(seed*16807)%2147483647)/2147483647;
- for(let y=0;y<9;y++)for(let x=0;x<26;x++){const land=Math.sin(x*.55)+Math.cos(y*.9+x*.2)>.1;d+=`<circle cx="${x*15+8}" cy="${y*13+8}" r="1.6" fill="var(--box)" opacity="${land?.55:.18}"/>`}
- [[60,34],[150,42],[170,30],[95,70],[300,52],[250,92],[160,55]].forEach(([x,y],i)=>{d+=`<circle cx="${x}" cy="${y}" r="${4+i%3}" fill="var(--bar-down)" opacity=".25"/><circle cx="${x}" cy="${y}" r="2.6" fill="var(--bar-down)"/>`});
- return `<svg viewBox="0 0 392 120" preserveAspectRatio="xMidYMid meet">${d}</svg>`}
+// Info card: the piece map scaled to a fixed 42 × 16 grid, so it looks the same for any
+// torrent. Each square is a stretch of pieces (here 3) and fills green as they arrive; a square
+// with a piece arriving now is blue and breathes. It updates live. Click opens the Piece map page.
+function pcard(){const st=pieceStates(),n=42*16,per=st.length/n;let h="";
+ for(let q=0;q<n;q++){const a=Math.floor(q*per),b=Math.floor((q+1)*per);let have=0,f=0;for(let k=a;k<b;k++){if(st[k]===1)have++;if(st[k]===2)f=1}
+  h+=f?`<i class="f" style="--dl:${(q%7)*.23}s"></i>`:`<i style="--f:${Math.round(have/(b-a)*100)}%"></i>`}
+ return `<button class="pcard${S.hov?" hov":""}" data-v="pmap" title="Open the piece map">${h}<span class="go">All pieces ${ic("rarr",13)}</span></button>`}
+// The torrent's files, in order: name, pieces.
+const FILES=[["Lecture 01.mkv",190],["Lecture 02.mkv",210],["Lecture 03.mkv",205],["Lecture 04.mkv",198],["Lecture 05.mkv",215],["Lecture 06.mkv",200],["Lecture 07.mkv",188],["Lecture 08.mkv",207],["Lecture 09.mkv",196],["Lecture 10.mkv",193],["Slides.pdf",14,1]];
+// availability of a missing piece: how many connected peers have it
+const avail=k=>{const v=Math.abs(Math.sin(k*7.13)*1e4)%1;return v<.12?1:v<.5?2:3};
+function pmPage(){const st=pieceStates();let k0=0,out="",hov=S.hov?1013:-1;
+ FILES.forEach(([nm,n,skip])=>{let g="",have=0;for(let k=k0;k<k0+n;k++){const v=st[k];if(v===1)have++;
+   let c=skip?"s":v===1?"h":v===2?"f":"";if(!skip&&v===0&&avail(k)===1)c="r";
+   g+=`<i class="${c}${k===hov?" hov":""}"${v===2?` style="--dl:${(k%7)*.23}s"`:""}></i>`}
+  let tip="";if(hov>=k0&&hov<k0+n){const i=hov-k0,c=i%85,r=Math.floor(i/85);tip=`<div class="ptip" style="left:${c*12-20}px;top:${r*12+18}px"><b>Piece 1,014</b> · arriving now from 2 peers<div>${nm} · 7 of 10 peers have it · 2 MB</div></div>`}
+  const mb=n*2,pct=skip?"Skipped":Math.round(have/n*100)+"%";
+  out+=`<div class="file${skip?" skip":""}"><div class="fh"><span class="nm">${nm}</span><span class="m">${mb>=1000?(mb/1000).toFixed(1)+" GB":mb+" MB"} · ${n} pieces</span><span class="pc">${pct}</span></div><div class="grid">${g}${tip}</div></div>`;k0+=n});
+ const leg=`<span><i style="background:var(--bar-done)"></i>Have</span><span><i style="background:var(--bar-down)"></i>Arriving now</span><span><i style="background:var(--warn)"></i>Rare, on 1 peer</span><span><i style="background:var(--bar-track)"></i>Missing</span><span><i style="background:repeating-linear-gradient(135deg,var(--bar-track) 0 2px,transparent 2px 4px)"></i>Skipped</span>`;
+ return `<div class="main pm"><div class="scroll"><div class="page"><div class="sum"><b>1,248 of 2,016 pieces</b><span class="f">2 MB each · 36 arriving now · 85 rare · 1 file skipped</span><span class="legend2">${leg}</span></div>${out}</div></div>
+ <div class="top"><button class="pill round" title="Back" data-v="info">${ic("larr")}</button><div class="ttl"><h1>Piece map</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div>
+  <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div></div>`}
 function pieces(){let h="";for(let i=0;i<300;i++){const r=Math.sin(i*12.9898)*43758.5453%1;const v=Math.abs(r);h+=`<i class="${i<170||v<.25?"h":v<.33?"f":v<.45?"p":""}"></i>`}return `<div class="pcs">${h}</div>`}
-const KV=[["Size","4.2 GB · 11 files, 1 skipped"],["Uploaded","310 MB"],["Ratio","0.12"],["Peers","12 connected of 42"],["Availability","3.4 copies"],["Pieces","1,248 of 2,016 · 2 MB each"],["Added","14 Dec 2026, 21:40"],["Completed","–"],["Save to",'D:\\Downloads<button class="lnk">Open</button>'],["Private","No"],["Info hash",'<span class="mono">8f3a…c41e</span><button class="lnk">Copy</button>']];
+const KV=[["Size","4.2 GB · 11 files, 1 skipped"],["Uploaded","310 MB"],["Ratio","0.12"],["Peers","10 connected of 42"],["Availability","3.4 copies"],["Pieces","1,248 of 2,016 · 2 MB each"],["Added","14 Dec 2026, 21:40"],["Completed","–"],["Save to",'D:\\Downloads<button class="lnk">Open</button>'],["Private","No"],["Info hash",'<span class="mono">8f3a…c41e</span><button class="lnk">Copy</button>']];
 function render(){document.documentElement.dataset.theme=S.t;document.querySelectorAll("#thm button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.t));document.querySelectorAll("#opt button").forEach(b=>b.classList.toggle("on",b.dataset.o===S.o));document.querySelectorAll("#pst button").forEach(b=>b.classList.toggle("on",b.dataset.p===S.p));
- document.getElementById("what").innerHTML="<b>Pieces bar.</b> One bar; every piece you have is a green stripe at its place in the torrent, pieces arriving now are blue.";
+ document.getElementById("what").innerHTML=S.v==="info"?"<b>Info.</b> The Piece map card is the whole torrent scaled to a fixed grid, filling live. Click it for every piece.":"<b>Piece map.</b> Every piece, one square each, under its file. Missing pieces only one connected peer has are orange.";
+ document.querySelectorAll("#vw button").forEach(b=>b.classList.toggle("on",b.dataset.v===S.v));
  const kv=`<div class="sec"><h3>Details</h3><dl class="kv" style="margin:0">${KV.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>`;
  document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
   <div class="nav"><button class="on">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dn")}Downloading<span class="n">7</span></button><button>${ic("upa")}Seeding<span class="n">5</span></button><button>${ic("pause")}Paused<span class="n">2</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
   <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
   <div class="grow"></div><div class="stats"><span>Download</span><span class="d">32.4 MB/s</span><span>Upload</span><span class="u">4.4 MB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>412 GB <small style="color:var(--ink-faint)">of 2 TB</small></span></div>
   <div class="nav" style="margin-top:6px"><button>${ic("gear")}Settings</button></div></aside>
- <div class="main info"><div class="scroll" style="padding-bottom:0"><div class="page">
+${S.v==="pmap"?pmPage():`<div class="main info"><div class="scroll" style="padding-bottom:0"><div class="page">
   <div class="hero"><span class="big">62%</span><span class="of">2.6 GB of 4.2 GB</span><span class="now"><b>↓ 8.4 MB/s</b> <span>· 3m left ·</span> <span class="u2">↑ 220 KB/s</span></span></div>
   <div class="pwrap">${pbar()}</div><div class="pnote"><span><i style="background:var(--bar-done)"></i>Have</span><span><i style="background:var(--bar-down)"></i>Downloading now</span><span><i style="background:var(--bar-track)"></i>Missing</span><span class="r">1,248 of 2,016 pieces</span></div>
-  ${S.o==="a"?`<div class="sec split"><div><h3>Speed<span>last 10 minutes</span><span class="r"><span style="color:var(--bar-down)">↓ 8.4 MB/s</span><span class="u2">↑ 220 KB/s</span></span></h3>${chart()}</div>
-  <div><h3>Swarm<span>12 peers in 6 countries</span></h3><div class="swarm">${swarm()}<span class="ph">Swarm map comes later</span></div></div></div>`:""}
+  ${S.o==="a"?`<div class="sec split"><div><h3>Speed<span>last minute</span><span class="r"><span style="color:var(--bar-down)">↓ 8.4 MB/s</span><span class="u2">↑ 220 KB/s</span></span></h3>${chart()}</div>
+  <div><h3>Piece map<span>1 square = 3 pieces</span></h3>${pcard()}</div></div>`:""}
   ${kv}
  </div></div>
  <div class="top"><button class="pill round" title="Back">${ic("larr")}</button><div class="ttl"><h1>Info</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div>
-  <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div></div>`}
-document.addEventListener("click",e=>{let x;if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;else if(x=e.target.closest("[data-o]"))S.o=x.dataset.o;else if(x=e.target.closest("[data-p]"))S.p=x.dataset.p;else return;render()});
+  <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div></div>`}`}
+document.addEventListener("click",e=>{let x;if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;else if(x=e.target.closest("[data-o]"))S.o=x.dataset.o;else if(x=e.target.closest("[data-p]"))S.p=x.dataset.p;else if(x=e.target.closest("[data-v]"))S.v=x.dataset.v;else return;render()});
 render();
 </script></body></html>

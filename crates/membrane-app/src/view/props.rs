@@ -142,6 +142,53 @@ pub struct PeerItem {
 #[serde(rename_all = "kebab-case", default)]
 pub struct PieceDot {
     pub state: i32,
+    /// Share of the cell's pieces we have, 0 to 1.
+    pub fill: f32,
+}
+
+/// What the Info page shows for the selected torrent, ready to read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct InfoCard {
+    /// "62%".
+    pub percent: SharedString,
+    /// "2.6 GB of 4.2 GB".
+    pub done: SharedString,
+    pub down: SharedString,
+    pub up: SharedString,
+    pub down_idle: bool,
+    pub up_idle: bool,
+    /// "3m left", or the state when there is no time to give ("seeding", "paused").
+    pub left: SharedString,
+    /// "4.2 GB · 11 files, 1 skipped".
+    pub size: SharedString,
+    pub uploaded: SharedString,
+    pub ratio: SharedString,
+    pub peers: SharedString,
+    /// Connected peers, for "7 of 10 peers have it".
+    pub peers_live: i32,
+    /// "3.4 copies", "–" when not running.
+    pub availability: SharedString,
+    /// "1,248 of 2,016 · 2 MB each".
+    pub pieces: SharedString,
+    pub added: SharedString,
+    pub completed: SharedString,
+    pub save: SharedString,
+    pub private: SharedString,
+    pub hash: SharedString,
+    /// Over the piece map card: "1 square = 3 pieces", or "2,016 pieces" when each has one.
+    pub map_note: SharedString,
+}
+
+/// A file on the Piece map page and the pieces it covers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct PieceFileItem {
+    pub name: SharedString,
+    pub size: SharedString,
+    pub first: i32,
+    pub count: i32,
+    pub skipped: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -554,6 +601,13 @@ pub struct DetailDataProps {
     pub dots: Slot<ModelRc<PieceDot>>,
     pub pieces_capacity: Slot<i32>,
     pub pieces_summary: Slot<SharedString>,
+    pub info: Slot<InfoCard>,
+    pub speed_span: Slot<i32>,
+    pub piece_states: Slot<SharedString>,
+    pub piece_peers: Slot<SharedString>,
+    pub piece_files: Slot<ModelRc<PieceFileItem>>,
+    pub piece_head: Slot<SharedString>,
+    pub piece_note: Slot<SharedString>,
     pub live: Slot<bool>,
     pub fastest: Slot<ModelRc<PeerItem>>,
     pub tracker_head: Slot<SharedString>,
@@ -611,6 +665,13 @@ impl DetailDataProps {
             .collect("DetailData.pieces-capacity", out);
         self.pieces_summary
             .collect("DetailData.pieces-summary", out);
+        self.info.collect("DetailData.info", out);
+        self.speed_span.collect("DetailData.speed-span", out);
+        self.piece_states.collect("DetailData.piece-states", out);
+        self.piece_peers.collect("DetailData.piece-peers", out);
+        self.piece_files.collect("DetailData.piece-files", out);
+        self.piece_head.collect("DetailData.piece-head", out);
+        self.piece_note.collect("DetailData.piece-note", out);
         self.live.collect("DetailData.live", out);
         self.fastest.collect("DetailData.fastest", out);
         self.tracker_head.collect("DetailData.tracker-head", out);
@@ -668,6 +729,13 @@ impl DetailDataProps {
             "DetailData.dots" => self.dots.apply(value),
             "DetailData.pieces-capacity" => self.pieces_capacity.apply(value),
             "DetailData.pieces-summary" => self.pieces_summary.apply(value),
+            "DetailData.info" => self.info.apply(value),
+            "DetailData.speed-span" => self.speed_span.apply(value),
+            "DetailData.piece-states" => self.piece_states.apply(value),
+            "DetailData.piece-peers" => self.piece_peers.apply(value),
+            "DetailData.piece-files" => self.piece_files.apply(value),
+            "DetailData.piece-head" => self.piece_head.apply(value),
+            "DetailData.piece-note" => self.piece_note.apply(value),
             "DetailData.live" => self.live.apply(value),
             "DetailData.fastest" => self.fastest.apply(value),
             "DetailData.tracker-head" => self.tracker_head.apply(value),
@@ -2927,6 +2995,42 @@ impl DetailData<'_> {
     pub fn get_kv_save(&self) -> SharedString {
         self.0.props().detail_data.kv_save.get()
     }
+    pub fn set_info(&self, v: InfoCard) {
+        self.0.props().detail_data.info.set(v)
+    }
+    pub fn get_info(&self) -> InfoCard {
+        self.0.props().detail_data.info.get()
+    }
+    pub fn set_piece_states(&self, v: SharedString) {
+        self.0.props().detail_data.piece_states.set(v)
+    }
+    pub fn get_piece_states(&self) -> SharedString {
+        self.0.props().detail_data.piece_states.get()
+    }
+    pub fn set_piece_peers(&self, v: SharedString) {
+        self.0.props().detail_data.piece_peers.set(v)
+    }
+    pub fn get_piece_peers(&self) -> SharedString {
+        self.0.props().detail_data.piece_peers.get()
+    }
+    pub fn set_piece_files(&self, v: ModelRc<PieceFileItem>) {
+        self.0.props().detail_data.piece_files.set(v)
+    }
+    pub fn get_piece_files(&self) -> ModelRc<PieceFileItem> {
+        self.0.props().detail_data.piece_files.get()
+    }
+    pub fn set_piece_head(&self, v: SharedString) {
+        self.0.props().detail_data.piece_head.set(v)
+    }
+    pub fn get_piece_head(&self) -> SharedString {
+        self.0.props().detail_data.piece_head.get()
+    }
+    pub fn set_piece_note(&self, v: SharedString) {
+        self.0.props().detail_data.piece_note.set(v)
+    }
+    pub fn get_piece_note(&self) -> SharedString {
+        self.0.props().detail_data.piece_note.get()
+    }
     pub fn set_dots(&self, v: ModelRc<PieceDot>) {
         self.0.props().detail_data.dots.set(v)
     }
@@ -3119,6 +3223,25 @@ impl DetailData<'_> {
             .callbacks
             .register("DetailData.short-names-changed", move |v| {
                 let (a0,): (bool,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn set_speed_span(&self, v: i32) {
+        self.0.props().detail_data.speed_span.set(v)
+    }
+    pub fn get_speed_span(&self) -> i32 {
+        self.0.props().detail_data.speed_span.get()
+    }
+    pub fn on_speed_span_picked(&self, f: impl Fn(i32) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("DetailData.speed-span-picked", move |v| {
+                let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
                 {
                     f(a0);
                     serde_json::to_value(())
