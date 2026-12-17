@@ -8,7 +8,7 @@ it first (with `source/`) and get it approved.
 
 | Screen | Mockups |
 |---|---|
-| Main window | `main-overview`, `main-1280x720`, `main-sort-ratio` |
+| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page` |
 | Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
@@ -23,21 +23,36 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 
 ## Rules
 
-- **Own window frame**: no system title bar; minimize, maximize and close sit at the
-  inspector's top right.
+- **Own window frame**: no system title bar; minimize, maximize and close sit at the top
+  bar's right end.
 - **Scaling**: the geometry is the same at 1080p, 1440p and on a 4K TV at 300 %. 1280×720
   logical (4K at 300 %) is the smallest layout designed for.
 - **Font**: Funnel Sans, weight 300 by default; its digits are tabular, so live numbers use it
   too. Roboto Mono only where mono is needed (the info hash).
 - **Sidebar** 208 px: status filters with counts, starred save folders as filters (hidden when
   none is starred), totals at the bottom and Settings.
-- **List**: two-line 58 px rows, no column headers: file-type icon (from the system), name and
-  size; then progress bar and "63 % · 8.4 MB/s · 3 min left". Peers or ratio show in the
-  row's right slot only while sorting by them. One sort button: Size, Progress, Status, Down,
-  Up, ETA · Done, Peers, Ratio, Added, Name.
-- **Inspector** on the right, at least 400 px, resizable by its left hairline: name, speed
-  card, key/values, then the tabs Overview, Trackers, Peers, Files. A cut-off file name
-  slides left on hover to show its end.
+- **Main window** (approved Dec 2026, clickable source in
+  [`source/main-window/prototype.html`](source/main-window/prototype.html)): the sidebar, a
+  top bar, the torrent list and a bottom bar. No inspector.
+- **Top bar** 52 px: view name and count, then pill buttons Sort, Search and Add.
+- **List**: two-line rows. Line one: name, file count ("12 files") when there is more than
+  one, then on the right "↓ 8.4 MB/s · 24 min left · 19.1 GB" and the percentage. Line two:
+  a 6 px solid bar across the full width, so all bars start and end at the same x. Active
+  torrents first (downloading, stuck, queued, paused), then a quiet "Finished" label and the
+  seeding and done ones. No column headers.
+- **Bars** are flat colours, no gradients. Downloading bars shimmer: a soft light sweeps along
+  the fill every ~2 s, each row offset so they don't pulse together; off under reduced motion.
+  Queued is a dashed empty track.
+- **Bottom bar** 56 px, shown while a torrent is selected: its name and percentage, then pill
+  buttons Files, Peers, Trackers and Info (each with its count; each opens its own page), then
+  round pause, open folder and remove.
+- **Pills** are white (dark: `#1C1C20`), fully rounded, with a hairline inner border and a
+  soft shadow. Add is the accent colour with a faint accent glow.
+- **Glass bars**: the list scrolls under the top and bottom bars, which are translucent with a
+  20 px backdrop blur. The scroll handle stops at their edges.
+- **Scrollbars**: no track and no arrows, a thin rounded handle.
+- **Files page** replaces the main area: Back, "Files" over the torrent's name, search, Short
+  names, then the tree with checkbox, name (wraps, never cut), size, bar, percentage, priority.
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.
@@ -55,7 +70,7 @@ light and dark side by side ([gallery.webp](gallery.webp)).
 |---|---|---|
 | Window / list | `#FFFFFF` | `#111113` |
 | Sidebar | `#F4F4F5` | `#0B0B0C` |
-| Inspector | `#FCFCFD` | `#141416` |
+| Top and bottom bars (glass) | `#F4F4F5` at 72 % | `#0B0B0C` at 70 % |
 | Cards, dialogs, menus | `#FFFFFF` | `#1A1A1D` |
 | Fields, search, segmented | `#F1F1F3` | `#1E1E21` |
 | Lines | `#E7E7EA` / `#F0F0F2` | `#232326` / `#1B1B1E` |
@@ -65,3 +80,6 @@ light and dark side by side ([gallery.webp](gallery.webp)).
 | Upload, seeding, done | `#16A34A` | `#4CC27E` |
 | Stalled, high priority, stars | `#C2570C` | `#F08A4B` |
 | Queued | `#6D28D9` | `#A78BFA` |
+
+List bars (the "Green done" set): downloading `#2563EB` / `#60A5FA`, finished `#22A35A` /
+`#2F9E5E`, stuck `#DC2626` / `#F87171`, paused and queued `#B8BAC0` / `#55555D` (light / dark).

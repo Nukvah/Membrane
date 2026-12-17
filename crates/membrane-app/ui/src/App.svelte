@@ -1,12 +1,44 @@
 <script lang="ts">
-  // Still the step 1 placeholder page, now in the Quiet native look. The real screens come
-  // with the next steps of the move to Tauri, each designed first.
+  // The main window: the sidebar on the left, and on the right either the torrent list or a
+  // page for the selected torrent (Files for now). Settings, Statistics and the Peers,
+  // Trackers and Info pages come with the next steps of the move to Tauri.
   import { onMount, tick } from "svelte";
-  import { view, frame, start } from "./view.svelte";
+  import { view, call, set, frame, start } from "./view.svelte";
   import { followTheme } from "./lib/theme.svelte";
-  import { CaptionButtons, dragWindow } from "./lib/controls";
+  import { CaptionButtons, PillButton, dragWindow } from "./lib/controls";
+  import Sidebar from "./main/Sidebar.svelte";
+  import TorrentsView from "./main/TorrentsView.svelte";
+  import FilesPage from "./main/FilesPage.svelte";
 
   followTheme();
+
+  type Page = "list" | "files" | "peers" | "trackers" | "info";
+  const titles: Record<Page, string> = {
+    list: "", files: "Files", peers: "Peers", trackers: "Trackers", info: "Info",
+  };
+  // Detail tabs on the Rust side (detail_view.rs): files are only worked out on tab 3.
+  const tabs: Record<Page, number> = { list: 0, info: 0, trackers: 1, peers: 2, files: 3 };
+
+  let page: Page = $state("list");
+
+  const selected = $derived(((view["torrents"] ?? []) as { name: string; selected: boolean }[])
+    .find((t) => t.selected));
+  const other = $derived((view["view"] ?? 0) as number);
+
+  function home() {
+    set("view", 0);
+    call("view-changed", 0);
+  }
+
+  function open(p: Page) {
+    page = p;
+    call("DetailData.tab-changed", tabs[p]);
+  }
+
+  // A page belongs to one torrent: back to the list once nothing is selected.
+  $effect(() => {
+    if (page !== "list" && !selected) page = "list";
+  });
 
   onMount(async () => {
     await start();
@@ -16,60 +48,56 @@
   });
 </script>
 
-<header class="bar" use:dragWindow>
-  <span class="title">{view["list-title"] ?? ""}</span>
-  <span class="count">{view["torrent-count"] ?? 0}</span>
-  <span class="speeds">
-    <span class="down">↓ {view["total-down"] ?? ""}</span>
-    <span class="up">↑ {view["total-up"] ?? ""}</span>
-  </span>
-  <div class="captions"><CaptionButtons /></div>
-</header>
+<Sidebar />
 
-<main>
-  {#each view["torrents"] ?? [] as t (t.id)}
-    <div class="row">
-      <span class="name">{t.name}</span>
-      <span class="line">{t.percent} · {t.line}</span>
-    </div>
-  {/each}
-  {#if view["notice"]}<p class="notice">{view["notice"]}</p>{/if}
-</main>
+<div class="main">
+  {#if other !== 0}
+    {@render later(other === 1 ? "Settings" : "Statistics", home)}
+  {:else if page === "files"}
+    <FilesPage title={selected?.name ?? ""} onback={() => open("list")} />
+  {:else if page !== "list"}
+    {@render later(titles[page], () => open("list"))}
+  {:else}
+    <TorrentsView onpage={open} />
+  {/if}
+</div>
+
+{#if view["notice"]}<p class="notice">{view["notice"]}</p>{/if}
+
+{#snippet later(title: string, back: () => void)}
+  <header class="bar" use:dragWindow>
+    <PillButton icon="chevron-left" label="Back" onclick={back} />
+    <span class="title">{title}</span>
+    <div class="captions"><CaptionButtons /></div>
+  </header>
+  <p class="soon">{title} moves to the new window in a later step.</p>
+{/snippet}
 
 <style>
-  :global(#app) { display: flex; flex-direction: column; }
+  :global(#app) { display: flex; }
+  .main {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+  }
   .bar {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
     flex: none;
     height: var(--bar-height);
-    padding: 0 calc(var(--caption-width) + 8px) 0 18px;
-    border-bottom: 1px solid var(--line);
-    background: var(--surface);
+    padding: 0 calc(var(--caption-width) + 8px) 0 14px;
   }
   .title { font-size: 15px; font-weight: 600; }
-  .count { color: var(--ink-faint); }
-  .speeds { flex: 1; display: flex; justify-content: flex-end; gap: 14px; color: var(--ink-dim); }
-  .down { color: var(--down); }
-  .up { color: var(--up); }
   .captions { position: absolute; top: 0; right: 0; }
-  main { flex: 1; overflow: auto; }
-  .row {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 3px;
-    height: 58px;
-    padding: 0 18px;
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .name { font-weight: 500; }
-  .line { color: var(--ink-dim); font-size: 12px; }
+  .soon { margin: 40px auto; color: var(--ink-faint); }
   .notice {
     position: fixed;
-    bottom: 12px;
+    bottom: 70px;
     left: 50%;
     transform: translateX(-50%);
     margin: 0;

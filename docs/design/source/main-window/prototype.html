@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Membrane main window: three directions</title>
+<meta name="claude:search" content="Clickable mockup of a desktop torrent app main window. The list shows progress as a soft fill behind each row. Opening a torrent either squeezes the list into a slim column beside wide details, or opens its files on a page of their own. Same left sidebar throughout; light and dark.">
+<meta name="claude:search" content="Clickable mockup of a desktop torrent app main window in three minimal directions: a calm one-line list with a slide-in details drawer, a sortable table with a bottom details pane, and roomy rows that expand in place. All keep the same left sidebar with filters, folders and totals. Switch direction and light or dark at the top.">
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+:root,[data-theme="light"]{
+  --stage:#DCDCE0; --bg:#F4F4F5; --surface:#FFFFFF; --side:#F4F4F5; --side-hover:#EBEBED; --side-on:#E4E4E7;
+  --field:#F1F1F3; --ink:#18181B; --ink-dim:#5F6168; --ink-faint:#8A8C93; --line:#E7E7EA; --line-soft:#F0F0F2;
+  --accent:#2459D6; --accent-hover:#1F4FC2; --down:#2459D6; --up:#16A34A; --warn:#C2570C; --purple:#6D28D9;
+  --paused-bar:#A1A3AA; --track:#ECECEF; --row-hover:#F7F7F8; --row-sel:#EEF3FD; --shadow:0 18px 50px #14141E33;
+  --spark-fill:#2459D61A; --chip:#F1F1F3;
+}
+[data-theme="dark"]{
+  --stage:#050506; --bg:#0B0B0C; --surface:#111113; --side:#0B0B0C; --side-hover:#141416; --side-on:#1F1F23;
+  --field:#1E1E21; --ink:#ECECEF; --ink-dim:#A3A3AC; --ink-faint:#74747C; --line:#232326; --line-soft:#1B1B1E;
+  --accent:#5B8CF0; --accent-hover:#6E9AF3; --down:#5B8CF0; --up:#4CC27E; --warn:#F08A4B; --purple:#A78BFA;
+  --paused-bar:#5E5E66; --track:#26262A; --row-hover:#161618; --row-sel:#16203A; --shadow:0 18px 50px #00000099;
+  --spark-fill:#5B8CF024; --chip:#1E1E21;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+/* ---------- page around the window ---------- */
+.picker{display:flex;align-items:center;gap:14px;justify-content:center;padding:18px 0 14px;font-size:13px}
+.picker .seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.picker .seg button{padding:7px 14px;border-radius:7px;font-weight:400;color:var(--ink-dim)}
+.picker .seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.picker .what{color:var(--ink-dim);min-width:360px}
+.picker .what b{color:var(--ink);font-weight:500}
+
+.win{width:1280px;height:760px;margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:var(--shadow);position:relative}
+
+/* ---------- left panel (kept from the old design) ---------- */
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.brand svg{width:22px;height:22px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;color:var(--ink);text-align:left}
+.nav button:hover{background:var(--side-hover)}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav button .n{margin-left:auto;color:var(--ink-faint);font-size:12px}
+.nav button svg{color:var(--ink-dim)}
+.side h6{margin:18px 10px 6px;font:400 12px "Funnel Sans";color:var(--ink-faint)}
+.side .grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats span:nth-child(odd){color:var(--ink-dim)}
+.stats span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--down)} .stats .u{color:var(--up)} .stats small{color:var(--ink-faint);font-size:12px}
+
+/* ---------- shared ---------- */
+.side .div{height:1px;background:var(--line);margin:10px 8px}
+.main{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+.bar{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 0 0 22px;border-bottom:1px solid var(--line)}
+.bar h1{font:500 15px "Funnel Sans";margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .count{color:var(--ink-faint)}
+.bar .sp{flex:1}
+.search{display:flex;align-items:center;gap:8px;background:var(--field);border-radius:8px;height:32px;padding:0 10px;width:200px;color:var(--ink-faint);flex:none}
+.search input{border:0;background:none;outline:0;flex:1;font:inherit;color:var(--ink);min-width:0}
+.btn{display:flex;align-items:center;gap:6px;height:32px;padding:0 13px 0 10px;border-radius:8px;background:var(--accent);color:#fff;font-weight:500;flex:none}
+.ib{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ink-dim);flex:none}
+.ib:hover{background:var(--field);color:var(--ink)}
+.caps{display:flex;align-self:flex-start;margin-left:8px;flex:none}
+.caps button{width:46px;height:36px;display:grid;place-items:center;color:var(--ink-dim)}
+.caps svg{width:14px;height:14px;stroke-width:1.5}
+.back{display:flex;align-items:center;gap:4px;height:30px;padding:0 10px 0 6px;border-radius:7px;color:var(--ink-dim);font-weight:400;flex:none}
+.back:hover{background:var(--field);color:var(--ink)}
+.crumb{color:var(--ink-faint);font-weight:400}
+.split{flex:1;display:flex;min-height:0}
+.list{overflow:auto}
+.dim{color:var(--ink-dim)} .faint{color:var(--ink-faint)}
+
+/* torrent list: fixed columns, each with one meaning; bars all start at the same x */
+.row{position:relative;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(80px,1fr) 44px 104px 84px 72px;align-items:center;column-gap:0;height:44px;padding:0 24px;border-bottom:1px solid var(--line-soft)}
+.row:hover{background:var(--row-hover)}
+.row.sel{background:var(--row-sel)}
+.nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400;font-size:13.5px;padding-right:28px}
+.lead{height:3px;border-radius:2px;background:var(--track);position:relative;overflow:hidden}
+.lead i{position:absolute;inset:0 auto 0 0;border-radius:2px;background:var(--c)}
+.st-down{--c:var(--accent)} .st-paused{--c:var(--paused-bar)} .st-stalled{--c:var(--warn)} .st-queued{--c:var(--purple)} .st-seed,.st-done{--c:var(--done-bar)}
+:root{--done-bar:#D4D4D8} [data-theme="dark"]{--done-bar:#3A3A40}
+.row > span.r{text-align:right;white-space:nowrap;font-size:13px}
+.pc{color:var(--ink-dim)} .st-down .pc{color:var(--ink);font-weight:500}
+.st-seed .pc,.st-done .pc{color:var(--ink-faint)}
+.sp2 .arrow{color:var(--ink-faint);margin-right:3px}
+.sp2 .u{color:var(--up)}
+.tm{color:var(--ink)} .tm.w{color:var(--ink-dim)} .st-stalled .tm{color:var(--warn)}
+.sz3{color:var(--ink-faint)}
+.hov{position:absolute;right:16px;top:0;bottom:0;display:none;align-items:center;gap:2px;padding-left:20px;background:linear-gradient(90deg,transparent,var(--row-hover) 20px)}
+.row.sel .hov{background:linear-gradient(90deg,transparent,var(--row-sel) 20px)}
+.row:hover .hov{display:flex}
+.sortc{height:32px;padding:0 10px;border-radius:8px;display:flex;align-items:center;gap:6px;color:var(--ink-dim);font-weight:400}
+.sortc:hover{background:var(--field)}
+.sortc b{font-weight:500;color:var(--ink)}
+.st-seed .lead,.st-done .lead,.st-seed .pc,.st-done .pc{visibility:hidden}
+.divl{height:38px;display:flex;align-items:flex-end;padding:0 24px 8px;font-size:12px;color:var(--ink-faint);border-bottom:1px solid var(--line-soft)}
+
+/* slim list when a torrent is open */
+.slim{width:300px;flex:none;border-right:1px solid var(--line)}
+.slim .row{grid-template-columns:minmax(0,1fr) 40px;grid-template-rows:auto auto;height:56px;padding:0 16px;align-content:center;row-gap:9px}
+.slim .nm{grid-column:1/3;font-size:13px;padding:0}
+.slim .lead{grid-column:1}
+.slim .pc{grid-column:2;font-size:12px}
+.slim .sp2,.slim .tm,.slim .sz3,.slim .hov{display:none}
+.slim .divl{padding:0 16px 8px}
+.slim .st-seed,.slim .st-done{height:40px;row-gap:0;grid-template-rows:auto}
+.slim .st-seed .lead,.slim .st-done .lead,.slim .st-seed .pc,.slim .st-done .pc{display:none}
+
+/* torrent detail (both concepts) */
+.det{flex:1;min-width:0;display:flex;flex-direction:column}
+.dhead{padding:20px 26px 0}
+.dhead h2{font:500 17px/1.3 "Funnel Sans";margin:0}.dsub{margin-bottom:16px}
+.dsub{color:var(--ink-faint);font-size:12.5px;margin-top:3px}
+.strip{display:flex;align-items:stretch;gap:0;margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.strip > div{padding:12px 16px;border-right:1px solid var(--line);min-width:0}
+.strip > div:last-child{border-right:0}
+.strip .k{font-size:12px;color:var(--ink-faint);margin-bottom:3px}
+.strip .v{font-weight:500;font-size:14px;white-space:nowrap}
+.strip .gr{flex:1;padding:10px 14px;display:flex;gap:14px;align-items:center}
+.strip .gr .v{font-size:20px;color:var(--down)}
+.strip .gr .u{font-size:12.5px;color:var(--up);font-weight:400}
+.strip .gr svg{flex:1;min-width:0}
+.acts{display:flex;gap:4px;margin-left:auto}
+.tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);padding:0 26px;margin-top:16px;flex:none}
+.tabs button{padding:10px 0;color:var(--ink-dim);font-weight:400;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--ink);border-color:var(--ink);font-weight:500}
+.tabs .n{color:var(--ink-faint);margin-left:4px;font-size:12px}
+.body{flex:1;overflow:auto;min-height:0}
+
+/* files */
+.ftool{display:flex;align-items:center;gap:8px;padding:12px 26px 8px}
+.ftool .search{width:240px;height:30px}
+.chip{height:30px;padding:0 11px;border-radius:7px;background:var(--field);display:flex;align-items:center;gap:6px;font-weight:400;font-size:12.5px;color:var(--ink-dim)}
+.chip.on{background:var(--row-sel);color:var(--accent);font-weight:500}
+.fh,.fr{display:grid;grid-template-columns:minmax(0,1fr) 70px 150px 78px;gap:18px;align-items:center;padding:0 26px}
+.fh{height:32px;font-size:12px;color:var(--ink-faint);border-bottom:1px solid var(--line)}
+.fh span:not(:first-child),.fr > span:not(:first-child){text-align:right}
+.fr{min-height:44px;padding-top:8px;padding-bottom:8px;border-bottom:1px solid var(--line-soft);font-size:13px}
+.fr:hover{background:var(--row-hover)}
+.fn{display:flex;gap:10px;align-items:flex-start;line-height:1.4}
+.fn .t{overflow-wrap:anywhere;font-weight:400}
+.fn .t i{font-style:normal;color:var(--ink-faint);font-weight:300}
+.cb{width:16px;height:16px;border-radius:4px;background:var(--accent);flex:none;display:grid;place-items:center;color:#fff;margin-top:1px}
+.cb.off{background:none;box-shadow:inset 0 0 0 1.5px var(--ink-faint)}
+.cb svg{width:12px;height:12px;stroke-width:2.6}
+.fr.skip .t{color:var(--ink-faint)}
+.dir .t{font-weight:500}
+.ind{padding-left:26px}
+.pgc{display:flex;align-items:center;gap:8px}
+.tr{flex:1;height:3px;border-radius:2px;background:var(--track);overflow:hidden}
+.tr i{display:block;height:100%;background:var(--down)}
+.tr i.ok{background:var(--up)}
+.pgc span{width:32px;text-align:right;font-size:12.5px;color:var(--ink-dim)}
+.pri{color:var(--ink-dim);font-size:12.5px}
+.pri.hi{color:var(--warn)}
+.sz2{color:var(--ink-faint);font-size:12.5px}
+.ov{padding:20px 26px;display:grid;grid-template-columns:1fr 1fr;gap:34px}
+.kv{display:grid;grid-template-columns:auto 1fr;row-gap:10px;column-gap:20px}
+.kv span:nth-child(odd){color:var(--ink-dim)} .kv span:nth-child(even){text-align:right;font-weight:400}
+.sec{font-size:12px;color:var(--ink-faint);margin:0 0 8px}
+.pl{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-soft)}
+.pl b{font-weight:400;color:var(--down)}
+.empty{padding:80px 0;text-align:center;color:var(--ink-faint)}
+
+/* ---------- completion bar study ---------- */
+.L .row{display:block;height:auto;padding:12px 24px 13px}
+.L .top{display:flex;align-items:baseline;gap:14px;margin-bottom:8px}
+.L .top .nm{flex:1;padding:0;font-size:13.5px}
+.L .top .num{font-size:12.5px;color:var(--ink-faint);white-space:nowrap}
+.L .top .num b{font-weight:500;color:var(--ink)}
+.L .top .pcb{font-size:13px;font-weight:500;width:38px;text-align:right;color:var(--ink)}
+.L .st-seed .top .pcb,.L .st-done .top .pcb,.L .st-paused .top .pcb,.L .st-queued .top .pcb{color:var(--ink-faint);font-weight:400}
+.L .st-stalled .top .pcb{color:var(--warn)}
+.L .num .u{color:var(--up)} .L .num .w{color:var(--warn)}
+/* solid */
+.b-solid{height:6px;border-radius:3px;background:var(--track);overflow:hidden;position:relative}
+.b-solid i{position:absolute;inset:0 auto 0 0;background:var(--c);border-radius:3px}
+.st-seed .b-solid i,.st-done .b-solid i{background:var(--done-bar)}
+/* pieces */
+.b-pcs{height:8px;display:block;width:100%;border-radius:2px;overflow:hidden}
+.b-pcs rect.m{fill:var(--track)} .b-pcs rect.h{fill:var(--c)} .b-pcs rect.n{fill:var(--c);opacity:.4}
+.st-seed .b-pcs rect.h,.st-done .b-pcs rect.h{fill:var(--done-bar)}
+/* capsule: the bar is the row, name rides inside it */
+.L.cap .row{padding:4px 18px;border-bottom:0}.L.cap .row:first-child{padding-top:12px}
+.L.cap .row:hover{background:none}
+.L.cap .row.sel{background:none}
+.capb{position:relative;height:38px;border-radius:9px;background:var(--cap-bg);overflow:hidden}
+.capb .fill{position:absolute;inset:0 auto 0 0;background:var(--c);overflow:hidden}
+.capb .ln{position:absolute;inset:0;display:flex;align-items:center;gap:14px;padding:0 14px;width:var(--w);white-space:nowrap}
+.capb .ln .nm{flex:1;padding:0;font-size:13.5px}
+.capb .ln .num{font-size:12.5px}
+.capb .ln .pcb{font-weight:500;width:38px;text-align:right}
+.capb .fill .ln{color:#fff} .capb .fill .ln .u,.capb .fill .ln .w{color:#fff}
+.capb > .ln{color:var(--ink)} .capb > .ln .num{color:var(--ink-dim)}
+.capb > .ln .u{color:var(--up)} .capb > .ln .w{color:var(--warn)}
+.st-seed .capb .fill,.st-done .capb .fill{display:none}
+.st-paused{--c:var(--paused-bar)}
+.row.sel .capb{box-shadow:0 0 0 2px var(--accent)}
+:root{--cap-bg:#F1F1F3} [data-theme="dark"]{--cap-bg:#1A1A1D}
+.L .divl{border-bottom:0}
+
+/* ---------- colour study (solid bar) ---------- */
+[data-pal]{--p-up:var(--up)}
+[data-pal="now"]{--p-down:#2459D6;--p-fin:#D4D4D8;--p-paused:#A1A3AA;--p-queued:#6D28D9;--p-stalled:#C2570C;--p-up:#16A34A}
+[data-theme="dark"][data-pal="now"]{--p-down:#5B8CF0;--p-fin:#3A3A40;--p-paused:#5E5E66;--p-queued:#A78BFA;--p-stalled:#F08A4B;--p-up:#4CC27E}
+[data-pal="mono"]{--p-down:#18181B;--p-fin:#E4E4E7;--p-paused:#A1A1AA;--p-queued:#D4D4D8;--p-stalled:#DC2626;--p-up:#18181B}
+[data-theme="dark"][data-pal="mono"]{--p-down:#F4F4F5;--p-fin:#2A2A2F;--p-paused:#6B6B73;--p-queued:#3A3A40;--p-stalled:#F87171;--p-up:#F4F4F5}
+[data-pal="green"]{--p-down:#2563EB;--p-fin:#22A35A;--p-paused:#B8BAC0;--p-queued:#B8BAC0;--p-stalled:#DC2626;--p-up:#16A34A}
+[data-theme="dark"][data-pal="green"]{--p-down:#60A5FA;--p-fin:#2F9E5E;--p-paused:#55555D;--p-queued:#55555D;--p-stalled:#F87171;--p-up:#4ADE80}
+[data-pal="indigo"]{--p-down:#5B4BDB;--p-fin:#9FE0C4;--p-paused:#C4C1D6;--p-queued:#E5B53A;--p-stalled:#E5484D;--p-up:#12A26B}
+[data-theme="dark"][data-pal="indigo"]{--p-down:#8B7CF6;--p-fin:#1F5C46;--p-paused:#4A4760;--p-queued:#D9A426;--p-stalled:#FF6369;--p-up:#3DD68C}
+[data-pal] .L .st-down{--c:var(--p-down)} [data-pal] .L .st-paused{--c:var(--p-paused)} [data-pal] .L .st-queued{--c:var(--p-queued)} [data-pal] .L .st-stalled{--c:var(--p-stalled)}
+[data-pal] .L .st-seed .b-solid i,[data-pal] .L .st-done .b-solid i{background:var(--p-fin)}
+[data-pal] .L .num .u{color:var(--p-up)}
+[data-pal] .stats .d{color:var(--p-down)} [data-pal] .stats .u{color:var(--p-up)}
+[data-pal] .btn{background:var(--p-btn,var(--p-down));color:var(--p-btn-ink,#fff)}
+[data-pal="mono"]{--p-btn:#18181B} [data-theme="dark"][data-pal="mono"]{--p-btn:#F4F4F5;--p-btn-ink:#111113}
+[data-theme="dark"][data-pal="mono"] .stats .d{color:var(--ink)}
+[data-pal="indigo"] .L .st-queued .b-solid{opacity:.35}
+[data-pal] .L .st-stalled .top .pcb,[data-pal] .L .num .w{color:var(--p-stalled)}
+[data-pal] .L .st-queued .b-solid{background-image:repeating-linear-gradient(90deg,var(--p-queued) 0 6px,transparent 6px 10px);opacity:.55}
+
+/* ---------- gradient study on "green done" ---------- */
+[data-pal="green"]{--g-down-a:#7DB5FF;--g-down-b:#2563EB;--g-fin-a:#7FE0A6;--g-fin-b:#16A34A;--g-st-a:#FCA5A5;--g-st-b:#DC2626;--g-pa-a:#E4E5E8;--g-pa-b:#A9ABB2;--g-mid:#14B8A6}
+[data-theme="dark"][data-pal="green"]{--g-down-a:#1E3A8A;--g-down-b:#60A5FA;--g-fin-a:#14532D;--g-fin-b:#4ADE80;--g-st-a:#7F1D1D;--g-st-b:#F87171;--g-pa-a:#2E2E33;--g-pa-b:#6B6B73;--g-mid:#2DD4BF}
+[data-grad="soft"] .L .st-down .b-solid i{background:linear-gradient(90deg,var(--g-down-a),var(--g-down-b))}
+[data-grad="soft"] .L .st-stalled .b-solid i{background:linear-gradient(90deg,var(--g-st-a),var(--g-st-b))}
+[data-grad="soft"] .L .st-paused .b-solid i{background:linear-gradient(90deg,var(--g-pa-a),var(--g-pa-b))}
+[data-grad="soft"] .L .st-seed .b-solid i,[data-grad="soft"] .L .st-done .b-solid i{background:linear-gradient(90deg,var(--g-fin-a),var(--g-fin-b))}
+/* journey: one blue→teal→green gradient spans the whole track; the fill reveals as much as is done */
+[data-grad="journey"] .L .st-down .b-solid i{background:linear-gradient(90deg,var(--p-down),var(--g-mid) 70%,var(--p-fin)) 0 0/var(--full) 100% no-repeat}
+[data-grad="journey"] .L .st-stalled .b-solid i{background:linear-gradient(90deg,var(--g-st-a),var(--g-st-b)) 0 0/var(--full) 100% no-repeat}
+[data-grad="journey"] .L .st-paused .b-solid i{background:linear-gradient(90deg,var(--g-pa-a),var(--g-pa-b)) 0 0/var(--full) 100% no-repeat}
+[data-grad="journey"] .L .st-seed .b-solid i,[data-grad="journey"] .L .st-done .b-solid i{background:linear-gradient(90deg,var(--p-down),var(--g-mid) 70%,var(--p-fin))}
+/* glow: fades in from the track, bright tip */
+[data-grad="glow"] .L .b-solid{overflow:visible}
+[data-grad="glow"] .L .b-solid i{background:linear-gradient(90deg,transparent,var(--gc) 85%)!important}
+[data-grad="glow"] .L .b-solid i::after{content:"";position:absolute;right:-1px;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:var(--gc);box-shadow:0 0 10px 2px var(--gc);opacity:.9}
+[data-grad="glow"] .L .st-down{--gc:var(--p-down)} [data-grad="glow"] .L .st-stalled{--gc:var(--p-stalled)} [data-grad="glow"] .L .st-paused{--gc:var(--p-paused)}
+[data-grad="glow"] .L .st-paused .b-solid i::after{box-shadow:none}
+[data-grad="glow"] .L .st-seed,[data-grad="glow"] .L .st-done{--gc:var(--p-fin)}
+[data-grad="glow"] .L .st-seed .b-solid i::after,[data-grad="glow"] .L .st-done .b-solid i::after{display:none}
+[data-grad="glow"] .L .st-queued .b-solid i::after{display:none}
+
+/* ---------- files reveal ---------- */
+.L .top .nm{display:flex;align-items:center;gap:6px;min-width:0}
+.L .top .nm em{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chev{width:18px;height:18px;display:grid;place-items:center;color:var(--ink-faint);flex:none;margin-left:-4px;transition:transform .15s}
+.chev svg{width:14px;height:14px}
+.open .chev{transform:rotate(90deg);color:var(--ink)}
+.chev.none{visibility:hidden}
+.fc{font-size:12px;color:var(--ink-faint);font-weight:300;margin-left:6px;white-space:nowrap}
+.L .row.open{background:var(--row-hover);border-bottom-color:transparent}
+.sub{background:var(--row-hover);padding:2px 24px 12px 44px;border-bottom:1px solid var(--line-soft)}
+.sf{display:grid;grid-template-columns:minmax(0,1fr) 64px 160px 38px;align-items:center;column-gap:14px;height:30px;font-size:12.5px}
+.sf .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.sf.skip .n{color:var(--ink-faint);text-decoration:line-through}
+.sf .s{text-align:right;color:var(--ink-faint)}
+.sf .p{text-align:right;color:var(--ink-dim)}
+.sf .b-solid{height:4px}
+.more{display:flex;align-items:center;gap:6px;margin-top:6px;height:30px;padding:0 12px;border-radius:7px;background:var(--surface);font-weight:500;font-size:12.5px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.more:hover{box-shadow:inset 0 0 0 1px var(--ink-faint)}
+.more svg{width:14px;height:14px}
+.hint{font-size:12px;color:var(--ink-faint);display:none;align-items:center;gap:4px;margin-left:10px}
+.row:hover .hint{display:flex}
+.hint svg{width:13px;height:13px}
+/* soft bars everywhere, files page included */
+.tr{height:4px}
+.tr i{background:var(--p-down);position:relative;overflow:hidden}
+.tr i.ok{background:var(--p-fin)}
+.sf .st-down i{background:linear-gradient(90deg,var(--g-down-a),var(--g-down-b))}
+.sf .st-ok i{background:linear-gradient(90deg,var(--g-fin-a),var(--g-fin-b))}
+.sf .st-no i{background:none}
+
+/* ---------- bottom panel ---------- */
+.stack{flex:1;display:flex;flex-direction:column;min-height:0}
+.stack .list{flex:1;min-height:0}
+.L .row.picked{background:var(--row-sel)}
+.bp{height:330px;flex:none;border-top:1px solid var(--line);display:flex;flex-direction:column;background:var(--surface);position:relative}
+.bp .grip{position:absolute;top:-4px;left:0;right:0;height:8px;cursor:row-resize}
+.bp .grip::after{content:"";position:absolute;left:50%;top:2px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--line)}
+.bph{display:flex;align-items:center;gap:6px;height:46px;padding:0 14px 0 24px;flex:none}
+.bph .tabs2{display:flex;gap:4px}
+.bph .tabs2 button{height:28px;padding:0 10px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.bph .tabs2 button.on{background:var(--field);color:var(--ink);font-weight:500}
+.bph .tabs2 .n{color:var(--ink-faint);margin-left:4px;font-size:12px}
+.bph .who{margin-left:14px;color:var(--ink-faint);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.bph .search{width:200px;height:28px;margin-left:auto}
+.bpb{flex:1;overflow:auto;min-height:0}
+.bf{display:grid;grid-template-columns:16px minmax(0,1fr) 70px 180px 40px 78px;align-items:center;column-gap:14px;height:34px;padding:0 24px;font-size:12.5px;border-bottom:1px solid var(--line-soft)}
+.bf:hover{background:var(--row-hover)}
+.bf .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bf.skip .n{color:var(--ink-faint)}
+.bf .s{text-align:right;color:var(--ink-faint)}
+.bf .p{text-align:right;color:var(--ink-dim)}
+.bf .pr{text-align:right;color:var(--ink-dim)}
+.bf .pr.hi{color:var(--warn)}
+.bf .b-solid{height:4px}
+.bf .cb{margin-top:0;width:15px;height:15px}
+.bfh{height:30px;border-bottom:1px solid var(--line);color:var(--ink-faint);font-size:12px}
+.bfh:hover{background:none}
+.bf .b-solid i{position:absolute;inset:0 auto 0 0;border-radius:3px}
+.bf .st-down i{background:linear-gradient(90deg,var(--g-down-a),var(--g-down-b))}
+.bf .st-ok i{background:linear-gradient(90deg,var(--g-fin-a),var(--g-fin-b))}
+.bpempty{flex:1;display:grid;place-items:center;color:var(--ink-faint)}
+
+/* ---------- bottom button bar ---------- */
+.bb{height:52px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 16px 0 24px;background:var(--surface)}
+.bb .who{font-size:12.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;margin-right:auto;padding-right:16px}
+.bb .who b{font-weight:500;color:var(--ink)}
+.pbtn{height:32px;padding:0 12px 0 10px;border-radius:8px;display:flex;align-items:center;gap:7px;background:var(--field);font-weight:400;flex:none}
+.pbtn:hover{background:var(--side-on)}
+.pbtn svg{width:15px;height:15px;color:var(--ink-dim)}
+.pbtn .n{color:var(--ink-faint);font-size:12px}
+.bb .sep{width:1px;height:20px;background:var(--line);margin:0 6px}
+
+/* ---------- piece bar + frost pills ---------- */
+.bb{position:relative;overflow:visible;background:var(--bg);padding:0 12px;gap:6px;height:56px}
+.bb .pmap{position:absolute;inset:0;width:100%;height:100%;display:block}
+.bb .pmap .m{fill:var(--surface)}
+.bb .pmap g.p{opacity:.55} [data-theme="dark"] .bb .pmap g.p{opacity:.8}
+.bb > *:not(.pmap){position:relative}
+.frost{height:34px;padding:0 13px 0 11px;border-radius:999px;display:flex;align-items:center;gap:7px;font-weight:500;flex:none;color:var(--ink);
+ background:var(--frost);-webkit-backdrop-filter:blur(14px) saturate(1.6);backdrop-filter:blur(14px) saturate(1.6);
+ box-shadow:inset 0 0 0 1px var(--frost-line),0 1px 2px #0000000f,0 4px 14px #00000014}
+[data-theme="dark"] .frost{box-shadow:inset 0 0 0 1px var(--frost-line),0 1px 2px #00000066,0 4px 14px #00000080}
+.frost:hover{background:var(--frost-hover)}
+.frost svg{width:15px;height:15px;color:var(--ink-dim)}
+.frost .n{color:var(--ink-dim);font-size:12px;font-weight:400}
+.frost.icon{width:34px;padding:0;justify-content:center}
+.frost.name{max-width:38%;min-width:0;font-weight:400;margin-right:auto}
+.frost.name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frost.name b{font-weight:600;margin-left:2px}
+:root{--frost:#FFFFFF;--frost-hover:#FFFFFFCC;--frost-line:#FFFFFFB3}
+[data-theme="dark"]{--frost:#1C1C20;--frost-hover:#26262BCC;--frost-line:#FFFFFF1F}
+.bb .gap{width:8px}
+.main > .bar.top2{background:var(--bg);gap:8px}
+.fsearch{width:220px;cursor:text;font-weight:400}
+.fsearch input{border:0;background:none;outline:0;flex:1;font:inherit;color:var(--ink);min-width:0}
+.fsearch input::placeholder{color:var(--ink-faint)}
+.frost.addp{background:var(--accent);color:#fff;box-shadow:0 1px 2px #2459D633,0 4px 14px #2459D640}
+.frost.addp svg{color:#fff}
+.frost.addp:hover{background:var(--accent-hover)}
+[data-theme="dark"] .frost.addp{color:#0B0B0C;box-shadow:0 1px 2px #00000066,0 4px 14px #5B8CF040}
+[data-theme="dark"] .frost.addp svg{color:#0B0B0C}
+.bname{display:flex;gap:8px;min-width:0;margin-right:auto;padding:0 12px;font-size:13px}
+.bname span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.bname b{font-weight:600}
+
+/* scrollbars: no track, thin rounded thumb */
+*{scrollbar-width:thin;scrollbar-color:var(--sb) transparent}
+::-webkit-scrollbar{width:10px;height:10px;background:transparent}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--sb);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:var(--sb-hover);background-clip:padding-box}
+::-webkit-scrollbar-button{display:none;height:0;width:0}
+:root{--sb:#0000002E;--sb-hover:#00000055} [data-theme="dark"]{--sb:#FFFFFF2E;--sb-hover:#FFFFFF55}
+
+/* shimmer on active (downloading) bars */
+.L .st-down .b-solid i,.tr i:not(.ok){overflow:hidden}
+.L .st-down .b-solid i::before,.tr i:not(.ok)::before{content:"";position:absolute;inset:0;width:200px;left:-200px;
+ background:linear-gradient(90deg,transparent,var(--shine) 50%,transparent);animation:shim 2.2s cubic-bezier(.4,0,.2,1) infinite;animation-delay:var(--d,0s)}
+@keyframes shim{to{left:100%}}
+:root{--shine:#FFFFFF99} [data-theme="dark"]{--shine:#FFFFFF59}
+@media (prefers-reduced-motion:reduce){.L .st-down .b-solid i::before,.tr i:not(.ok)::before{animation:none;display:none}}
+
+/* glass bars: the list scrolls under the top and bottom bars */
+.main{position:relative}
+.main > .bar.top2{position:absolute;top:0;left:0;right:0;z-index:5;background:var(--glass);-webkit-backdrop-filter:blur(20px) saturate(1.5);backdrop-filter:blur(20px) saturate(1.5)}
+.main > .stack{position:absolute;inset:0;display:block}
+.main > .stack > .list{height:100%;padding-top:52px;padding-bottom:57px}
+.main > .stack > .list::-webkit-scrollbar-track{margin-top:52px;margin-bottom:57px}
+.main > .stack > .bb{position:absolute;left:0;right:0;bottom:0;z-index:5;background:var(--glass);-webkit-backdrop-filter:blur(20px) saturate(1.5);backdrop-filter:blur(20px) saturate(1.5)}
+:root{--glass:#F4F4F5B8} [data-theme="dark"]{--glass:#0B0B0CB3}
+</style>
+</head>
+<body>
+<div class="picker">
+  <div class="seg" id="rev" style="display:none!important"><button data-r="bottom" class="on">Bottom</button></div>
+  <div class="seg" id="dirs" style="display:none!important">
+    <button data-d="A" class="on">1 · Torrent list</button>
+    <button data-d="B">2 · Files page</button>
+  </div>
+  <div class="seg" id="grads" style="display:none!important"><button data-gr="flat">Flat</button><button data-gr="soft" class="on">Soft</button><button data-gr="journey">Blue to green</button><button data-gr="glow">Glow</button></div>
+  <div class="seg" id="pals" style="display:none!important"><button data-p="now" class="on">Current</button><button data-p="mono">Ink</button><button data-p="green">Green done</button><button data-p="indigo">Indigo</button></div>
+  <div class="seg" id="bars" style="display:none!important"><button data-b="solid" class="on">Solid bar</button><button data-b="pcs">Piece bar</button><button data-b="cap">Capsule</button></div>
+  <div class="seg" id="theme"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+
+<div class="win" id="win">
+  <aside class="side">
+    <div class="brand"><svg viewBox="0 0 24 24"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>Membrane</div>
+    <nav class="nav" id="filters"></nav>
+    <div class="div"></div>
+    <nav class="nav" id="tools"></nav>
+    <div class="grow"></div>
+    <div class="stats">
+      <span>Download</span><span class="d">32.4 MB/s</span>
+      <span>Upload</span><span class="u">4.4 MB/s</span>
+      <span>Free space</span><span>212 GB</span>
+      <span>This month</span><span>412 GB <small>of 2 TB</small></span>
+    </div>
+    <nav class="nav" id="settings"></nav>
+  </aside>
+  <section class="main" id="main"></section>
+</div>
+
+<script>
+{
+const I={
+ play:"M8 5.5v13l10.5-6.5z",pause:"M8.5 5.5v13M15.5 5.5v13",trash:"M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7",
+ search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",plus:"M12 5v14M5 12h14",close:"M6 6l12 12M18 6L6 18",
+ min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",folder:"M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
+ list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",down:"M12 5v14M6.5 13.5L12 19l5.5-5.5",up:"M12 19V5M6.5 10.5L12 5l5.5 5.5",
+ check:"M5.5 12.5l4.5 4.5 8.5-9.5",fileplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",
+ left:"M14.5 6l-6 6 6 6",file:"M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5",people:"M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8",globe:"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9",info:"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01",sort:"M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3",expand:"M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6",chevd:"M6 9.5l6 6 6-6",alert:"M12 8.5v4.5M12 16.5h.01",clock:"M12 7.5v5l3 2",chevr:"M9.5 6l6 6-6 6",
+ gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"
+};
+const ic=(n,s)=>`<svg class="i" viewBox="0 0 24 24" ${s?`style="width:${s}px;height:${s}px"`:""}><path d="${I[n]}"/></svg>`;
+
+const T=[
+ ["Starfall Chronicles S2 (01-12) 1080p batch","19.1 GB",31,"down","8.4 MB/s","320 KB/s","24 min left",0.08,"42 of 118"],
+ ["Moonforge OS 25.04 desktop amd64.iso","4.2 GB",63,"down","6.1 MB/s","210 KB/s","3 min left",0.11,"31 of 90"],
+ ["Mirelle Open Dataset v3","22.6 GB",18,"down","12.1 MB/s","1.2 MB/s","26 min left",0.02,"87 of 240"],
+ ["Driftwood Sessions Vol. 3 (FLAC)","2.7 GB",100,"seed","","240 KB/s","",3.92,"6 of 21"],
+ ["Kestrel Engine sample assets","640 MB",41,"paused","","","",0.12,"0"],
+ ["Lumen Archive 2019–2024","9.3 GB",100,"seed","","1.1 MB/s","",1.07,"3 of 9"],
+ ["Harbor Night timelapse 8K","3.1 GB",0,"queued","","","",0,"0"],
+ ["Tidewater talks, season 2","1.2 GB",77,"stalled","","","",0.31,"0 of 4"],
+ ["Quillmere public-domain audiobooks","5.9 GB",100,"done","","","",1.00,"0"],
+ ["Cobalt Ridge 3D scans","14.4 GB",52,"down","4.2 MB/s","610 KB/s","41 min left",0.11,"31 of 76"],
+ ["Northwind mirror, weekly","780 MB",100,"seed","","45 KB/s","",5.20,"2 of 5"],
+ ["Saltmarsh birdsong archive","1.1 GB",9,"down","1.6 MB/s","80 KB/s","10 min left",0.01,"9 of 22"],
+ ["Glasshouse photo set 2025","6.3 GB",100,"seed","","0 B/s","",0.88,"1 of 3"],
+ ["Ember Valley lecture videos","11.0 GB",34,"paused","","","",0.04,"0"],
+ ["Pinecrest maps, Europe tiles","3.8 GB",100,"seed","","610 KB/s","",1.64,"11 of 40"],
+].map((r,i)=>({id:i,name:r[0],size:r[1],pct:r[2],st:r[3],dn:r[4],up:r[5],eta:r[6],ratio:r[7],peers:r[8]}));
+
+const EP=["The Lighthouse at the Edge of the Map","Ashes Over Brightwater","A Song for the Drowned Bells","Mirelle","What the Tide Remembers","Lanterns in the Salt Marsh","The Long Winter Road","Iron Wings, Paper Hearts","Embers","Beneath the Ninth Moon","Glass and Thunder","Where the River Ends"];
+const FP=[100,100,100,64,12,0,0,0,0,0,0,0];
+const HEX=["7C2E91A4","B03F5D12","4E8A11C7","9D02F6E3","1A7B44C0","E5C93A28","63D1B7F9","0F4E2A6B","C8B5017D","2D9E6C35","A41F0B72","5E83D9C1"];
+
+
+function filesOf(t){
+ if(t.id===0)return EP.map((e,i)=>({n:`${String(i+1).padStart(2,"0")} - ${e}.mkv`,s:["1.6 GB","1.5 GB","1.6 GB","1.7 GB","1.6 GB","1.5 GB","1.6 GB","1.6 GB","1.4 GB","1.6 GB","1.5 GB","1.7 GB"][i],p:FP[i],skip:i===7}));
+ const M={
+  2:[["images/train-000.tar","6.1 GB",44],["images/train-001.tar","6.1 GB",12],["images/val.tar","2.3 GB",9],["labels.parquet","410 MB",100],["README.md","12 KB",100]],
+  3:[["01 Low Tide.flac","312 MB",100],["02 Driftwood.flac","298 MB",100],["03 Lantern Bay.flac","341 MB",100],["04 Salt Wind.flac","287 MB",100],["05 Grey Harbour.flac","330 MB",100],["06 Last Ferry.flac","355 MB",100],["cover.jpg","2.1 MB",100]],
+  5:[["2019","1.6 GB",100],["2020","1.8 GB",100],["2021","1.9 GB",100],["2022","2.0 GB",100],["2023–2024","2.0 GB",100]],
+  9:[["scans/ridge-north.ply","5.2 GB",71],["scans/ridge-south.ply","4.8 GB",48],["scans/summit.ply","3.9 GB",33],["textures.zip","480 MB",100],["LICENSE.txt","4 KB",100]],
+  13:[["Lecture 01 - Orientation.mp4","1.1 GB",100],["Lecture 02 - Rivers.mp4","1.2 GB",100],["Lecture 03 - Soil.mp4","1.1 GB",100],["Lecture 04 - Forests.mp4","1.3 GB",40],["Lecture 05 - Weather.mp4","1.2 GB",0],["Lecture 06 - Valleys.mp4","1.1 GB",0],["Lecture 07 - Erosion.mp4","1.2 GB",0],["Lecture 08 - Fire.mp4","1.2 GB",0],["Lecture 09 - Return.mp4","1.4 GB",0]],
+ };
+ return (M[t.id]||[]).map(([n,sz,p])=>({n,s:sz,p}));
+}
+const FIL=[["all","All torrents","list"],["down","Downloading","down"],["seed","Seeding","up"],["paused","Paused","pause"],["done","Completed","check"]];
+const S={reveal:"bottom",pick:0,bptab:"Files",exp:0,grad:"flat",pal:"green",bar:"solid",closed:{},dir:"A",theme:"light",filter:"all",q:"",open:null,tab:"Files",short:true};
+const RW0={bottom:'<b>Bottom bar.</b> Pill buttons with a soft shadow for the selected torrent. Files opens the full Files page.'};
+const RW={inline:'<b>Open in the list.</b> Click a torrent with several files and they unfold right under its bar. The first five show; the button opens the full Files page.',page:'<b>Straight to the page.</b> Clicking any torrent opens its Files page. Hovering a row hints where it goes.'};
+const GW={flat:'<b>Flat.</b> The Green done colours as they were.',soft:'<b>Soft.</b> Each bar fades from a lighter tint into its colour.',journey:'<b>Blue to green.</b> One gradient runs the whole track, so a bar turns greener as it nears the end.',glow:'<b>Glow.</b> The bar fades in from the track and ends in a bright tip.'};
+const PW={now:'<b>Current.</b> Blue, orange, purple and grey from the existing tokens.',mono:'<b>Ink.</b> Downloading is black (white in dark). Only a problem gets colour.',green:'<b>Green done.</b> Blue while it downloads, green once you have it. Red for problems.',indigo:'<b>Indigo.</b> A warmer violet for downloading, mint for finished, amber for queued.'};
+const WHAT={
+ A:"<b>Completion bars first.</b> Every bar runs the full width of the list, so they line up and compare at a glance. Try the three bar styles above.",
+ B:"<b>Files page.</b> Files get the whole main area on their own page, with nothing else on it. Back returns to the list."
+};
+const matchF=(t,f)=>f==="all"||(f==="done"?t.pct===100:f==="down"?["down","stalled","queued"].includes(t.st):t.st===f);
+const status=t=>({down:`${t.dn} · ${t.eta}`,seed:`Seeding · ↑ ${t.up}`,paused:"Paused",queued:"Waiting in queue",stalled:"No peers",done:"Completed"}[t.st]);
+const rows=()=>T.filter(t=>matchF(t,S.filter)&&t.name.toLowerCase().includes(S.q.toLowerCase()));
+const title=()=>FIL.find(f=>f[0]===S.filter)[1];
+
+function side(){
+ filters.innerHTML=FIL.map(([k,l,i])=>`<button data-f="${k}" class="${S.filter===k?"on":""}">${ic(i)}${l}<span class="n">${T.filter(t=>matchF(t,k)).length}</span></button>`).join("");
+ tools.innerHTML=`<button>${ic("fileplus")}Create torrent</button><button>${ic("chart")}Statistics</button>`;
+ settings.innerHTML=`<button>${ic("gear")}Settings</button>`;
+}
+const caps=`<div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div>`;
+const search=(id,ph)=>`<label class="search">${ic("search",15)}<input id="${id}" placeholder="${ph}" value="${id==="q"?S.q:""}"></label>`;
+const ORDER={down:0,stalled:1,queued:2,paused:3,seed:4,done:5};
+function cells(t){
+ const sp=t.st==="down"?`<span class="arrow">↓</span>${t.dn}`:t.st==="seed"&&t.up!=="0 B/s"?`<span class="arrow">↑</span><span class="u">${t.up}</span>`:"";
+ const tm={down:t.eta.replace(" left",""),stalled:"No peers",queued:"Queued",paused:"Paused",seed:"Seeding",done:"Done"}[t.st];
+ return `<span class="r pc">${t.pct}%</span><span class="r sp2">${sp}</span><span class="r tm ${t.st==="down"||t.st==="stalled"?"":"w"}">${tm}</span><span class="r sz3">${t.size}</span>`;
+}
+function rnd(seed){let x=seed*9301+49297;return()=>((x=(x*9301+49297)%233280)/233280)}
+function pieces(t){
+ const N=96,r=rnd(t.id+3),done=Math.round(N*t.pct/100);let st=Array(N).fill(0);
+ // done pieces mostly early, some scattered (rarest-first)
+ let idx=[...Array(N).keys()].sort((a,b)=>(a+r()*40)-(b+r()*40));
+ idx.slice(0,done).forEach(i=>st[i]=1);
+ if(t.st==="down")idx.slice(done,done+4).forEach(i=>st[i]=2);
+ let out="",i=0;while(i<N){let j=i;while(j<N&&st[j]===st[i])j++;out+=`<rect class="${["m","h","n"][st[i]]}" x="${i}" y="0" width="${j-i}" height="1"/>`;i=j}
+ return `<svg class="b-pcs" viewBox="0 0 ${N} 1" preserveAspectRatio="none">${out}</svg>`;
+}
+function nums(t){
+ return {down:`<b>↓ ${t.dn}</b> · ${t.eta}`,stalled:`<span class="w">No peers for 14 min</span>`,queued:"Queued",paused:"Paused",seed:t.up!=="0 B/s"?`<span class="u">↑ ${t.up}</span> · ratio ${t.ratio.toFixed(2)}`:`Seeding · ratio ${t.ratio.toFixed(2)}`,done:"Done"}[t.st]+` · ${t.size}`;
+}
+const hov=t=>`<span class="hov"><button class="ib" title="${t.st==="paused"?"Resume":"Pause"}">${ic(t.st==="paused"?"play":"pause",16)}</button><button class="ib" title="Open folder">${ic("folder",16)}</button><button class="ib" title="Remove">${ic("trash",16)}</button></span>`;
+function row(t){
+ const fs=filesOf(t),multi=fs.length>1,isOpen=S.reveal==="inline"&&S.exp===t.id&&multi;
+ const cls=`row st-${t.st} ${isOpen?"open":""} ${S.reveal==="bottom"&&S.pick===t.id?"picked":""}`;
+ const nm=`<span class="nm">${S.reveal==="inline"?`<span class="chev ${multi?"":"none"}">${ic("chevr")}</span>`:""}<em>${t.name}</em>${multi?`<span class="fc">${fs.length} files</span>`:""}${S.reveal==="page"?`<span class="hint">Files ${ic("chevr")}</span>`:""}</span>`;
+ const bar=`<div class="b-solid"><i style="width:${t.pct}%;--d:${(t.id*0.37%2.2).toFixed(2)}s"></i></div>`;
+ let h=`<div class="${cls}" data-id="${t.id}"><div class="top">${nm}<span class="num">${nums(t)}</span><span class="pcb">${t.pct}%</span></div>${bar}</div>`;
+ if(isOpen){
+  const shown=fs.slice(0,5);
+  h+=`<div class="sub">${shown.map(f=>`<div class="sf ${f.skip?"skip":""}"><span class="n">${f.n}</span><span class="s">${f.s}</span><span class="b-solid ${f.skip?"st-no":f.p===100?"st-ok":"st-down"}"><i style="width:${f.skip?0:f.p}%"></i></span><span class="p">${f.skip?"Skip":f.p+"%"}</span></div>`).join("")}
+   <button class="more" data-page="${t.id}">${fs.length>5?`All ${fs.length} files`:"Open files page"} ${ic("chevr")}</button></div>`;
+ }
+ return h;
+}
+const listHtml=()=>{const R=rows().sort((a,b)=>ORDER[a.st]-ORDER[b.st]);if(!R.length)return `<div class="empty">Nothing here</div>`;
+ let out="",fin=false;for(const t of R){if(!fin&&(t.st==="seed"||t.st==="done")&&S.filter==="all"&&out){out+=`<div class="divl">Finished</div>`;fin=true}out+=row(t)}return out};
+function spark(w,h){
+ let p=[],q=[];for(let i=0;i<=40;i++){const x=i/40*w;p.push([x,h*.4+Math.sin(i*.7)*h*.14+Math.sin(i*1.9)*h*.09]);q.push([x,h*.86+Math.sin(i*1.3)*h*.05])}
+ const d=a=>a.map((v,i)=>(i?"L":"M")+v[0].toFixed(1)+" "+v[1].toFixed(1)).join("");
+ return `<svg height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${d(p)}L${w} ${h}L0 ${h}Z" fill="var(--spark-fill)"/><path d="${d(p)}" fill="none" stroke="var(--down)" stroke-width="1.6" vector-effect="non-scaling-stroke"/><path d="${d(q)}" fill="none" stroke="var(--up)" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`;
+}
+const cb=on=>`<span class="cb ${on?"":"off"}">${on?ic("check"):""}</span>`;
+function files(t){
+ const batch=t.id===0;
+ const base=batch?"Starfall Chronicles S2":t.name.replace(/\.iso$/,"");
+ const fs=batch?EP.map((e,i)=>({n:`${String(i+1).padStart(2,"0")} - ${e} (1080p WEB-DL AAC) [${HEX[i]}].mkv`,full:`[Moonforge] Starfall Chronicles S2 - ${String(i+1).padStart(2,"0")} - ${e} (1080p WEB-DL AAC) [${HEX[i]}].mkv`,p:FP[i],s:["1.6 GB","1.5 GB","1.6 GB","1.7 GB","1.6 GB","1.5 GB","1.6 GB","1.6 GB","1.4 GB","1.6 GB","1.5 GB","1.7 GB"][i],skip:i===7,hi:i===3}))
+   :(filesOf(t).length?filesOf(t).map(f=>({n:f.n,full:f.n,p:f.p,s:f.s})):[{n:t.name,full:t.name,p:t.pct,s:t.size}]);
+ const tool=`<div class="ftool">${search("fq","Search files")}<button class="chip ${S.short?"on":""}" id="short">Short names</button><span class="sp" style="flex:1"></span><span class="faint" style="font-size:12.5px">${fs.length} files · ${t.size}</span>${S.dir==="A"?`<button class="ib" id="expand" title="Open as a page">${ic("expand",15)}</button>`:""}</div>`;
+ const head=`<div class="fh"><span>Name</span><span>Size</span><span>Progress</span><span>Priority</span></div>`;
+ const dir=batch?`<div class="fr dir"><span class="fn">${ic("chevd",15)}${cb(1)}<span class="t">[Moonforge] Starfall Chronicles S2 (01-12) (1080p WEB-DL) [Batch]${S.short?`<br><i>Every file name starts with “[Moonforge] Starfall Chronicles S2 - ”</i>`:""}</span></span><span class="sz2">${t.size}</span><span class="pgc"><span class="tr"><i style="width:31%"></i></span><span>31%</span></span><span></span></div>`:"";
+ return tool+head+dir+fs.map(f=>`<div class="fr ${f.skip?"skip":""}"><span class="fn ${batch?"ind":""}">${cb(!f.skip)}<span class="t">${S.short&&batch?f.n:f.full}</span></span><span class="sz2">${f.s}</span><span class="pgc"><span class="tr"><i class="${f.p===100?"ok":""}" style="width:${f.p}%"></i></span><span>${f.p}%</span></span><span class="pri ${f.hi?"hi":""}">${f.skip?"Skip":f.hi?"High":"Normal"} ▾</span></div>`).join("");
+}
+function overview(t){
+ return `<div class="ov"><div><div class="kv"><span>Save to</span><span>D:\\Downloads</span><span>Added</span><span>Today 18:02</span><span>Pieces</span><span>1,078 of 1,712</span><span>Ratio</span><span>${t.ratio.toFixed(2)}</span><span>Hash</span><span>9d02f6e3…a41f</span></div></div>
+ <div><div class="sec">Fastest peers</div><div class="pl"><span>Kestrel 2.4</span><b>2.1 MB/s</b></div><div class="pl"><span>Lumen 1.9</span><b>1.8 MB/s</b></div><div class="pl"><span>Harbor 3.0</span><b>1.3 MB/s</b></div><div class="pl"><span>Quill 0.8</span><b>940 KB/s</b></div></div></div>`;
+}
+function detail(t,withTitle){
+ const speed=t.st==="down"?`<div class="v">${t.dn}</div><div class="u">↑ ${t.up}</div>`:t.st==="seed"?`<div class="v" style="color:var(--up)">↑ ${t.up}</div>`:`<div class="v" style="color:var(--ink-dim);font-size:15px">${status(t)}</div>`;
+ const tabs=[["Overview",""],["Files",t.id===0?12:1],["Peers",t.peers.split(" ")[0]],["Trackers",3]];
+ return `<div class="det"><div class="dhead">
+  ${withTitle?`<h2>${t.name}</h2><div class="dsub">${t.size} · added today 18:02</div>`:""}
+  <div class="strip">
+   <div class="gr"><div>${speed}</div>${t.st==="down"||t.st==="seed"?spark(300,44):""}</div>
+   <div><div class="k">Progress</div><div class="v">${t.pct}%</div></div>
+   <div><div class="k">Left</div><div class="v">${t.eta?t.eta.replace(" left",""):"–"}</div></div>
+   <div><div class="k">Peers</div><div class="v">${t.peers}</div></div>
+  </div></div>
+  <div class="tabs">${tabs.map(([x,n])=>`<button class="${S.tab===x?"on":""}" data-tab="${x}">${x}${n!==""?`<span class="n">${n}</span>`:""}</button>`).join("")}</div>
+  <div class="body">${S.tab==="Files"?files(t):S.tab==="Overview"?overview(t):`<div class="empty">${S.tab}</div>`}</div></div>`;
+}
+const actBtns=`<div class="acts"><button class="ib" title="Pause">${ic("pause",16)}</button><button class="ib" title="Open folder">${ic("folder",16)}</button><button class="ib" title="Remove">${ic("trash",16)}</button></div>`;
+
+
+function bottomPanel(){
+ const t=T[S.pick];if(!t)return `<div class="bp"><div class="bpempty">Select a torrent to see its files</div></div>`;
+ let fs=filesOf(t);if(!fs.length)fs=[{n:t.name,s:t.size,p:t.pct}];
+ const tabs=[["Files",fs.length],["Peers",t.peers.split(" ")[0]],["Trackers",3],["Info",""]];
+ const body=S.bptab==="Files"?`<div class="bf bfh"><span></span><span>Name</span><span style="text-align:right">Size</span><span>Progress</span><span></span><span style="text-align:right">Priority</span></div>`+fs.map((f,i)=>{const hi=t.id===0&&i===3;return `<div class="bf ${f.skip?"skip":""}">${cb(!f.skip)}<span class="n">${f.n}</span><span class="s">${f.s}</span><span class="b-solid ${f.skip?"st-no":f.p===100?"st-ok":"st-down"}"><i style="width:${f.skip?0:f.p}%"></i></span><span class="p">${f.skip?"–":f.p+"%"}</span><span class="pr ${hi?"hi":""}">${f.skip?"Skip":hi?"High":"Normal"} ▾</span></div>`}).join(""):`<div class="bpempty">${S.bptab}</div>`;
+ return `<div class="bp"><div class="grip"></div><div class="bph"><div class="tabs2">${tabs.map(([x,n])=>`<button class="${S.bptab===x?"on":""}" data-bt="${x}">${x}${n!==""?`<span class="n">${n}</span>`:""}</button>`).join("")}</div><span class="who">${t.name}</span>
+  ${S.bptab==="Files"?search("bfq","Search files"):"<span style=\"margin-left:auto\"></span>"}<button class="ib" data-page="${t.id}" title="Open as a page">${ic("expand",15)}</button><button class="ib" data-bpclose title="Hide panel">${ic("chevd",16)}</button></div><div class="bpb">${body}</div></div>`;
+}
+
+function pieceMap(t){
+ const N=180,r=rnd(t.id+11),done=Math.round(N*t.pct/100);let st=Array(N).fill(0);
+ let idx=[...Array(N).keys()].sort((a,b)=>(a+r()*70)-(b+r()*70));
+ idx.slice(0,done).forEach(i=>st[i]=1);
+ if(t.st==="down")idx.slice(done,done+6).forEach(i=>st[i]=2);
+ const fin=t.pct===100,ga=fin?"var(--g-fin-a)":t.st==="stalled"?"var(--g-st-a)":t.st==="paused"?"var(--g-pa-a)":"var(--g-down-a)",gb=fin?"var(--g-fin-b)":t.st==="stalled"?"var(--g-st-b)":t.st==="paused"?"var(--g-pa-b)":"var(--g-down-b)";
+ let out="",i=0;while(i<N){let j=i;while(j<N&&st[j]===st[i])j++;if(st[i])out+=`<rect x="${i}" y="0" width="${j-i}" height="1" fill="${st[i]===2?"url(#pgn)":"url(#pg)"}"/>`;i=j}
+ for(let k=1;k<N;k++)out+=`<rect x="${k-0.04}" y="0" width="0.08" height="1" fill="var(--surface)" opacity=".55"/>`;
+ return `<svg class="pmap" viewBox="0 0 ${N} 1" preserveAspectRatio="none"><defs><linearGradient id="pg" gradientUnits="userSpaceOnUse" x1="0" x2="${N}" y1="0" y2="0"><stop offset="0" stop-color="${ga}"/><stop offset="1" stop-color="${gb}"/></linearGradient><linearGradient id="pgn" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${gb}" stop-opacity=".35"/><stop offset="1" stop-color="${gb}" stop-opacity=".2"/></linearGradient></defs><rect class="m" x="0" y="0" width="${N}" height="1"/><g class="p">${out}</g></svg>`;
+}
+function bottomBar(){
+ const t=T[S.pick];if(!t)return "";
+ let fs=filesOf(t);const nf=fs.length||1;
+ const B=[["Files","file",nf],["Peers","people",t.peers.split(" ")[0]],["Trackers","globe",3],["Info","info",""]];
+ return `<div class="bb"><span class="bname"><span>${t.name}</span><b>${t.pct}%</b></span>${B.map(([x,i,n])=>`<button class="frost" data-goto="${x}">${ic(i)}${x}${n!==""?`<span class="n">${n}</span>`:""}</button>`).join("")}
+  <span class="gap"></span><button class="frost icon" title="${t.st==="paused"?"Resume":"Pause"}">${ic(t.st==="paused"?"play":"pause",16)}</button><button class="frost icon" title="Open folder">${ic("folder",16)}</button><button class="frost icon" title="Remove">${ic("trash",16)}</button></div>`;
+}
+function A(){
+ const t=S.open!=null?T[S.open]:null;
+ if(!t)return `<div class="bar top2"><h1>${title()}</h1><span class="count">${rows().length}</span><div class="sp"></div><button class="frost" style="font-weight:400">${ic("sort",15)}<span class="n" style="font-size:13px">Sort by</span> <b style="font-weight:500">Activity</b></button><label class="frost fsearch">${ic("search",15)}<input id="q" placeholder="Search" value="${S.q}"></label><button class="frost addp">${ic("plus",16)}Add</button>${caps}</div>${S.reveal==="bottom"?`<div class="stack"><div class="list L ${S.bar}" id="L">${listHtml()}</div>${S.pick!=null?bottomBar():""}</div>`:`<div class="list L ${S.bar}" style="flex:1" id="L">${listHtml()}</div>`}`;
+ return `<div class="bar" style="padding-left:0"><div style="width:300px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 16px;border-right:1px solid var(--line);height:100%">
+   <h1>${title()}</h1><span class="count">${rows().length}</span><span class="sp" style="flex:1"></span><button class="ib">${ic("search",16)}</button><button class="ib" style="background:var(--accent);color:#fff">${ic("plus",16)}</button></div>
+  <div style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding-left:24px"><h1>${t.name}</h1>${actBtns}<button class="ib" data-close title="Close">${ic("close",16)}</button></div>${caps}</div>
+  <div class="split"><div class="list slim">${listHtml()}</div>${detail(t,false)}</div>`;
+}
+function B(){
+ const t=S.open!=null?T[S.open]:null;
+ if(!t)return `<div class="bar"><h1>${title()}</h1><span class="count">${rows().length}</span><div class="sp"></div><button class="sortc">${ic("sort",15)}Sort by <b>Activity</b></button>${search("q","Search")}<button class="btn">${ic("plus",16)}Add</button>${caps}</div><div class="list" style="flex:1">${listHtml()}</div>`;
+ return `<div class="bar" style="padding-left:14px"><button class="back" data-close>${ic("left",16)}Back</button>
+  <div style="min-width:0;margin-left:6px"><h1>${S.pageKind||"Files"}</h1><div class="faint" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.name}</div></div>
+  <div class="sp"></div>${caps}</div><div class="body">${(S.pageKind||"Files")==="Files"?files(t):`<div class="empty">${S.pageKind} page</div>`}</div>`;
+}
+function render(){
+ document.documentElement.dataset.theme=S.theme;document.documentElement.dataset.pal=S.pal;document.documentElement.dataset.grad=S.grad;
+ side();
+ const f=document.activeElement&&document.activeElement.id==="q";
+ main.innerHTML={A,B}[S.dir]();
+ what.innerHTML=S.dir==="A"&&S.open==null?(RW0[S.reveal]||RW[S.reveal]):`<b>${S.pageKind||"Files"} page.</b> Back returns to the list.`;
+ for(const b of dirs.children)b.classList.toggle("on",b.dataset.d===S.dir);
+ for(const b of rev.children)b.classList.toggle("on",b.dataset.r===S.reveal);
+ for(const b of grads.children)b.classList.toggle("on",b.dataset.gr===S.grad);
+ for(const b of pals.children)b.classList.toggle("on",b.dataset.p===S.pal);
+ for(const b of bars.children)b.classList.toggle("on",b.dataset.b===S.bar);
+ 
+ for(const b of theme.children)b.classList.toggle("on",b.dataset.t===S.theme);
+ const L=document.getElementById("L");if(L){const c=L.querySelector(".capb");if(c)L.style.setProperty("--cw",c.clientWidth+"px")}
+ if(f){const e=document.getElementById("q");if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length)}}
+}
+document.addEventListener("click",e=>{
+ const g=s=>e.target.closest(s);let x;
+ if(x=g("[data-d]"))S.dir=x.dataset.d;
+ else if(x=g("[data-t]"))S.theme=x.dataset.t;
+ else if(x=g("[data-b]"))S.bar=x.dataset.b;
+ else if(x=g("[data-p]"))S.pal=x.dataset.p;
+ else if(x=g("[data-gr]"))S.grad=x.dataset.gr;
+ else if(x=g("[data-f]")){S.filter=x.dataset.f;S.open=null}
+ else if(x=g("[data-g]"))S.closed[x.dataset.g]=!S.closed[x.dataset.g];
+ else if(x=g(".hov"))return;
+ else if(x=g("[data-tab]"))S.tab=x.dataset.tab;
+ else if(g("[data-close]")){S.open=null;S.dir="A"}
+ else if(g("#expand"))S.dir="B";
+ else if(g("#short"))S.short=!S.short;
+ else if(x=g("[data-goto]")){S.open=S.pick;S.dir="B";S.pageKind=x.dataset.goto}
+ else if(x=g("[data-bt]"))S.bptab=x.dataset.bt;
+ else if(g("[data-bpclose]"))S.pick=null;
+ else if(x=g("[data-page]")){S.pageKind="Files";S.open=+x.dataset.page;S.dir="B"}
+ else if(x=g("[data-id]")){const id=+x.dataset.id;if(S.reveal==="bottom"&&S.dir==="A"){S.pick=id;render();return}if(S.reveal==="inline"&&filesOf(T[id]).length>1&&S.dir==="A"){S.exp=S.exp===id?null:id}else{S.open=id;S.dir="B"}}
+ else if(x=g("[data-r]")){S.reveal=x.dataset.r;S.open=null;S.dir="A"}
+ else return;
+ render();
+});
+document.addEventListener("input",e=>{if(e.target.id==="q"){S.q=e.target.value;render()}});
+addEventListener("keydown",e=>{if(e.key==="Escape"&&S.open!=null){S.open=null;render()}});
+const u=new URLSearchParams(location.search);
+if(u.get("d"))S.dir=u.get("d"); if(u.get("t"))S.theme=u.get("t"); if(u.get("open"))S.open=+u.get("open"); if(u.get("tab"))S.tab=u.get("tab"); if(u.get("b"))S.bar=u.get("b"); if(u.get("p"))S.pal=u.get("p"); if(u.get("g"))S.grad=u.get("g"); if(u.get("r"))S.reveal=u.get("r"); if(u.has("exp"))S.exp=+u.get("exp"); if(u.has("pick"))S.pick=+u.get("pick");
+render();
+}
+</script>
+</body>
+</html>

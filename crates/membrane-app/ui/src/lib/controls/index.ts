@@ -13,6 +13,7 @@ export { default as LimitSlider } from "./LimitSlider.svelte";
 export { default as Menu, type MenuItem } from "./Menu.svelte";
 export { default as NumberBox } from "./NumberBox.svelte";
 export { default as Pill } from "./Pill.svelte";
+export { default as PillButton } from "./PillButton.svelte";
 export { default as Segmented } from "./Segmented.svelte";
 export { default as SettingRow } from "./SettingRow.svelte";
 export { default as TileTitle } from "./TileTitle.svelte";
