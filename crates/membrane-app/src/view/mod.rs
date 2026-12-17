@@ -35,6 +35,13 @@ pub const ADD: &str = "add";
 const ADD_SIZE: (f64, f64) = (760.0, 640.0);
 const ADD_MIN: (f64, f64) = (640.0, 520.0);
 
+/// WebView2's switches (Windows only; ignored elsewhere). Rasterizing on the GPU gives the
+/// thin curves of the icons only a few shades of edge, so circles look stair-stepped; drawn on
+/// the CPU they get smooth anti-aliasing. The rest is Tauri's default, which setting the
+/// switches replaces. Both windows share one WebView2 environment, so they must match.
+const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu-rasterization";
+
 static HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
 /// The Tauri app, once it is running.
@@ -159,6 +166,7 @@ impl View {
             .min_inner_size(ADD_MIN.0, ADD_MIN.1)
             .decorations(false)
             .theme(*self.0.theme.borrow())
+            .additional_browser_args(BROWSER_ARGS)
             .visible(false);
         let main = self
             .window()
@@ -228,6 +236,7 @@ impl View {
             .decorations(false)
             .maximized(*self.0.maximized.borrow())
             .theme(*self.0.theme.borrow())
+            .additional_browser_args(BROWSER_ARGS)
             .visible(false)
             .build()?;
         if !*self.0.maximized.borrow()
