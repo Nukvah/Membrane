@@ -238,7 +238,7 @@ function render(){document.documentElement.dataset.theme=S.t;document.querySelec
 ${S.v==="pmap"?pmPage():`<div class="main info"><div class="scroll" style="padding-bottom:0"><div class="page">
   <div class="hero"><span class="big">62%</span><span class="of">2.6 GB of 4.2 GB</span><span class="now"><b>↓ 8.4 MB/s</b> <span>· 3m left ·</span> <span class="u2">↑ 220 KB/s</span></span></div>
   <div class="pwrap">${pbar()}</div><div class="pnote"><span><i style="background:var(--bar-done)"></i>Have</span><span><i style="background:var(--bar-down)"></i>Downloading now</span><span><i style="background:var(--bar-track)"></i>Missing</span><span class="r">1,248 of 2,016 pieces</span></div>
-  ${S.o==="a"?`<div class="sec split"><div><h3>Speed<span>last 10 minutes</span><span class="r"><span style="color:var(--bar-down)">↓ 8.4 MB/s</span><span class="u2">↑ 220 KB/s</span></span></h3>${chart()}</div>
+  ${S.o==="a"?`<div class="sec split"><div><h3>Speed<span>last minute</span><span class="r"><span style="color:var(--bar-down)">↓ 8.4 MB/s</span><span class="u2">↑ 220 KB/s</span></span></h3>${chart()}</div>
   <div><h3>Piece map<span>1 square = 3 pieces</span></h3>${pcard()}</div></div>`:""}
   ${kv}
  </div></div>

@@ -74,8 +74,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   bar: one 8 px rounded bar where every piece you have is a green stripe at its place in the
   torrent and pieces arriving now are blue; neighbouring pieces merge into solid runs. A
   legend (Have, Downloading now, Missing) and "1,248 of 2,016 pieces". Then a row split in
-  two: the speed of the last 10 minutes (download line with a faint fill, upload line in
-  green) and the Piece map card: the whole torrent scaled to a fixed 42 × 16 grid in a hairline
+  two: the speed chart (download line with a faint fill, upload line in green) with a quiet
+  1 min / 5 min / 15 min switch in its heading (1 min by default, remembered between runs),
+  and the Piece map card: the whole torrent scaled to a fixed 42 × 16 grid in a hairline
   card, so it looks the same for any torrent ("1 square = 3 pieces" beside the heading). A
   square fills green in proportion to how many of its pieces you have; a square with a piece
   arriving now is blue and breathes (still under reduced motion). It updates live. Hover lifts

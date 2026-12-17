@@ -11,7 +11,7 @@ use std::{
 
 use membrane_engine::session::Session;
 use membrane_engine::torrent::Torrent;
-use membrane_engine::torrent::info::{PeerSource, SwarmDetail, TrackerState};
+use membrane_engine::torrent::info::{PeerSource, PieceState, SwarmDetail, TrackerState};
 
 /// Which parts to build. Each one costs a pass over something, so only ask for what is shown.
 #[derive(Debug, Clone, Copy, Default)]
@@ -24,6 +24,10 @@ pub struct Want {
     /// With `files`: fill in each file's path too. Leave off once the tree is built; a
     /// torrent with 60,000 files spent most of each refresh copying paths.
     pub file_paths: bool,
+    /// Every piece, for the piece map.
+    pub pieces: bool,
+    /// With `pieces`: which pieces each file covers. Leave off once the window has them.
+    pub piece_files: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -38,6 +42,14 @@ pub struct Detail {
     /// Full copies among connected peers. `None` when not running.
     pub availability: Option<f32>,
     pub cells: Vec<Cell>,
+    /// Every piece in torrent order, skipped ones included. Empty unless asked for.
+    pub pieces: Vec<Piece>,
+    /// The files and the pieces they cover, in torrent order. Empty unless asked for.
+    pub piece_files: Vec<PieceFile>,
+    /// Bytes per piece (the last one can be shorter); 0 while the file list is unknown.
+    pub piece_len: u64,
+    /// Files set to Skip.
+    pub skipped_files: usize,
     pub peers: Vec<Peer>,
     pub trackers: Vec<Tracker>,
     pub sources: Sources,
@@ -60,6 +72,46 @@ pub struct Cell {
     pub mean_peers: f32,
     /// Someone is sending a piece of this cell right now.
     pub inflight_from: Option<SocketAddr>,
+}
+
+/// One piece of the piece map.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Piece {
+    pub state: PieceMark,
+    /// Connected peers that have it; 0 when not running.
+    pub peers: u16,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PieceMark {
+    #[default]
+    Missing,
+    Have,
+    Arriving,
+    Skipped,
+}
+
+impl From<PieceState> for PieceMark {
+    fn from(s: PieceState) -> Self {
+        match s {
+            PieceState::Missing => Self::Missing,
+            PieceState::Have => Self::Have,
+            PieceState::Arriving => Self::Arriving,
+            PieceState::Skipped => Self::Skipped,
+        }
+    }
+}
+
+/// A file and the pieces holding its bytes, for the piece map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PieceFile {
+    /// Path inside the torrent, folders joined with "/" (renamed files by their new name).
+    pub path: String,
+    pub len: u64,
+    pub first_piece: u32,
+    /// At least 1, also for an empty file.
+    pub pieces: u32,
+    pub skipped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -246,8 +298,23 @@ pub(crate) fn build(
             .unwrap_or(0),
         tracker_count: t.shared().trackers.read().len(),
         live: t.live().is_some(),
+        piece_len: t
+            .with_metadata(|m| u64::from(m.info.lengths().default_piece_length()))
+            .unwrap_or(0),
         ..Default::default()
     };
+    if let Some(only) = picked_files(t) {
+        let picked = |i: usize| only.get(i).copied().unwrap_or(false);
+        d.skipped_files = t
+            .with_metadata(|m| {
+                m.info
+                    .iter_file_details()
+                    .enumerate()
+                    .filter(|(i, f)| !f.attrs().padding && !picked(*i))
+                    .count()
+            })
+            .unwrap_or(0);
+    }
 
     // One pass over every peer's bitfield: skip it when nothing shown needs it.
     let swarm: Option<SwarmDetail> = (want.cells > 0 || want.peers || want.trackers)
@@ -285,6 +352,22 @@ pub(crate) fn build(
                 .collect(),
             None => offline_cells(t, want.cells, &mut d),
         };
+    }
+
+    if want.pieces {
+        d.pieces = match t.membrane_pieces() {
+            Some(p) => p
+                .into_iter()
+                .map(|p| Piece {
+                    state: p.state.into(),
+                    peers: p.peers,
+                })
+                .collect(),
+            None => offline_pieces(t),
+        };
+        if want.piece_files {
+            d.piece_files = piece_files(t);
+        }
     }
 
     if want.peers
@@ -410,6 +493,107 @@ fn offline_cells(t: &Torrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
             }
         })
         .collect()
+}
+
+/// The files being downloaded, by index; `None` when all are.
+fn picked_files(t: &Torrent) -> Option<Vec<bool>> {
+    let only = t.only_files()?;
+    let mut v = vec![false; only.iter().max().map_or(0, |m| m + 1)];
+    for i in only {
+        v[i] = true;
+    }
+    Some(v)
+}
+
+/// Which pieces we have, from each file's progress, and which are only in skipped files.
+fn offline_have(t: &Torrent) -> (Vec<bool>, Vec<bool>) {
+    let mut have = Vec::new();
+    let mut wanted = Vec::new();
+    let stats = t.stats();
+    let only = picked_files(t);
+    let _ = t.with_metadata(|m| {
+        let total = m.info.lengths().total_pieces() as usize;
+        have = vec![false; total];
+        wanted = vec![only.is_none(); total];
+        for (i, (fi, done)) in m
+            .file_infos
+            .iter()
+            .zip(stats.file_progress.iter())
+            .enumerate()
+        {
+            let range = fi.piece_range_usize();
+            if only
+                .as_ref()
+                .is_some_and(|o| o.get(i).copied().unwrap_or(false))
+            {
+                for p in range.clone() {
+                    if let Some(w) = wanted.get_mut(p) {
+                        *w = true;
+                    }
+                }
+            }
+            if fi.len == 0 {
+                continue;
+            }
+            let n = ((*done as f64 / fi.len as f64) * range.len() as f64).round() as usize;
+            for p in range.take(n) {
+                if let Some(h) = have.get_mut(p) {
+                    *h = true;
+                }
+            }
+        }
+    });
+    (have, wanted)
+}
+
+/// The piece map of a paused torrent: what we have, nothing about peers.
+fn offline_pieces(t: &Torrent) -> Vec<Piece> {
+    let (have, wanted) = offline_have(t);
+    have.iter()
+        .zip(&wanted)
+        .map(|(&h, &w)| Piece {
+            state: match (h, w) {
+                (true, _) => PieceMark::Have,
+                (false, true) => PieceMark::Missing,
+                (false, false) => PieceMark::Skipped,
+            },
+            peers: 0,
+        })
+        .collect()
+}
+
+fn piece_files(t: &Torrent) -> Vec<PieceFile> {
+    let renamed = t.shared().membrane_renamed_files();
+    let only = picked_files(t);
+    t.with_metadata(|m| {
+        m.info
+            .iter_file_details()
+            .zip(m.file_infos.iter())
+            .enumerate()
+            .filter(|(_, (fd, _))| !fd.attrs().padding)
+            .map(|(i, (fd, fi))| {
+                let path = match renamed.get(&i) {
+                    Some(p) => p
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                    None => fd.filename.to_vec().join("/"),
+                };
+                let r = &fi.piece_range;
+                PieceFile {
+                    path,
+                    len: fi.len,
+                    first_piece: r.start,
+                    pieces: (r.end - r.start).max(1),
+                    skipped: only
+                        .as_ref()
+                        .is_some_and(|o| !o.get(i).copied().unwrap_or(false)),
+                }
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 fn save_path(t: &Torrent) -> PathBuf {

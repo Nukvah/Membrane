@@ -159,6 +159,25 @@ pub struct SwarmDetail {
     pub live_by_source: [u32; PeerSource::COUNT],
 }
 
+/// One piece for the piece map: where it stands and how many live peers have it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SwarmPiece {
+    pub state: PieceState,
+    /// Live peers that have it.
+    pub peers: u16,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PieceState {
+    #[default]
+    Missing,
+    Have,
+    /// Someone is sending it right now.
+    Arriving,
+    /// Only in files that are skipped: not wanted.
+    Skipped,
+}
+
 /// An address on the public internet: not loopback, private, link-local, CGNAT or
 /// unique-local. Set `MEMBRANE_TEST_LOCAL_IS_PUBLIC=1` to count local peers too
 /// (local swarm tests of the port check).

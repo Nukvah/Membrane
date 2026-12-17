@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use super::LiveTorrent;
-use crate::torrent::info::{SwarmCell, SwarmDetail, SwarmPeer};
+use crate::torrent::info::{PieceState, SwarmCell, SwarmDetail, SwarmPeer, SwarmPiece};
 
 impl LiveTorrent {
     /// Pieces grid, peers and peer sources, for a detail view.
@@ -105,6 +105,46 @@ impl LiveTorrent {
                 cell
             })
             .collect();
+        out
+    }
+
+    /// Every piece of the torrent in order, for the piece map: ours, arriving, missing or
+    /// skipped, and how many live peers have it. Unlike the grid, skipped pieces are kept.
+    ///
+    /// Cost: one pass over every live peer's bitfield and one over our own.
+    pub fn membrane_pieces(&self) -> Vec<SwarmPiece> {
+        let total = self.lengths.total_pieces() as usize;
+        let mut out = vec![SwarmPiece::default(); total];
+        for entry in self.peers.states.iter() {
+            let Some(live) = entry.value().get_live() else {
+                continue;
+            };
+            if let Some(bits) = live.bitfield.get(..total.min(live.bitfield.len())) {
+                for i in bits.iter_ones() {
+                    out[i].peers = out[i].peers.saturating_add(1);
+                }
+            }
+        }
+        let have = self.published.have_bits();
+        let selected = self.published.selected_bits();
+        // Nothing picked means everything is wanted, as for the grid.
+        let all = !selected.any();
+        for (p, piece) in out.iter_mut().enumerate() {
+            piece.state = if have.get(p).is_some_and(|b| *b) {
+                PieceState::Have
+            } else if all || selected.get(p).is_some_and(|b| *b) {
+                PieceState::Missing
+            } else {
+                PieceState::Skipped
+            };
+        }
+        for (p, _) in self.published.inflight() {
+            if let Some(piece) = out.get_mut(p as usize)
+                && piece.state == PieceState::Missing
+            {
+                piece.state = PieceState::Arriving;
+            }
+        }
         out
     }
 

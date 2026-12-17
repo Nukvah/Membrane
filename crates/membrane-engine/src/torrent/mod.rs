@@ -273,6 +273,11 @@ impl Torrent {
         self.live().map(|l| l.membrane_detail(cells, with_peers))
     }
 
+    /// Every piece of a live torrent, for the piece map.
+    pub fn membrane_pieces(&self) -> Option<Vec<crate::torrent::info::SwarmPiece>> {
+        self.live().map(|l| l.membrane_pieces())
+    }
+
     /// Download these files before all others, in this order. Saved with the torrent.
     pub fn membrane_set_high_priority_files(&self, files: Vec<usize>) {
         *self.shared.membrane.high_priority_files.lock() = files.clone();
