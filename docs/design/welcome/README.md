@@ -1,7 +1,10 @@
 # Welcome page (first start)
 
-Approved 2026-12-12. A short, skippable page with a few quick settings, shown once on the first
-start. Built in `crates/membrane-app/src/welcome.rs` and `ui/welcome.slint`.
+Approved 2026-12-12, redesigned for 0.2.0 on 2026-12-17 (`source/welcome/prototype.html`). A
+short, skippable page with a few quick settings, shown once on the first start. It fills the whole
+window (no sidebar yet), with glass top and bottom bars. Built in
+`crates/membrane-app/src/welcome.rs` and `ui/src/main/WelcomePage.svelte`; the empty list card is in
+`TorrentsView.svelte`. The screenshots below are of the 0.1 page.
 
 ![Welcome](app/welcome-light.webp)
 

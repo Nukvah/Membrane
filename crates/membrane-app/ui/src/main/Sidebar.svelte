@@ -5,6 +5,7 @@
   import { Icon, dragWindow } from "../lib/controls";
   import SpeedPopover from "./SpeedPopover.svelte";
   import SpacePopover from "./SpacePopover.svelte";
+  import UpdateCard from "./UpdateCard.svelte";
   // The app's logo, dark on the light theme and light on the dark one.
   import logoDark from "../assets/logo-dark-ink.png";
   import logoLight from "../assets/logo-light-ink.png";
@@ -98,6 +99,8 @@
   </nav>
 
   <div class="grow"></div>
+
+  <UpdateCard />
 
   <dl class="totals">
     <button class="hits" class:open={pop === "speed"} data-pop aria-expanded={pop === "speed"} onclick={() => toggle("speed")}>

@@ -1,5 +1,5 @@
 //! The first start (no settings file yet): the welcome page with a few quick settings
-//! (ui/welcome.slint, docs/design/welcome).
+//! (ui/src/main/WelcomePage.svelte, docs/design/welcome).
 //!
 //! Most of its rows are the real settings (`SettingsData`) and apply right away, like the
 //! Settings pages. Skip puts back the settings the page opened with. Start keeps them, makes
@@ -59,6 +59,8 @@ impl App {
         let speed = &self.settings.settings.speed;
         w.set_down(limit_text(speed.down_on, speed.down));
         w.set_up(limit_text(speed.up_on, speed.up));
+        // On unless Membrane already opens them (then the page says so instead).
+        w.set_handler_on(true);
         self.push_skip_note(ui);
         w.set_open(true);
         // Reading the other apps' folders can take a moment with thousands of torrents.
@@ -86,7 +88,7 @@ impl App {
         };
         w.set_client(if client == Client::Qbit { 0 } else { 1 });
         w.set_found_title(format!(
-            "{name} is on {place} with {}",
+            "{name} has {} on {place}",
             crate::import_view::plural(n, "torrent")
         ));
         w.set_found_hint(

@@ -240,6 +240,21 @@
             <PillButton icon="close" label="Clear filters" onclick={() => { setSearch(""); call("list-filter", "clear", ""); }} />
           </div>
         </div>
+      {:else if !view["list-note"] && view["filter"] === 0}
+        <!-- No torrents at all: how to add one, and where they go. -->
+        <div class="first">
+          <div class="ic"><Icon name="download" size={23} /></div>
+          <h2>No torrents yet</h2>
+          <p>Add a .torrent file or paste a magnet link. Your browser hands magnet links to Membrane too.</p>
+          <div class="acts">
+            <PillButton icon="plus" label="Add torrent" accent onclick={() => call("open-add", false)} />
+            <PillButton icon="arrow-in" label="Import from another app" onclick={() => call("open-import")} />
+          </div>
+          {#if view["WelcomeData.folder"]}
+            <div class="where"><Icon name="heart" size={14} filled />New torrents go to {view["WelcomeData.folder"]}</div>
+          {/if}
+        </div>
+        <p class="drophint"><Icon name="file" size={14} />Or drop a .torrent file anywhere on the window</p>
       {:else}
         <p class="note">{view["list-note"] || "No torrents here"}</p>
       {/if}
@@ -386,4 +401,15 @@
   .empty p { margin: 0; max-width: 400px; color: var(--ink-faint); line-height: 1.5; }
   .empty .ic { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: 4px; border-radius: 12px; background: var(--field); color: var(--ink-faint); }
   .empty .acts { display: flex; gap: 8px; margin-top: 8px; }
+  .first {
+    display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 520px; margin: 110px auto 0; padding: 34px 28px 28px;
+    border: 1.5px dashed color-mix(in srgb, var(--ink-faint) 40%, transparent); border-radius: 16px; text-align: center;
+  }
+  .first .ic { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 2px; border-radius: 13px; background: var(--row-icon-selected); color: var(--accent); }
+  .first h2 { margin: 0; font-size: 16px; font-weight: 500; }
+  .first p { max-width: 400px; margin: 0; color: var(--ink-dim); line-height: 1.5; }
+  .first .acts { display: flex; gap: 10px; margin-top: 10px; }
+  .first .where { display: flex; align-items: center; gap: 7px; margin-top: 10px; color: var(--ink-faint); font-size: 12.5px; }
+  .first .where :global(svg) { color: var(--fav); }
+  .drophint { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 14px 0 0; color: var(--ink-faint); font-size: 12.5px; }
 </style>

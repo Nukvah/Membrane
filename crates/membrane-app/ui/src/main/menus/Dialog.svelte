@@ -8,40 +8,50 @@
 
   let {
     icon,
+    image,
+    bare = false,
     tone = "accent",
     title,
     text = "",
     width = 520,
-    enterLabel,
+    enterLabel = "",
+    escLabel = "cancel",
     onenter,
     oncancel,
     children,
     buttons,
   }: {
     icon: IconName;
+    /** A picture (the app icon) instead of the icon tile. */
+    image?: string;
+    /** No footer, and neither Esc nor the scrim closes it (Updating). */
+    bare?: boolean;
     tone?: "accent" | "danger";
     title: string;
     text?: string;
     width?: number;
     /** What Enter does, for the hint in the footer. */
-    enterLabel: string;
-    onenter: () => void;
-    oncancel: () => void;
+    enterLabel?: string;
+    /** What Esc does, for the hint in the footer. */
+    escLabel?: string;
+    onenter?: () => void;
+    oncancel?: () => void;
     children?: Snippet;
-    buttons: Snippet;
+    buttons?: Snippet;
   } = $props();
 
   let card: HTMLDivElement;
 
   function key(e: KeyboardEvent) {
+    if (bare) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      oncancel();
+      oncancel?.();
     } else if (e.key === "Enter" && !(e.target as Element).closest("button, textarea")) {
       e.preventDefault();
       e.stopPropagation();
-      onenter();
+      onenter?.();
     }
   }
 
@@ -52,13 +62,13 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="scrim" onclick={(e) => e.target === e.currentTarget && oncancel()}>
+<div class="scrim" onclick={(e) => !bare && e.target === e.currentTarget && oncancel?.()}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="dlg" role="dialog" aria-modal="true" aria-label={title} tabindex="-1"
     style:width="{width}px" bind:this={card} onkeydown={key}>
     <div class="bd">
       <div class="tt">
-        <div class="tile {tone}"><Icon name={icon} size={20} /></div>
+        {#if image}<img class="pic" src={image} alt="" />{:else}<div class="tile {tone}"><Icon name={icon} size={20} /></div>{/if}
         <div class="tx">
           <h2>{title}</h2>
           {#if text}<p>{text}</p>{/if}
@@ -66,11 +76,15 @@
       </div>
       {#if children}{@render children()}{/if}
     </div>
-    <div class="ft">
-      <span class="keys"><span class="kbd">Enter</span>{enterLabel}<span class="kbd">Esc</span>cancel</span>
-      <span class="grow"></span>
-      {@render buttons()}
-    </div>
+    {#if !bare}
+      <div class="ft">
+        <span class="keys"><span class="kbd">Enter</span>{enterLabel}<span class="kbd">Esc</span>{escLabel}</span>
+        <span class="grow"></span>
+        {@render buttons?.()}
+      </div>
+    {:else}
+      <div class="end"></div>
+    {/if}
   </div>
 </div>
 
@@ -105,6 +119,8 @@
   .bd { padding: 22px 22px 6px; }
   .tt { display: flex; align-items: flex-start; gap: 14px; }
   .tx { min-width: 0; }
+  .pic { flex: none; width: 44px; height: 44px; filter: drop-shadow(0 3px 8px #00000026); }
+  .end { height: 16px; }
   .tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 11px; }
   .tile.accent { background: var(--row-icon-selected); color: var(--accent); }
   .tile.danger { background: var(--destroy-tile); color: var(--destroy); }

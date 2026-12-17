@@ -20,6 +20,8 @@
   import RemoveDialog from "./main/menus/RemoveDialog.svelte";
   import PromptDialog from "./main/menus/PromptDialog.svelte";
   import OptionsDialog from "./main/menus/OptionsDialog.svelte";
+  import UpdateDialogs from "./main/menus/UpdateDialogs.svelte";
+  import WelcomePage from "./main/WelcomePage.svelte";
 
   followTheme();
 
@@ -80,6 +82,10 @@
   });
 </script>
 
+{#if view["WelcomeData.open"]}
+  <!-- The first start: the welcome page fills the window, no sidebar yet. -->
+  <WelcomePage />
+{:else}
 <Sidebar onopen={openInfo} onlist={() => page !== "list" && open("list")} />
 
 <div class="main">
@@ -108,6 +114,7 @@
   </div>
   {#if barPage}<TorrentBar current={barPage} onpage={open} />{/if}
 </div>
+{/if}
 
 {#if view["notice"]}<p class="notice">{view["notice"]}</p>{/if}
 
@@ -115,6 +122,7 @@
 {#if view["remove-open"]}<RemoveDialog />{/if}
 {#if view["prompt-open"]}<PromptDialog />{/if}
 {#if view["options-open"]}<OptionsDialog />{/if}
+<UpdateDialogs />
 
 {#snippet later(title: string, back: () => void)}
   <header class="bar" use:dragWindow>
