@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Swarm page</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-on:#E4E4E7;--field:#F1F1F3;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--accent:#2459D6;--up:#16A34A;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;
+  --glass:#F4F4F5B8;--card:#FFFFFF;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-on:#1F1F23;--field:#1E1E21;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--accent:#5B8CF0;--up:#4CC27E;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;
+  --glass:#0B0B0CB3;--card:#1A1A1D;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:640px}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:760px;margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative}
+
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line);position:relative;z-index:3}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats span:nth-child(odd){color:var(--ink-dim)}.stats span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:#2563EB}[data-theme=dark] .stats .d{color:#60A5FA}.stats .u{color:var(--up)}
+
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+#map{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#map.drag{cursor:grabbing}
+.top,.bottom{position:absolute;left:0;right:0;z-index:2;display:flex;align-items:center;gap:10px;background:var(--glass);backdrop-filter:blur(18px) saturate(1.4)}
+.top{top:0;height:60px;padding:0 0 0 14px;border-bottom:1px solid var(--line)}
+.bottom{bottom:0;height:57px;padding:0 14px 0 24px;border-top:1px solid var(--line);transition:transform .18s ease}
+.bottom.off{transform:translateY(100%)}
+.ttl{min-width:0;margin-left:4px}.ttl h1{margin:0;font:500 15px "Funnel Sans",system-ui,sans-serif}
+.ttl div{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px}
+.sp{flex:1}
+.caps{display:flex;align-self:flex-start}.caps button{width:46px;height:36px;display:grid;place-items:center;color:var(--ink-dim)}.caps svg{width:14px;height:14px;stroke-width:1.5}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill.round{width:34px;padding:0;justify-content:center}
+.group{display:flex;gap:2px;padding:3px;border-radius:19px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow)}
+.group button{height:28px;padding:0 13px;border-radius:14px;font-weight:500;color:var(--ink-dim)}
+.group button.on{background:var(--field);color:var(--ink)}
+.live{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--up);box-shadow:0 0 0 3px color-mix(in srgb,var(--up) 25%,transparent)}
+.live.paused{background:var(--ink-faint);box-shadow:none}
+
+.sum{position:absolute;left:24px;top:76px;z-index:1;display:flex;align-items:baseline;gap:12px;pointer-events:none}
+.sum b{font-weight:500;font-size:13.5px}.sum .f{color:var(--ink-faint);font-size:12.5px}
+.legend{position:absolute;left:24px;bottom:22px;z-index:1;display:grid;grid-template-columns:auto auto;gap:6px 18px;font-size:12px;color:var(--ink-dim);padding:12px 14px;border-radius:10px;background:var(--glass);backdrop-filter:blur(18px);box-shadow:inset 0 0 0 1px var(--pill-line);transition:bottom .18s ease}
+.legend.lift{bottom:79px}
+.legend span{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.legend i{width:9px;height:9px;border-radius:50%;flex:none}
+.legend .ln{display:inline-block;width:18px;height:2px;border-radius:1px}
+.legend .hint{grid-column:1/-1;color:var(--ink-faint);padding-top:4px;border-top:1px solid var(--line);margin-top:2px}
+.tip{position:absolute;z-index:2;pointer-events:none;min-width:196px;padding:10px 12px;border-radius:10px;background:var(--card);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-size:12.5px;display:none}
+.tip .h{display:flex;align-items:center;gap:8px;font-weight:500;margin-bottom:6px}
+.tip .g{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;color:var(--ink-faint)}.tip .g b{font-weight:400;color:var(--ink);text-align:right}
+.flag{width:18px;height:13px;border-radius:2.5px;overflow:hidden;flex:none;box-shadow:inset 0 0 0 1px #0000001a;display:block}
+.selinfo{display:flex;align-items:center;gap:10px;white-space:nowrap;font-weight:500;min-width:0}
+.selinfo small{color:var(--ink-faint);font-weight:400;font-size:12.5px}
+.selinfo .dn{color:#2563EB}[data-theme=dark] .selinfo .dn{color:#60A5FA}.selinfo .up{color:var(--up)}
+</style></head><body>
+<div class="picker"><div class="seg" id="thm"><button data-t="light">Light</button><button data-t="dark" class="on">Dark</button></div></div>
+<div class="picker" style="padding-top:0"><div class="what"><b>Swarm page.</b> The live swarm as a star map in 3D. You are the sun in the middle. Each peer is a star: the nearer, the faster it answers; the bigger, the more data it moves. Seeds glow green. Streams of light show data coming in (blue) and going out (green). Peers from one country sit together like a constellation. Faint dust far out is peers seen but not connected. Drag to turn, scroll to zoom, hover a star, click to select.</div></div>
+<div class="win" id="win">
+ <aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+  <div class="nav" id="nav1"></div><div class="div"></div><div class="nav" id="nav2"></div>
+  <div class="grow"></div><div class="stats"><span>Download</span><span class="d">32.4 MB/s</span><span>Upload</span><span class="u">4.4 MB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>412 GB <small style="color:var(--ink-faint)">of 2 TB</small></span></div>
+  <div class="nav" id="nav3" style="margin-top:6px"></div></aside>
+ <div class="main">
+  <canvas id="map"></canvas>
+  <div class="sum"><b id="s1">10 peers</b><span class="f" id="s2"></span></div>
+  <div class="legend" id="legend"></div>
+  <div class="tip" id="tip"></div>
+  <div class="top"><button class="pill round" title="Back" id="back"></button><div class="ttl"><h1>Swarm</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div>
+   <div class="group" id="view"><button data-v="orbit" class="on">Orbit</button><button data-v="top">From above</button></div>
+   <button class="pill" id="livebtn"><span class="live" id="dot"></span><span id="livetxt">Live</span></button>
+   <div class="caps" id="caps"></div></div>
+  <div class="bottom off" id="bottom"></div>
+ </div>
+</div>
+<script>
+const P={check:"M5.5 12.5l4.5 4.5 8.5-9.5",larr:"M19 12H5M10.5 6.5L5 12l5.5 5.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upa:"M12 19V5M6.5 10.5L12 5l5.5 5.5",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8",peers:"M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5c1.8.8 3 2.6 3 5"};
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+document.getElementById("nav1").innerHTML=`<button class="on">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dn")}Downloading<span class="n">7</span></button><button>${ic("upa")}Seeding<span class="n">5</span></button><button>${ic("pause")}Paused<span class="n">2</span></button><button>${ic("check")}Completed<span class="n">6</span></button>`;
+document.getElementById("nav2").innerHTML=`<button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button>`;
+document.getElementById("nav3").innerHTML=`<button>${ic("gear")}Settings</button>`;
+document.getElementById("back").innerHTML=ic("larr");
+document.getElementById("caps").innerHTML=`<button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button>`;
+
+const tri=(a,b,c,v)=>v?`<svg class="flag" viewBox="0 0 3 2"><rect width="1" height="2" fill="${a}"/><rect x="1" width="1" height="2" fill="${b}"/><rect x="2" width="1" height="2" fill="${c}"/></svg>`:`<svg class="flag" viewBox="0 0 3 3" preserveAspectRatio="none"><rect width="3" height="1" fill="${a}"/><rect y="1" width="3" height="1" fill="${b}"/><rect y="2" width="3" height="1" fill="${c}"/></svg>`;
+const F={DE:tri("#000","#DD0000","#FFCE00"),NL:tri("#AE1C28","#FFF","#21468B"),FR:tri("#0055A4","#FFF","#EF4135",1),IT:tri("#009246","#FFF","#CE2B37",1),AT:tri("#ED2939","#FFF","#ED2939"),
+ SE:`<svg class="flag" viewBox="0 0 16 10"><rect width="16" height="10" fill="#006AA7"/><rect x="5" width="2" height="10" fill="#FECC00"/><rect y="4" width="16" height="2" fill="#FECC00"/></svg>`,
+ JP:`<svg class="flag" viewBox="0 0 3 2"><rect width="3" height="2" fill="#fff"/><circle cx="1.5" cy="1" r=".6" fill="#BC002D"/></svg>`,
+ PL:`<svg class="flag" viewBox="0 0 2 2" preserveAspectRatio="none"><rect width="2" height="1" fill="#fff"/><rect y="1" width="2" height="1" fill="#DC143C"/></svg>`};
+// Country sectors around the sun (radians), so a country's peers form one constellation.
+const SECTOR={DE:0.2,NL:0.9,SE:1.6,FR:2.4,JP:3.3,PL:4.1,IT:4.9,AT:5.6};
+
+// Documentation-only addresses and made-up client names. down/up in KB/s, rtt in ms.
+const START=[
+ ["DE","203.0.113.24","uTP · encrypted","Kestrel 2.4",1,3100,0,38,"DHT"],
+ ["NL","198.51.100.7","TCP · encrypted","Lumen 1.9",1,2400,0,52,"Tracker"],
+ ["SE","192.0.2.140","uTP","Harbor 3.0",.82,1300,220,71,"PEX"],
+ ["FR","203.0.113.91","TCP · encrypted","Kestrel 2.4",1,940,0,64,"Tracker"],
+ ["JP","198.51.100.203","uTP · encrypted","Quill 0.8",.47,410,610,290,"Incoming"],
+ ["DE","192.0.2.18","TCP","Lumen 1.8",.63,180,95,45,"DHT"],
+ ["PL","203.0.113.55","uTP · encrypted","Membrane 0.2",.12,0,1100,88,"Incoming"],
+ ["IT","198.51.100.66","TCP","Harbor 2.9",1,0,0,120,"PEX"],
+ ["AT","192.0.2.77","uTP","Kestrel 2.3",.05,0,0,9,"Local network"],
+ ["NL","203.0.113.130","TCP · encrypted","Quill 0.8",.91,0,0,140,"Tracker"],
+];
+const POOL=[
+ ["DE","198.51.100.41","uTP · encrypted","Harbor 3.0",.34,0,0,47,"DHT"],
+ ["FR","192.0.2.203","TCP","Lumen 1.9",1,0,0,58,"PEX"],
+ ["SE","203.0.113.12","uTP · encrypted","Kestrel 2.4",.71,0,0,79,"Tracker"],
+ ["JP","192.0.2.99","TCP · encrypted","Quill 0.8",1,0,0,310,"DHT"],
+];
+
+let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+// Distance from the sun is response time, on a log scale so near peers spread out.
+const rOf=rtt=>70+300*Math.log(1+Math.min(rtt,500)/10)/Math.log(51);
+function mk(a,born){const[cc,addr,tr,cl,has,dn,up,rtt,src]=a;const th=SECTOR[cc]+(rnd()-.5)*.55,el=(rnd()-.5)*1.1;
+ return{cc,addr,tr,cl,has,dn,up,rtt,src,th,el,spin:.02+rnd()*.03,a:born?0:1,flare:born?1:0,gone:false,ph:rnd()*6.28,parts:Array.from({length:6},()=>rnd())}}
+const peers=START.map(a=>mk(a,false));
+const dust=Array.from({length:32},()=>({th:rnd()*6.28,el:(rnd()-.5)*1.4,r:390+rnd()*70,ph:rnd()*6.28}));
+const sky=Array.from({length:140},()=>({x:rnd(),y:rnd(),s:rnd(),ph:rnd()*6.28}));
+
+const S={t:"dark",view:"orbit",live:true,hover:null,sel:null,yaw:.6,pitch:.5,zoom:1.12,drag:null,idle:0};
+const reduce=matchMedia("(prefers-reduced-motion: reduce)");
+const cv=document.getElementById("map"),cx=cv.getContext("2d");let W=0,H=0,DPR=1;
+function size(){const r=cv.getBoundingClientRect();DPR=window.devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*DPR;cv.height=H*DPR}
+size();addEventListener("resize",size);
+
+function colors(){const d=S.t==="dark";return{d,
+ bg:d?"#0B0B0D":"#FBFBFC",ring:d?"#FFFFFF":"#18181B",ink:d?"#ECECEF":"#18181B",faint:d?"#8C8C95":"#7C7E86",
+ down:d?"#60A5FA":"#2563EB",up:d?"#4CC27E":"#16A34A",seed:d?"#4CC27E":"#22A35A",part:d?"#C9CCD4":"#8A8D96",
+ sun:d?"#5B8CF0":"#2459D6",star:d?"#F2F2F5":"#3A3B42"}}
+// Camera: yaw around the vertical axis, pitch above the plane, simple perspective.
+function proj(x,y,z){const cy=Math.cos(S.yaw),sy=Math.sin(S.yaw),cp=Math.cos(S.pitch),sp=Math.sin(S.pitch);
+ const x1=x*cy-z*sy,z1=x*sy+z*cy;const y2=y*cp-z1*sp,z2=y*sp+z1*cp;const f=900/(900+z2)*S.zoom;
+ return{x:W/2+40+x1*f,y:H/2+14-y2*f,f,z:z2}}
+function pos(p,r){const rr=r??rOf(p.rtt);return[Math.cos(p.th)*Math.cos(p.el)*rr,Math.sin(p.el)*rr*.75,Math.sin(p.th)*Math.cos(p.el)*rr]}
+const fmt=k=>k>=1000?(k/1000).toFixed(1)+" MB/s":Math.round(k)+" KB/s";
+const rate=p=>p.dn+p.up;
+
+let last=performance.now(),clock=0,nextEvent=4;
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const still=reduce.matches;
+ if(S.live&&!still){clock+=dt;S.idle+=dt;
+  if(!S.drag&&S.idle>2&&S.view==="orbit")S.yaw+=dt*.05;
+  for(const p of peers){p.th+=dt*p.spin*.15;p.ph+=dt;if(p.flare>0)p.flare=Math.max(0,p.flare-dt*.8);
+   p.a=p.gone?Math.max(0,p.a-dt*.7):Math.min(1,p.a+dt*.9);
+   if(rate(p)>0){p.dn=p.dn?Math.max(20,p.dn*(1+(rnd()-.5)*dt*.8)):0;p.up=p.up?Math.max(20,p.up*(1+(rnd()-.5)*dt*.8)):0}}
+  if(clock>nextEvent){nextEvent=clock+5+rnd()*4;event()}
+  for(let i=peers.length-1;i>=0;i--)if(peers[i].gone&&peers[i].a<=0){if(S.sel===peers[i])select(null);peers.splice(i,1)}}
+ if(S.view==="top"){S.pitch+=(1.45-S.pitch)*Math.min(1,dt*6)}
+ draw(now/1000,still);requestAnimationFrame(frame)}
+// The swarm changes: an idle peer starts sending, a new one arrives with a flare, an idle one leaves.
+function event(){const idle=peers.filter(p=>!p.gone&&rate(p)===0&&p!==S.sel);const k=rnd();
+ if(k<.4&&POOL.length){const n=mk(POOL.shift(),true);peers.push(n)}
+ else if(k<.7&&idle.length){const p=idle[Math.floor(rnd()*idle.length)];p.dn=200+rnd()*900}
+ else if(idle.length>2){const p=idle[Math.floor(rnd()*idle.length)];p.gone=true;POOL.push([p.cc,p.addr,p.tr,p.cl,p.has,0,0,p.rtt,p.src])}
+ summary()}
+
+function draw(t,still){const C=colors();cx.setTransform(DPR,0,0,DPR,0,0);cx.fillStyle=C.bg;cx.fillRect(0,0,W,H);
+ if(C.d){for(const s of sky){const tw=still?.5:.5+.5*Math.sin(t*1.3+s.ph);cx.fillStyle=`rgba(255,255,255,${.05+s.s*.12*tw})`;cx.fillRect(s.x*W,s.y*H,s.s>.85?1.6:1,s.s>.85?1.6:1)}}
+ // Orbit rings in the plane: response time.
+ cx.font='400 11px "Funnel Sans",system-ui,sans-serif';
+ for(const ms of [10,50,150,500]){const r=rOf(ms);cx.beginPath();for(let i=0;i<=120;i++){const a=i/120*6.2832;const q=proj(Math.cos(a)*r,0,Math.sin(a)*r);i?cx.lineTo(q.x,q.y):cx.moveTo(q.x,q.y)}
+  cx.strokeStyle=C.ring;cx.globalAlpha=C.d?.09:.1;cx.setLineDash([2,5]);cx.lineWidth=1;cx.stroke();cx.setLineDash([]);
+  const q=proj(r*Math.cos(-S.yaw),0,r*Math.sin(-S.yaw));cx.globalAlpha=.9;cx.fillStyle=C.faint;cx.textAlign="left";cx.fillText(ms+" ms",q.x+6,q.y+4)}
+ cx.globalAlpha=1;
+ // Dust: peers seen but not connected.
+ for(const d of dust){const th=d.th+(still?0:t*.004);const q=proj(Math.cos(th)*Math.cos(d.el)*d.r,Math.sin(d.el)*d.r*.75,Math.sin(th)*Math.cos(d.el)*d.r);
+  cx.fillStyle=C.faint;cx.globalAlpha=(C.d?.35:.4)*Math.min(1,q.f);cx.beginPath();cx.arc(q.x,q.y,1.2*q.f,0,6.2832);cx.fill()}
+ cx.globalAlpha=1;
+ const sun=proj(0,0,0);
+ const list=peers.map(p=>{const[x,y,z]=pos(p);return{p,q:proj(x,y,z)}});
+ // Constellations: faint lines between peers of one country.
+ const by={};for(const o of list)(by[o.p.cc]=by[o.p.cc]||[]).push(o);
+ cx.lineWidth=1;cx.strokeStyle=C.ring;
+ for(const k in by){const g=by[k];for(let i=1;i<g.length;i++){cx.globalAlpha=(C.d?.13:.12)*Math.min(g[i].p.a,g[i-1].p.a);cx.beginPath();cx.moveTo(g[i-1].q.x,g[i-1].q.y);cx.lineTo(g[i].q.x,g[i].q.y);cx.stroke()}}
+ // Streams: blue light flows in for download, green flows out for upload.
+ for(const {p,q} of list){if(rate(p)===0)continue;
+  const flows=[[p.dn,C.down,-1],[p.up,C.up,1]];
+  for(const [v,col,dir] of flows){if(!v)continue;const w=Math.min(1,v/3000);
+   cx.strokeStyle=col;cx.globalAlpha=(.10+.25*w)*p.a;cx.lineWidth=.6+w*1.2;cx.beginPath();cx.moveTo(sun.x,sun.y);cx.lineTo(q.x,q.y);cx.stroke();
+   cx.fillStyle=col;const n=2+Math.round(w*4);
+   for(let i=0;i<n;i++){let u=(p.parts[i]+(still?0:t*(.18+w*.5)))%1;if(dir<0)u=1-u;
+    const x=q.x+(sun.x-q.x)*u,y=q.y+(sun.y-q.y)*u;cx.globalAlpha=p.a*(.5+.5*Math.sin(u*3.1416));cx.beginPath();cx.arc(x,y,1.3+w*1.1,0,6.2832);cx.fill()}}}
+ cx.globalAlpha=1;
+ // The sun: you.
+ const g=cx.createRadialGradient(sun.x,sun.y,0,sun.x,sun.y,46*sun.f);g.addColorStop(0,C.sun+"AA");g.addColorStop(.25,C.sun+"40");g.addColorStop(1,C.sun+"00");
+ cx.fillStyle=g;cx.beginPath();cx.arc(sun.x,sun.y,46*sun.f,0,6.2832);cx.fill();
+ cx.fillStyle=C.d?"#E8EEFF":C.sun;cx.beginPath();cx.arc(sun.x,sun.y,7*sun.f,0,6.2832);cx.fill();
+ cx.fillStyle=C.ink;cx.font='500 12px "Funnel Sans",system-ui,sans-serif';cx.textAlign="center";cx.fillText("You",sun.x,sun.y+26*sun.f);
+ // Stars, far ones first.
+ list.sort((a,b)=>b.q.z-a.q.z);
+ for(const o of list){const {p,q}=o;const v=rate(p),seedP=p.has>=1;
+  const core=(2.2+Math.sqrt(v/100)*.9)*q.f;o.r=Math.max(core,6);
+  const col=seedP?C.seed:C.star;const dim=v===0?.55:1;
+  const glow=core*(v?4:2.4)*(1+p.flare*2);
+  const gr=cx.createRadialGradient(q.x,q.y,0,q.x,q.y,glow);gr.addColorStop(0,col+(C.d?"66":"40"));gr.addColorStop(1,col+"00");
+  cx.globalAlpha=p.a*dim;cx.fillStyle=gr;cx.beginPath();cx.arc(q.x,q.y,glow,0,6.2832);cx.fill();
+  const tw=still?1:.85+.15*Math.sin(p.ph*2.3);
+  cx.globalAlpha=p.a*dim*tw;cx.fillStyle=col;cx.beginPath();cx.arc(q.x,q.y,core,0,6.2832);cx.fill();
+  // A ring shows how much of the torrent a peer that is not a seed has.
+  if(!seedP){cx.globalAlpha=p.a*dim*.7;cx.strokeStyle=C.seed;cx.lineWidth=1.4;cx.beginPath();cx.arc(q.x,q.y,core+3,-1.5708,-1.5708+p.has*6.2832);cx.stroke()}
+  if(p===S.sel||p===S.hover){cx.globalAlpha=1;cx.strokeStyle=C.ink;cx.lineWidth=p===S.sel?1.6:1;cx.beginPath();cx.arc(q.x,q.y,core+8,0,6.2832);cx.stroke()}
+  if(v>500||p===S.sel||p===S.hover){cx.globalAlpha=p.a*.9;cx.fillStyle=C.faint;cx.font='400 11px "Funnel Sans",system-ui,sans-serif';cx.textAlign="left";cx.fillText(p.cc+" · "+p.cl,q.x+core+10,q.y+4)}}
+ cx.globalAlpha=1;S.drawn=list;
+ if(S.hover)tip(S.hover)}
+
+const tipEl=document.getElementById("tip");
+function tip(p){const o=(S.drawn||[]).find(o=>o.p===p);if(!o){tipEl.style.display="none";return}
+ tipEl.style.display="block";const x=Math.min(o.q.x+16,W-216),y=Math.max(70,Math.min(o.q.y-20,H-180));tipEl.style.left=x+"px";tipEl.style.top=y+"px";
+ tipEl.innerHTML=`<div class="h">${F[p.cc]}${p.addr}</div><div class="g"><span>Client</span><b>${p.cl}</b><span>Has</span><b>${p.has>=1?"Seed":Math.floor(p.has*100)+"%"}</b><span>Download</span><b>${p.dn?"↓ "+fmt(p.dn):"–"}</b><span>Upload</span><b>${p.up?"↑ "+fmt(p.up):"–"}</b><span>Response</span><b>${p.rtt} ms</b><span>Found via</span><b>${p.src}</b></div>`}
+
+function hit(e){const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=1e9;
+ for(const o of S.drawn||[]){const d=Math.hypot(o.q.x-x,o.q.y-y);if(d<o.r+8&&d<bd){bd=d;best=o.p}}return best}
+cv.addEventListener("pointerdown",e=>{S.drag={x:e.clientX,y:e.clientY,moved:false};cv.setPointerCapture(e.pointerId);cv.classList.add("drag")});
+cv.addEventListener("pointermove",e=>{if(S.drag){const dx=e.clientX-S.drag.x,dy=e.clientY-S.drag.y;if(Math.abs(dx)+Math.abs(dy)>3)S.drag.moved=true;
+  S.yaw-=dx*.006;S.pitch=Math.max(.05,Math.min(1.5,S.pitch+dy*.005));S.drag.x=e.clientX;S.drag.y=e.clientY;S.idle=0;if(S.drag.moved)setView("free")}
+ else{S.hover=hit(e);cv.style.cursor=S.hover?"pointer":"grab";if(!S.hover)tipEl.style.display="none"}});
+cv.addEventListener("pointerup",e=>{cv.classList.remove("drag");if(S.drag&&!S.drag.moved)select(hit(e));S.drag=null});
+cv.addEventListener("pointerleave",()=>{S.hover=null;tipEl.style.display="none"});
+cv.addEventListener("wheel",e=>{e.preventDefault();S.zoom=Math.max(.6,Math.min(2.2,S.zoom*Math.exp(-e.deltaY*.0012)));S.idle=0},{passive:false});
+
+function select(p){S.sel=p;const b=document.getElementById("bottom"),lg=document.getElementById("legend");
+ b.classList.toggle("off",!p);lg.classList.toggle("lift",!!p);if(!p)return;
+ b.innerHTML=`<div class="selinfo">${F[p.cc]}${p.addr}<small>${p.tr} · ${p.cl}</small>${p.dn?`<small class="dn">↓ ${fmt(p.dn)}</small>`:""}${p.up?`<small class="up">↑ ${fmt(p.up)}</small>`:""}</div><div class="sp"></div>
+  <button class="pill">${ic("peers")}Show in Peers</button><button class="pill round" title="Disconnect">${ic("close")}</button>`}
+function setView(v){S.view=v;document.querySelectorAll("#view button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));if(v==="orbit")S.pitch=.5}
+document.getElementById("view").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(b)setView(b.dataset.v)});
+document.getElementById("livebtn").addEventListener("click",()=>{S.live=!S.live;document.getElementById("dot").classList.toggle("paused",!S.live);document.getElementById("livetxt").textContent=S.live?"Live":"Paused"});
+document.getElementById("thm").addEventListener("click",e=>{const b=e.target.closest("[data-t]");if(!b)return;S.t=b.dataset.t;document.documentElement.dataset.theme=S.t;
+ document.querySelectorAll("#thm button").forEach(x=>x.classList.toggle("on",x.dataset.t===S.t));legend()});
+
+function summary(){const live=peers.filter(p=>!p.gone);const send=live.filter(p=>p.dn>0).length,seeds=live.filter(p=>p.has>=1).length,cc=new Set(live.map(p=>p.cc)).size;
+ document.getElementById("s1").textContent=live.length+" peers";document.getElementById("s2").textContent=`of 42 seen · ${send} sending to you · ${seeds} seeds · ${cc} countries`}
+function legend(){const C=colors();document.getElementById("legend").innerHTML=
+ `<span><i style="background:${C.seed}"></i>Seed</span><span><i style="background:${C.star};box-shadow:0 0 0 2px ${C.bg},0 0 0 3.4px ${C.seed}"></i>Peer, ring = how much it has</span>
+  <span><b class="ln" style="background:${C.down}"></b>Coming to you</span><span><b class="ln" style="background:${C.up}"></b>Going out</span>
+  <span class="hint">Nearer is faster to answer · bigger moves more · dust is seen, not connected</span>`}
+summary();legend();requestAnimationFrame(frame);
+</script></body></html>
