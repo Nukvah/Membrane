@@ -202,7 +202,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 </style></head><body>
 <div class="picker">
   <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
-  <div class="seg" id="st"><button data-s="found" class="on">Other app found</button><button data-s="bring">Bring them over</button><button data-s="none">Nothing to import</button><button data-s="linked">Already opens links</button><button data-s="empty">After Start</button></div>
+  <div class="seg" id="st"><button data-s="found">Not now picked</button><button data-s="bring" class="on">Other app found</button><button data-s="none">Nothing to import</button><button data-s="linked">Already opens links</button><button data-s="empty">After Start</button></div>
   <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
 </div>
 <div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
@@ -215,11 +215,11 @@ const fold=(s=18)=>`<svg class="i fold" viewBox="0 0 24 24" style="width:${s}px;
 const LOGO=`<img class="on-light" src="../../../../crates/membrane-app/ui/src/assets/logo-dark-ink.png" alt=""><img class="on-dark" src="../../../../crates/membrane-app/ui/src/assets/logo-light-ink.png" alt="">`;
 const APP="../../../../crates/membrane-app/data/icon/app-256.png";
 
-const S={t:"light",s:"found",h:760,handler:true,limit:false,cap:false,tray:true,login:false,theme:2,size:0,upd:true,bring:false};
+const S={t:"light",s:"bring",h:760,handler:true,limit:false,cap:false,tray:true,login:false,theme:2,size:0,upd:true,bring:true};
 
 const WHAT={
- found:"<b>First start, another app found.</b> The whole window is one page; there is no sidebar yet. Every row is the real setting and applies at once, like Settings. qBittorrent (or Transmission) has torrents Membrane can read, so a card offers to bring them over. The save folder becomes the first favourite folder, with its heart. The bottom bar says what Skip leaves, and Start using Membrane closes the page.",
- bring:"<b>Bring them over picked.</b> The card lights up and says what happens: after Start, Settings › Import opens with qBittorrent already picked. Nothing is imported before you see that page. Changing Interface size here shows that Membrane will restart once.",
+ found:"<b>Not now picked.</b> The card goes back to plain and nothing is imported. <b>First start, another app found:</b> The whole window is one page; there is no sidebar yet. Every row is the real setting and applies at once, like Settings. qBittorrent (or Transmission) has torrents Membrane can read, so a card offers to bring them over. The save folder becomes the first favourite folder, with its heart. The bottom bar says what Skip leaves, and Start using Membrane closes the page.",
+ bring:"<b>First start, another app found.</b> Bring them over is picked by default; the card is lit and says what happens: after Start, Settings › Import opens with qBittorrent already picked. Nothing is imported before you see that page. Speed limits start empty (no limits). Changing Interface size shows that Membrane will restart once.",
  none:"<b>Nothing to import.</b> No other app with torrents, so there is no card and the page starts with Downloads.",
  linked:"<b>Membrane already opens magnet links.</b> The switch is replaced by a green note, since there is nothing to change.",
  empty:"<b>After Start.</b> The main window as usual. With no torrents yet, the list shows a dashed card: Add torrent, Import from another app, and where new torrents go (the favourite folder from the welcome page). Dropping a .torrent anywhere on the window also adds it."
@@ -299,7 +299,7 @@ function render(){
 }
 function seg(id,key,attr,f){document.getElementById(id).onclick=e=>{const b=e.target.closest("button");if(!b)return;
  for(const x of document.querySelectorAll(`#${id} button`))x.classList.toggle("on",x===b);S[key]=f?f(b.dataset[attr]):b.dataset[attr];
- if(key==="s"){S.bring=S.s==="bring";S.size=S.s==="bring"?2:0}render()}}
+ if(key==="s"){S.bring=S.s==="bring";S.size=0}render()}}
 seg("thm","t","t");seg("st","s","s");seg("wh","h","h",Number);
 document.getElementById("win").onclick=e=>{let x;
  if(x=e.target.closest("[data-sw]"))S[x.dataset.sw]=!S[x.dataset.sw];
