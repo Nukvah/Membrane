@@ -106,6 +106,7 @@
   --scroll-thumb-hover: #00000055;
   /* Favourite folders: the heart. */
   --fav: #E11D48;
+  --fav-fill: #FDE2E7;
 }
 
 
@@ -210,5 +211,6 @@
   --scroll-thumb: #FFFFFF2E;
   --scroll-thumb-hover: #FFFFFF55;
   --fav: #F43F5E;
+  --fav-fill: #4C1D2A;
 }
 
