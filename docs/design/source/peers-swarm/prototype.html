@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Swarm map on the Peers page</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-on:#E4E4E7;--field:#F1F1F3;--surface-soft:#F7F7F8;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--down:#2563EB;
+  --bar-done:#22A35A;--bar-paused:#B8BAC0;--bar-track:#ECECEF;--row-sel:#EAF0FD;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;
+  --glass:#F4F4F5B8;--card:#FFFFFF;
+}
+/* Dark theme, and the night sky of the map in either theme. */
+[data-theme="dark"],.night{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-on:#1F1F23;--field:#1E1E21;--surface-soft:#161618;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--down:#60A5FA;
+  --bar-done:#2F9E5E;--bar-paused:#55555D;--bar-track:#26262A;--row-sel:#16203A;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;
+  --glass:#0B0B0CB3;--card:#1A1A1D;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.picker label{color:var(--ink-dim)}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:760px;line-height:1.5}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:760px;margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative}
+
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line);position:relative;z-index:6}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats span:nth-child(odd){color:var(--ink-dim)}.stats span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--down)}.stats .u{color:var(--up)}
+
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.sp{flex:1}
+.glassbar{position:absolute;left:0;right:0;z-index:3;display:flex;align-items:center;gap:10px;background:var(--glass);backdrop-filter:blur(18px) saturate(1.4)}
+.top{top:0;height:60px;padding:0 0 0 14px;border-bottom:1px solid var(--line)}
+.ttl{min-width:0;margin-left:4px}.ttl h1{margin:0;font:500 15px "Funnel Sans",system-ui,sans-serif}
+.ttl div{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px}
+.caps{display:flex;align-self:flex-start}.caps button{width:46px;height:36px;display:grid;place-items:center;color:var(--ink-dim)}.caps svg{width:14px;height:14px;stroke-width:1.5}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);color:var(--ink);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill.round{width:34px;padding:0;justify-content:center}
+.pill.small{height:30px;padding:0 13px 0 10px;border-radius:15px}
+.pill.small.round{width:30px;padding:0}
+.group{display:flex;gap:2px;padding:3px;border-radius:19px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow)}
+.group button{height:28px;padding:0 13px;border-radius:14px;font-weight:500;color:var(--ink-dim)}
+.group button.on{background:var(--field);color:var(--ink)}
+.live{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--up);box-shadow:0 0 0 3px color-mix(in srgb,var(--up) 25%,transparent)}
+.live.paused{background:var(--ink-faint);box-shadow:none}
+.flag{width:18px;height:13px;border-radius:2.5px;overflow:hidden;flex:none;box-shadow:inset 0 0 0 1px #0000001a;display:block}
+
+/* ---- Peers page (as built) ---- */
+.scroll{position:absolute;inset:0;overflow-y:auto;padding:60px 0 0;transition:padding-bottom .38s cubic-bezier(.2,.8,.2,1)}
+.psum{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 24px 8px}
+.psum b{flex:none;font-size:13.5px;font-weight:500}.psum .note{color:var(--ink-faint);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.chips{display:flex;gap:6px;flex:none}
+.chip{display:flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:13px;background:var(--field);color:var(--ink-dim);font-size:12px;white-space:nowrap}
+.chip.on{background:var(--ink);color:var(--surface);font-weight:500}.chip .flag{width:15px;height:11px}.chip .n{opacity:.7}
+.grid{display:grid;grid-template-columns:62px minmax(0,1.25fr) minmax(0,.9fr) 104px 64px 92px 92px 132px;align-items:center;padding:0 24px}
+.head{height:32px;border-bottom:1px solid var(--line)}
+.head span{color:var(--ink-faint);font-size:12px;white-space:nowrap}.head span.on{color:var(--ink);font-weight:500}
+.r{text-align:right}
+.row{position:relative;height:36px;font-size:13px;transition:background .25s}
+.row:hover,.row.hot{background:var(--surface-soft)}
+.row.sel{background:var(--row-sel)}
+.cc{display:flex;align-items:center;gap:8px;color:var(--ink-faint);font-size:12px}
+.addr,.client{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:12px}
+.addr small{margin-left:6px;color:var(--ink-faint);font-size:12px}.client{color:var(--ink-dim)}
+.src{display:flex;align-items:center;gap:4px;color:var(--ink-dim);font-size:12.5px;white-space:nowrap}.src.in{color:var(--ink)}
+.has{color:var(--ink-faint)}.has.seed{color:var(--up)}
+.spd{color:var(--ink-faint);white-space:nowrap}.spd.down{color:var(--ink);font-weight:500}.spd.up{color:var(--up)}
+.tot{color:var(--ink-faint);font-size:12.5px;white-space:nowrap}
+.line{position:absolute;right:24px;bottom:0;left:24px;height:2px;background:var(--bar-track)}
+.line i{position:absolute;inset:0 auto 0 0;background:var(--bar-paused)}.line.seed i{background:var(--bar-done)}
+.label{display:flex;align-items:flex-end;height:40px;padding:0 24px 6px;border-bottom:1px solid var(--line-soft);color:var(--ink-faint);font-size:12px}
+
+/* ---- The swarm map: one map that docks under the list or fills the page ---- */
+.dock{position:absolute;left:0;right:0;bottom:0;height:var(--dock,232px);z-index:4;background:#000;border-top:1px solid var(--line);
+  transition:height .38s cubic-bezier(.2,.8,.2,1);overflow:hidden;color:var(--ink)}
+.dock.day{background:#FFFFFF}
+.dock.day .mini{background:linear-gradient(#FFFFFFD9,#FFFFFF00)}
+.dock.folded{--dock:40px}
+.dock.full{height:100%;border-top-color:transparent}
+.dock canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+.dock canvas.drag{cursor:grabbing}
+.dock.folded canvas{opacity:0;pointer-events:none}
+.mini{position:absolute;inset:0 0 auto 0;height:52px;background:linear-gradient(#000000D9,#00000000);display:flex;align-items:center;gap:10px;padding:0 12px 0 18px;z-index:2;pointer-events:none;transition:opacity .2s}
+.mini>*{pointer-events:auto}
+.dock.folded .mini{height:40px}
+.mini .t{display:flex;align-items:center;gap:8px;font-weight:500}
+.mini .t svg{color:var(--ink-faint)}
+.mini .f{color:var(--ink-faint);font-size:12.5px;white-space:nowrap}
+.mini .flow{display:flex;gap:12px;font-size:12.5px;white-space:nowrap}
+.mini .flow .d{color:var(--down)}.mini .flow .u{color:var(--up)}
+.dock.full .mini{opacity:0;pointer-events:none}
+.dock.full .mini>*{pointer-events:none}
+.ghost{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;min-width:30px;padding:0 8px;border-radius:15px;color:var(--ink-dim);font-weight:500}
+.ghost:hover{background:var(--field);color:var(--ink)}
+
+.fullui{opacity:0;pointer-events:none;transition:opacity .2s}
+.dock.full .fullui{opacity:1;pointer-events:auto;transition-delay:.18s}
+.dock .top{z-index:3}
+.bottom{bottom:0;height:57px;padding:0 14px 0 24px;border-top:1px solid var(--line);transition:transform .18s ease}
+.bottom.off{transform:translateY(100%)}
+.fsum{position:absolute;left:24px;top:76px;z-index:1;display:flex;align-items:baseline;gap:12px;pointer-events:none}
+.fsum b{font-weight:500;font-size:13.5px}.fsum .f{color:var(--ink-faint);font-size:12.5px}
+.legend{position:absolute;left:24px;bottom:22px;z-index:1;display:grid;grid-template-columns:auto auto;gap:6px 18px;font-size:12px;color:var(--ink-dim);padding:12px 14px;border-radius:10px;background:var(--glass);backdrop-filter:blur(18px);box-shadow:inset 0 0 0 1px var(--pill-line);transition:bottom .18s ease;pointer-events:none}
+.legend.lift{bottom:79px}
+.legend span{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.legend i{width:9px;height:9px;border-radius:50%;flex:none}
+.legend .ln{display:inline-block;width:18px;height:2px;border-radius:1px}
+.legend .hint{grid-column:1/-1;color:var(--ink-faint);padding-top:4px;border-top:1px solid var(--line);margin-top:2px}
+.selinfo{display:flex;align-items:center;gap:10px;white-space:nowrap;font-weight:500;min-width:0}
+.selinfo small{color:var(--ink-faint);font-weight:400;font-size:12.5px}
+.selinfo .dn{color:var(--down)}.selinfo .up{color:var(--up)}
+.tip{position:absolute;z-index:5;pointer-events:none;min-width:196px;padding:10px 12px;border-radius:10px;background:var(--card);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-size:12.5px;display:none}
+.tip .h{display:flex;align-items:center;gap:8px;font-weight:500;margin-bottom:6px}
+.tip .g{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;color:var(--ink-faint)}.tip .g b{font-weight:400;color:var(--ink);text-align:right}
+</style></head><body>
+<div class="picker">
+ <div class="seg" id="thm"><button data-t="light">Light</button><button data-t="dark" class="on">Dark</button></div>
+ <label>Map in the light theme</label><div class="seg" id="sky"><button data-s="night" class="on">Black</button><button data-s="day">White</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what"><b>Swarm map on the Peers page.</b> The Swarm map pill is gone: the map now lives in a dock at the bottom of the Peers list, pitch black (true #000, so OLED pixels stay off) and slowly orbiting, one turn in about two and a half minutes. Hover a row and its star lights up; click a star and its row is picked. <b>Expand</b> (or double-click the map) grows the dock over the page into the full Swarm view, with the same black sky and the same slow orbit; Back or Esc folds it back down. The chevron folds the dock to a 40 px strip, and Membrane remembers that. Dragging always turns the map by hand, and the orbit carries on from where you let go. Live pauses the orbit too; under reduced motion nothing moves by itself.</div></div>
+<div class="win" id="win">
+ <aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+  <div class="nav" id="nav1"></div><div class="div"></div><div class="nav" id="nav2"></div>
+  <div class="grow"></div><div class="stats"><span>Download</span><span class="d">32.4 MB/s</span><span>Upload</span><span class="u">4.4 MB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>412 GB <small style="color:var(--ink-faint)">of 2 TB</small></span></div>
+  <div class="nav" id="nav3" style="margin-top:6px"></div></aside>
+ <div class="main" id="main">
+  <!-- The Peers page as built, minus the Swarm map pill. -->
+  <div class="scroll" id="scroll">
+   <div class="psum"><b id="p1">10 peers</b><span class="note" id="p2"></span><span class="sp"></span><div class="chips" id="chips"></div></div>
+   <div class="head grid"><span>Country</span><span>Address</span><span>Client</span><span>Found via</span><span class="r">Has</span><span class="r on">Download ▾</span><span class="r">Upload</span><span class="r">Got · Sent</span></div>
+   <div id="rows"></div>
+  </div>
+  <div class="glassbar top"><button class="pill round" title="Back" data-ic="larr"></button><div class="ttl"><h1>Peers</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div><div class="caps" data-caps></div></div>
+
+  <!-- The dock. -->
+  <section class="dock" id="dock">
+   <canvas id="map"></canvas>
+   <div class="mini">
+    <div class="t"><span data-ic="globe"></span>Swarm map</div>
+    <span class="f" id="m1"></span>
+    <span class="sp"></span>
+    <span class="flow" id="m2"></span>
+    <button class="ghost" id="fold" title="Fold"></button>
+    <button class="pill small" id="expand"><span data-ic="expand"></span>Expand</button>
+   </div>
+   <div class="fullui">
+    <div class="fsum"><b id="s1"></b><span class="f" id="s2"></span></div>
+    <div class="legend" id="legend"></div>
+    <div class="glassbar top"><button class="pill round" title="Back to Peers" id="back" data-ic="larr"></button><div class="ttl"><h1>Swarm</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div>
+     <div class="group" id="view"><button data-v="orbit" class="on">Orbit</button><button data-v="top">From above</button></div>
+     <button class="pill" id="livebtn"><span class="live" id="dot"></span><span id="livetxt">Live</span></button>
+     <div class="caps" data-caps></div></div>
+    <div class="glassbar bottom off" id="bottom"></div>
+   </div>
+   <div class="tip" id="tip"></div>
+  </section>
+ </div>
+</div>
+<script>
+// Icon paths copied from crates/membrane-app/ui/src/lib/icons.ts.
+const P={check:"M5.5 12.5l4.5 4.5 8.5-9.5",larr:"M19 12H5M10.5 6.5L5 12l5.5 5.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",
+ list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3",
+ upa:"M12 15V4.5M7.5 9L12 4.5 16.5 9M4.5 14.5v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",
+ fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",
+ gear:"M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+ peers:"M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8",
+ globe:"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9",
+ expand:"M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6",cdown:"M6 9.5l6 6 6-6",cup:"M6 14.5l6-6 6 6",arrin:"M7.5 7.5l9 9M16.5 9.5v7h-7"};
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+const $=id=>document.getElementById(id);
+$("nav1").innerHTML=`<button class="on">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dn")}Downloading<span class="n">7</span></button><button>${ic("upa")}Seeding<span class="n">5</span></button><button>${ic("pause")}Paused<span class="n">2</span></button><button>${ic("check")}Completed<span class="n">6</span></button>`;
+$("nav2").innerHTML=`<button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button>`;
+$("nav3").innerHTML=`<button>${ic("gear")}Settings</button>`;
+document.querySelectorAll("[data-ic]").forEach(e=>e.innerHTML=ic(e.dataset.ic==="globe"?"globe":e.dataset.ic,e.dataset.ic==="globe"?15:e.dataset.ic==="expand"?14:17));
+document.querySelectorAll("[data-caps]").forEach(e=>e.innerHTML=`<button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button>`);
+
+const tri=(a,b,c,v)=>v?`<svg class="flag" viewBox="0 0 3 2"><rect width="1" height="2" fill="${a}"/><rect x="1" width="1" height="2" fill="${b}"/><rect x="2" width="1" height="2" fill="${c}"/></svg>`:`<svg class="flag" viewBox="0 0 3 3" preserveAspectRatio="none"><rect width="3" height="1" fill="${a}"/><rect y="1" width="3" height="1" fill="${b}"/><rect y="2" width="3" height="1" fill="${c}"/></svg>`;
+const F={DE:tri("#000","#DD0000","#FFCE00"),NL:tri("#AE1C28","#FFF","#21468B"),FR:tri("#0055A4","#FFF","#EF4135",1),IT:tri("#009246","#FFF","#CE2B37",1),AT:tri("#ED2939","#FFF","#ED2939"),
+ SE:`<svg class="flag" viewBox="0 0 16 10"><rect width="16" height="10" fill="#006AA7"/><rect x="5" width="2" height="10" fill="#FECC00"/><rect y="4" width="16" height="2" fill="#FECC00"/></svg>`,
+ JP:`<svg class="flag" viewBox="0 0 3 2"><rect width="3" height="2" fill="#fff"/><circle cx="1.5" cy="1" r=".6" fill="#BC002D"/></svg>`,
+ PL:`<svg class="flag" viewBox="0 0 2 2" preserveAspectRatio="none"><rect width="2" height="1" fill="#fff"/><rect y="1" width="2" height="1" fill="#DC143C"/></svg>`};
+const SECTOR={DE:0.2,NL:0.9,SE:1.6,FR:2.4,JP:3.3,PL:4.1,IT:4.9,AT:5.6};
+
+// Documentation-only addresses and made-up client names. down/up in KB/s, rtt in ms.
+const START=[
+ ["DE","203.0.113.24","uTP · encrypted","Kestrel 2.4",1,3100,0,38,"DHT"],
+ ["NL","198.51.100.7","TCP · encrypted","Lumen 1.9",1,2400,0,52,"Tracker"],
+ ["SE","192.0.2.140","uTP","Harbor 3.0",.82,1300,220,71,"PEX"],
+ ["FR","203.0.113.91","TCP · encrypted","Kestrel 2.4",1,940,0,64,"Tracker"],
+ ["JP","198.51.100.203","uTP · encrypted","Quill 0.8",.47,410,610,290,"Incoming"],
+ ["DE","192.0.2.18","TCP","Lumen 1.8",.63,180,95,45,"DHT"],
+ ["PL","203.0.113.55","uTP · encrypted","Membrane 0.2",.12,0,1100,88,"Incoming"],
+ ["IT","198.51.100.66","TCP","Harbor 2.9",1,0,0,120,"PEX"],
+ ["AT","192.0.2.77","uTP","Kestrel 2.3",.05,0,0,9,"Local network"],
+ ["NL","203.0.113.130","TCP · encrypted","Quill 0.8",.91,0,0,140,"Tracker"],
+];
+const POOL=[
+ ["DE","198.51.100.41","uTP · encrypted","Harbor 3.0",.34,0,0,47,"DHT"],
+ ["FR","192.0.2.203","TCP","Lumen 1.9",1,0,0,58,"PEX"],
+ ["SE","203.0.113.12","uTP · encrypted","Kestrel 2.4",.71,0,0,79,"Tracker"],
+ ["JP","192.0.2.99","TCP · encrypted","Quill 0.8",1,0,0,310,"DHT"],
+];
+let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const rOf=rtt=>70+300*Math.log(1+Math.min(rtt,500)/10)/Math.log(51);
+function mk(a,born){const[cc,addr,tr,cl,has,dn,up,rtt,src]=a;const th=SECTOR[cc]+(rnd()-.5)*.55,el=(rnd()-.5)*1.1;
+ return{cc,addr,tr,cl,has,dn,up,rtt,src,th,el,got:Math.round(40+rnd()*900),sent:Math.round(rnd()*300),a:born?0:1,flare:born?1:0,gone:false,ph:rnd()*6.28,parts:Array.from({length:6},()=>rnd())}}
+const peers=START.map(a=>mk(a,false));
+
+// State. ORBIT is the slow turn: radians a second, one turn in about 150 s.
+const ORBIT=2*Math.PI/150;
+const S={t:"dark",sky:"night",mode:"dock",folded:false,view:"orbit",live:true,hover:null,hot:null,sel:null,yaw:.6,pitch:.3,zoom:1,drag:null};
+const reduce=matchMedia("(prefers-reduced-motion: reduce)");
+const dock=$("dock"),cv=$("map"),cx=cv.getContext("2d");let W=0,H=0,DPR=1;
+function size(){const r=cv.getBoundingClientRect();DPR=window.devicePixelRatio||1;if(r.width!==W||r.height!==H){W=r.width;H=r.height;cv.width=W*DPR;cv.height=H*DPR}}
+
+function night(){return S.t==="dark"||S.sky==="night"}
+function colors(){const d=night();return{d,
+ bg:d?"#000000":"#FFFFFF",ring:d?"#FFFFFF":"#18181B",ink:d?"#ECECEF":"#18181B",faint:d?"#8C8C95":"#7C7E86",
+ down:d?"#60A5FA":"#2563EB",up:d?"#4CC27E":"#16A34A",seed:d?"#4CC27E":"#22A35A",
+ sun:d?"#5B8CF0":"#2459D6",star:d?"#F2F2F5":"#3A3B42"}}
+
+// The map always fits its box: in the dock it shrinks to the strip's height,
+// full size it is the Swarm page's scale. The wheel zooms on top of that.
+const REACH=rOf(500)+40;
+function fit(){const full=S.mode==="full";
+ if(full){const h=H-80,vert=REACH*Math.sin(S.pitch)+REACH*.75*Math.cos(S.pitch)*.55+30;return Math.min(1.12,(W/2-30)/REACH,h/2/vert)}
+ // In the dock the rings fill the strip; a star high above the plane may run under the header.
+ return Math.min(1.4,(W/2-30)/REACH,(H/2-6)/(REACH*Math.sin(S.pitch)+34))}
+function proj(x,y,z){const cy=Math.cos(S.yaw),sy=Math.sin(S.yaw),cp=Math.cos(S.pitch),sp=Math.sin(S.pitch);
+ const x1=x*cy-z*sy,z1=x*sy+z*cy;const y2=y*cp-z1*sp,z2=y*sp+z1*cp;const f=900/(900+z2)*fit()*S.zoom;
+ const top=S.mode==="full"?60:0;
+ return{x:W/2+x1*f,y:top+(H-top)/2-y2*f,f,z:z2}}
+function pos(p){const rr=rOf(p.rtt);return[Math.cos(p.th)*Math.cos(p.el)*rr,Math.sin(p.el)*rr*.75,Math.sin(p.th)*Math.cos(p.el)*rr]}
+const fmt=k=>k>=1000?(k/1000).toFixed(1)+" MB/s":Math.round(k)+" KB/s";
+const rate=p=>p.dn+p.up;
+
+let last=performance.now(),clock=0,nextEvent=4;
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const still=reduce.matches||!S.live;size();
+ if(!still){clock+=dt;
+  // The orbit: the camera turns slowly on its own, except while a hand is on it.
+  if(!S.drag)S.yaw+=ORBIT*dt;
+  for(const p of peers){p.ph+=dt;if(p.flare>0)p.flare=Math.max(0,p.flare-dt*.8);
+   p.a=p.gone?Math.max(0,p.a-dt*.7):Math.min(1,p.a+dt*.9);
+   if(rate(p)>0){p.dn=p.dn?Math.max(20,p.dn*(1+(rnd()-.5)*dt*.8)):0;p.up=p.up?Math.max(20,p.up*(1+(rnd()-.5)*dt*.8)):0}}
+  if(clock>nextEvent){nextEvent=clock+5+rnd()*4;event()}
+  for(let i=peers.length-1;i>=0;i--)if(peers[i].gone&&peers[i].a<=0){if(S.sel===peers[i])select(null);peers.splice(i,1);table()}}
+ if(S.view==="top")S.pitch+=(1.45-S.pitch)*Math.min(1,dt*6);
+ // Changing between dock and full view tilts the camera to that view's angle; a drag stops it.
+ else if(S.ease>0&&!S.drag){S.ease-=dt;S.pitch+=((S.mode==="full"?.5:.3)-S.pitch)*Math.min(1,dt*5)}
+ if(!S.folded||S.mode==="full")draw(clock,still);
+ requestAnimationFrame(frame)}
+function event(){const idle=peers.filter(p=>!p.gone&&rate(p)===0&&p!==S.sel);const k=rnd();
+ if(k<.4&&POOL.length){peers.push(mk(POOL.shift(),true))}
+ else if(k<.7&&idle.length){const p=idle[Math.floor(rnd()*idle.length)];p.dn=200+rnd()*900}
+ else if(idle.length>2){const p=idle[Math.floor(rnd()*idle.length)];p.gone=true;POOL.push([p.cc,p.addr,p.tr,p.cl,p.has,0,0,p.rtt,p.src])}
+ summary();table()}
+
+function draw(t,still){const C=colors();const full=S.mode==="full";cx.setTransform(DPR,0,0,DPR,0,0);cx.fillStyle=C.bg;cx.fillRect(0,0,W,H);
+ const font='"Funnel Sans",system-ui,sans-serif';
+ cx.font=`400 11px ${font}`;
+ for(const ms of [10,50,150,500]){const r=rOf(ms);cx.beginPath();for(let i=0;i<=120;i++){const a=i/120*6.2832;const q=proj(Math.cos(a)*r,0,Math.sin(a)*r);i?cx.lineTo(q.x,q.y):cx.moveTo(q.x,q.y)}
+  cx.strokeStyle=C.ring;cx.globalAlpha=C.d?.11:.1;cx.setLineDash([2,5]);cx.lineWidth=1;cx.stroke();cx.setLineDash([]);
+  if(full){const q=proj(r*Math.cos(-S.yaw),0,r*Math.sin(-S.yaw));cx.globalAlpha=.9;cx.fillStyle=C.faint;cx.textAlign="left";cx.fillText(ms+" ms",q.x+6,q.y+4)}}
+ cx.globalAlpha=1;
+ const sun=proj(0,0,0);
+ const list=peers.map(p=>{const[x,y,z]=pos(p);return{p,q:proj(x,y,z)}});
+ const by={};for(const o of list)(by[o.p.cc]=by[o.p.cc]||[]).push(o);
+ cx.lineWidth=1;cx.strokeStyle=C.ring;
+ for(const k in by){const g=by[k];for(let i=1;i<g.length;i++){cx.globalAlpha=(C.d?.14:.12)*Math.min(g[i].p.a,g[i-1].p.a);cx.beginPath();cx.moveTo(g[i-1].q.x,g[i-1].q.y);cx.lineTo(g[i].q.x,g[i].q.y);cx.stroke()}}
+ for(const {p,q} of list){if(rate(p)===0)continue;
+  for(const [v,col,dir] of [[p.dn,C.down,-1],[p.up,C.up,1]]){if(!v)continue;const w=Math.min(1,v/3000);
+   cx.strokeStyle=col;cx.globalAlpha=(.10+.25*w)*p.a;cx.lineWidth=.6+w*1.2;cx.beginPath();cx.moveTo(sun.x,sun.y);cx.lineTo(q.x,q.y);cx.stroke();
+   cx.fillStyle=col;const n=2+Math.round(w*4);
+   for(let i=0;i<n;i++){let u=(p.parts[i]+(still?0:t*(.18+w*.5)))%1;if(dir<0)u=1-u;
+    cx.globalAlpha=p.a*(.5+.5*Math.sin(u*3.1416));cx.beginPath();cx.arc(q.x+(sun.x-q.x)*u,q.y+(sun.y-q.y)*u,(1.3+w*1.1)*Math.min(1,q.f*1.3),0,6.2832);cx.fill()}}}
+ cx.globalAlpha=1;
+ const g=cx.createRadialGradient(sun.x,sun.y,0,sun.x,sun.y,46*sun.f);g.addColorStop(0,C.sun+"AA");g.addColorStop(.25,C.sun+"40");g.addColorStop(1,C.sun+"00");
+ cx.fillStyle=g;cx.beginPath();cx.arc(sun.x,sun.y,46*sun.f,0,6.2832);cx.fill();
+ cx.fillStyle=C.d?"#E8EEFF":C.sun;cx.beginPath();cx.arc(sun.x,sun.y,Math.max(3.5,7*sun.f),0,6.2832);cx.fill();
+ if(full){cx.fillStyle=C.ink;cx.font=`500 12px ${font}`;cx.textAlign="center";cx.fillText("You",sun.x,sun.y+26*sun.f)}
+ list.sort((a,b)=>b.q.z-a.q.z);
+ for(const o of list){const {p,q}=o;const v=rate(p),seedP=p.has>=1;
+  const k=full?q.f:Math.max(.62,q.f);
+  const core=(2.2+Math.sqrt(v/100)*.9)*k;o.r=Math.max(core,6);
+  const col=seedP?C.seed:C.star;const dim=v===0?.55:1;const lit=p===S.sel||p===S.hover||p===S.hot;
+  const glow=core*(v?4:2.4)*(1+p.flare*2);
+  const gr=cx.createRadialGradient(q.x,q.y,0,q.x,q.y,glow);gr.addColorStop(0,col+(C.d?"66":"40"));gr.addColorStop(1,col+"00");
+  cx.globalAlpha=p.a*dim;cx.fillStyle=gr;cx.beginPath();cx.arc(q.x,q.y,glow,0,6.2832);cx.fill();
+  cx.globalAlpha=p.a*(lit?1:dim)*(still?1:.85+.15*Math.sin(p.ph*2.3));cx.fillStyle=col;cx.beginPath();cx.arc(q.x,q.y,core,0,6.2832);cx.fill();
+  if(!seedP){cx.globalAlpha=p.a*dim*.7;cx.strokeStyle=C.seed;cx.lineWidth=1.4;cx.beginPath();cx.arc(q.x,q.y,core+3,-1.5708,-1.5708+p.has*6.2832);cx.stroke()}
+  if(lit){cx.globalAlpha=1;cx.strokeStyle=C.ink;cx.lineWidth=p===S.sel?1.6:1;cx.beginPath();cx.arc(q.x,q.y,core+(full?8:6),0,6.2832);cx.stroke()}
+  if((full&&v>500)||lit){cx.globalAlpha=p.a*.9;cx.fillStyle=lit?C.ink:C.faint;cx.font=`400 11px ${font}`;cx.textAlign="left";cx.fillText(p.cc+" · "+p.cl,q.x+core+10,q.y+4)}}
+ cx.globalAlpha=1;cx.lineWidth=1;S.drawn=list;
+ if(S.hover)tip(S.hover)}
+
+const tipEl=$("tip");
+function tip(p){const o=(S.drawn||[]).find(o=>o.p===p);if(!o){tipEl.style.display="none";return}
+ tipEl.style.display="block";const th=tipEl.offsetHeight||150;
+ const x=o.q.x+16+216>W?o.q.x-16-216:o.q.x+16,y=Math.max(S.mode==="full"?70:8,Math.min(o.q.y-20,H-th-8));tipEl.style.left=x+"px";tipEl.style.top=y+"px";
+ tipEl.innerHTML=`<div class="h">${F[p.cc]}${p.addr}</div><div class="g"><span>Client</span><b>${p.cl}</b><span>Has</span><b>${p.has>=1?"Seed":Math.floor(p.has*100)+"%"}</b><span>Download</span><b>${p.dn?"↓ "+fmt(p.dn):"–"}</b><span>Upload</span><b>${p.up?"↑ "+fmt(p.up):"–"}</b><span>Response</span><b>${p.rtt} ms</b><span>Found via</span><b>${p.src}</b></div>`}
+
+function hit(e){const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=1e9;
+ for(const o of S.drawn||[]){const d=Math.hypot(o.q.x-x,o.q.y-y);if(d<o.r+8&&d<bd){bd=d;best=o.p}}return best}
+cv.addEventListener("pointerdown",e=>{S.drag={x:e.clientX,y:e.clientY,moved:false};cv.setPointerCapture(e.pointerId);cv.classList.add("drag")});
+cv.addEventListener("pointermove",e=>{if(S.drag){const dx=e.clientX-S.drag.x,dy=e.clientY-S.drag.y;if(Math.abs(dx)+Math.abs(dy)>3)S.drag.moved=true;if(!S.drag.moved)return;
+  S.hover=null;tipEl.style.display="none";S.ease=0;S.yaw-=dx*.006;S.pitch=Math.max(.05,Math.min(1.5,S.pitch+dy*.005));S.drag.x=e.clientX;S.drag.y=e.clientY;if(S.view==="top")setView("orbit",true)}
+ else{S.hover=hit(e);cv.style.cursor=S.hover?"pointer":"";if(!S.hover)tipEl.style.display="none";hotRow(S.hover)}});
+cv.addEventListener("pointerup",e=>{cv.classList.remove("drag");if(S.drag&&!S.drag.moved)select(hit(e),true);S.drag=null});
+cv.addEventListener("pointerleave",()=>{S.hover=null;tipEl.style.display="none";hotRow(null)});
+cv.addEventListener("dblclick",e=>{if(S.mode==="dock"&&!hit(e))setMode("full")});
+cv.addEventListener("wheel",e=>{if(S.mode!=="full")return;e.preventDefault();S.zoom=Math.max(.6,Math.min(2.2,S.zoom*Math.exp(-e.deltaY*.0012)))},{passive:false});
+
+// ---- Dock, fold and full view ----
+function setMode(m){S.mode=m;S.ease=1.2;dock.classList.toggle("full",m==="full");S.hover=null;tipEl.style.display="none";if(m==="dock"){S.zoom=1;if(S.view==="top")setView("orbit")}
+ if(m==="full"&&S.folded){S.folded=false;dock.classList.remove("folded")}foldIcon();select(S.sel)}
+function setFold(f){S.folded=f;dock.classList.toggle("folded",f);foldIcon();pad()}
+function foldIcon(){$("fold").innerHTML=ic(S.folded?"cup":"cdown",16);$("fold").title=S.folded?"Show the map":"Fold"}
+function pad(){$("scroll").style.paddingBottom=(S.folded?40:232)+"px"}
+$("expand").onclick=()=>setMode("full");
+$("back").onclick=()=>setMode("dock");
+$("fold").onclick=()=>setFold(!S.folded);
+addEventListener("keydown",e=>{if(e.key==="Escape"&&S.mode==="full")setMode("dock")});
+
+function select(p,fromMap){S.sel=p;const b=$("bottom"),lg=$("legend");const full=S.mode==="full";
+ b.classList.toggle("off",!p||!full);lg.classList.toggle("lift",!!p&&full);
+ document.querySelectorAll(".row").forEach(r=>r.classList.toggle("sel",!!p&&r.dataset.a===p.addr));
+ if(p&&fromMap&&!full){const r=document.querySelector(`.row[data-a="${p.addr}"]`);r&&r.scrollIntoView({block:"nearest",behavior:"smooth"})}
+ if(!p)return;
+ b.innerHTML=`<div class="selinfo">${F[p.cc]}${p.addr}<small>${p.tr} · ${p.cl}</small>${p.dn?`<small class="dn">↓ ${fmt(p.dn)}</small>`:""}${p.up?`<small class="up">↑ ${fmt(p.up)}</small>`:""}</div><div class="sp"></div>
+  <button class="pill" id="showp">${ic("peers")}Show in Peers</button>`;
+ $("showp").onclick=()=>setMode("dock")}
+function hotRow(p){S.hot=null;document.querySelectorAll(".row").forEach(r=>r.classList.toggle("hot",!!p&&r.dataset.a===p.addr))}
+function setView(v,quiet){S.view=v;document.querySelectorAll("#view button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));if(v==="orbit"&&!quiet)S.pitch=.5}
+$("view").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(b)setView(b.dataset.v)});
+$("livebtn").addEventListener("click",()=>{S.live=!S.live;$("dot").classList.toggle("paused",!S.live);$("livetxt").textContent=S.live?"Live":"Paused"});
+
+// ---- The Peers table ----
+function row(p){const seedP=p.has>=1;return `<div class="row grid" data-a="${p.addr}"><span class="cc">${F[p.cc]}${p.cc}</span>
+ <span class="addr">${p.addr}<small>${p.tr}</small></span><span class="client">${p.cl}</span>
+ <span class="src ${p.src==="Incoming"?"in":""}">${p.src==="Incoming"?ic("arrin",13):""}${p.src}</span>
+ <span class="r has ${seedP?"seed":""}">${seedP?"Seed":Math.floor(p.has*100)+"%"}</span>
+ <span class="r spd ${p.dn?"down":""}">${p.dn?"↓ "+fmt(p.dn):"–"}</span><span class="r spd ${p.up?"up":""}">${p.up?"↑ "+fmt(p.up):"–"}</span>
+ <span class="r tot">${p.got} MB · ${p.sent} MB</span><span class="line ${seedP?"seed":""}"><i style="width:${Math.min(1,p.has)*100}%"></i></span></div>`}
+function table(){const live=peers.filter(p=>!p.gone);const mv=live.filter(p=>rate(p)>0).sort((a,b)=>b.dn-a.dn),id=live.filter(p=>rate(p)===0);
+ $("rows").innerHTML=mv.map(row).join("")+(id.length?`<div class="label">Idle</div>`:"")+id.map(row).join("");
+ document.querySelectorAll(".row").forEach(r=>{const p=peers.find(x=>x.addr===r.dataset.a);
+  r.onmouseenter=()=>{S.hot=p};r.onmouseleave=()=>{if(S.hot===p)S.hot=null};r.onclick=()=>select(S.sel===p?null:p)});
+ if(S.sel)select(S.sel)}
+function summary(){const live=peers.filter(p=>!p.gone);const send=live.filter(p=>p.dn>0).length,seeds=live.filter(p=>p.has>=1).length;
+ const cc={};live.forEach(p=>cc[p.cc]=(cc[p.cc]||0)+1);const n=Object.keys(cc).length;
+ const dn=live.reduce((s,p)=>s+p.dn,0),up=live.reduce((s,p)=>s+p.up,0);
+ $("p1").textContent=$("s1").textContent=live.length+" peers";
+ $("p2").textContent=$("s2").textContent=`of 42 seen · ${send} sending to you · ${seeds} seeds · ${n} countries`;
+ $("m1").textContent=`${live.length} peers · ${seeds} seeds`;
+ $("m2").innerHTML=`<span class="d">↓ ${fmt(dn)}</span><span class="u">↑ ${fmt(up)}</span>`;
+ const top=Object.entries(cc).sort((a,b)=>b[1]-a[1]).slice(0,4);
+ $("chips").innerHTML=`<span class="chip on">All</span>`+top.map(([c,k])=>`<span class="chip">${F[c]}${c} <span class="n">${k}</span></span>`).join("")+`<span class="chip">+${n-4} more</span>`}
+function legend(){const C=colors();$("legend").innerHTML=
+ `<span><i style="background:${C.seed}"></i>Seed</span><span><i style="background:${C.star};box-shadow:0 0 0 2px ${C.bg},0 0 0 3.4px ${C.seed}"></i>Peer, ring = how much it has</span>
+  <span><b class="ln" style="background:${C.down}"></b>Coming to you</span><span><b class="ln" style="background:${C.up}"></b>Going out</span>
+  <span class="hint">Nearer is faster to answer · bigger moves more · drag to turn</span>`}
+function theme(){document.documentElement.dataset.theme=S.t;const n=night();dock.classList.toggle("night",n);dock.classList.toggle("day",!n);
+ document.querySelectorAll("#thm button").forEach(x=>x.classList.toggle("on",x.dataset.t===S.t));
+ document.querySelectorAll("#sky button").forEach(x=>x.classList.toggle("on",x.dataset.s===S.sky));legend()}
+$("thm").addEventListener("click",e=>{const b=e.target.closest("[data-t]");if(b){S.t=b.dataset.t;theme()}});
+$("sky").addEventListener("click",e=>{const b=e.target.closest("[data-s]");if(b){S.sky=b.dataset.s;theme()}});
+const q=new URLSearchParams(location.search);
+if(q.get("t"))S.t=q.get("t");if(q.get("sky"))S.sky=q.get("sky");
+foldIcon();pad();summary();table();theme();size();
+if(q.get("mode")==="full")setMode("full");if(q.get("fold"))setFold(true);
+requestAnimationFrame(frame);
+</script></body></html>

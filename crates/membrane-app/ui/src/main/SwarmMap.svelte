@@ -1,5 +1,7 @@
-<!-- The Swarm page: the live swarm of one torrent as a 3D star map, drawn on a canvas over
-     the plain window background (approved design: docs/design/source/swarm-page).
+<!-- The swarm map of one torrent: a 3D star map on a pitch black sky (true #000, so OLED
+     pixels stay off), in both themes (approved design: docs/design/source/peers-swarm).
+     It lives in a dock at the bottom of the Peers page and expands over the page into the
+     full Swarm view; the chevron folds the dock to its header strip.
 
      You are the sun in the middle; each connected peer is a star. Distance is how fast the
      peer answers a request (log scale, rings at 10, 50, 150 and 500 ms; peers not timed yet
@@ -8,15 +10,31 @@
      one country share a sector, joined by faint constellation lines. Blue light flows in
      along a line for download, green flows out for upload.
 
-     The camera never moves by itself: dragging turns the map, the wheel zooms. Hover shows a
-     card, a click selects a peer for the bottom bar. Under reduced motion nothing flows. -->
+     The camera orbits slowly, one turn in about 150 s; dragging turns the map by hand and the
+     orbit carries on from there. Live pauses it all, and under reduced motion nothing moves.
+     The wheel zooms in the full view. Hovering a star lights its row in the table and the
+     other way round; a click selects. -->
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { view } from "../view.svelte";
-  import { isDark } from "../lib/theme.svelte";
-  import { CaptionButtons, PillButton, dragWindow } from "../lib/controls";
+  import { onMount, untrack } from "svelte";
+  import { view, call } from "../view.svelte";
+  import { CaptionButtons, Icon, PillButton, dragWindow, tooltip } from "../lib/controls";
 
-  let { title, onback, onpeers }: { title: string; onback: () => void; onpeers: () => void } = $props();
+  let {
+    title,
+    full = $bindable(false),
+    selected = $bindable(null),
+    hot = null,
+    onhover,
+  }: {
+    title: string;
+    /** The full Swarm view over the page, or the dock under the list. */
+    full?: boolean;
+    /** The picked peer's address, shared with the table. */
+    selected?: string | null;
+    /** The address of the row under the mouse in the table. */
+    hot?: string | null;
+    onhover?: (address: string | null) => void;
+  } = $props();
 
   type Peer = {
     flag: string;
@@ -63,10 +81,25 @@
 
   const peers = $derived((view["DetailData.peers"] ?? []) as Peer[]);
   const live = $derived(!!view["DetailData.live"]);
+  const folded = $derived(!full && !!view["DetailData.swarm-folded"]);
+
+  function fold(on: boolean) {
+    call("DetailData.swarm-fold-changed", on);
+  }
+
+  function expand(on: boolean) {
+    full = on;
+    hover = null;
+    onhover?.(null);
+    ease = 1.2;
+    if (!on) {
+      zoom = 1;
+      fromAbove = false;
+    }
+  }
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let hover: Star | null = $state(null);
-  let selected: string | null = $state(null);
   let fromAbove = $state(false);
   let paused = $state(false);
   let dragging = $state(false);
@@ -128,42 +161,68 @@
 
   // ---- The camera ----
 
+  /** One turn in about 150 s. */
+  const ORBIT = (2 * Math.PI) / 150;
+  /** How far the camera looks down: lower in the flat dock. */
+  const PITCH_DOCK = 0.3;
+  const PITCH_FULL = 0.5;
   let yaw = 0.6;
-  let pitch = 0.5;
-  let zoom = 1.12;
+  let pitch = untrack(() => (full ? PITCH_FULL : PITCH_DOCK));
+  /** The wheel's zoom, on top of the scale that fits the map to its box. */
+  let zoom = 1;
+  /** Seconds left to tilt toward the view's angle after a switch; a drag stops it. */
+  let ease = 0;
   let W = $state(0);
   let H = $state(0);
+
+  // The outer ring with room for the peers not timed yet.
+  const REACH = rOf(500) + 40;
+  /** The scale that fits the rings to the box: the full view's, or the dock strip's. */
+  function fit() {
+    if (full) {
+      const vert = REACH * Math.sin(pitch) + REACH * 0.75 * Math.cos(pitch) * 0.55 + 30;
+      return Math.min(1.12, (W / 2 - 30) / REACH, (H - 80) / 2 / vert);
+    }
+    // A star high above the plane may run under the dock's header.
+    return Math.min(1.4, (W / 2 - 30) / REACH, (H / 2 - 6) / (REACH * Math.sin(pitch) + 34));
+  }
+  const top = () => (full ? 52 : 0);
 
   function proj(x: number, y: number, z: number) {
     const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
     const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
     const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
-    const f = (900 / (900 + z2)) * zoom;
-    return { x: W / 2 + x1 * f, y: H / 2 + 14 - y2 * f, f, z: z2 };
+    const f = (900 / (900 + z2)) * fit() * zoom;
+    return { x: W / 2 + x1 * f, y: top() + (H - top()) / 2 - y2 * f, f, z: z2 };
   }
 
   function place(th: number, el: number, r: number): [number, number, number] {
     return [Math.cos(th) * Math.cos(el) * r, Math.sin(el) * r * 0.75, Math.sin(th) * Math.cos(el) * r];
   }
 
-  function palette(dark: boolean) {
-    return dark
-      ? { bg: "#111113", ring: "#FFFFFF", ink: "#ECECEF", faint: "#8C8C95", down: "#60A5FA", up: "#4CC27E", seed: "#4CC27E", sun: "#5B8CF0", sunCore: "#E8EEFF", star: "#F2F2F5", glow: "66" }
-      : { bg: "#FFFFFF", ring: "#18181B", ink: "#18181B", faint: "#7C7E86", down: "#2563EB", up: "#16A34A", seed: "#22A35A", sun: "#2459D6", sunCore: "#2459D6", star: "#3A3B42", glow: "40" };
-  }
+  // The night sky in either theme.
+  const C = {
+    bg: "#000000", ring: "#FFFFFF", ink: "#ECECEF", faint: "#8C8C95", down: "#60A5FA", up: "#4CC27E",
+    seed: "#4CC27E", sun: "#5B8CF0", sunCore: "#E8EEFF", star: "#F2F2F5", glow: "66",
+  };
 
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   // ---- Drawing ----
 
   function draw(cx: CanvasRenderingContext2D, t: number, dt: number) {
-    const C = palette(isDark());
     const still = reduce.matches || paused;
     const font = getComputedStyle(canvas!).fontFamily;
     cx.fillStyle = C.bg;
     cx.fillRect(0, 0, W, H);
 
     if (fromAbove) pitch += (1.45 - pitch) * Math.min(1, dt * 6);
+    else if (ease > 0 && !drag) {
+      ease -= dt;
+      pitch += ((full ? PITCH_FULL : PITCH_DOCK) - pitch) * Math.min(1, dt * 5);
+    }
+    // The orbit: the camera turns slowly by itself, except while a hand is on it.
+    if (!still && !drag?.moved) yaw += ORBIT * dt;
 
     // Rings in the plane: response time, labelled on their right.
     cx.lineWidth = 1;
@@ -178,10 +237,11 @@
         else cx.moveTo(q.x, q.y);
       }
       cx.strokeStyle = C.ring;
-      cx.globalAlpha = 0.1;
+      cx.globalAlpha = 0.11;
       cx.setLineDash([2, 5]);
       cx.stroke();
       cx.setLineDash([]);
+      if (!full) continue;
       const q = proj(r * Math.cos(-yaw), 0, r * Math.sin(-yaw));
       cx.globalAlpha = 0.9;
       cx.fillStyle = C.faint;
@@ -220,7 +280,7 @@
     cx.strokeStyle = C.ring;
     for (const g of by.values()) {
       for (let i = 1; i < g.length; i++) {
-        cx.globalAlpha = 0.12 * Math.min(g[i].a, g[i - 1].a);
+        cx.globalAlpha = 0.14 * Math.min(g[i].a, g[i - 1].a);
         cx.beginPath();
         cx.moveTo(g[i - 1].x, g[i - 1].y);
         cx.lineTo(g[i].x, g[i].y);
@@ -252,7 +312,7 @@
           if (inward) u = 1 - u;
           cx.globalAlpha = s.a * (0.5 + 0.5 * Math.sin(u * Math.PI));
           cx.beginPath();
-          cx.arc(s.x + (sun.x - s.x) * u, s.y + (sun.y - s.y) * u, 1.3 + w * 1.1, 0, Math.PI * 2);
+          cx.arc(s.x + (sun.x - s.x) * u, s.y + (sun.y - s.y) * u, (1.3 + w * 1.1) * Math.min(1, s.size * 1.3), 0, Math.PI * 2);
           cx.fill();
         }
       }
@@ -271,12 +331,14 @@
     cx.fill();
     cx.fillStyle = C.sunCore;
     cx.beginPath();
-    cx.arc(sun.x, sun.y, 7 * sun.f, 0, Math.PI * 2);
+    cx.arc(sun.x, sun.y, Math.max(3.5, 7 * sun.f), 0, Math.PI * 2);
     cx.fill();
-    cx.fillStyle = C.ink;
-    cx.font = `500 12px ${font}`;
-    cx.textAlign = "center";
-    cx.fillText("You", sun.x, sun.y + 26 * sun.f);
+    if (full) {
+      cx.fillStyle = C.ink;
+      cx.font = `500 12px ${font}`;
+      cx.textAlign = "center";
+      cx.fillText("You", sun.x, sun.y + 26 * sun.f);
+    }
 
     // Stars, far ones first.
     list.sort((a, b) => b.z - a.z);
@@ -285,7 +347,8 @@
     for (const s of list) {
       const p = s.peer;
       const rate = (p["down-idle"] ? 0 : p["down-rate"]) + (p["up-idle"] ? 0 : p["up-rate"]);
-      const core = (2.2 + Math.sqrt(rate / 100_000) * 0.9) * s.size;
+      // In the small dock a star keeps a size you can still point at.
+      const core = (2.2 + Math.sqrt(rate / 100_000) * 0.9) * (full ? s.size : Math.max(0.62, s.size));
       const col = p.seed ? C.seed : C.star;
       const dim = rate ? 1 : 0.55;
       const glow = core * (rate ? 4 : 2.4) * (1 + s.flare * 2);
@@ -297,7 +360,9 @@
       cx.beginPath();
       cx.arc(s.x, s.y, glow, 0, Math.PI * 2);
       cx.fill();
-      cx.globalAlpha = s.a * dim * (still ? 1 : 0.85 + 0.15 * Math.sin(s.ph * 2.3));
+      const picked = p.address === selected;
+      const lit = picked || s === hover || p.address === hot;
+      cx.globalAlpha = s.a * (lit ? 1 : dim) * (still ? 1 : 0.85 + 0.15 * Math.sin(s.ph * 2.3));
       cx.fillStyle = col;
       cx.beginPath();
       cx.arc(s.x, s.y, core, 0, Math.PI * 2);
@@ -312,19 +377,18 @@
         cx.stroke();
         cx.lineWidth = 1;
       }
-      const picked = p.address === selected;
-      if (picked || s === hover) {
+      if (lit) {
         cx.globalAlpha = 1;
         cx.strokeStyle = C.ink;
         cx.lineWidth = picked ? 1.6 : 1;
         cx.beginPath();
-        cx.arc(s.x, s.y, core + 8, 0, Math.PI * 2);
+        cx.arc(s.x, s.y, core + (full ? 8 : 6), 0, Math.PI * 2);
         cx.stroke();
         cx.lineWidth = 1;
       }
-      if (rate > 500_000 || picked || s === hover) {
+      if ((full && rate > 500_000) || lit) {
         cx.globalAlpha = s.a * 0.9;
-        cx.fillStyle = C.faint;
+        cx.fillStyle = lit ? C.ink : C.faint;
         cx.fillText([p.country, p.client].filter(Boolean).join(" · "), s.x + core + 10, s.y + 4);
       }
       (s as Star & { hit: number }).hit = Math.max(core, 6);
@@ -335,7 +399,7 @@
 
   let drawn: Star[] = [];
 
-  function hit(e: PointerEvent): Star | null {
+  function hit(e: MouseEvent): Star | null {
     const r = canvas!.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
     let best: Star | null = null, bd = Infinity;
@@ -362,34 +426,42 @@
       if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
       if (!drag.moved) return;
       dragging = true;
+      if (hover) onhover?.(null);
       hover = null;
       fromAbove = false;
+      ease = 0;
       yaw -= dx * 0.006;
       pitch = Math.max(0.05, Math.min(1.5, pitch + dy * 0.005));
       drag.x = e.clientX;
       drag.y = e.clientY;
     } else {
-      hover = hit(e);
+      const h = hit(e);
+      if (h !== hover) onhover?.(h?.peer.address ?? null);
+      hover = h;
     }
   }
   function up(e: PointerEvent) {
-    if (drag && !drag.moved) selected = hit(e)?.peer.address ?? null;
+    if (drag && !drag.moved) {
+      const a = hit(e)?.peer.address ?? null;
+      selected = a && a === selected ? null : a;
+    }
     drag = null;
     dragging = false;
   }
   function wheel(e: WheelEvent) {
+    if (!full) return;
     e.preventDefault();
     zoom = Math.max(0.6, Math.min(2.2, zoom * Math.exp(-e.deltaY * 0.0012)));
   }
 
   function view3d(above: boolean) {
     fromAbove = above;
-    if (!above) pitch = 0.5;
+    if (!above) pitch = PITCH_FULL;
   }
 
   onMount(() => {
     const cx = canvas!.getContext("2d")!;
-    const fit = () => {
+    const resize = () => {
       const r = canvas!.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       W = r.width;
@@ -398,9 +470,9 @@
       canvas!.height = Math.round(H * dpr);
       cx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    const ro = new ResizeObserver(fit);
+    const ro = new ResizeObserver(resize);
     ro.observe(canvas!);
-    fit();
+    resize();
     let last = performance.now();
     let clock = 0;
     let raf = 0;
@@ -408,7 +480,7 @@
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (!paused && !reduce.matches) clock += dt;
-      draw(cx, clock, dt);
+      if (!folded) draw(cx, clock, dt);
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -422,40 +494,115 @@
     const h = hover as Star | null;
     return h && !dragging ? h.peer : null;
   });
+
+  /** Speeds as the app writes them: decimal units, one decimal under 100 (format.rs). */
+  function speed(bps: number): string {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let v = Math.max(0, bps), u = 0;
+    while (v >= 1000 && u < units.length - 1) {
+      v /= 1000;
+      u++;
+    }
+    return `${u === 0 || v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[u]}/s`;
+  }
+  const seeds = $derived(peers.filter((p) => p.seed).length);
+  const totalDown = $derived(peers.reduce((n, p) => n + (p["down-idle"] ? 0 : p["down-rate"]), 0));
+  const totalUp = $derived(peers.reduce((n, p) => n + (p["up-idle"] ? 0 : p["up-rate"]), 0));
+
+  // Esc folds the full view back into the dock.
+  function key(e: KeyboardEvent) {
+    if (e.key === "Escape" && full) expand(false);
+  }
 </script>
 
-<section class="page">
+<svelte:window onkeydown={key} />
+
+<!-- The sky is always night: dark tokens for everything drawn on it. -->
+<section class="map" class:full class:folded data-theme="dark">
   <canvas
     bind:this={canvas}
     class:grab={!hover}
     class:dragging
-    aria-label="Star map of the swarm: drag to turn, scroll to zoom"
+    aria-label="Star map of the swarm: drag to turn{full ? ', scroll to zoom' : ', double-click to expand'}"
     onpointerdown={down}
     onpointermove={move}
     onpointerup={up}
-    onpointerleave={() => (hover = null)}
+    onpointerleave={() => {
+      if (hover) onhover?.(null);
+      hover = null;
+    }}
+    ondblclick={(e) => !full && !hit(e) && expand(true)}
     onwheel={wheel}
   ></canvas>
 
-  <div class="sum">
-    <b>{view["DetailData.peer-head"] ?? ""}</b>
-    <span class="note">{view["DetailData.peer-note"] ?? ""}</span>
+  <!-- The dock's header. -->
+  <div class="mini" inert={full}>
+    <span class="name"><Icon name="globe" size={15} />Swarm map</span>
+    <span class="note">{peers.length} {peers.length === 1 ? "peer" : "peers"} · {seeds} {seeds === 1 ? "seed" : "seeds"}</span>
+    <span class="grow"></span>
+    {#if totalDown || totalUp}
+      <span class="flow"><span class="dn">↓ {speed(totalDown)}</span><span class="upv">↑ {speed(totalUp)}</span></span>
+    {/if}
+    <button class="ghost" aria-label={folded ? "Show the map" : "Fold"} use:tooltip={folded ? "Show the map" : "Fold"} onclick={() => fold(!folded)}>
+      <Icon name={folded ? "chevron-up" : "chevron-down"} size={16} />
+    </button>
+    <PillButton icon="expand" label="Expand" onclick={() => expand(true)} />
   </div>
 
-  {#if !peers.length}
+  {#if !peers.length && !folded}
     <p class="empty">{live ? "No peers connected yet" : "The swarm shows up while the torrent runs"}</p>
   {/if}
 
-  <div class="legend" class:lift={!!sel}>
-    <span><i style:background="var(--map-seed)"></i>Seed</span>
-    <span><i class="ringed"></i>Peer, ring = how much it has</span>
-    <span><b style:background="var(--map-down)"></b>Coming to you</span>
-    <span><b style:background="var(--up)"></b>Going out</span>
-    <span class="hint">Nearer answers faster · bigger moves more · outside the last ring: not timed yet</span>
-  </div>
+  {#if full}
+    <div class="sum">
+      <b>{view["DetailData.peer-head"] ?? ""}</b>
+      <span class="note">{view["DetailData.peer-note"] ?? ""}</span>
+    </div>
+
+    <div class="legend" class:lift={!!sel}>
+      <span><i style:background={C.seed}></i>Seed</span>
+      <span><i class="ringed"></i>Peer, ring = how much it has</span>
+      <span><b style:background={C.down}></b>Coming to you</span>
+      <span><b style:background={C.up}></b>Going out</span>
+      <span class="hint">Nearer answers faster · bigger moves more · drag to turn · outside the last ring: not timed yet</span>
+    </div>
+
+    <header class="glass top" use:dragWindow>
+      <PillButton round icon="arrow-left-long" label="Back to Peers" onclick={() => expand(false)} />
+      <div class="title">
+        <h1>Swarm</h1>
+        <span>{title}</span>
+      </div>
+      <span class="grow"></span>
+      <div class="group" role="radiogroup" aria-label="View">
+        <button role="radio" aria-checked={!fromAbove} class:on={!fromAbove} onclick={() => view3d(false)}>Orbit</button>
+        <button role="radio" aria-checked={fromAbove} class:on={fromAbove} onclick={() => view3d(true)}>From above</button>
+      </div>
+      <PillButton label={paused ? "Paused" : "Live"} onclick={() => (paused = !paused)}>
+        <span class="dot" class:paused></span>{paused ? "Paused" : "Live"}
+      </PillButton>
+      <div class="captions"><CaptionButtons /></div>
+    </header>
+
+    {#if sel}
+      <footer class="glass bottom">
+        <div class="selinfo">
+          {#if sel.flag}<img class="flag" src={sel.flag} alt="" />{/if}
+          <b>{sel.address}</b>
+          <small>{[sel.transport, sel.client].filter(Boolean).join(" · ")}</small>
+          {#if !sel["down-idle"]}<small class="dn">↓ {sel.down}</small>{/if}
+          {#if !sel["up-idle"]}<small class="upv">↑ {sel.up}</small>{/if}
+        </div>
+        <span class="grow"></span>
+        <PillButton icon="people" label="Show in Peers" onclick={() => expand(false)} />
+      </footer>
+    {/if}
+  {/if}
 
   {#if tip && hover}
-    <div class="tip" style:left="{Math.min(hover.x + 16, W - 216)}px" style:top="{Math.max(70, Math.min(hover.y - 20, H - 190))}px">
+    <div class="tip"
+      style:left="{hover.x + 232 > W ? hover.x - 232 : hover.x + 16}px"
+      style:top="{Math.max(full ? 70 : 8, Math.min(hover.y - 20, H - 176))}px">
       <div class="h">{#if tip.flag}<img class="flag" src={tip.flag} alt="" />{/if}{tip.address}</div>
       <div class="g">
         <span>Client</span><b>{tip.client || "–"}</b>
@@ -467,54 +614,69 @@
       </div>
     </div>
   {/if}
-
-  <header class="glass top" use:dragWindow>
-    <PillButton round icon="arrow-left-long" label="Back" onclick={onback} />
-    <div class="title">
-      <h1>Swarm</h1>
-      <span>{title}</span>
-    </div>
-    <span class="grow"></span>
-    <div class="group" role="radiogroup" aria-label="View">
-      <button role="radio" aria-checked={!fromAbove} class:on={!fromAbove} onclick={() => view3d(false)}>Orbit</button>
-      <button role="radio" aria-checked={fromAbove} class:on={fromAbove} onclick={() => view3d(true)}>From above</button>
-    </div>
-    <PillButton label={paused ? "Paused" : "Live"} onclick={() => (paused = !paused)}>
-      <span class="dot" class:paused></span>{paused ? "Paused" : "Live"}
-    </PillButton>
-    <div class="captions"><CaptionButtons /></div>
-  </header>
-
-  {#if sel}
-    <footer class="glass bottom">
-      <div class="selinfo">
-        {#if sel.flag}<img class="flag" src={sel.flag} alt="" />{/if}
-        <b>{sel.address}</b>
-        <small>{[sel.transport, sel.client].filter(Boolean).join(" · ")}</small>
-        {#if !sel["down-idle"]}<small class="dn">↓ {sel.down}</small>{/if}
-        {#if !sel["up-idle"]}<small class="upv">↑ {sel.up}</small>{/if}
-      </div>
-      <span class="grow"></span>
-      <PillButton icon="people" label="Show in Peers" onclick={onpeers} />
-    </footer>
-  {/if}
 </section>
 
 <style>
-  .page {
-    --map-down: #2563EB;
-    --map-seed: #22A35A;
-    --map-star: #3A3B42;
-    position: relative;
-    flex: 1;
-    min-width: 0;
+  /* The dock: pinned to the bottom of the Peers page, it grows over the page for the full
+     view and shrinks to its header when folded. */
+  .map {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 6;
+    height: var(--swarm-dock);
     overflow: hidden;
+    border-top: 1px solid var(--line);
+    background: #000;
+    color: var(--ink);
+    transition: height 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  :global([data-theme="dark"]) .page {
-    --map-down: #60A5FA;
-    --map-seed: #4CC27E;
-    --map-star: #F2F2F5;
+  .map.folded { height: var(--swarm-strip); }
+  .map.full { height: 100%; border-top-color: transparent; }
+  .map.folded canvas { visibility: hidden; }
+  @media (prefers-reduced-motion: reduce) {
+    .map { transition: none; }
   }
+
+  .mini {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 52px;
+    padding: 0 12px 0 18px;
+    background: linear-gradient(#000000D9, #00000000);
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+  .mini > :global(*) { pointer-events: auto; }
+  .map.folded .mini { height: var(--swarm-strip); }
+  .map.full .mini { opacity: 0; }
+  .map.full .mini > :global(*) { pointer-events: none; }
+  .name { display: flex; align-items: center; gap: 8px; font-weight: 500; white-space: nowrap; }
+  .name :global(svg) { color: var(--ink-faint); }
+  .mini .note { white-space: nowrap; }
+  .flow { display: flex; gap: 12px; font-size: 12.5px; white-space: nowrap; }
+  .flow .dn { color: #60A5FA; }
+  .flow .upv { color: var(--up); }
+  .ghost {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 15px;
+    background: none;
+    color: var(--ink-dim);
+  }
+  .ghost:hover { background: var(--field); color: var(--ink); }
+
   canvas {
     position: absolute;
     inset: 0;
@@ -609,6 +771,7 @@
     text-align: center;
     pointer-events: none;
   }
+  .map:not(.full) .empty { margin-top: 14px; }
 
   .legend {
     position: absolute;
@@ -631,7 +794,7 @@
   .legend.lift { bottom: 78px; }
   .legend span { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
   .legend i { flex: none; width: 9px; height: 9px; border-radius: 50%; }
-  .legend i.ringed { background: var(--map-star); box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.4px var(--map-seed); }
+  .legend i.ringed { background: #F2F2F5; box-shadow: 0 0 0 2px #000, 0 0 0 3.4px #4CC27E; }
   .legend b { display: inline-block; width: 18px; height: 2px; border-radius: 1px; }
   .legend .hint {
     grid-column: 1 / -1;
@@ -667,6 +830,6 @@
   .selinfo { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
   .selinfo b { font-weight: 500; }
   .selinfo small { color: var(--ink-faint); font-size: 12.5px; }
-  .selinfo .dn { color: var(--map-down); }
+  .selinfo .dn { color: #60A5FA; }
   .selinfo .upv { color: var(--up); }
 </style>

@@ -318,6 +318,8 @@ fn main() -> anyhow::Result<()> {
     app.detail.span = detail_view::speed_span(app.settings.settings.app.speed_span as i32);
     ui.global::<DetailData>()
         .set_speed_span(app.detail.span as i32);
+    ui.global::<DetailData>()
+        .set_swarm_folded(app.settings.settings.app.swarm_folded);
     app.detail.attach(&ui);
     app.import.attach(&ui);
     ui.global::<SettingsData>()
@@ -746,6 +748,13 @@ fn wire_detail(ui: &AppWindow) {
             app.detail.span = secs;
             ui.global::<DetailData>().set_speed_span(secs as i32);
             app.push_detail(ui);
+        })
+    });
+    d.on_swarm_fold_changed(|folded| {
+        with_app(move |app, ui| {
+            app.settings.settings.app.swarm_folded = folded;
+            app.settings.save();
+            ui.global::<DetailData>().set_swarm_folded(folded);
         })
     });
     d.on_short_names_changed(|on| {

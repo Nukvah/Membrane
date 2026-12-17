@@ -766,6 +766,7 @@ pub struct DetailDataProps {
     pub pieces_summary: Slot<SharedString>,
     pub info: Slot<InfoCard>,
     pub speed_span: Slot<i32>,
+    pub swarm_folded: Slot<bool>,
     pub piece_states: Slot<SharedString>,
     pub piece_peers: Slot<SharedString>,
     pub piece_files: Slot<ModelRc<PieceFileItem>>,
@@ -831,6 +832,7 @@ impl DetailDataProps {
             .collect("DetailData.pieces-summary", out);
         self.info.collect("DetailData.info", out);
         self.speed_span.collect("DetailData.speed-span", out);
+        self.swarm_folded.collect("DetailData.swarm-folded", out);
         self.piece_states.collect("DetailData.piece-states", out);
         self.piece_peers.collect("DetailData.piece-peers", out);
         self.piece_files.collect("DetailData.piece-files", out);
@@ -896,6 +898,7 @@ impl DetailDataProps {
             "DetailData.pieces-summary" => self.pieces_summary.apply(value),
             "DetailData.info" => self.info.apply(value),
             "DetailData.speed-span" => self.speed_span.apply(value),
+            "DetailData.swarm-folded" => self.swarm_folded.apply(value),
             "DetailData.piece-states" => self.piece_states.apply(value),
             "DetailData.piece-peers" => self.piece_peers.apply(value),
             "DetailData.piece-files" => self.piece_files.apply(value),
@@ -3652,6 +3655,22 @@ impl DetailData<'_> {
     }
     pub fn get_speed_span(&self) -> i32 {
         self.0.props().detail_data.speed_span.get()
+    }
+    pub fn set_swarm_folded(&self, v: bool) {
+        self.0.props().detail_data.swarm_folded.set(v)
+    }
+    pub fn on_swarm_fold_changed(&self, f: impl Fn(bool) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("DetailData.swarm-fold-changed", move |v| {
+                let (a0,): (bool,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
     }
     pub fn on_speed_span_picked(&self, f: impl Fn(i32) + 'static) {
         self.0

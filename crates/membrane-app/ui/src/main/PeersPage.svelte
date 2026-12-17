@@ -2,12 +2,32 @@
      glass top bar as Files. A summary line with country chips to filter, then one row per
      peer: country, address and transport, client, how we found it, how much it has, speeds
      and totals. Peers moving data come first, idle ones under a quiet label. The 2 px line
-     under a row is how much that peer has: green for a seed. Click a column name to sort. -->
+     under a row is how much that peer has: green for a seed. Click a column name to sort.
+     The swarm map sits in a dock under the list (SwarmMap); hovering a row lights its star,
+     and a row and its star are picked together. -->
 <script lang="ts">
   import { view, call } from "../view.svelte";
   import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
+  import SwarmMap from "./SwarmMap.svelte";
 
-  let { title, onback, onswarm }: { title: string; onback: () => void; onswarm: () => void } = $props();
+  let { title, onback }: { title: string; onback: () => void } = $props();
+
+  /** The swarm map over the whole page, and the peer picked in the table or on the map. */
+  let full = $state(false);
+  let picked: string | null = $state(null);
+  /** The row whose star the mouse is on, and the star of the row under the mouse. */
+  let lit: string | null = $state(null);
+  let hot: string | null = $state(null);
+  const folded = $derived(!!view["DetailData.swarm-folded"]);
+  let scroller: HTMLDivElement | undefined = $state();
+
+  // A star clicked on the map brings its row into view.
+  $effect(() => {
+    const a = picked;
+    if (!a || full || !scroller) return;
+    const row = [...scroller.querySelectorAll<HTMLElement>(".row")].find((r) => r.dataset.address === a);
+    row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  });
 
   type Peer = {
     flag: string;
@@ -65,8 +85,8 @@
   }
 </script>
 
-<section class="page">
-  <div class="scroll">
+<section class="page" class:folded>
+  <div class="scroll" bind:this={scroller}>
     <div class="sum">
       <b>{view["DetailData.peer-head"] ?? ""}</b>
       <span class="note">{view["DetailData.peer-note"] ?? ""}</span>
@@ -111,14 +131,23 @@
       <h1>Peers</h1>
       <span>{title}</span>
     </div>
-    <span class="grow"></span>
-    <PillButton icon="globe" label="Swarm map" onclick={onswarm} />
     <div class="captions"><CaptionButtons /></div>
   </header>
+
+  <SwarmMap {title} bind:full bind:selected={picked} {hot} onhover={(a) => (lit = a)} />
 </section>
 
 {#snippet row(p: Peer)}
-  <div class="row grid">
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div
+    class="row grid"
+    class:lit={lit === p.address}
+    class:picked={picked === p.address}
+    data-address={p.address}
+    onmouseenter={() => (hot = p.address)}
+    onmouseleave={() => hot === p.address && (hot = null)}
+    onclick={() => (picked = picked === p.address ? null : p.address)}
+  >
     <span class="cc">{#if p.flag}<img class="flag" src={p.flag} alt="" />{:else}<i class="flag none"></i>{/if}{p.country || "–"}</span>
     <span class="addr">{p.address}<small>{p.transport}</small></span>
     <span class="client">{p.client}</span>
@@ -147,13 +176,22 @@
 
 <style>
   /* The rows scroll under the glass top bar, as in the torrent list. */
-  .page { position: relative; flex: 1; min-width: 0; }
+  .page {
+    --swarm-dock: 232px;
+    --swarm-strip: 40px;
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  /* The list ends where the dock starts. */
   .scroll {
     position: absolute;
-    inset: 0;
+    inset: 0 0 var(--swarm-dock);
     overflow-y: auto;
-    padding: var(--bar-height) 0 24px;
+    padding: var(--bar-height) 0 16px;
   }
+  .folded .scroll { bottom: var(--swarm-strip); }
   .scroll::-webkit-scrollbar-track { margin-top: var(--bar-height); }
   .glass {
     position: absolute;
@@ -224,7 +262,8 @@
   .r { text-align: right; }
 
   .row { position: relative; height: 36px; font-size: 13px; }
-  .row:hover { background: var(--surface-soft); }
+  .row:hover, .row.lit { background: var(--surface-soft); }
+  .row.picked { background: var(--row-selected); }
   .cc { display: flex; align-items: center; gap: 8px; color: var(--ink-faint); font-size: 12px; }
   .flag {
     display: block;
