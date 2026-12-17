@@ -35,6 +35,13 @@ pub const ADD: &str = "add";
 const ADD_SIZE: (f64, f64) = (760.0, 640.0);
 const ADD_MIN: (f64, f64) = (640.0, 520.0);
 
+/// WebView2's switches (Windows only; ignored elsewhere). Rasterizing on the GPU gives the
+/// thin curves of the icons only a few shades of edge, so circles look stair-stepped; drawn on
+/// the CPU they get smooth anti-aliasing. The rest is Tauri's default, which setting the
+/// switches replaces. Both windows share one WebView2 environment, so they must match.
+const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu-rasterization";
+
 static HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
 /// The Tauri app, once it is running.
@@ -114,7 +121,10 @@ impl View {
     }
 
     /// Opens or closes the Add torrent window to match `add-open`. Windows are made after
-    /// the action that asked for them: making one inside a command can hang on Windows.
+    /// the action that asked for them: making one inside a command hangs on Windows (WebView2
+    /// waits for the message loop the command is holding). `run_on_main_thread` called on the
+    /// main thread runs the closure there and then, so it is called from another thread, which
+    /// queues it for the event loop's next turn.
     fn sync_add_window(&self) {
         let want = self.0.props.root.add_open.get();
         let open = self.add_window().is_some();
@@ -123,28 +133,30 @@ impl View {
         }
         let Some(h) = handle() else { return };
         *self.0.add_pending.borrow_mut() = true;
-        let _ = h.run_on_main_thread(move || {
-            let Some(view) = current() else { return };
-            *view.0.add_pending.borrow_mut() = false;
-            let want = view.0.props.root.add_open.get();
-            match (want, view.add_window()) {
-                (true, None) => {
-                    if let Err(e) = view.make_add_window() {
-                        tracing::warn!("add window: {e}");
+        std::thread::spawn(move || {
+            h.run_on_main_thread(move || {
+                let Some(view) = current() else { return };
+                *view.0.add_pending.borrow_mut() = false;
+                let want = view.0.props.root.add_open.get();
+                match (want, view.add_window()) {
+                    (true, None) => {
+                        if let Err(e) = view.make_add_window() {
+                            tracing::warn!("add window: {e}");
+                        }
                     }
-                }
-                (false, Some(w)) => {
-                    view.remember_add_size(&w);
-                    let _ = w.destroy();
-                    // Back to the list, if the main window is up.
-                    if let Some(m) = view.window()
-                        && m.is_visible().unwrap_or(false)
-                    {
-                        let _ = m.set_focus();
+                    (false, Some(w)) => {
+                        view.remember_add_size(&w);
+                        let _ = w.destroy();
+                        // Back to the list, if the main window is up.
+                        if let Some(m) = view.window()
+                            && m.is_visible().unwrap_or(false)
+                        {
+                            let _ = m.set_focus();
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
-            }
+            })
         });
     }
 
@@ -159,6 +171,7 @@ impl View {
             .min_inner_size(ADD_MIN.0, ADD_MIN.1)
             .decorations(false)
             .theme(*self.0.theme.borrow())
+            .additional_browser_args(BROWSER_ARGS)
             .visible(false);
         let main = self
             .window()
@@ -228,6 +241,7 @@ impl View {
             .decorations(false)
             .maximized(*self.0.maximized.borrow())
             .theme(*self.0.theme.borrow())
+            .additional_browser_args(BROWSER_ARGS)
             .visible(false)
             .build()?;
         if !*self.0.maximized.borrow()

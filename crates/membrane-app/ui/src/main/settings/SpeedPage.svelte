@@ -181,5 +181,6 @@
   .sw.pace { background: repeating-linear-gradient(-45deg, var(--ink-faint) 0 1.5px, transparent 1.5px 3.5px); }
   .slide { width: 220px; }
   .gap { margin-left: 6px; }
-  .d2, .u2 { display: inline-flex; }
+  /* The "now" speed after a limit's name; not the icon tile, which shares the colour class. */
+  .d2:not(.lead), .u2:not(.lead) { display: inline-flex; }
 </style>
