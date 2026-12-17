@@ -10,6 +10,7 @@
   import { onMount } from "svelte";
   import { view, call } from "../view.svelte";
   import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
+  import Completion from "./Completion.svelte";
   import FileMenu, { type FileMenuInfo } from "./menus/FileMenu.svelte";
 
   let { title, onback }: { title: string; onback: () => void } = $props();
@@ -211,6 +212,7 @@
       <h1>Files</h1>
       <span>{title}</span>
     </div>
+    <Completion />
     <span class="grow"></span>
     <label class="search">
       <Icon name="search" size={15} />

@@ -8,6 +8,7 @@
   import { onMount } from "svelte";
   import { view, call, set } from "../view.svelte";
   import { CaptionButtons, Icon, PillButton, dragWindow } from "../lib/controls";
+  import Completion from "./Completion.svelte";
   import PieceGrid from "./PieceGrid.svelte";
 
   let { title, onback, onpieces }: { title: string; onback: () => void; onpieces: () => void } =
@@ -180,6 +181,7 @@
       <h1>Info</h1>
       <span>{title}</span>
     </div>
+    <Completion />
     <div class="captions"><CaptionButtons /></div>
   </header>
 </section>

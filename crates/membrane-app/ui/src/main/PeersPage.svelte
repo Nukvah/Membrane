@@ -8,6 +8,7 @@
 <script lang="ts">
   import { view, call } from "../view.svelte";
   import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
+  import Completion from "./Completion.svelte";
   import SwarmMap from "./SwarmMap.svelte";
 
   let { title, onback }: { title: string; onback: () => void } = $props();
@@ -131,6 +132,7 @@
       <h1>Peers</h1>
       <span>{title}</span>
     </div>
+    <Completion />
     <div class="captions"><CaptionButtons /></div>
   </header>
 
