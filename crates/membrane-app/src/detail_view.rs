@@ -488,11 +488,7 @@ impl DetailView {
                 PEER_COUNTRY => a.1.map(geo::code_str).cmp(&b.1.map(geo::code_str)),
                 PEER_ADDRESS => address_key(a.0.addr.ip()).cmp(&address_key(b.0.addr.ip())),
                 PEER_SOURCE => source_name(a.0.source).cmp(source_name(b.0.source)),
-                PEER_TOTALS => {
-                    a.0.fetched
-                        .cmp(&b.0.fetched)
-                        .then(a.0.uploaded.cmp(&b.0.uploaded))
-                }
+                PEER_TOTALS => a.0.fetched.cmp(&b.0.fetched).then(a.0.uploaded.cmp(&b.0.uploaded)),
                 _ => a.0.down_speed.total_cmp(&b.0.down_speed),
             };
             // Peers moving data first, the idle ones under their own label. Ties: fastest
@@ -1111,11 +1107,7 @@ fn file_note(total: u64, skipped: usize, done: u64, wanted: u64) -> String {
     if skipped > 0 {
         parts.push(format!("{} skipped", thousands(skipped as u32)));
     }
-    let pct = if wanted == 0 {
-        100
-    } else {
-        (done as u128 * 100 / wanted as u128) as u64
-    };
+    let pct = if wanted == 0 { 100 } else { (done as u128 * 100 / wanted as u128) as u64 };
     parts.push(format!("{pct}% done"));
     parts.join(" · ")
 }
@@ -1127,10 +1119,7 @@ fn peer_note(seen: u32, sending: usize, seeds: usize) -> String {
         parts.push(format!("{sending} sending to you"));
     }
     if seeds > 0 {
-        parts.push(format!(
-            "{seeds} {}",
-            if seeds == 1 { "seed" } else { "seeds" }
-        ));
+        parts.push(format!("{seeds} {}", if seeds == 1 { "seed" } else { "seeds" }));
     }
     parts.join(" · ")
 }
@@ -1261,20 +1250,14 @@ mod tests {
 
     #[test]
     fn peer_summary() {
-        assert_eq!(
-            peer_note(42, 6, 4),
-            "of 42 seen · 6 sending to you · 4 seeds"
-        );
+        assert_eq!(peer_note(42, 6, 4), "of 42 seen · 6 sending to you · 4 seeds");
         assert_eq!(peer_note(3, 0, 1), "of 3 seen · 1 seed");
         assert_eq!(peer_note(0, 0, 0), "of 0 seen");
     }
 
     #[test]
     fn peer_columns_start_the_natural_way() {
-        let mut s = SortBy {
-            key: PEER_DOWN,
-            desc: true,
-        };
+        let mut s = SortBy { key: PEER_DOWN, desc: true };
         s.pick(PEER_ADDRESS, peer_starts_desc);
         assert!(!s.desc);
         s.pick(PEER_TOTALS, peer_starts_desc);
