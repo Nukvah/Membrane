@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Statistics page</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-on:#E4E4E7;--field:#F1F1F3;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-track:#ECECEF;--shine:#FFFFFF99;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;
+  --glass:#F4F4F5B8;--row-hover:#F7F7F8;--card:#FFFFFF;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-on:#1F1F23;--field:#1E1E21;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-track:#26262A;--shine:#FFFFFF59;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;
+  --glass:#0B0B0CB3;--row-hover:#161618;--card:#1A1A1D;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+/* prototype controls (not part of the app) */
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:640px;text-align:center;line-height:1.5}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:var(--wh,760px);margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative}
+
+/* sidebar, as built */
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats span:nth-child(odd){color:var(--ink-dim)}.stats span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}
+
+/* main area with the glass top bar */
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.scroll{position:absolute;inset:0;overflow:auto;padding-top:52px}
+.scroll::-webkit-scrollbar{width:10px}.scroll::-webkit-scrollbar-track{background:none;margin-top:52px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.top{position:absolute;left:0;right:0;top:0;height:52px;z-index:3;display:flex;align-items:center;gap:10px;padding:0 0 0 22px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4);border-bottom:1px solid var(--line)}
+.top h1{margin:0;font:500 15px "Funnel Sans"}.top .cnt{color:var(--ink-faint);font-size:12.5px;margin-left:2px}
+.sp{flex:1}
+.caps{display:flex;align-self:flex-start}.caps button{width:46px;height:36px;display:grid;place-items:center;color:var(--ink-dim)}.caps svg{width:14px;height:14px;stroke-width:1.5}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.mnav{display:flex;align-items:center;height:34px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);padding:0 3px}
+.mnav button{width:28px;height:28px;border-radius:14px;display:grid;place-items:center;color:var(--ink-dim)}
+.mnav button:hover:not(:disabled){background:var(--field);color:var(--ink)}
+.mnav button:disabled{opacity:.3;cursor:default}
+.mnav span{min-width:118px;text-align:center;font-weight:500}
+.mnav svg{width:15px;height:15px}
+.pill.now{padding:0 14px}
+
+/* page column, like Info */
+.page{max-width:880px;margin:0 auto;padding:26px 32px 48px}
+.hero{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}
+.hero .big{font:300 40px/1 "Funnel Sans";letter-spacing:-.5px}
+.hero .of{color:var(--ink-dim);font-size:14px}
+.hero .now{margin-left:auto;font-size:14px;white-space:nowrap}.hero .now b{font-weight:500}.hero .now span{color:var(--ink-faint)}
+.d2{color:var(--bar-down)}.u2{color:var(--up)}
+.cap{position:relative;height:8px;border-radius:4px;background:var(--bar-track);overflow:hidden;display:flex}
+.cap i{height:100%;flex:none}
+.cap .dn{background:var(--bar-down)}.cap .upp{background:var(--bar-done)}
+.cap .pace{background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--ink-faint) 38%,transparent) 0 2px,transparent 2px 5px)}
+.note{display:flex;gap:16px;margin-top:9px;color:var(--ink-faint);font-size:12px;align-items:center}
+.note i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.note .r{margin-left:auto}
+.lnk{color:var(--accent);font-weight:400}
+.lnk:hover{text-decoration:underline}
+
+.sec{margin-top:36px}
+.sec h3{display:flex;align-items:baseline;gap:10px;margin:0 0 12px;font:500 13.5px "Funnel Sans"}
+.sec h3 span{color:var(--ink-faint);font-weight:400;font-size:12.5px}
+.sec h3 .r{margin-left:auto;display:flex;gap:14px;align-items:center}
+.sec h3 .r i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.tabs{display:flex;gap:2px}
+.tabs button{height:26px;padding:0 11px;border-radius:13px;color:var(--ink-faint);font-size:12.5px;font-weight:400}
+.tabs button.on{background:var(--field);color:var(--ink);font-weight:500}
+
+/* bar charts */
+.chart{position:relative;height:var(--ch,150px);margin-left:44px}
+.grid{position:absolute;inset:0;pointer-events:none}
+.grid div{position:absolute;left:0;right:0;border-top:1px solid var(--line-soft)}
+.grid div.base{border-top-color:var(--line)}
+.grid div span{position:absolute;right:calc(100% + 10px);top:-7px;font-size:11.5px;color:var(--ink-faint);white-space:nowrap}
+.cols{position:absolute;inset:0;display:flex}
+.col{flex:1;position:relative;display:flex;align-items:flex-end;justify-content:center;gap:2px;cursor:default}
+.col .b{width:var(--bw,7px);border-radius:2px 2px 0 0;min-height:1px}
+.stk{display:flex;flex-direction:column;width:var(--bw);gap:1px;border-radius:3px 3px 0 0;overflow:hidden;min-height:2px}
+.stk .b{width:100%;border-radius:0;min-height:0}
+.col .b.dn{background:var(--bar-down)}.col .b.upb{background:var(--bar-done)}
+.col::before{content:"";position:absolute;inset:-6px 1px -26px;border-radius:7px;background:var(--field);opacity:0;z-index:-1}
+.col:hover::before{opacity:1}
+.cols{z-index:1}
+.col.future::after{content:"";position:absolute;bottom:-1px;left:50%;width:3px;height:3px;margin-left:-1.5px;border-radius:2px;background:var(--bar-track)}
+.col.today .b{position:relative;overflow:hidden}
+.col.today .b::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent,var(--shine),transparent);background-size:100% 50%;background-repeat:no-repeat;animation:rise 2.2s linear infinite}
+@keyframes rise{from{background-position:0 160%}to{background-position:0 -60%}}
+@media (prefers-reduced-motion:reduce){.col.today .b::after{animation:none;opacity:0}}
+.xl{position:relative;display:flex;margin:8px 0 0 44px;color:var(--ink-faint);font-size:11.5px}
+.xl span{flex:1;text-align:center}
+.xl span.on{color:var(--ink);font-weight:500}
+.xl.m span.on{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:5px}
+.sw-pace{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:repeating-linear-gradient(-45deg,var(--ink-faint) 0 1.5px,transparent 1.5px 3.5px)}
+.capline{position:absolute;left:0;right:0;border-top:1px dashed color-mix(in srgb,var(--ink-faint) 70%,transparent);z-index:2;pointer-events:none}
+.capline span{position:absolute;right:0;top:-17px;font-size:11.5px;color:var(--ink-faint);background:var(--surface);padding-left:6px}
+.uncounted{position:absolute;top:0;bottom:0;left:0;border-radius:6px;display:grid;place-items:center;color:var(--ink-faint);font-size:12px;
+  background:repeating-linear-gradient(-45deg,var(--line-soft) 0 1px,transparent 1px 7px)}
+.uncounted span{background:var(--surface);padding:3px 9px;border-radius:9px}
+
+.tip{position:absolute;z-index:5;pointer-events:none;background:var(--card);border-radius:10px;padding:9px 12px 10px;min-width:170px;
+  box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-size:12.5px;transform:translate(-50%,-100%);white-space:nowrap}
+.tip .h{color:var(--ink-dim);margin-bottom:6px;display:flex;gap:10px}.tip .h em{font-style:normal;margin-left:auto;color:var(--ink-faint)}
+.tip .l{display:flex;justify-content:space-between;gap:18px;margin-top:3px}
+.tip .l b{font-weight:500}
+.tip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;vertical-align:0}
+
+.empty{height:150px;border-radius:10px;background:var(--field);display:grid;place-items:center;text-align:center;color:var(--ink-dim)}
+.empty small{display:block;color:var(--ink-faint);font-size:12px;margin-top:4px}
+
+/* all time: label and value, like Info's Details */
+.kv{display:grid;grid-template-columns:1fr 1fr;column-gap:48px;margin:0}
+.kv div{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line-soft);font-size:13px}
+.kv dt{color:var(--ink-dim)}.kv dd{margin:0;text-align:right}
+
+/* shared the most: 36 px rows like Peers */
+.tbl .head{display:grid;grid-template-columns:minmax(0,1fr) 90px 100px 80px 22px;height:30px;align-items:center;color:var(--ink-faint);font-size:12px;border-bottom:1px solid var(--line)}
+.tbl .head button{text-align:right;color:var(--ink-faint);display:flex;justify-content:flex-end;align-items:center;gap:3px}
+.tbl .head button.on{color:var(--ink);font-weight:500}
+.tbl .head svg{width:12px;height:12px}
+.tbl .head span:not(:first-child){text-align:right}
+.tbl .row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 90px 100px 80px 22px;height:36px;align-items:center;cursor:pointer;margin:0 -10px;padding:0 10px;border-radius:6px}
+.tbl .row:hover{background:var(--row-hover)}
+.tbl .row .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.tbl .row .nm small{color:var(--ink-faint);font-size:12px;margin-left:8px;font-weight:300}
+.tbl .row .v{text-align:right;font-size:12.5px;color:var(--ink-faint)}
+.tbl .row .v.k{color:var(--ink);font-weight:500}
+.tbl .row .go{justify-self:end;color:var(--ink-faint);opacity:0}.tbl .row:hover .go{opacity:1}
+.tbl .row .go svg{width:14px;height:14px}
+.tbl .row .ln{position:absolute;left:10px;right:10px;bottom:0;height:2px;background:var(--line-soft)}
+.tbl .row .ln i{position:absolute;inset:0 auto 0 0;background:var(--bar-done)}
+</style></head><body>
+<div class="picker">
+  <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+  <div class="seg" id="st"><button data-s="now" class="on">This month</button><button data-s="past">A past month</button><button data-s="new">First month</button><button data-s="nocap">No data cap</button></div>
+  <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+<div class="win" id="win"></div>
+<script>
+const P={check:"M5.5 12.5l4.5 4.5 8.5-9.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upa:"M12 19V5M6.5 10.5L12 5l5.5 5.5",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8",chl:"M14.5 6l-6 6 6 6",chr:"M9.5 6l6 6-6 6",chd:"M6 9.5l6 6 6-6",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5"};
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+
+// ---- made-up data: counting since 1 June 2026, today is Thu 17 Dec 2026 ----
+const MN=["January","February","March","April","May","June","July","August","September","October","November","December"];
+const MS=MN.map(m=>m.slice(0,3));
+const DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const TODAY=17, CAP=2000; // GB
+// month totals in GB (down, up); December is the month so far
+const TOT={5:[620,170],6:[1220,440],7:[970,520],8:[1380,460],9:[760,380],10:[1280,570],11:[298,114]};
+function days(m){let seed=m*97+11;const r=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const n=new Date(2026,m+1,0).getDate(),upto=m===11?TODAY:n;const w=[],u=[];
+  for(let d=0;d<upto;d++){const busy=r()<.18?2.6:r()<.25?.25:1;w.push((.4+r())*busy);u.push(.5+r()*.8)}
+  if(m===11){w[2]=4.6;w[TODAY-1]*=.45;u[TODAY-1]*=.5} // a big 3 Dec; today is half done
+  const sw=w.reduce((a,b)=>a+b),su=u.reduce((a,b)=>a+b);
+  return Array.from({length:n},(_,d)=>d<upto?[TOT[m][0]*w[d]/sw,TOT[m][1]*u[d]/su*(.6+.8*w[d]/(sw/upto))/1.4]:null)}
+const fmt=g=>g>=1000?String(+(g/1000).toFixed(2))+" TB":g>=10?Math.round(g)+" GB":g>=1?g.toFixed(1)+" GB":Math.round(g*1000)+" MB";
+const ratio=(d,u)=>d>0?(u/d).toFixed(2):"–";
+
+const TOP=[
+ {n:"Moonforge OS 25.04 desktop amd64.iso",f:1,size:4.2,up:612},
+ {n:"Mirelle Open Dataset v3",f:5,size:22.6,up:318},
+ {n:"Lumen Archive 2019–2024",f:5,size:9.3,up:241},
+ {n:"Northwind mirror, weekly",f:31,size:48,up:74},
+ {n:"Driftwood Sessions Vol. 3 (FLAC)",f:7,size:2.7,up:96},
+ {n:"Cobalt Ridge 3D scans",f:5,size:14.4,up:38},
+];
+
+const S={t:"light",s:"now",m:11,span:"12",sort:"up",h:760};
+const WHAT={
+ now:"<b>This month.</b> The month you are in, counted the same way as the data cap. The striped part of the cap bar is where the month is heading at today's pace. Hover a day or a month for its numbers; click a month to look at it.",
+ past:"<b>A past month.</b> Picked with the arrows in the top bar or by clicking a bar under By month. Every day is filled in; the cap bar shows how close the month came. \"This month\" jumps back.",
+ new:"<b>First month.</b> Membrane started counting on 1 December, so there is nothing to compare yet: By month waits until December is over, and All time is this month so far.",
+ nocap:"<b>No data cap.</b> Without a cap the top shows what moved this month and where it is heading, and the cap bar and cap line go away. Set a cap is a link to Settings."};
+
+function counted(){return S.s==="new"?[11]:[5,6,7,8,9,10,11]}
+function monthTot(m){const ds=days(m).filter(Boolean);return [ds.reduce((a,b)=>a+b[0],0),ds.reduce((a,b)=>a+b[1],0)]}
+function nice(peak){const steps=[1,2,2.5,5];let p=Math.pow(10,Math.floor(Math.log10(peak))-1);for(;;){for(const s of steps){const step=s*p,n=Math.ceil(peak/step);if(n<=4)return {top:n*step,step,n}}p*=10}}
+
+function hero(){const m=S.m,cur=m===11,[d,u]=monthTot(m),used=d+u,n=new Date(2026,m+1,0).getDate();
+ const pace=cur?used/(TODAY-.5)*n:used;const cap=S.s!=="nocap";
+ const now=`<span class="now"><b class="d2">↓ ${fmt(d)}</b> <span>·</span> <b class="u2">↑ ${fmt(u)}</b> <span>· ratio ${ratio(d,u)}</span></span>`;
+ if(!cap)return `<div class="hero"><span class="big">${fmt(used)}</span><span class="of">${cur?"moved this month":"moved in "+MN[m]}</span>${now}</div>
+  <div class="note">${cur?`<span>On pace for ${fmt(pace)} by 31 December</span>`:`<span>${MN[m]} 2026, ended ${n} ${MS[m]}</span>`}<span class="r">No monthly data cap · <button class="lnk">Set one in Settings</button></span></div>`;
+ const w=x=>Math.min(100,x/CAP*100).toFixed(2)+"%";
+ return `<div class="hero"><span class="big">${fmt(used)}</span><span class="of">of ${fmt(CAP)} data cap</span>${now}</div>
+  <div class="cap"><i class="dn" style="width:${w(d)}"></i><i class="upp" style="width:${w(u)}"></i>${cur?`<i class="pace" style="width:${w(pace-used)}"></i>`:""}</div>
+  <div class="note"><span><i style="background:var(--bar-down)"></i>Downloaded</span><span><i style="background:var(--bar-done)"></i>Uploaded</span>
+   ${cur?`<span><span class="sw-pace"></span>On pace for ${fmt(pace)}</span>`:""}
+   <span class="r">${cur?`Resets in ${n-TODAY+1} days · `:`${used>CAP?"Went over the cap":Math.round(used/CAP*100)+"% of the cap used"} · `}<button class="lnk">Data cap settings</button></span></div>`}
+
+const stack=(d,u,top)=>`<span class="stk" style="height:${(d+u)/top*100}%"><i class="b upb" style="flex:${u}"></i><i class="b dn" style="flex:${d}"></i></span>`;
+function dayChart(){const m=S.m,ds=days(m),n=ds.length;const peak=Math.max(...ds.filter(Boolean).map(x=>x[0]+x[1]));const {top,step,n:gn}=nice(peak);
+ let busy=0;ds.forEach((x,i)=>{if(x&&x[0]+x[1]>(ds[busy]?ds[busy][0]+ds[busy][1]:0))busy=i});
+ const bd=new Date(2026,m,busy+1);
+ const grid=[...Array(gn+1).keys()].map(k=>`<div class="${k?"":"base"}" style="bottom:${k*step/top*100}%"><span>${k?fmt(k*step):"0"}</span></div>`).join("");
+ const cols=ds.map((x,i)=>{const cls=x?(m===11&&i===TODAY-1?"today":""):"future";
+   return `<div class="col ${cls}" data-day="${i}" style="--bw:14px">${x?stack(x[0],x[1],top):""}</div>`}).join("");
+ const lab=ds.map((_,i)=>{const d=i+1;const show=d===1||d%7===1||d===n||(m===11&&d===TODAY);return `<span class="${m===11&&d===TODAY?"on":""}">${show?(m===11&&d===TODAY?"Today":d):""}</span>`}).join("");
+ return `<div class="sec"><h3>Day by day<span>busiest ${DOW[bd.getDay()]} ${busy+1} ${MS[m]}, ${fmt(ds[busy][0]+ds[busy][1])}</span>
+   <span class="r"><span><i style="background:var(--bar-down)"></i>Downloaded</span><span><i style="background:var(--bar-done)"></i>Uploaded</span></span></h3>
+  <div class="chart" id="dchart"><div class="grid">${grid}</div><div class="cols">${cols}</div></div><div class="xl">${lab}</div></div>`}
+
+function monthChart(){
+ if(S.s==="new")return `<div class="sec"><h3>By month</h3><div class="empty"><div>${ic("chart",20).replace('class="i"','class="i" style="margin:0 auto 8px;color:var(--ink-faint)"')}Past months show up here once December is over.<small>Membrane counts from 1 December 2026.</small></div></div></div>`;
+ const ms=S.span==="12"?[0,1,2,3,4,5,6,7,8,9,10,11]:counted();const cnt=counted();
+ const vals=ms.map(m=>cnt.includes(m)?monthTot(m):null);
+ const cap=S.s!=="nocap";const peak=Math.max(...vals.filter(Boolean).map(x=>Math.max(x[0]+x[1])),cap?CAP:0);const {top,step,n:gn}=nice(peak*1.08);
+ const grid=[...Array(gn+1).keys()].map(k=>`<div class="${k?"":"base"}" style="bottom:${k*step/top*100}%"><span>${k?fmt(k*step):"0"}</span></div>`).join("");
+ const bw=S.span==="12"?26:40;
+ const cols=ms.map((m,i)=>{const v=vals[i];return `<div class="col ${m===S.m?"sel":""}" data-month="${m}" style="--bw:${bw}px;${v?"cursor:pointer":""}">${v?stack(v[0],v[1],top):""}</div>`}).join("");
+ const nUn=ms.filter(m=>!cnt.includes(m)).length;
+ const un=nUn?`<div class="uncounted" style="width:${nUn/ms.length*100}%"><span>Not counted yet</span></div>`:"";
+ const capl=cap?`<div class="capline" style="bottom:${CAP/top*100}%"><span>Cap ${fmt(CAP)}</span></div>`:"";
+ const lab=ms.map(m=>`<span class="${m===S.m?"on":""}">${MS[m]}</span>`).join("");
+ return `<div class="sec"><h3>By month<span>downloaded and uploaded together, the way the cap counts · click a month to look at it</span><span class="r"><span class="tabs"><button data-span="12" class="${S.span==="12"?"on":""}">12 months</button><button data-span="all" class="${S.span==="all"?"on":""}">All</button></span></span></h3>
+  <div class="chart" id="mchart" style="--ch:170px"><div class="grid">${grid}</div>${un}${capl}<div class="cols">${cols}</div></div><div class="xl m">${lab}</div></div>`}
+
+function allTime(){const cnt=counted();let d=0,u=0;cnt.forEach(m=>{const t=monthTot(m);d+=t[0];u+=t[1]});
+ const first=S.s==="new";
+ const KV=[["Downloaded",fmt(d)],["Uploaded",fmt(u)],["Ratio",ratio(d,u)],["Torrents added",first?"23":"214"],["Finished downloading",first?"19":"196"],["Counting since",first?"1 December 2026":"1 June 2026"]];
+ return `<div class="sec"><h3>All time<span>everything Membrane has counted on this computer</span></h3><dl class="kv">${KV.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>`}
+
+function shared(){const rows=[...TOP].map(t=>({...t,r:t.up/t.size})).sort((a,b)=>S.sort==="up"?b.up-a.up:b.r-a.r).slice(0,5);
+ const max=Math.max(...rows.map(r=>S.sort==="up"?r.up:r.r));
+ const h=(k,l)=>`<button data-sort="${k}" class="${S.sort===k?"on":""}">${l}${S.sort===k?ic("chd",12):""}</button>`;
+ return `<div class="sec"><h3>Shared the most<span>torrents in your list, all time · click one to open its Info</span></h3>
+  <div class="tbl"><div class="head"><span>Name</span><span>Size</span>${h("up","Uploaded")}${h("r","Ratio")}<span></span></div>
+  ${rows.map(r=>`<div class="row" title="Open its Info"><span class="nm">${r.n}${r.f>1?`<small>${r.f} files</small>`:""}</span><span class="v">${fmt(r.size)}</span><span class="v ${S.sort==="up"?"k":""}">${fmt(r.up)}</span><span class="v ${S.sort==="r"?"k":""}">${r.r.toFixed(r.r>=10?1:2)}</span><span class="go">${ic("rarr",14)}</span><span class="ln"><i style="width:${((S.sort==="up"?r.up:r.r)/max*100).toFixed(1)}%"></i></span></div>`).join("")}
+  </div></div>`}
+
+function render(){document.documentElement.dataset.theme=S.t;
+ for(const [id,k,a] of [["thm","t","t"],["st","s","s"],["wh","h","h"]])document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("on",String(S[k])===b.dataset[a]));
+ document.getElementById("win").style.setProperty("--wh",S.h+"px");
+ document.getElementById("what").innerHTML=WHAT[S.s];
+ const cnt=counted(),at=cnt.indexOf(S.m);
+ document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+  <div class="nav"><button>${ic("list")}All torrents<span class="n">15</span></button></div>
+  <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button class="on">${ic("chart")}Statistics</button></div>
+  <div class="grow"></div><div class="stats"><span>Download</span><span class="d">32.4 MB/s</span><span>Upload</span><span class="u">4.4 MB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>${fmt(monthTot(11)[0]+monthTot(11)[1])}${S.s==="nocap"?"":` <small style="color:var(--ink-faint)">of 2 TB</small>`}</span></div>
+  <div class="nav" style="margin-top:6px"><button>${ic("gear")}Settings</button></div></aside>
+ <div class="main"><div class="scroll" id="scroll"><div class="page">
+  ${hero()}${dayChart()}${monthChart()}${allTime()}${shared()}
+ </div></div>
+ <div class="top"><h1>Statistics</h1><span class="cnt">since ${S.s==="new"?"1 December":"1 June"} 2026</span><div class="sp"></div>
+  ${S.m!==11?`<button class="pill now" data-go="11">This month</button>`:""}
+  <div class="mnav"><button data-step="-1" ${at>0?"":"disabled"} title="Month before">${ic("chl",15)}</button><span>${MN[S.m]} 2026</span><button data-step="1" ${at<cnt.length-1?"":"disabled"} title="Month after">${ic("chr",15)}</button></div>
+  <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div></div>`;
+ hookTips()}
+
+function hookTips(){const main=document.querySelector(".main");let tip=null;
+ const show=(el,html)=>{tip?.remove();tip=document.createElement("div");tip.className="tip";tip.innerHTML=html;main.appendChild(tip);
+   const r=el.getBoundingClientRect(),mr=main.getBoundingClientRect();const bars=[...el.querySelectorAll(".b")];const topY=bars.length?Math.min(...bars.map(b=>b.getBoundingClientRect().top)):r.bottom;
+   let x=r.left+r.width/2-mr.left;x=Math.max(100,Math.min(mr.width-100,x));tip.style.left=x+"px";tip.style.top=(topY-mr.top-10)+"px"};
+ const lines=(d,u)=>`<div class="l"><span><i style="background:var(--bar-down)"></i>Downloaded</span><b>${fmt(d)}</b></div><div class="l"><span><i style="background:var(--bar-done)"></i>Uploaded</span><b>${fmt(u)}</b></div>`;
+ document.querySelectorAll("#dchart .col:not(.future)").forEach(c=>{c.onmouseenter=()=>{const i=+c.dataset.day,x=days(S.m)[i],dt=new Date(2026,S.m,i+1);
+   show(c,`<div class="h">${DOW[dt.getDay()]} ${i+1} ${MS[S.m]}<em>${S.m===11&&i===TODAY-1?"so far":"ratio "+ratio(x[0],x[1])}</em></div>${lines(x[0],x[1])}`)};c.onmouseleave=()=>{tip?.remove();tip=null}});
+ document.querySelectorAll("#mchart .col").forEach(c=>{const m=+c.dataset.month;if(!counted().includes(m))return;c.onmouseenter=()=>{const [d,u]=monthTot(m);
+   show(c,`<div class="h">${MN[m]} 2026<em>${m===11?"so far":"ratio "+ratio(d,u)}</em></div>${lines(d,u)}${S.s!=="nocap"?`<div class="l" style="color:var(--ink-faint)"><span>Cap used</span><span>${Math.round((d+u)/CAP*100)}%</span></div>`:""}`)};c.onmouseleave=()=>{tip?.remove();tip=null}})}
+
+document.addEventListener("click",e=>{let x;const sc=document.getElementById("scroll")?.scrollTop||0;let keep=true;
+ if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;
+ else if(x=e.target.closest("[data-s]")){S.s=x.dataset.s;S.m=11;S.span="12";keep=false;if(S.s==="past")S.m=10}
+ else if(x=e.target.closest("[data-h]"))S.h=+x.dataset.h;
+ else if(x=e.target.closest("[data-step]")){const c=counted();S.m=c[Math.max(0,Math.min(c.length-1,c.indexOf(S.m)+ +x.dataset.step))]}
+ else if(x=e.target.closest("[data-go]"))S.m=+x.dataset.go;
+ else if(x=e.target.closest("[data-month]")){const m=+x.dataset.month;if(!counted().includes(m))return;S.m=m;keep=false}
+ else if(x=e.target.closest("[data-span]"))S.span=x.dataset.span;
+ else if(x=e.target.closest("[data-sort]"))S.sort=x.dataset.sort;
+ else return;
+ render();const s=document.getElementById("scroll");if(s)s.scrollTop=keep?sc:0});
+const q=new URLSearchParams(location.search);for(const k of ["t","s"])if(q.get(k))S[k]=q.get(k);if(S.s==="past")S.m=10;if(q.get("scroll"))requestAnimationFrame(()=>{document.getElementById("scroll").scrollTop=+q.get("scroll")});
+render();
+</script></body></html>

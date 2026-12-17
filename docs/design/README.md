@@ -15,7 +15,7 @@ it first (with `source/`) and get it approved.
 | Create torrent | `create-torrent`, `create-torrent-empty` |
 | Settings | `settings-speed` (+ `-full`, `-1280x720`), `settings-general` (+ `-full`), `settings-about` |
 | Settings › Import | `settings-import` (+ `-full`, `-1280x720`), `settings-import-transmission`, `settings-import-done` (light only for now) |
-| Statistics | `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720` |
+| Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (proposed; the old `statistics*` mockups predate the main window style) |
 | Updater | [`updater/`](updater/README.md): sidebar card, What's new, updating, Settings › About › Updates (light only for now) |
 | Welcome | [`welcome/`](welcome/README.md): first start, quick settings, import offer, Skip; empty list |
 
@@ -94,6 +94,23 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   moves by itself: drag with the mouse to turn the map, scroll to zoom. Hover shows a card
   (address, client, has, speeds, response, found via); click selects, and the bottom bar shows
   the peer with Show in Peers. Under reduced motion nothing flows or twinkles.
+- **Statistics page** (proposed,
+  [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html)): opens from
+  the sidebar and replaces the main area, content in Info's centred 880 px column. Glass top bar:
+  "Statistics" with "since 1 June 2026" faint, then a This month pill (only while another month
+  shows) and a month switcher pill (‹ December 2026 ›). Top, like Info's hero: the month's total
+  at 40 px light, "of 2 TB data cap", and on the right ↓ downloaded, ↑ uploaded and the ratio.
+  Under it the cap bar, 8 px: downloaded blue, uploaded green, and for the current month a
+  striped stretch to where today's pace ends; legend, "Resets in 15 days" and Data cap settings.
+  Without a cap: "moved this month", the pace as a line, and Set one in Settings. Then Day by
+  day: one stacked bar a day (download under upload, the way the cap counts), faint gridlines
+  with sizes on the left, a dot for days still to come, today's bar shimmering; hover shows the
+  day's numbers. Then By month (12 months / All): the same stacked bars, the cap as a dashed
+  line, months before counting began hatched "Not counted yet"; the shown month's name is
+  underlined and clicking a bar shows that month. Before a month has ended it is an empty note.
+  Then All time (label and value, like Info's Details) and Shared the most: 36 px rows with Name,
+  Size, Uploaded, Ratio (click a column to sort), a green 2 px line for the share of the top one;
+  a click opens that torrent's Info.
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.
