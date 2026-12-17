@@ -694,14 +694,29 @@ fn wire_detail(ui: &AppWindow) {
             let Some(id) = app.list.focused().map(|r| r.id) else {
                 return;
             };
-            if url.trim().is_empty() {
+            // One address, or a pasted list with one per line.
+            let urls: Vec<&str> = url.split_whitespace().collect();
+            if urls.is_empty() {
                 return;
             }
-            app.engine().add_tracker(id, &url);
+            let list = urls.len() > 1;
+            for u in urls {
+                app.engine().add_tracker(id, u, !list);
+            }
             let d = ui.global::<DetailData>();
             d.set_adding_tracker(false);
             d.set_new_tracker(SharedString::new());
             after(Duration::from_millis(400), |app, ui| app.refresh(ui));
+        })
+    });
+    d.on_remove_tracker(|url| {
+        with_app(move |app, ui| {
+            let Some(id) = app.list.focused().map(|r| r.id) else {
+                return;
+            };
+            app.engine().remove_tracker(id, &url);
+            after(Duration::from_millis(200), |app, ui| app.refresh(ui));
+            let _ = ui;
         })
     });
     d.on_file_expand(|line| {

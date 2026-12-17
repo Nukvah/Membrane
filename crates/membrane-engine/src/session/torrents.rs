@@ -226,6 +226,17 @@ impl Session {
         Ok(true)
     }
 
+    /// Remove a tracker from a torrent: saved, and no longer asked. Returns false if it
+    /// wasn't there.
+    pub async fn remove_tracker(&self, handle: &TorrentHandle, url: &url::Url) -> bool {
+        if !handle.shared().trackers.write().remove(url) {
+            return false;
+        }
+        handle.shared().membrane.tracker_report.remove(url.as_str());
+        self.membrane_save(handle).await;
+        true
+    }
+
     pub async fn update_only_files(
         self: &Arc<Self>,
         handle: &TorrentHandle,

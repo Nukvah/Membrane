@@ -64,9 +64,12 @@ impl SortBy {
     }
 }
 
-/// Trackers: Status, Peers, Seeds, Leeches, Next announce. All but the last start high.
+/// Trackers page columns: Status, Peers, Seeds, Leeches, Next announce, Address. Numbers
+/// start high, the soonest announce and the address A to Z.
+const TRACKER_NEXT: usize = 4;
+const TRACKER_ADDRESS: usize = 5;
 fn tracker_starts_desc(key: usize) -> bool {
-    key != 4
+    key != TRACKER_NEXT && key != TRACKER_ADDRESS
 }
 
 /// Peers page columns that sort, as the window numbers them.
@@ -395,7 +398,9 @@ impl DetailView {
     // ---- Trackers ----
 
     fn trackers(&mut self, detail: &Detail, d: &DetailData) {
-        d.set_tracker_head(format!("Trackers · {}", detail.trackers.len()));
+        let n = detail.trackers.len();
+        d.set_tracker_head(format!("{n} tracker{}", if n == 1 { "" } else { "s" }));
+        d.set_tracker_note(tracker_note(&detail.trackers, detail.live));
         let mut list: Vec<&Tracker> = detail.trackers.iter().collect();
         let by = self.tracker_sort;
         list.sort_by(|a, b| {
@@ -406,28 +411,43 @@ impl DetailView {
         sync_model(&self.models.trackers, items);
 
         let s = &detail.sources;
-        let card = |title: &str, src: Option<membrane_core::SourceCount>| match src {
-            Some(c) => SourceCard {
+        let card = |title: &str, src: Option<membrane_core::SourceCount>, extra: String| {
+            let mut c = SourceCard {
                 title: title.into(),
-                value: c.known.to_string(),
-                on: true,
-            },
-            None => SourceCard {
-                title: title.into(),
-                value: if detail.private { "Private" } else { "Off" }.into(),
-                on: false,
-            },
+                ..Default::default()
+            };
+            match src {
+                Some(_) if !detail.live => c.state = "Stopped".into(),
+                Some(n) => {
+                    c.state = "On".into();
+                    c.on = true;
+                    c.found = n.known.to_string();
+                    c.connected = n.connected.to_string();
+                    c.extra = extra;
+                }
+                // Local network still works for private torrents; DHT and PEX don't.
+                None if detail.private && title != "Local network" => {
+                    c.state = "Off for private torrents".into()
+                }
+                None => c.state = "Off".into(),
+            }
+            c
         };
+        let nodes = s
+            .dht_nodes
+            .map(|n| format!("{} nodes", thousands(n.min(u32::MAX as usize) as u32)))
+            .unwrap_or_default();
         let cards = vec![
-            card("DHT", s.dht),
-            card("Peer exchange", s.pex),
-            card("Local network", s.lsd),
+            card("DHT", s.dht, nodes),
+            card("Peer exchange", s.pex, String::new()),
+            card("Local network", s.lsd, String::new()),
         ];
         sync_model(&self.models.sources, cards);
     }
 
     pub fn sort_trackers(&mut self, key: usize) {
-        self.tracker_sort.pick(key.min(4), tracker_starts_desc);
+        self.tracker_sort
+            .pick(key.min(TRACKER_ADDRESS), tracker_starts_desc);
     }
 
     // ---- Peers ----
@@ -488,7 +508,11 @@ impl DetailView {
                 PEER_COUNTRY => a.1.map(geo::code_str).cmp(&b.1.map(geo::code_str)),
                 PEER_ADDRESS => address_key(a.0.addr.ip()).cmp(&address_key(b.0.addr.ip())),
                 PEER_SOURCE => source_name(a.0.source).cmp(source_name(b.0.source)),
-                PEER_TOTALS => a.0.fetched.cmp(&b.0.fetched).then(a.0.uploaded.cmp(&b.0.uploaded)),
+                PEER_TOTALS => {
+                    a.0.fetched
+                        .cmp(&b.0.fetched)
+                        .then(a.0.uploaded.cmp(&b.0.uploaded))
+                }
                 _ => a.0.down_speed.total_cmp(&b.0.down_speed),
             };
             // Peers moving data first, the idle ones under their own label. Ties: fastest
@@ -757,8 +781,9 @@ fn tracker_cmp(a: &Tracker, b: &Tracker, key: usize) -> Ordering {
         1 => a.peers.cmp(&b.peers),
         2 => a.seeds.cmp(&b.seeds),
         3 => a.leeches.cmp(&b.leeches),
+        TRACKER_ADDRESS => split_url(&a.url).1.cmp(split_url(&b.url).1),
         // Soonest first; trackers that won't be asked go last.
-        4 => match (a.next_announce, b.next_announce) {
+        TRACKER_NEXT => match (a.next_announce, b.next_announce) {
             (Some(x), Some(y)) => x.cmp(&y),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
@@ -770,22 +795,15 @@ fn tracker_cmp(a: &Tracker, b: &Tracker, key: usize) -> Ordering {
 
 fn tracker_item(t: &Tracker) -> TrackerItem {
     let (status, label) = match t.status {
-        TrackerStatus::Updating => (0, "Updating"),
-        TrackerStatus::Working => (1, "Working"),
-        TrackerStatus::TimedOut => (2, "Timed out"),
-        TrackerStatus::Error => (3, "Error"),
-        TrackerStatus::Stopped => (4, "Stopped"),
-    };
-    let line = match t.status {
-        TrackerStatus::Working => counts_line(t),
-        TrackerStatus::Updating => "asking now…".to_owned(),
-        TrackerStatus::TimedOut | TrackerStatus::Error => {
-            t.message.clone().unwrap_or_else(|| label.to_owned())
-        }
-        TrackerStatus::Stopped => "Not asked while paused".to_owned(),
+        TrackerStatus::Updating => (0, "Asking now…".to_owned()),
+        TrackerStatus::Working => (1, "Working".to_owned()),
+        TrackerStatus::TimedOut => (2, "Timed out".to_owned()),
+        TrackerStatus::Error => (3, t.message.clone().unwrap_or_else(|| "Error".to_owned())),
+        TrackerStatus::Stopped => (4, "Stopped".to_owned()),
     };
     let next = match (t.status, t.next_announce) {
-        (TrackerStatus::Working, Some(n)) => format!("next in {}", short_duration(n)),
+        (TrackerStatus::Updating, _) => "now".to_owned(),
+        (TrackerStatus::Working, Some(n)) => format!("in {}", short_duration(n)),
         (TrackerStatus::TimedOut | TrackerStatus::Error, Some(n)) if n.as_secs() == 0 => {
             "retrying".to_owned()
         }
@@ -794,30 +812,61 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
         }
         _ => String::new(),
     };
+    // Numbers only from a tracker that answers now; older ones would mislead.
+    let num = |n: Option<u32>| match (t.status, n) {
+        (TrackerStatus::Working, Some(n)) => thousands(n),
+        _ => String::new(),
+    };
+    let (scheme, host, rest) = split_url(&t.url);
     TrackerItem {
         url: t.url.as_str().into(),
+        scheme: scheme.into(),
+        host: host.into(),
+        rest: rest.into(),
         status,
-        label: label.into(),
-        line,
+        label,
+        seeds: num(t.seeds),
+        leeches: num(t.leeches),
+        peers: num(t.peers),
         next,
     }
 }
 
-/// "31 seeds · 56 leeches · 87 peers", leaving out what the tracker didn't say.
-fn counts_line(t: &Tracker) -> String {
-    let parts: Vec<String> = [
-        (t.seeds, "seeds"),
-        (t.leeches, "leeches"),
-        (t.peers, "peers"),
-    ]
-    .into_iter()
-    .filter_map(|(n, what)| n.map(|n| format!("{n} {what}")))
-    .collect();
-    if parts.is_empty() {
-        "Working".to_owned()
-    } else {
-        parts.join(" · ")
+/// "udp://tracker.example:6969/announce" as ("udp://", "tracker.example", ":6969/announce").
+fn split_url(url: &str) -> (&str, &str, &str) {
+    let (scheme, after) = match url.find("://") {
+        Some(i) => url.split_at(i + 3),
+        None => ("", url),
+    };
+    let end = after.find([':', '/', '?']).unwrap_or(after.len());
+    let (host, rest) = after.split_at(end);
+    (scheme, host, rest)
+}
+
+/// "3 working · 2 failing · 113 peers handed out", or why nothing is asked.
+fn tracker_note(list: &[Tracker], live: bool) -> String {
+    if list.is_empty() {
+        return String::new();
     }
+    if !live {
+        return "Torrent paused, asked again when it starts".to_owned();
+    }
+    let count = |f: fn(TrackerStatus) -> bool| list.iter().filter(|t| f(t.status)).count();
+    let working = count(|s| s == TrackerStatus::Working);
+    let failing = count(|s| matches!(s, TrackerStatus::TimedOut | TrackerStatus::Error));
+    let peers: u32 = list
+        .iter()
+        .filter(|t| t.status == TrackerStatus::Working)
+        .filter_map(|t| t.peers)
+        .sum();
+    let mut parts = vec![format!("{working} working")];
+    if failing > 0 {
+        parts.push(format!("{failing} failing"));
+    }
+    if working > 0 {
+        parts.push(format!("{} peers handed out", thousands(peers)));
+    }
+    parts.join(" · ")
 }
 
 fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
@@ -1107,7 +1156,11 @@ fn file_note(total: u64, skipped: usize, done: u64, wanted: u64) -> String {
     if skipped > 0 {
         parts.push(format!("{} skipped", thousands(skipped as u32)));
     }
-    let pct = if wanted == 0 { 100 } else { (done as u128 * 100 / wanted as u128) as u64 };
+    let pct = if wanted == 0 {
+        100
+    } else {
+        (done as u128 * 100 / wanted as u128) as u64
+    };
     parts.push(format!("{pct}% done"));
     parts.join(" · ")
 }
@@ -1119,7 +1172,10 @@ fn peer_note(seen: u32, sending: usize, seeds: usize) -> String {
         parts.push(format!("{sending} sending to you"));
     }
     if seeds > 0 {
-        parts.push(format!("{seeds} {}", if seeds == 1 { "seed" } else { "seeds" }));
+        parts.push(format!(
+            "{seeds} {}",
+            if seeds == 1 { "seed" } else { "seeds" }
+        ));
     }
     parts.join(" · ")
 }
@@ -1250,14 +1306,20 @@ mod tests {
 
     #[test]
     fn peer_summary() {
-        assert_eq!(peer_note(42, 6, 4), "of 42 seen · 6 sending to you · 4 seeds");
+        assert_eq!(
+            peer_note(42, 6, 4),
+            "of 42 seen · 6 sending to you · 4 seeds"
+        );
         assert_eq!(peer_note(3, 0, 1), "of 3 seen · 1 seed");
         assert_eq!(peer_note(0, 0, 0), "of 0 seen");
     }
 
     #[test]
     fn peer_columns_start_the_natural_way() {
-        let mut s = SortBy { key: PEER_DOWN, desc: true };
+        let mut s = SortBy {
+            key: PEER_DOWN,
+            desc: true,
+        };
         s.pick(PEER_ADDRESS, peer_starts_desc);
         assert!(!s.desc);
         s.pick(PEER_TOTALS, peer_starts_desc);
@@ -1294,14 +1356,33 @@ mod tests {
         let b = tracker("udp://b.example:1", TrackerStatus::Error, None, Some(240));
         let c = tracker("udp://c.example:1", TrackerStatus::Updating, None, None);
         let i = tracker_item(&a);
-        assert_eq!(i.line.as_str(), "31 seeds · 32 leeches · 62 peers");
-        assert_eq!(i.next.as_str(), "next in 12 min");
+        assert_eq!(
+            (i.scheme.as_str(), i.host.as_str(), i.rest.as_str()),
+            ("udp://", "a.example", ":1")
+        );
+        assert_eq!(
+            (i.seeds.as_str(), i.leeches.as_str(), i.peers.as_str()),
+            ("31", "32", "62")
+        );
+        assert_eq!(i.next.as_str(), "in 12 min");
         let i = tracker_item(&b);
         assert_eq!(
-            (i.line.as_str(), i.next.as_str()),
-            ("Error", "retry in 4 min")
+            (i.label.as_str(), i.seeds.as_str(), i.next.as_str()),
+            ("Error", "", "retry in 4 min")
         );
-        assert_eq!(tracker_item(&c).line.as_str(), "asking now…");
+        assert_eq!(tracker_item(&c).label.as_str(), "Asking now…");
+        assert_eq!(
+            tracker_note(&[a.clone(), b.clone(), c.clone()], true),
+            "1 working · 1 failing · 62 peers handed out"
+        );
+        assert_eq!(
+            tracker_note(std::slice::from_ref(&a), false),
+            "Torrent paused, asked again when it starts"
+        );
+        assert_eq!(
+            split_url("https://t.example/announce?k=1"),
+            ("https://", "t.example", "/announce?k=1")
+        );
         // Status, high first: working, updating, error.
         let mut v = [&b, &c, &a];
         let by = SortBy { key: 0, desc: true };

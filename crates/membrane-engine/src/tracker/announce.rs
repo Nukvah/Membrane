@@ -316,7 +316,20 @@ impl TrackerComms {
         Some(s.boxed())
     }
 
+    /// Announces to one tracker until the torrent stops or the tracker is removed.
     async fn monitor(self: Arc<Self>, tracker: SupportedTracker) -> anyhow::Result<()> {
+        let url = tracker.url().to_string();
+        let report = self.report.clone();
+        tokio::select! {
+            r = self.run(tracker) => r,
+            _ = report.removed(&url) => {
+                debug!(%url, "tracker removed");
+                Ok(())
+            }
+        }
+    }
+
+    async fn run(self: Arc<Self>, tracker: SupportedTracker) -> anyhow::Result<()> {
         let info_hash = self.info_hash;
         match tracker {
             SupportedTracker::Udp(url) => {

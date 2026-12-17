@@ -1,7 +1,7 @@
 <script lang="ts">
   // The main window: the sidebar on the left, and on the right either the torrent list or a
-  // page for the selected torrent (Files, Peers and Swarm for now). Settings, Statistics and the
-  // Trackers and Info pages come with the next steps of the move to Tauri.
+  // page for the selected torrent (Files, Peers, Swarm and Trackers for now). Settings, Statistics and the
+  // Info page come with the next steps of the move to Tauri.
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "./view.svelte";
   import { followTheme } from "./lib/theme.svelte";
@@ -11,6 +11,7 @@
   import FilesPage from "./main/FilesPage.svelte";
   import PeersPage from "./main/PeersPage.svelte";
   import SwarmPage from "./main/SwarmPage.svelte";
+  import TrackersPage from "./main/TrackersPage.svelte";
 
   followTheme();
 
@@ -62,6 +63,8 @@
     <PeersPage title={selected?.name ?? ""} onback={() => open("list")} onswarm={() => open("swarm")} />
   {:else if page === "swarm"}
     <SwarmPage title={selected?.name ?? ""} onback={() => open("peers")} onpeers={() => open("peers")} />
+  {:else if page === "trackers"}
+    <TrackersPage title={selected?.name ?? ""} onback={() => open("list")} />
   {:else if page !== "list"}
     {@render later(titles[page], () => open("list"))}
   {:else}
