@@ -261,10 +261,25 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .donehead .t{flex:1}.donehead .t b{font-weight:500;font-size:14px;display:block}.donehead .t small{color:var(--ink-dim);font-size:12.5px}
 .nums{display:grid;grid-template-columns:repeat(4,1fr);margin-top:14px;border-bottom:1px solid var(--line-soft)}
 .nums div{padding:10px 0 14px}.nums b{display:block;font:300 28px/1.1 "Funnel Sans"}.nums small{color:var(--ink-dim);font-size:12.5px}
+
+/* About */
+.abouthero{display:flex;align-items:center;gap:18px;padding:6px 0 4px}
+.abouthero img{width:72px;height:72px;border-radius:16px;flex:none;box-shadow:0 2px 10px #0000001f}
+.abouthero .t{flex:1;display:flex;flex-direction:column;gap:3px}
+.abouthero .t b{font:400 26px/1.15 "Funnel Sans";letter-spacing:-.3px}
+.abouthero .t span{color:var(--ink-dim)}.abouthero .t small{color:var(--ink-faint);font-size:12.5px}
+.abouthero .r{display:flex;gap:8px}
+.upd{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 14px;margin:12px 0 4px;border-radius:10px;background:var(--field)}
+.upd.ready{background:var(--tile)}
+.upd .ok{width:32px;height:32px;border-radius:16px;display:grid;place-items:center;background:var(--up);color:#fff;flex:none}.upd .ok svg{stroke-width:2.4;width:16px;height:16px}
+.upd .ok.new{background:var(--accent)}
+.upd .t{flex:1;display:flex;flex-direction:column;gap:2px}.upd .t b{font-weight:500;font-size:13.5px}.upd .t small{color:var(--ink-dim);font-size:12.5px}
+.upd .lnk{font-size:12.5px}
+.lic{color:var(--ink-faint);font-size:12px;padding:2px 8px;border-radius:9px;background:var(--field);margin-left:8px;font-weight:400}
 </style></head><body>
 <div class="picker">
   <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
-  <div class="seg" id="pg"><button data-pg="speed" class="on">Speed &amp; data</button><button data-pg="general">General</button><button data-pg="remote">Remote</button><button data-pg="import">Import</button></div>
+  <div class="seg" id="pg"><button data-pg="speed" class="on">Speed &amp; data</button><button data-pg="general">General</button><button data-pg="remote">Remote</button><button data-pg="import">Import</button><button data-pg="about">About</button></div>
   <div class="seg" id="st"></div>
   <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
 </div>
@@ -294,14 +309,14 @@ const P={
  upload:"M12 15V4.5M7.5 9L12 4.5 16.5 9M4.5 14.5v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4",trash:"M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7",
  lock:"M6.5 11h11v9h-11zM9 11V8a3 3 0 0 1 6 0v3",shield:"M12 3.5l7 2.8v5.2c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6.3z",moon:"M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z",
  refresh:"M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4",link:"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",dash:"M7 12h10",
- copy:"M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9",edit:"M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4",arrr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5",
+ copy:"M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9",file:"M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5",edit:"M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4",arrr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5",
  chd:"M6 9.5l6 6 6-6",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5"};
 const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
 
 const FAV=[{n:"Downloads",p:"D:\\Downloads",free:212,disk:931,def:1},{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212,disk:931},{n:"OS images",p:"D:\\Downloads\\OS images",free:212,disk:931},{n:"Audio",p:"E:\\Media\\Audio",free:18,disk:465},{n:"Video",p:"F:\\Video",free:1210,disk:3726}];
 const FOLDER=`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`;
 const tb=g=>g>=1000?(g/1000).toFixed(2)+" TB":g+" GB";
-const S={t:"light",s:"on",g:"ok",im:"found",prog:0,kPaused:true,kTags:true,kFav:false,kLim:true,kSkip:true,kMiss:false,r:"linked",allow:true,localOnly:true,fav:FAV.map(f=>({...f})),sep:false,startNow:true,prealloc:false,upnp:true,disc:true,enc:1,then:0,login:false,tray:true,notify:true,theme:2,size:0,h:760,page:"speed",
+const S={t:"light",s:"on",g:"ok",ab:"fresh",upCheck:true,upWhen:0,im:"found",prog:0,kPaused:true,kTags:true,kFav:false,kLim:true,kSkip:true,kMiss:false,r:"linked",allow:true,localOnly:true,fav:FAV.map(f=>({...f})),sep:false,startNow:true,prealloc:false,upnp:true,disc:true,enc:1,then:0,login:false,tray:true,notify:true,theme:2,size:0,h:760,page:"speed",
  cap:true,capV:"2",capU:"TB",act:0,countUp:true,
  dOn:true,dV:25,uOn:true,uV:5,
  sch:true,days:[1,1,1,1,1,0,0],
@@ -310,8 +325,10 @@ const WHAT={
  on:"<b>Speed &amp; data, data cap on.</b> The first Settings page. The cap's use this month sits at the top in the same colours as Statistics (striped = where the month is heading); the full charts stay on Statistics, one click away. Every action has an icon from the app's set.",
  hit:"<b>Cap reached.</b> The month has used the whole cap, so Membrane paused everything. A banner says so here, with Resume anyway (for the rest of the month), and the Cap row right under it to raise the cap; the sidebar's This month turns orange.",
  off:"<b>No data cap.</b> The switch in the heading turns the cap off: the summary and its rows fold away, leaving one line that says nothing is counted against a cap."};
-const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],import:[["found","Ready to import"],["tr","Second app, a warning"],["done","Imported"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
+const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],about:[["fresh","Up to date"],["ready","Update ready"]],import:[["found","Ready to import"],["tr","Second app, a warning"],["done","Imported"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
 Object.assign(WHAT,{
+ fresh:"<b>About, up to date.</b> The app icon, name and version at the top with Release notes and Source code; Updates says when Membrane last checked, with Check now; then what Membrane is built with and where its files are.",
+ ready:"<b>Update ready.</b> The same as the sidebar card: the new version is downloaded and checked, What's new opens the dialog, Restart to update installs it in a few seconds.",
  found:"<b>Import, ready.</b> Bring torrents over from another app. Pick the app (or Choose a folder for a portable install), look through what was found in Files-page rows (the line under a row is its progress there), choose how to bring them over, then Import in the glass bar under the page. Import's column is wider than the other pages, as before.",
  tr:"<b>The second app, with a warning.</b> Transmission found in two places, each with a checkbox. Its service is running, so a warning gives the command to stop it with Copy and Check again; Import waits until it is stopped.",
  done:"<b>Imported.</b> What happened, in four numbers, with Go to torrents. Rechecking shows the ones whose sizes didn't match; Skipped lists the rest with Import these too. The bottom bar goes away.",
@@ -492,7 +509,29 @@ function importBody(){const tr=S.im==="tr",done=S.im==="done";
 function importBar(){if(S.page!=="import"||S.im==="done")return "";const tr=S.im==="tr";
  return `<div class="bbar"><span class="sum"><b>${tr?"37 of 38":"205 of 214"}</b> selected · ${tr?"96 GB":"1.84 TB"} · nothing to download again${tr?` · <span style="color:var(--warn)">stop the service first</span>`:""}</span><button class="tbtn">${ic("close",16)}Cancel</button><button class="pill acc" style="${tr?"opacity:.5":""}">${ic("download",16)}Import ${tr?37:205} torrents</button></div>`}
 
+function aboutBody(){const ready=S.ab==="ready";
+ const built=[["Membrane engine 0.2","Torrent engine, grown out of librqbit","Apache-2.0"],["Tauri 2.13","Window and system integration","MIT or Apache-2.0"],["Svelte 5.61","User interface","MIT"],["Funnel Sans","Font for everything","SIL OFL"],["Roboto Mono","Font for codes and the info hash","SIL OFL"]];
+ return `<div class="page">
+ <div class="abouthero"><img src="../../../../crates/membrane-app/data/icon/app-256.png" alt=""><div class="t"><b>Membrane</b><span>Version 0.2.0</span><small>A light BitTorrent client for Windows and Debian · MIT or Apache-2.0</small></div>
+  <div class="r"><button class="btn">${ic("open",15)}Source code</button></div></div>
+ <div class="sec"><h3>${ic("refresh",16)}Updates<span class="h">nothing about you or your torrents is sent</span></h3>
+  ${ready?`<div class="upd ready"><span class="ok new">${ic("download",16)}</span><div class="t"><b>Membrane 0.2.1 is ready</b><small>You have 0.2.0 · downloaded and checked · <button class="lnk">${ic("info",13)}What's new</button></small></div><button class="pill acc">${ic("refresh",16)}Restart to update</button></div>`
+  :`<div class="upd"><span class="ok">${ic("check",16)}</span><div class="t"><b>Membrane is up to date</b><small>0.2.0 is the newest · checked today at 11:42</small></div><button class="btn">${ic("refresh",15)}Check now</button></div>`}
+  <div class="row"><div class="t"><b>Check for updates</b><small>Once a day Membrane asks GitHub which version is newest</small></div><div class="c">${sw("upCheck")}</div></div>
+  <div class="row"><div class="t"><b>When an update is ready</b><small>${["Downloads about 8 MB, checks Membrane's signature, then asks","Installs quietly the next time Membrane quits","Only says a new version is out; downloads when you ask"][S.upWhen]}</small></div><div class="c">${choice("upWhen",[["download","Download, then ask"],["close","Install when I quit"],["alert","Only tell me"]])}</div></div>
+  <div class="row"><div class="t"><b>Release notes and older versions</b><small>github.com/Nukvah/membrane/releases</small></div><div class="c"><button class="btn">${ic("open",15)}Open</button></div></div>
+ </div>
+ <div class="sec"><h3>${ic("bolt",16)}Built with<span class="h">free software, with thanks</span></h3>
+  ${built.map(([n,h,l])=>`<div class="row"><div class="t"><b>${n}<span class="lic">${l}</span></b><small>${h}</small></div></div>`).join("")}
+  <div class="row"><div class="t"><b>All third-party licences</b><small>Every library and font that ships with Membrane</small></div><div class="c"><button class="btn">${ic("file",15)}View licences</button></div></div>
+ </div>
+ <div class="sec"><h3>${ic("folder",16)}Your files<span class="h">where Membrane keeps its settings and list</span></h3>
+  <div class="row"><div class="t"><b>Settings</b><small>%APPDATA%\\Membrane\\settings.toml</small></div><div class="c"><button class="btn">${ic("folder",15)}Open folder</button></div></div>
+  <div class="row"><div class="t"><b>Torrent list and data usage</b><small>%APPDATA%\\Membrane</small></div><div class="c"><button class="btn">${ic("folder",15)}Open folder</button></div></div>
+ </div></div>`}
+
 function body(){
+ if(S.page==="about")return aboutBody();
  if(S.page==="import")return importBody();
  if(S.page==="remote")return remoteBody();
  if(S.page==="general")return generalBody();
@@ -500,7 +539,7 @@ function body(){
  return `<div class="page">${capSec()}${speedSec()}${schedSec()}${connSec()}<div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
 
 function render(){document.documentElement.dataset.theme=S.t;
- const key={general:"g",remote:"r",import:"im"}[S.page]||"s";const sts=STATES[S.page]||STATES.speed;
+ const key={general:"g",remote:"r",import:"im",about:"ab"}[S.page]||"s";const sts=STATES[S.page]||STATES.speed;
  document.getElementById("st").innerHTML=sts.map(([k,l])=>`<button data-s="${k}" class="${S[key]===k?"on":""}">${l}</button>`).join("");
  document.querySelectorAll("#pg button").forEach(b=>b.classList.toggle("on",b.dataset.pg===S.page));
  for(const [id,k,a] of [["thm","t","t"],["wh","h","h"]])document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("on",String(S[k])===b.dataset[a]));
@@ -520,7 +559,7 @@ function render(){document.documentElement.dataset.theme=S.t;
 
 document.addEventListener("click",e=>{let x;const sc=document.getElementById("scroll")?.scrollTop||0;let keep=true;
  if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;
- else if(x=e.target.closest("[data-s]")){if(S.page==="import")S.im=x.dataset.s;else if(S.page==="remote")S.r=x.dataset.s;else if(S.page==="general"){S.g=x.dataset.s;S.size=0}else{S.s=x.dataset.s;S.page="speed"}}
+ else if(x=e.target.closest("[data-s]")){if(S.page==="about")S.ab=x.dataset.s;else if(S.page==="import")S.im=x.dataset.s;else if(S.page==="remote")S.r=x.dataset.s;else if(S.page==="general"){S.g=x.dataset.s;S.size=0}else{S.s=x.dataset.s;S.page="speed"}}
  else if(x=e.target.closest("[data-pg]")){S.page=x.dataset.pg;keep=false}
  else if(x=e.target.closest("[data-unfav]")){const i=+x.dataset.unfav,was=S.fav[i].def;S.fav.splice(i,1);if(was&&S.fav[0])S.fav[0].def=1}
  else if(x=e.target.closest("[data-def]")){S.fav.forEach((f,i)=>f.def=i===+x.dataset.def?1:0)}
@@ -537,7 +576,7 @@ document.addEventListener("click",e=>{let x;const sc=document.getElementById("sc
  else if(x=e.target.closest("[data-sl]")){const r=x.getBoundingClientRect(),p=Math.max(0,Math.min(1,(e.clientX-r.left-9)/(r.width-18))),dn=x.dataset.sl==="d";S[x.dataset.sl+"V"]=Math.max(1,Math.round(p*(dn?40:10)))}
  else return;
  render();const s=document.getElementById("scroll");if(s)s.scrollTop=keep?sc:0});
-const q=new URLSearchParams(location.search);for(const k of ["t","s","g","r","im","page"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
+const q=new URLSearchParams(location.search);for(const k of ["t","s","g","r","im","ab","page"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
 if(q.get("scroll"))requestAnimationFrame(()=>{document.getElementById("scroll").scrollTop=+q.get("scroll")});
 render();
 </script></body></html>
