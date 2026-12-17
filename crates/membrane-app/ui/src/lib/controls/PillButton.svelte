@@ -43,7 +43,7 @@
   </button>
 {:else}
   <button bind:this={el} class="pill" class:accent class:on class:danger aria-current={on ? "page" : undefined} {disabled} {onclick}>
-    {#if icon}<Icon name={icon} size={15} />{/if}
+    {#if icon}<Icon name={icon} size={16} />{/if}
     {#if children}{@render children()}{:else}{label}{/if}
     {#if count !== undefined && count !== ""}<span class="count">{count}</span>{/if}
   </button>
