@@ -6,13 +6,12 @@
   let {
     name,
     size = 16,
-    // Stroke width on the 24-unit grid. Left out, the stroke is exactly 2 px at any size: a
-    // stroke of a fraction of a pixel is grey at both edges, and WebView2 on Windows draws it
-    // soft and faint. At 16 px the 24 grid's lines at 0, 3, 6 … 24 fall on whole pixels too.
+    // Stroke width on the 24-unit grid. Left out, the stroke is 1.5 px at any size: thinner
+    // strokes come out faint and grey in WebView2 on Windows, 2 px looks heavy.
     weight,
     filled = false,
   }: { name: IconName; size?: number; weight?: number; filled?: boolean } = $props();
-  const stroke = $derived(weight ?? 48 / size);
+  const stroke = $derived(weight ?? 36 / size);
 </script>
 
 <svg
