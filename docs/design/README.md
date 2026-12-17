@@ -112,17 +112,23 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 - **Add torrent** (proposed, [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html)):
   a floating window of its own, 760 × 640 (min 640 × 520, resizable, size remembered),
   opened centred on the main window; several can be open at once. Glass top bar with an
-  accent icon tile, "Add torrent" over the name, size and file count, and only a close button.
+  accent icon tile, "Add torrent" over the torrent's name, then a Pieces in order toggle pill
+  and a Torrent settings pill (gear) that opens quick settings for this torrent only: stop
+  seeding at ratio, stop seeding after, download and upload limits, max peers. Empty fields
+  follow Settings; the pill's badge counts what differs, and Use defaults clears them.
   The "Magnet link or .torrent file" row (link field, Browse) shows only when opened from the
-  Add button, never for a torrent handed over by the system or a browser; with nothing in it,
-  a drop zone takes .torrent files. Save to: folder field with a star, Change, starred
-  folders as chips, and a disk bar (used, this torrent in accent, free) that turns orange
-  with "12.5 GB more than is free" when it doesn't fit (the button becomes Add anyway).
-  Files: the Files page's 36 px tree (checkbox, file icon, size, Normal/High priority) in a
-  hairline card with Search files. A magnet without its file list yet shows "Asking 4 peers
-  for the file list" with a quiet bar; Add works already. A torrent already in the list shows
-  a banner with Show in list and Add trackers instead. Glass bottom bar: Start right away,
-  Cancel and Add torrent. Other dialogs follow its style.
+  Add button; a .torrent or magnet opened from the system or a browser is already known, so
+  the window starts at Save to. With nothing picked yet, a drop zone takes .torrent files.
+  Save to: the favourite folders as tiles (folder icon, name, path, free space with a thin
+  bar, a check on the chosen one, its star to unstar) and an "Other folder…" tile that opens
+  the picker and then offers Add to favourites. A list variant (radio rows with path and free
+  space) is drawn beside it to compare. Under them a disk bar (used, this torrent in accent,
+  free) turns orange with "12.5 GB more than is free" when it doesn't fit (the button becomes
+  Add anyway). Files: the Files page's 36 px tree (checkbox, file icon, size, Normal/High
+  priority) in a hairline card with Search files. A magnet without its file list yet shows
+  "Asking 4 peers for the file list" with a quiet bar; Add works already. A torrent already
+  in the list shows a banner with Show in list and Add trackers instead. Glass bottom bar:
+  Start right away, Cancel and Add torrent. Other dialogs follow its style.
 - **Settings** replaces the main area: a centred 720 px column of groups, label and hint on
   the left, control on the right. Import's column is 860 px (narrower when the window is),
   with its Import button in a bar under the page.

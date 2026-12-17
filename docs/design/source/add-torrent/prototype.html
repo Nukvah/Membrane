@@ -71,14 +71,14 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .aw .bottom{bottom:0;height:60px;padding:0 14px 0 22px;border-top:1px solid var(--line)}
 .tile{width:34px;height:34px;border-radius:9px;background:var(--tile);color:var(--accent);display:grid;place-items:center;flex:none}
 .ttl{min-width:0;margin-left:2px}.ttl h1{margin:0;font:500 15px "Funnel Sans"}
-.ttl div{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
+.ttl div{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ttl .busy{color:var(--accent)}
 
 .sec{padding:18px 24px 0}
 .sh{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-weight:500;font-size:13.5px}
 .sh svg{color:var(--ink-dim)}
 .sh .f{color:var(--ink-faint);font-weight:400;font-size:12.5px;margin-left:2px}
-.sh .sp+*{font-weight:400}
+.sh .sp+*{font-weight:500}
 .frow{display:flex;gap:8px;align-items:center}
 .field{flex:1;min-width:0;height:34px;display:flex;align-items:center;gap:9px;padding:0 12px 0 13px;border-radius:17px;background:var(--field);box-shadow:inset 0 0 0 1px var(--pill-line)}
 .field.focus{box-shadow:inset 0 0 0 1px var(--accent)}
@@ -139,6 +139,49 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .prio.hi{color:var(--high);font-weight:500}
 .prio.skip{opacity:.6}
 
+/* favourite folders: tiles */
+.tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.tile2{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:11px 11px 10px;border-radius:10px;text-align:left;background:var(--pill);box-shadow:inset 0 0 0 1px var(--line),0 1px 2px #0000000a;min-width:0}
+.tile2:hover{box-shadow:inset 0 0 0 1px var(--box),0 1px 2px #0000000a}
+.tile2.on{background:var(--row-sel);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.tile2.other:not(.on){box-shadow:inset 0 0 0 1.2px var(--line);background:none;border:1.2px dashed var(--box)}
+.tile2 .t1{display:flex;align-items:center;justify-content:space-between;height:22px;margin-bottom:3px}
+.tile2 .fi{width:22px;height:22px}
+.oi{width:22px;height:22px;display:grid;place-items:center;color:var(--ink-dim)}
+.tick{width:18px;height:18px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center}.tick svg{stroke-width:2.8}
+.tile2 .st{color:var(--high);opacity:.85}.tile2 .st svg{fill:currentColor}.tile2 .st:hover{opacity:1}
+.tn{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile2.on .tn{color:var(--accent)}
+.tp{color:var(--ink-faint);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tf{display:flex;flex-direction:column;gap:4px;margin-top:6px;font-size:11.5px;color:var(--ink-faint);min-height:21px}
+.fb{display:block;height:3px;border-radius:2px;background:var(--bar-track);overflow:hidden;flex:none}.fb i{display:block;height:100%;background:var(--bar-paused)}
+/* favourite folders: list */
+.flist{padding:4px}
+.frow2{display:flex;align-items:center;gap:10px;width:100%;height:40px;padding:0 12px;border-radius:7px;text-align:left}
+.frow2:hover{background:var(--row-hover)}.frow2.on{background:var(--row-sel)}
+.radio{width:16px;height:16px;border-radius:8px;box-shadow:inset 0 0 0 1.5px var(--box);flex:none}
+.frow2.on .radio{box-shadow:inset 0 0 0 5px var(--accent)}
+.fn{font-weight:400;white-space:nowrap;width:110px;flex:none;overflow:hidden;text-overflow:ellipsis}.frow2.on .fn{font-weight:500;color:var(--accent)}
+.fp{flex:1;min-width:0;color:var(--ink-faint);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ff{width:86px;text-align:right;color:var(--ink-faint);font-size:12.5px}
+.st2{width:26px;height:26px;display:grid;place-items:center;border-radius:13px;color:var(--ink-faint)}.st2:hover{background:var(--field)}
+.st2.on{color:var(--high)}.st2.on svg{fill:currentColor}
+/* option pills and the torrent settings popover */
+.pill.tog.on{background:var(--row-sel);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.pill.open{background:var(--field)}
+.badge{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center;margin-right:-5px}
+.pop{position:absolute;z-index:4;top:54px;right:46px;width:330px;padding:12px 14px 12px;border-radius:12px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),0 12px 40px #0000002e}
+.ph{display:flex;align-items:center;gap:8px;margin-bottom:8px}.ph b{font-weight:500}.ph svg{color:var(--ink-dim)}
+.lnk{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--accent);font-weight:400}.lnk:disabled{color:var(--ink-faint);cursor:default}
+.prow{display:flex;align-items:center;gap:10px;height:38px;border-top:1px solid var(--line-soft)}
+.prow>span:first-child{flex:1;color:var(--ink-dim)}
+.pf{display:flex;align-items:center;gap:4px;width:136px;height:28px;padding:0 10px;border-radius:14px;background:var(--field);box-shadow:inset 0 0 0 1px var(--pill-line)}
+.pf.set{box-shadow:inset 0 0 0 1px var(--accent)}
+.pf input{width:100%;min-width:0;border:0;outline:0;background:none;padding:0;font-size:12.5px;font-weight:400;text-align:right}
+.pf input::placeholder{color:var(--ink-faint);font-weight:300}
+.pf em{font-style:normal;color:var(--ink-faint);font-size:12px}
+.pnote{display:flex;gap:7px;align-items:flex-start;margin-top:8px;color:var(--ink-faint);font-size:12px;line-height:1.4}.pnote svg{margin-top:2px}
+.ttl{flex:1}
 /* states in place of the file list */
 .wait{padding:18px 18px 16px}
 .wait .l{display:flex;align-items:center;gap:10px;font-weight:400}
@@ -165,13 +208,14 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 </style></head><body>
 <div class="picker">
  <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
- <div class="seg" id="scn"><button data-s="empty">From Add, empty</button><button data-s="magnet">Magnet, getting files</button><button data-s="ready" class="on">From Add, ready</button><button data-s="handoff">Handed over</button><button data-s="space">Not enough space</button><button data-s="dupe">Already added</button></div>
+ <div class="seg" id="scn"><button data-s="handoff" class="on">Opened a .torrent</button><button data-s="magnet">Opened a magnet</button><button data-s="empty">From Add, empty</button><button data-s="ready">From Add, picked</button><button data-s="space">Not enough space</button><button data-s="dupe">Already added</button></div>
+ <div class="seg" id="fv"><button data-fv="tiles" class="on">Folders: tiles</button><button data-fv="list">Folders: list</button></div>
 </div>
 <div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
 <div class="desk" id="desk"></div>
 <script>
 // Icons: copied unchanged from crates/membrane-app/ui/src/lib/icons.ts.
-const P={"alert": "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z", "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5", "arrow-right-long": "M5 12h14M13.5 6.5L19 12l-5.5 5.5", "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5", "chart": "M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3", "check": "M5.5 12.5l4.5 4.5 8.5-9.5", "chevron-down": "M6 9.5l6 6 6-6", "chevron-right": "M9.5 6l6 6-6 6", "close": "M6 6l12 12M18 6L6 18", "dash": "M7 12h10", "download": "M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3", "file": "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5", "file-plus": "M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6", "folder": "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", "gear": "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01", "link": "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", "list": "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10", "pause": "M8.5 5.5v13M15.5 5.5v13", "people": "M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8", "play": "M8 5.5v13l10.5-6.5z", "plus": "M12 5v14M5 12h14", "search": "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5", "sort": "M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3", "star": "M12 4.5l2.35 4.75 5.25.77-3.8 3.7.9 5.23L12 16.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.77z", "window-max": "M6.5 6.5h11v11h-11z", "window-min": "M6 12h12"};
+const P={"alert": "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z", "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5", "arrow-right-long": "M5 12h14M13.5 6.5L19 12l-5.5 5.5", "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5", "chart": "M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3", "check": "M5.5 12.5l4.5 4.5 8.5-9.5", "chevron-down": "M6 9.5l6 6 6-6", "chevron-right": "M9.5 6l6 6-6 6", "close": "M6 6l12 12M18 6L6 18", "dash": "M7 12h10", "download": "M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3", "file": "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5", "file-plus": "M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6", "folder": "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", "gear": "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01", "link": "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", "list": "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10", "pause": "M8.5 5.5v13M15.5 5.5v13", "people": "M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8", "play": "M8 5.5v13l10.5-6.5z", "plus": "M12 5v14M5 12h14", "refresh": "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4", "search": "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5", "sort": "M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3", "star": "M12 4.5l2.35 4.75 5.25.77-3.8 3.7.9 5.23L12 16.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.77z", "window-max": "M6.5 6.5h11v11h-11z", "window-min": "M6 12h12"};
 const ic=(n,s=17,x="")=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px" ${x}><path d="${P[n]}"/></svg>`;
 const FI={
  folder:`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`,
@@ -193,8 +237,8 @@ const mk=()=>[
  {d:2,n:"grid-0003.png",b:21e6,par:"pv",off:1},
  {d:1,n:"README.md",b:12e3,par:"root"},
  {d:1,n:"LICENSE.txt",b:4e3,par:"root"}];
-const FOLDERS=[{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212e9,disk:465e9,c:3},{n:"OS images",p:"D:\\Downloads\\OS images",free:212e9,disk:465e9,c:2},{n:"Audio",p:"E:\\Media\\Audio",free:18.4e9,disk:931e9,c:5},{n:"Video",p:"E:\\Media\\Video",free:18.4e9,disk:931e9,c:3}];
-const S={t:"light",scn:"ready",tree:mk(),folder:0,starred:true,start:true,q:"",src:"",focus:false,hot:false,toast:null};
+const FOLDERS=[{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212e9,disk:465e9},{n:"OS images",p:"D:\\Downloads\\OS images",free:212e9,disk:465e9},{n:"Audio",p:"E:\\Media\\Audio",free:18.4e9,disk:931e9},{n:"Video",p:"F:\\Video",free:1.21e12,disk:3.6e12},{n:"Other folder",p:"C:\\Users\\Public\\Downloads",free:96e9,disk:476e9,other:1}];
+const S={t:"light",scn:"handoff",fv:"tiles",order:false,pop:false,ts:{ratio:"",time:"",dl:"",ul:"",peers:""},tree:mk(),folder:0,starred:true,start:true,q:"",src:"",focus:false,hot:false,toast:null};
 const gb=b=>b>=1e9?(b/1e9).toFixed(1)+" GB":b>=1e6?Math.round(b/1e6)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
 const kids=id=>S.tree.filter(x=>x.par===id);
 const leaves=id=>kids(id).flatMap(x=>x.f?leaves(x.id):[x]);
@@ -215,30 +259,34 @@ function treeRows(){const q=S.q.toLowerCase();
 
 const WHAT={
  empty:"<b>Opened from the Add button.</b> A floating window of its own, 760 × 640 (min 640 × 520, resizable, size remembered), centred on the main window. It is a real window, so it can sit beside the main window and two can be open at once. Paste a magnet link (it is read from the clipboard if one is there) or pick a .torrent file; dropping a .torrent anywhere on the window works too. Type “magnet” in the field or press Browse to go on.",
- magnet:"<b>Magnet link, file list on its way.</b> The name comes from the link. Save to works straight away. While peers send the file list, the files card waits with a quiet bar; Add torrent is already on, and files can be skipped later on the Files page.",
- ready:"<b>Ready.</b> Same 36 px tree, checkboxes and priority button as the Files page, inside a hairline card. Starred save folders are one click away; the disk bar shows what this torrent takes of the free space. Start right away and the buttons live in the glass bottom bar. Try the checkboxes, folders, priority, search and folder chips.",
- handoff:"<b>Handed over by the system or a browser.</b> No “Magnet link or .torrent file” row: the window opens straight on Save to. Everything else is the same.",
+ magnet:"<b>Opened a magnet link</b> from a browser: no link row either. The name comes from the link. Save to works straight away. While peers send the file list, the files card waits with a quiet bar; Add torrent is already on, and files can be skipped later on the Files page.",
+ ready:"<b>From the Add button, file picked.</b> Only here (and when empty) the link row shows, so the file can still be swapped. Same 36 px tree, checkboxes and priority button as the Files page, inside a hairline card. Favourite folders are one click away, each with its free space; the disk bar shows what this torrent takes of the free space. Start right away and the buttons live in the glass bottom bar. Try the checkboxes, folders, priority and search.",
+ handoff:"<b>Opened a .torrent file</b> (double-click, browser, or the system handing it over). The torrent is already known, so there is no “Magnet link or .torrent file” row: the window opens straight on Save to. <b>Pieces in order</b> is a toggle pill in the top bar; <b>Torrent settings</b> opens quick settings for this torrent only (seed ratio, seed time, speed limits, peers), its badge counts what differs from Settings. Folders: pick <b>tiles</b> or <b>list</b> above to compare.",
  space:"<b>Not enough space.</b> The part this torrent takes turns orange and a line says by how much it is over. Add torrent still works (space may be freed before it fills), but the button says so.",
  dupe:"<b>Already in the list.</b> The same torrent was added before, so there is nothing to choose: a banner offers Show in list and Add trackers (only the ones it doesn't have yet). Add torrent is off."};
 
 function render(){document.documentElement.dataset.theme=S.t;
  document.querySelectorAll("#thm button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.t));
  document.querySelectorAll("#scn button").forEach(b=>b.classList.toggle("on",b.dataset.s===S.scn));
+ document.querySelectorAll("#fv button").forEach(b=>b.classList.toggle("on",b.dataset.fv===S.fv));
  document.getElementById("what").innerHTML=WHAT[S.scn];
- const sc=S.scn,fromAdd=sc!=="handoff",has=sc!=="empty"&&sc!=="dupe",files=sc==="ready"||sc==="handoff"||sc==="space";
+ const sc=S.scn,fromAdd=sc==="empty"||sc==="ready",has=sc!=="empty"&&sc!=="dupe",files=sc==="ready"||sc==="handoff"||sc==="space";
  const F=FOLDERS[S.folder],sel=selBytes(),tot=allFiles().reduce((a,x)=>a+x.b,0),nOn=allFiles().filter(x=>!x.off).length;
  const free=F.free,over=sel>free,drv=F.p[0]+":";
  const src=sc==="empty"?S.src:sc==="magnet"||sc==="dupe"?"magnet:?xt=urn:btih:7c41e09b5d2f8a63c1e0b8f44d0e2a91c6b37d55&dn=Mirelle-Open-Dataset-v4":"D:\\Downloads\\Mirelle-Open-Dataset-v4.torrent";
- const sub=sc==="empty"?"Magnet link or .torrent file":sc==="magnet"?`${NAME} · <span class="busy">getting the file list…</span>`:sc==="dupe"?`${NAME} · 31.0 GB · 9 files`:`${NAME} · ${gb(tot)} · ${allFiles().length} files`;
+ const sub=sc==="empty"?"Magnet link or .torrent file":sc==="magnet"?NAME:NAME;
 
  const srcSec=fromAdd?`<div class="sec"><div class="sh">${ic("link",16)}Magnet link or .torrent file</div>
   <div class="frow"><div class="field ${S.focus||sc==="empty"?"focus":""}">${ic(src.startsWith("magnet")||sc==="empty"?"link":"file",16)}<input id="src" class="${sc!=="empty"?"mono":""}" placeholder="Paste a magnet link, or a .torrent file’s path" value="${src.replace(/"/g,"&quot;")}">${sc!=="empty"?`<span class="ok">${ic("check",16)}</span>`:""}</div>
   <button class="pill" data-act="browse">${ic("folder",16)}Browse…</button></div></div>`:"";
 
- const saveSec=has?`<div class="sec"><div class="sh">${ic("folder",16)}Save to</div>
-  <div class="frow"><div class="field">${ic("folder",16)}<input value="${F.p}" readonly><button class="star ${S.starred?"on":""}" data-act="star" title="${S.starred?"Unstar":"Star"} this folder">${ic("star",15)}</button></div>
-  <button class="pill" data-act="change">${ic("open",16)}Change…</button></div>
-  <div class="chips">${FOLDERS.map((f,i)=>`<button class="chip ${S.folder===i?"on":""}" data-folder="${i}">${ic("star",13)}${f.n}</button>`).join("")}</div>
+ const tb=b=>b>=1e12?(b/1e12).toFixed(2).replace(/0$/,"")+" TB":Math.round(b/1e9)+" GB";
+ const fbar=(f,w)=>`<span class="fb" style="width:${w}"><i style="width:${(1-f.free/f.disk)*100}%"></i></span>`;
+ const tiles=`<div class="tiles">${FOLDERS.map((f,i)=>f.other?`<button class="tile2 other ${S.folder===i?"on":""}" data-folder="${i}"><span class="t1"><span class="oi">${ic("open",16)}</span>${S.folder===i?`<span class="tick">${ic("check",11)}</span>`:""}</span><span class="tn">${S.folder===i?"Other folder":"Other folder…"}</span><span class="tp">${S.folder===i?f.p:"Pick any folder"}</span>${S.folder===i?`<span class="tf">${fbar(f,"100%")}<span>${tb(f.free)} free</span></span>`:`<span class="tf"></span>`}</button>`
+  :`<button class="tile2 ${S.folder===i?"on":""}" data-folder="${i}"><span class="t1">${FI.folder}${S.folder===i?`<span class="tick">${ic("check",11)}</span>`:`<span class="st" data-unstar="${i}" title="Remove from favourites">${ic("star",12)}</span>`}</span><span class="tn">${f.n}</span><span class="tp">${f.p}</span><span class="tf">${fbar(f,"100%")}<span>${tb(f.free)} free</span></span></button>`).join("")}</div>`;
+ const flist=`<div class="card flist">${FOLDERS.map((f,i)=>`<button class="frow2 ${S.folder===i?"on":""}" data-folder="${i}"><span class="radio"></span>${f.other?`<span class="oi">${ic("open",16)}</span>`:FI.folder}<span class="fn">${f.other&&S.folder!==i?"Other folder…":f.n}</span><span class="fp">${f.other&&S.folder!==i?"Pick any folder":f.p}</span>${f.other&&S.folder!==i?"":`${fbar(f,"64px")}<span class="ff">${tb(f.free)} free</span>`}${f.other?(S.folder===i?`<span class="st2" data-act="star" title="Add to favourites">${ic("star",14)}</span>`:`<span class="st2 none"></span>`):`<span class="st2 on" data-unstar="${i}" title="Remove from favourites">${ic("star",14)}</span>`}</button>`).join("")}</div>`;
+ const saveSec=has?`<div class="sec"><div class="sh">${ic("star",16)}Save to<span class="f">your favourite folders</span>${F.other&&S.fv==="tiles"?`<span class="sp"></span><button class="pill sm" data-act="star">${ic("star",14)}Add to favourites</button>`:""}</div>
+  ${S.fv==="tiles"?tiles:flist}
   ${sc==="magnet"?"":`<div class="disk"><div class="dbar ${over?"over":""}"><i class="used" style="width:${(1-free/F.disk)*100}%"></i><i class="this" style="width:${Math.min(free,sel)/F.disk*100}%"></i></div>
   <div class="dline">${over?`<span class="w">${ic("alert",14)}${gb(sel-free)} more than is free on ${drv} Skip files or pick another folder.</span>`:`<span><b>${gb(sel)}</b> for this torrent</span>`}<span><b>${gb(free)}</b> free on ${drv}</span></div></div>`}</div>`:"";
 
@@ -254,6 +302,11 @@ function render(){document.documentElement.dataset.theme=S.t;
    <div class="acts"><button class="pill sm" data-act="show">${ic("arrow-right-long",14)}Show in list</button><button class="pill sm" data-act="trk">${ic("plus",14)}Add 2 trackers</button></div></div></div></div>`;
 
  const addOff=sc==="empty"||sc==="dupe";
+ const TS=[["ratio","Stop seeding at ratio","2.0","",""],["time","Stop seeding after","never","h",""],["dl","Download limit","none","MB/s",""],["ul","Upload limit","none","MB/s",""],["peers","Max peers","80","",""]];
+ const nTs=TS.filter(([k])=>S.ts[k]).length;
+ const pop=`<div class="pop"><div class="ph">${ic("gear",15)}<b>This torrent only</b><span class="sp"></span><button class="lnk" data-act="tsreset" ${nTs?"":"disabled"}>${ic("refresh",13)}Use defaults</button></div>
+  ${TS.map(([k,l,d,u])=>`<label class="prow"><span>${l}</span><span class="pf ${S.ts[k]?"set":""}"><input data-ts="${k}" value="${S.ts[k]}" placeholder="${d==="never"?"Never":d==="none"?"No limit":"Default · "+d}">${u&&S.ts[k]?`<em>${u}</em>`:""}</span></label>`).join("")}
+  <div class="pnote">${ic("info",13)}Empty fields follow Settings. You can change these later on the torrent’s Info page.</div></div>`;
  document.getElementById("desk").innerHTML=`
  <div class="mainwin">
   <aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
@@ -268,7 +321,10 @@ function render(){document.documentElement.dataset.theme=S.t;
  <div class="aw" role="dialog" aria-label="Add torrent">
   <div class="scroll">${S.scn==="dupe"?srcSec+fileSec:srcSec+saveSec+fileSec}</div>
   <div class="top"><span class="tile">${ic("download",18)}</span><div class="ttl"><h1>Add torrent</h1><div>${sub}</div></div><div class="sp"></div>
+   ${sc!=="empty"&&sc!=="dupe"?`<button class="pill tog ${S.order?"on":""}" data-act="order" title="Download pieces from the start of each file to the end, so videos can be watched while they download">${ic("sort",16)}Pieces in order</button>
+   <button class="pill ${S.pop?"open":""}" data-act="pop">${ic("gear",16)}Torrent settings${nTs?`<span class="badge">${nTs}</span>`:""}</button>`:""}
    <div class="caps"><button class="x" data-act="cancel" title="Close">${ic("close")}</button></div></div>
+  ${S.pop?pop:""}
   <div class="bottom">${S.scn==="dupe"?`<span style="color:var(--ink-faint)">Nothing to add</span>`:`<label class="opts" data-act="start">${chk(S.start?"on":"")}${ic("play",14)}Start right away</label>`}<div class="sp"></div>
    <button class="pill ghost" data-act="cancel">${ic("close",15)}Cancel</button>
    <button class="pill accent" data-act="add" ${addOff?"disabled":""}>${ic(over&&files?"alert":"plus",16)}${over&&files?"Add anyway":"Add torrent"}</button></div>
@@ -281,16 +337,23 @@ function render(){document.documentElement.dataset.theme=S.t;
 function toast(m){S.toast=m;render();clearTimeout(toast.t);toast.t=setTimeout(()=>{S.toast=null;render()},1800)}
 function setAll(id,off){leaves(id).forEach(x=>x.off=off)}
 document.addEventListener("click",e=>{const g=s=>e.target.closest(s);let x;
+ if(x=g("[data-unstar]")){toast(`${FOLDERS[+x.dataset.unstar].n} removed from favourites · Undo`);return}
+ if(S.pop&&!g(".pop")&&!g('[data-act="pop"]'))S.pop=false;
+ if(g(".pop")&&!g("[data-act]"))return;
  if(x=g("[data-t]"))S.t=x.dataset.t;
- else if(x=g("[data-s]")){S.scn=x.dataset.s;S.tree=mk();S.q="";S.src="";S.folder=S.scn==="space"?2:0;S.starred=true}
+ else if(x=g("[data-fv]"))S.fv=x.dataset.fv;
+ else if(x=g("[data-s]")){S.scn=x.dataset.s;S.tree=mk();S.q="";S.src="";S.folder=S.scn==="space"?2:0;S.pop=false}
  else if(x=g("[data-tog]")){const f=S.tree.find(y=>y.id===x.dataset.tog);f.open=!f.open}
  else if(x=g("[data-chk]")){const it=S.tree[+x.dataset.chk];if(it.f)setAll(it.id,fstate(it.id)!=="off");else it.off=!it.off}
  else if(x=g("[data-prio]")){const it=S.tree[+x.dataset.prio];it.hi=!it.hi}
- else if(x=g("[data-folder]")){S.folder=+x.dataset.folder;S.starred=true}
+ else if(x=g("[data-folder]")){S.folder=+x.dataset.folder}
  else if(x=g("[data-act]")){const a=x.dataset.act;
   if(a==="browse"&&S.scn==="empty"){S.scn="ready"}
   else if(a==="browse"||a==="change"){toast("Opens the system file picker");return}
-  else if(a==="star")S.starred=!S.starred;
+  else if(a==="star"){toast("Added to favourites");return}
+  else if(a==="order")S.order=!S.order;
+  else if(a==="pop")S.pop=!S.pop;
+  else if(a==="tsreset")S.ts={ratio:"",time:"",dl:"",ul:"",peers:""};
   else if(a==="all"){const any=allFiles().some(y=>!y.off);allFiles().forEach(y=>y.off=any)}
   else if(a==="start")S.start=!S.start;
   else if(a==="add"){toast(S.start?"Added and started · the window closes":"Added paused · the window closes");return}
@@ -302,5 +365,6 @@ document.addEventListener("click",e=>{const g=s=>e.target.closest(s);let x;
  render()});
 document.addEventListener("dragover",e=>{if(S.scn==="empty"){e.preventDefault();if(!S.hot){S.hot=true;render()}}});
 document.addEventListener("drop",e=>{e.preventDefault();S.hot=false;if(S.scn==="empty"){S.scn="ready";render()}});
+document.addEventListener("change",e=>{const k=e.target.dataset&&e.target.dataset.ts;if(k){S.ts[k]=e.target.value.trim();render()}});
 render();
 </script></body></html>
