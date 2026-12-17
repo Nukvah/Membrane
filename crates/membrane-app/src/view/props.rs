@@ -20,6 +20,17 @@ pub struct BigTorrent {
     pub share: f32,
 }
 
+/// A file of what Create torrent shares, biggest first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct CreateFile {
+    /// Path inside the shared folder, "/" between folders.
+    pub path: SharedString,
+    pub size: SharedString,
+    /// Its size against the biggest file's, 0 to 1.
+    pub share: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default)]
 pub struct ControllerRow {
@@ -693,6 +704,15 @@ pub struct CreateDataProps {
     pub progress: Slot<f32>,
     pub progress_label: Slot<SharedString>,
     pub eta: Slot<SharedString>,
+    pub bytes: Slot<f64>,
+    pub files: Slot<ModelRc<CreateFile>>,
+    pub file_count: Slot<i32>,
+    pub save_dir: Slot<SharedString>,
+    pub done: Slot<bool>,
+    pub done_file: Slot<SharedString>,
+    pub done_note: Slot<SharedString>,
+    pub magnet: Slot<SharedString>,
+    pub done_id: Slot<i32>,
 }
 
 impl CreateDataProps {
@@ -715,6 +735,15 @@ impl CreateDataProps {
         self.progress_label
             .collect("CreateData.progress-label", out);
         self.eta.collect("CreateData.eta", out);
+        self.bytes.collect("CreateData.bytes", out);
+        self.files.collect("CreateData.files", out);
+        self.file_count.collect("CreateData.file-count", out);
+        self.save_dir.collect("CreateData.save-dir", out);
+        self.done.collect("CreateData.done", out);
+        self.done_file.collect("CreateData.done-file", out);
+        self.done_note.collect("CreateData.done-note", out);
+        self.magnet.collect("CreateData.magnet", out);
+        self.done_id.collect("CreateData.done-id", out);
     }
     /// The window changed a two-way property (a text field, a toggle).
     pub fn apply(&self, key: &str, value: serde_json::Value) -> bool {
@@ -736,6 +765,15 @@ impl CreateDataProps {
             "CreateData.progress" => self.progress.apply(value),
             "CreateData.progress-label" => self.progress_label.apply(value),
             "CreateData.eta" => self.eta.apply(value),
+            "CreateData.bytes" => self.bytes.apply(value),
+            "CreateData.files" => self.files.apply(value),
+            "CreateData.file-count" => self.file_count.apply(value),
+            "CreateData.save-dir" => self.save_dir.apply(value),
+            "CreateData.done" => self.done.apply(value),
+            "CreateData.done-file" => self.done_file.apply(value),
+            "CreateData.done-note" => self.done_note.apply(value),
+            "CreateData.magnet" => self.magnet.apply(value),
+            "CreateData.done-id" => self.done_id.apply(value),
             _ => false,
         }
     }
@@ -3297,6 +3335,99 @@ impl CreateData<'_> {
     }
     pub fn invoke_stop(&self) {
         self.0.props().callbacks.call_typed("CreateData.stop", ())
+    }
+    pub fn set_bytes(&self, v: f64) {
+        self.0.props().create_data.bytes.set(v)
+    }
+    pub fn get_bytes(&self) -> f64 {
+        self.0.props().create_data.bytes.get()
+    }
+    pub fn set_files(&self, v: ModelRc<CreateFile>) {
+        self.0.props().create_data.files.set(v)
+    }
+    pub fn get_files(&self) -> ModelRc<CreateFile> {
+        self.0.props().create_data.files.get()
+    }
+    pub fn set_file_count(&self, v: i32) {
+        self.0.props().create_data.file_count.set(v)
+    }
+    pub fn get_file_count(&self) -> i32 {
+        self.0.props().create_data.file_count.get()
+    }
+    pub fn set_save_dir(&self, v: SharedString) {
+        self.0.props().create_data.save_dir.set(v)
+    }
+    pub fn get_save_dir(&self) -> SharedString {
+        self.0.props().create_data.save_dir.get()
+    }
+    pub fn set_done(&self, v: bool) {
+        self.0.props().create_data.done.set(v)
+    }
+    pub fn get_done(&self) -> bool {
+        self.0.props().create_data.done.get()
+    }
+    pub fn set_done_file(&self, v: SharedString) {
+        self.0.props().create_data.done_file.set(v)
+    }
+    pub fn get_done_file(&self) -> SharedString {
+        self.0.props().create_data.done_file.get()
+    }
+    pub fn set_done_note(&self, v: SharedString) {
+        self.0.props().create_data.done_note.set(v)
+    }
+    pub fn get_done_note(&self) -> SharedString {
+        self.0.props().create_data.done_note.get()
+    }
+    pub fn set_magnet(&self, v: SharedString) {
+        self.0.props().create_data.magnet.set(v)
+    }
+    pub fn get_magnet(&self) -> SharedString {
+        self.0.props().create_data.magnet.get()
+    }
+    pub fn set_done_id(&self, v: i32) {
+        self.0.props().create_data.done_id.set(v)
+    }
+    pub fn get_done_id(&self) -> i32 {
+        self.0.props().create_data.done_id.get()
+    }
+    pub fn on_browse_save(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("CreateData.browse-save", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_clear(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("CreateData.clear", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_show_in_folder(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("CreateData.show-in-folder", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
     }
 }
 
