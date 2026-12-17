@@ -197,6 +197,10 @@ pub struct SaveFolder {
     pub label: SharedString,
     pub path: SharedString,
     pub current: bool,
+    /// "212 GB free", empty when the folder's disk can't be read.
+    pub free: SharedString,
+    /// How full its disk is, 0 to 1.
+    pub used: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -365,6 +369,21 @@ pub struct RootProps {
     pub add_save_dir_starred: Slot<bool>,
     pub add_confirm_label: Slot<SharedString>,
     pub add_can_confirm: Slot<bool>,
+    pub add_name: Slot<SharedString>,
+    pub add_waiting: Slot<bool>,
+    pub add_dupe: Slot<bool>,
+    pub add_dupe_note: Slot<SharedString>,
+    pub add_new_trackers: Slot<i32>,
+    pub add_seed_ratio: Slot<SharedString>,
+    pub add_seed_days: Slot<SharedString>,
+    pub add_down_limit: Slot<SharedString>,
+    pub add_up_limit: Slot<SharedString>,
+    pub add_ratio_hint: Slot<SharedString>,
+    pub add_days_hint: Slot<SharedString>,
+    pub add_drop_hover: Slot<bool>,
+    pub add_other: Slot<bool>,
+    pub add_other_free: Slot<SharedString>,
+    pub add_other_used: Slot<f32>,
     pub remove_open: Slot<bool>,
     pub remove_title: Slot<SharedString>,
     pub remove_detail: Slot<SharedString>,
@@ -434,6 +453,21 @@ impl RootProps {
             .collect("add-save-dir-starred", out);
         self.add_confirm_label.collect("add-confirm-label", out);
         self.add_can_confirm.collect("add-can-confirm", out);
+        self.add_name.collect("add-name", out);
+        self.add_waiting.collect("add-waiting", out);
+        self.add_dupe.collect("add-dupe", out);
+        self.add_dupe_note.collect("add-dupe-note", out);
+        self.add_new_trackers.collect("add-new-trackers", out);
+        self.add_seed_ratio.collect("add-seed-ratio", out);
+        self.add_seed_days.collect("add-seed-days", out);
+        self.add_down_limit.collect("add-down-limit", out);
+        self.add_up_limit.collect("add-up-limit", out);
+        self.add_ratio_hint.collect("add-ratio-hint", out);
+        self.add_days_hint.collect("add-days-hint", out);
+        self.add_drop_hover.collect("add-drop-hover", out);
+        self.add_other.collect("add-other", out);
+        self.add_other_free.collect("add-other-free", out);
+        self.add_other_used.collect("add-other-used", out);
         self.remove_open.collect("remove-open", out);
         self.remove_title.collect("remove-title", out);
         self.remove_detail.collect("remove-detail", out);
@@ -502,6 +536,21 @@ impl RootProps {
             "add-save-dir-starred" => self.add_save_dir_starred.apply(value),
             "add-confirm-label" => self.add_confirm_label.apply(value),
             "add-can-confirm" => self.add_can_confirm.apply(value),
+            "add-name" => self.add_name.apply(value),
+            "add-waiting" => self.add_waiting.apply(value),
+            "add-dupe" => self.add_dupe.apply(value),
+            "add-dupe-note" => self.add_dupe_note.apply(value),
+            "add-new-trackers" => self.add_new_trackers.apply(value),
+            "add-seed-ratio" => self.add_seed_ratio.apply(value),
+            "add-seed-days" => self.add_seed_days.apply(value),
+            "add-down-limit" => self.add_down_limit.apply(value),
+            "add-up-limit" => self.add_up_limit.apply(value),
+            "add-ratio-hint" => self.add_ratio_hint.apply(value),
+            "add-days-hint" => self.add_days_hint.apply(value),
+            "add-drop-hover" => self.add_drop_hover.apply(value),
+            "add-other" => self.add_other.apply(value),
+            "add-other-free" => self.add_other_free.apply(value),
+            "add-other-used" => self.add_other_used.apply(value),
             "remove-open" => self.remove_open.apply(value),
             "remove-title" => self.remove_title.apply(value),
             "remove-detail" => self.remove_detail.apply(value),
@@ -1994,6 +2043,96 @@ impl View {
     pub fn get_add_can_confirm(&self) -> bool {
         self.props().root.add_can_confirm.get()
     }
+    pub fn set_add_name(&self, v: SharedString) {
+        self.props().root.add_name.set(v)
+    }
+    pub fn get_add_name(&self) -> SharedString {
+        self.props().root.add_name.get()
+    }
+    pub fn set_add_waiting(&self, v: bool) {
+        self.props().root.add_waiting.set(v)
+    }
+    pub fn get_add_waiting(&self) -> bool {
+        self.props().root.add_waiting.get()
+    }
+    pub fn set_add_dupe(&self, v: bool) {
+        self.props().root.add_dupe.set(v)
+    }
+    pub fn get_add_dupe(&self) -> bool {
+        self.props().root.add_dupe.get()
+    }
+    pub fn set_add_dupe_note(&self, v: SharedString) {
+        self.props().root.add_dupe_note.set(v)
+    }
+    pub fn get_add_dupe_note(&self) -> SharedString {
+        self.props().root.add_dupe_note.get()
+    }
+    pub fn set_add_new_trackers(&self, v: i32) {
+        self.props().root.add_new_trackers.set(v)
+    }
+    pub fn get_add_new_trackers(&self) -> i32 {
+        self.props().root.add_new_trackers.get()
+    }
+    pub fn set_add_seed_ratio(&self, v: SharedString) {
+        self.props().root.add_seed_ratio.set(v)
+    }
+    pub fn get_add_seed_ratio(&self) -> SharedString {
+        self.props().root.add_seed_ratio.get()
+    }
+    pub fn set_add_seed_days(&self, v: SharedString) {
+        self.props().root.add_seed_days.set(v)
+    }
+    pub fn get_add_seed_days(&self) -> SharedString {
+        self.props().root.add_seed_days.get()
+    }
+    pub fn set_add_down_limit(&self, v: SharedString) {
+        self.props().root.add_down_limit.set(v)
+    }
+    pub fn get_add_down_limit(&self) -> SharedString {
+        self.props().root.add_down_limit.get()
+    }
+    pub fn set_add_up_limit(&self, v: SharedString) {
+        self.props().root.add_up_limit.set(v)
+    }
+    pub fn get_add_up_limit(&self) -> SharedString {
+        self.props().root.add_up_limit.get()
+    }
+    pub fn set_add_ratio_hint(&self, v: SharedString) {
+        self.props().root.add_ratio_hint.set(v)
+    }
+    pub fn get_add_ratio_hint(&self) -> SharedString {
+        self.props().root.add_ratio_hint.get()
+    }
+    pub fn set_add_days_hint(&self, v: SharedString) {
+        self.props().root.add_days_hint.set(v)
+    }
+    pub fn get_add_days_hint(&self) -> SharedString {
+        self.props().root.add_days_hint.get()
+    }
+    pub fn set_add_drop_hover(&self, v: bool) {
+        self.props().root.add_drop_hover.set(v)
+    }
+    pub fn get_add_drop_hover(&self) -> bool {
+        self.props().root.add_drop_hover.get()
+    }
+    pub fn set_add_other(&self, v: bool) {
+        self.props().root.add_other.set(v)
+    }
+    pub fn get_add_other(&self) -> bool {
+        self.props().root.add_other.get()
+    }
+    pub fn set_add_other_free(&self, v: SharedString) {
+        self.props().root.add_other_free.set(v)
+    }
+    pub fn get_add_other_free(&self) -> SharedString {
+        self.props().root.add_other_free.get()
+    }
+    pub fn set_add_other_used(&self, v: f32) {
+        self.props().root.add_other_used.set(v)
+    }
+    pub fn get_add_other_used(&self) -> f32 {
+        self.props().root.add_other_used.get()
+    }
     pub fn set_remove_open(&self, v: bool) {
         self.props().root.remove_open.set(v)
     }
@@ -2663,6 +2802,40 @@ impl View {
     }
     pub fn invoke_add_cancel(&self) {
         self.props().callbacks.call_typed("add-cancel", ())
+    }
+    pub fn on_add_show_existing(&self, f: impl Fn() + 'static) {
+        self.props()
+            .callbacks
+            .register("add-show-existing", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_add_add_trackers(&self, f: impl Fn() + 'static) {
+        self.props()
+            .callbacks
+            .register("add-add-trackers", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_add_unfavorite(&self, f: impl Fn(i32) + 'static) {
+        self.props().callbacks.register("add-unfavorite", move |v| {
+            let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            {
+                f(a0);
+                serde_json::to_value(())
+            }
+            .map_err(|e| e.to_string())
+        });
     }
     pub fn on_remove_confirm(&self, f: impl Fn(bool /* delete files */) + 'static) {
         self.props().callbacks.register("remove-confirm", move |v| {

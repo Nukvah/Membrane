@@ -27,6 +27,14 @@ pub use timer::{Timer, TimerMode};
 /// The label of the main window.
 pub const MAIN: &str = "main";
 
+/// The label of the Add torrent window, a floating window of its own (add.html). It is open
+/// while `add-open` is set: [`flush`] opens and closes it.
+pub const ADD: &str = "add";
+
+/// The Add torrent window's first size (logical pixels), and the smallest it can be.
+const ADD_SIZE: (f64, f64) = (760.0, 640.0);
+const ADD_MIN: (f64, f64) = (640.0, 520.0);
+
 static HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
 /// The Tauri app, once it is running.
@@ -50,6 +58,10 @@ struct Inner {
     position: RefCell<Option<(i32, i32)>>,
     /// Light or dark for the frame and shadow; None follows the system.
     theme: RefCell<Option<tauri::Theme>>,
+    /// The Add torrent window's size as last closed, so it opens at that size again.
+    add_size: RefCell<(f64, f64)>,
+    /// The Add torrent window is being made or closed (it happens after the current action).
+    add_pending: RefCell<bool>,
 }
 
 /// The window as the app sees it. Cheap to clone.
@@ -76,6 +88,8 @@ impl View {
             maximized: RefCell::new(false),
             position: RefCell::new(None),
             theme: RefCell::new(None),
+            add_size: RefCell::new(ADD_SIZE),
+            add_pending: RefCell::new(false),
         })))
     }
 
@@ -93,6 +107,103 @@ impl View {
 
     fn window(&self) -> Option<WebviewWindow> {
         handle()?.get_webview_window(MAIN)
+    }
+
+    fn add_window(&self) -> Option<WebviewWindow> {
+        handle()?.get_webview_window(ADD)
+    }
+
+    /// Opens or closes the Add torrent window to match `add-open`. Windows are made after
+    /// the action that asked for them: making one inside a command can hang on Windows.
+    fn sync_add_window(&self) {
+        let want = self.0.props.root.add_open.get();
+        let open = self.add_window().is_some();
+        if want == open || *self.0.add_pending.borrow() {
+            return;
+        }
+        let Some(h) = handle() else { return };
+        *self.0.add_pending.borrow_mut() = true;
+        let _ = h.run_on_main_thread(move || {
+            let Some(view) = current() else { return };
+            *view.0.add_pending.borrow_mut() = false;
+            let want = view.0.props.root.add_open.get();
+            match (want, view.add_window()) {
+                (true, None) => {
+                    if let Err(e) = view.make_add_window() {
+                        tracing::warn!("add window: {e}");
+                    }
+                }
+                (false, Some(w)) => {
+                    view.remember_add_size(&w);
+                    let _ = w.destroy();
+                    // Back to the list, if the main window is up.
+                    if let Some(m) = view.window()
+                        && m.is_visible().unwrap_or(false)
+                    {
+                        let _ = m.set_focus();
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+
+    fn make_add_window(&self) -> anyhow::Result<()> {
+        let Some(h) = handle() else {
+            anyhow::bail!("the app isn't running yet")
+        };
+        let (width, height) = *self.0.add_size.borrow();
+        let mut b = WebviewWindowBuilder::new(h, ADD, WebviewUrl::App("add.html".into()))
+            .title("Add torrent")
+            .inner_size(width, height)
+            .min_inner_size(ADD_MIN.0, ADD_MIN.1)
+            .decorations(false)
+            .theme(*self.0.theme.borrow())
+            .visible(false);
+        let main = self
+            .window()
+            .filter(|m| m.is_visible().unwrap_or(false) && !m.is_minimized().unwrap_or(false));
+        if main.is_none() {
+            b = b.center();
+        }
+        let w = b.build()?;
+        // Centred on the main window when it is up.
+        if let Some(m) = main
+            && let (Ok(p), Ok(s), Ok(scale)) =
+                (m.outer_position(), m.outer_size(), m.scale_factor())
+        {
+            let (aw, ah) = ((width * scale) as i32, (height * scale) as i32);
+            let x = p.x + (s.width as i32 - aw) / 2;
+            let y = p.y + (s.height as i32 - ah) / 2;
+            let _ = w.set_position(PhysicalPosition::new(x.max(p.x), y.max(p.y)));
+        }
+        if let Some(z) = w.scale_factor().ok().and_then(crate::scale::zoom) {
+            let _ = w.set_zoom(z);
+        }
+        Ok(())
+    }
+
+    fn remember_add_size(&self, w: &WebviewWindow) {
+        if let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) {
+            let l = size.to_logical::<f64>(scale);
+            if l.width >= ADD_MIN.0 && l.height >= ADD_MIN.1 {
+                *self.0.add_size.borrow_mut() = (l.width, l.height);
+            }
+        }
+    }
+
+    /// The Add torrent window's size, for `window_state`.
+    pub fn add_geometry(&self) -> (f64, f64) {
+        if let Some(w) = self.add_window() {
+            self.remember_add_size(&w);
+        }
+        *self.0.add_size.borrow()
+    }
+
+    pub fn set_add_geometry(&self, size: (f64, f64)) {
+        if size.0 >= ADD_MIN.0 && size.1 >= ADD_MIN.1 {
+            *self.0.add_size.borrow_mut() = size;
+        }
     }
 
     /// Opens the window (a new one if it was closed), or brings it forward.
@@ -151,6 +262,9 @@ impl View {
         };
         *self.0.theme.borrow_mut() = t;
         if let Some(w) = self.window() {
+            let _ = w.set_theme(t);
+        }
+        if let Some(w) = self.add_window() {
             let _ = w.set_theme(t);
         }
     }
@@ -271,12 +385,22 @@ fn current() -> Option<View> {
 /// Sends the window what changed. Called after every action and timer.
 pub fn flush() {
     let Some(view) = current() else { return };
-    let Some(w) = view.window() else { return };
+    view.sync_add_window();
+    let windows: Vec<WebviewWindow> = [view.window(), view.add_window()]
+        .into_iter()
+        .flatten()
+        .collect();
+    if windows.is_empty() {
+        return;
+    }
     let changes = view.changes();
-    if !changes.is_empty()
-        && let Err(e) = w.emit_to(MAIN, "view", &changes)
-    {
-        tracing::warn!("window update: {e}");
+    if changes.is_empty() {
+        return;
+    }
+    for w in windows {
+        if let Err(e) = w.emit_to(w.label(), "view", &changes) {
+            tracing::warn!("window update: {e}");
+        }
     }
 }
 
@@ -304,6 +428,8 @@ pub fn quit_event_loop() {
 /// All properties, when the window opens. The window shows itself once it has drawn them.
 #[tauri::command]
 pub fn view_all() -> PropSet {
+    // A window that is already open gets what is pending first: `all` marks everything sent.
+    flush();
     current().map(|v| v.all()).unwrap_or_default()
 }
 
@@ -339,6 +465,16 @@ pub fn window_frame(window: WebviewWindow, action: String) -> Result<(), String>
             } else {
                 window.maximize()
             }
+        }
+        "close" if window.label() == ADD => {
+            if let Some(v) = current() {
+                let _ =
+                    v.0.props
+                        .callbacks
+                        .call("add-cancel", serde_json::json!([]));
+            }
+            flush();
+            Ok(())
         }
         "close" => {
             if let Some(v) = current() {

@@ -13,6 +13,9 @@ struct Saved {
     width: f32,
     height: f32,
     maximized: bool,
+    /// The Add torrent window's logical size.
+    add_width: f32,
+    add_height: f32,
 }
 
 pub struct WindowState {
@@ -41,6 +44,9 @@ impl WindowState {
             fits.then_some((s.width as f64, s.height as f64)),
             s.maximized,
         );
+        if s.add_width <= 10000.0 && s.add_height <= 10000.0 {
+            ui.set_add_geometry((s.add_width as f64, s.add_height as f64));
+        }
     }
 
     /// Note the window as it is now; written when it changed.
@@ -48,6 +54,8 @@ impl WindowState {
         let ((width, height), maximized) = ui.geometry();
         let mut new = self.saved.clone();
         new.maximized = maximized;
+        let (aw, ah) = ui.add_geometry();
+        (new.add_width, new.add_height) = (aw.round() as f32, ah.round() as f32);
         // A maximized window's size says nothing about the size to come back to.
         if !maximized {
             new.width = width.round() as f32;
