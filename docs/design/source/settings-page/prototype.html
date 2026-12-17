@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Settings, Speed &amp; data</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-on:#E4E4E7;--field:#F1F1F3;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--warn:#C2570C;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-track:#ECECEF;--toggle-off:#D4D4D8;--tile:#DCE6FB;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;
+  --glass:#F4F4F5B8;--card:#FFFFFF;--warn-bg:#FFF4EC;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-on:#1F1F23;--field:#1E1E21;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--warn:#F08A4B;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-track:#26262A;--toggle-off:#3A3A40;--tile:#1E2C4C;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;
+  --glass:#0B0B0CB3;--card:#1A1A1D;--warn-bg:#2A1A10;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit;background:none;border:0;padding:0}
+button{cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+/* prototype controls (not part of the app) */
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:680px;text-align:center;line-height:1.5}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:var(--wh,760px);margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative}
+
+/* sidebar, as built */
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats span:nth-child(odd){color:var(--ink-dim)}.stats span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}.stats .w{color:var(--warn)}
+
+/* main area with the glass top bar */
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.scroll{position:absolute;inset:0;overflow:auto;padding-top:52px}
+.scroll::-webkit-scrollbar{width:10px}.scroll::-webkit-scrollbar-track{background:none;margin-top:52px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.top{position:absolute;left:0;right:0;top:0;height:52px;z-index:3;display:flex;align-items:center;gap:10px;padding:0 0 0 22px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4);border-bottom:1px solid var(--line)}
+.top h1{margin:0 8px 0 0;font:500 15px "Funnel Sans"}
+.sp{flex:1}
+.caps{display:flex;align-self:flex-start}.caps button{width:46px;height:36px;display:grid;place-items:center;color:var(--ink-dim)}.caps svg{width:14px;height:14px;stroke-width:1.5}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill svg{width:16px;height:16px}
+
+/* the settings pages: one pill, like the month switcher on Statistics */
+.pages{display:flex;align-items:center;height:34px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);padding:0 3px;gap:1px}
+.pages button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px 0 9px;border-radius:14px;color:var(--ink-dim);font-weight:400;white-space:nowrap}
+.pages button svg{width:15px;height:15px}
+.pages button:hover{color:var(--ink);background:var(--field)}
+.pages button.on{background:var(--tile);color:var(--accent);font-weight:500}
+
+/* page column: 720 px, groups like Statistics' sections */
+.page{max-width:784px;margin:0 auto;padding:22px 32px 40px}
+.sec{margin-top:34px}.sec:first-child{margin-top:4px}
+.sec h3{display:flex;align-items:center;gap:10px;margin:0;padding-bottom:10px;border-bottom:1px solid var(--line);font:500 14px "Funnel Sans"}
+.sec h3>svg{color:var(--ink-faint);width:16px;height:16px;margin-right:-2px}
+.sec h3 span.h{color:var(--ink-faint);font-weight:400;font-size:12.5px}
+.sec h3 .r{margin-left:auto;display:flex;gap:12px;align-items:center}
+.sec.off .row{opacity:.45;pointer-events:none}
+
+.row{display:flex;align-items:center;gap:16px;min-height:56px;padding:10px 0;border-bottom:1px solid var(--line-soft)}
+.row:last-child{border-bottom:0}
+.row .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row .t b{font-weight:500;font-size:13.5px}
+.row .t small{color:var(--ink-dim);font-size:12.5px}
+.row .c{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.row .t b .tag{display:inline-flex;align-items:center;gap:4px;margin-left:8px;font-weight:400;font-size:12px;vertical-align:1px}
+.d2{color:var(--bar-down)}.u2{color:var(--up)}
+.lead{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:none;background:var(--field)}
+.lead svg{width:16px;height:16px}
+
+/* controls, as in the gallery */
+.sw{position:relative;flex:none;width:36px;height:20px;border-radius:10px;background:var(--toggle-off);transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 0 2px #00000030;transition:transform .15s}
+.sw.on{background:var(--accent)}.sw.on::after{transform:translateX(16px)}
+.amt{display:inline-flex;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--surface);overflow:hidden;flex:none}
+.amt input{width:var(--w,52px);padding:0 10px;font-weight:400;outline:0}
+.amt .u{display:flex;align-items:center;gap:3px;padding:0 9px 0 10px;border-left:1px solid var(--line);color:var(--ink-dim)}
+.amt .u svg{width:12px;height:12px}
+.amt:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.choice{display:inline-flex;height:32px;padding:2px;border-radius:8px;background:var(--field)}
+.choice button{display:inline-flex;align-items:center;gap:6px;padding:0 11px 0 9px;border-radius:6px;color:var(--ink-dim);font-weight:400;border:1px solid transparent}
+.choice button svg{width:14px;height:14px}
+.choice button.on{background:var(--surface);color:var(--ink);font-weight:500;border-color:var(--line);box-shadow:0 1px 2px #0000000d}
+.slider{position:relative;width:220px;height:18px;flex:none;cursor:pointer}
+.slider::before{content:"";position:absolute;left:0;right:0;top:8px;height:2px;border-radius:1px;background:var(--bar-track)}
+.slider i{position:absolute;left:0;top:8px;height:2px;border-radius:1px;background:var(--tint)}
+.slider em{position:absolute;top:0;width:18px;height:18px;margin-left:-9px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px #0000001f,0 1px 3px #00000026}
+.days{display:flex;gap:5px}
+.days button{width:30px;height:30px;border-radius:8px;background:var(--field);color:var(--ink-dim);font-weight:400}
+.days button.on{background:var(--accent);color:#fff;font-weight:500}
+.to{color:var(--ink-faint)}
+.reset{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px 0 8px;border-radius:14px;color:var(--ink-faint);font-size:12.5px;font-weight:400}
+.reset:hover{background:var(--field);color:var(--ink)}
+.reset svg{width:14px;height:14px}
+.lnk{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-weight:400;font-size:12.5px}
+.lnk:hover{text-decoration:underline}
+.lnk svg{width:14px;height:14px}
+
+/* data cap summary, a small copy of the Statistics hero */
+.capsum{padding:14px 0 4px}
+.capsum .l1{display:flex;align-items:baseline;gap:10px}
+.capsum .big{font:300 26px/1 "Funnel Sans";letter-spacing:-.3px}
+.capsum .of{color:var(--ink-dim)}
+.capsum .r{margin-left:auto;color:var(--ink-faint);font-size:12.5px;display:flex;gap:10px;align-items:center}
+.capbar{display:flex;height:6px;border-radius:3px;background:var(--bar-track);overflow:hidden;margin-top:11px}
+.capbar i{height:100%}
+.capbar .dn{background:var(--bar-down)}.capbar .upp{background:var(--bar-done)}
+.capbar .pace{background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--ink-faint) 38%,transparent) 0 2px,transparent 2px 5px)}
+.capsum .note{display:flex;gap:16px;margin-top:8px;color:var(--ink-faint);font-size:12px;align-items:center}
+.capsum .note i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.banner{display:flex;align-items:center;gap:12px;margin:14px 0 6px;padding:11px 12px 11px 14px;border-radius:10px;background:var(--warn-bg);color:var(--ink)}
+.banner>svg{color:var(--warn)}
+.banner .t{flex:1}.banner .t b{font-weight:500;display:block}.banner .t small{color:var(--ink-dim);font-size:12.5px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 13px 0 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-weight:400;white-space:nowrap}
+.btn svg{width:15px;height:15px}
+.btn:hover{background:var(--field)}
+
+.foot{display:flex;align-items:center;gap:7px;justify-content:center;margin-top:30px;color:var(--ink-faint);font-size:12.5px}
+.foot svg{width:14px;height:14px;color:var(--up)}
+
+.later{height:100%;display:grid;place-items:center;text-align:center;color:var(--ink-dim)}
+.later svg{width:28px;height:28px;margin:0 auto 10px;color:var(--ink-faint)}
+.later small{display:block;color:var(--ink-faint);margin-top:4px}
+</style></head><body>
+<div class="picker">
+  <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+  <div class="seg" id="st"><button data-s="on" class="on">Data cap on</button><button data-s="hit">Cap reached</button><button data-s="off">No data cap</button></div>
+  <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+<div class="win" id="win"></div>
+<script>
+// Paths from crates/membrane-app/ui/src/lib/icons.ts (clock and undo come with the Statistics page, PR 155).
+const P={
+ check:"M5.5 12.5l4.5 4.5 8.5-9.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",
+ list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+ dnl:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upl:"M12 19V5M6.5 10.5L12 5l5.5 5.5",
+ pause:"M8.5 5.5v13M15.5 5.5v13",play:"M8 5.5v13l10.5-6.5z",
+ chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",
+ gear:"M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+ bolt:"M13 2.5L4.5 13.5H12l-1 8 8.5-11H12z",
+ monitor:"M3.5 5h17v11.5h-17zM8.5 20h7M12 16.5V20",
+ download:"M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3",
+ info:"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01",
+ search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",
+ alert:"M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z",
+ people:"M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8",
+ clock:"M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4.5l3 2",
+ undo:"M9 7.5L4.5 12 9 16.5M4.5 12H15a4.5 4.5 0 0 0 0-9h-2",
+ chd:"M6 9.5l6 6 6-6",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5"};
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+
+const S={t:"light",s:"on",h:760,page:"speed",
+ cap:true,capV:"2",capU:"TB",act:0,countUp:true,
+ dOn:true,dV:25,uOn:true,uV:5,
+ sch:true,days:[1,1,1,1,1,0,0],
+ peers:100,total:500,active:5};
+const WHAT={
+ on:"<b>Speed &amp; data, data cap on.</b> The first Settings page. The cap's use this month sits at the top in the same colours as Statistics (striped = where the month is heading); the full charts stay on Statistics, one click away. Every action has an icon from the app's set.",
+ hit:"<b>Cap reached.</b> The month has used the whole cap, so Membrane paused everything. A banner says so here, with Resume anyway (for the rest of the month), and the Cap row right under it to raise the cap; the sidebar's This month turns orange.",
+ off:"<b>No data cap.</b> The switch in the heading turns the cap off: the summary and its rows fold away, leaving one line that says nothing is counted against a cap."};
+const PAGES=[["speed","bolt","Speed & data"],["general","gear","General"],["remote","monitor","Remote"],["import","download","Import"],["about","info","About"]];
+
+const sw=(k)=>`<button class="sw ${S[k]?"on":""}" data-sw="${k}" role="switch" aria-checked="${!!S[k]}"></button>`;
+const amt=(v,u,w=52)=>`<span class="amt" style="--w:${w}px"><input value="${v}"><button class="u">${u}${u?ic("chd",12):""}</button></span>`;
+const num=(v,w=64)=>`<span class="amt" style="--w:${w}px"><input value="${v}"></span>`;
+const choice=(k,opts)=>`<span class="choice">${opts.map(([icn,l],i)=>`<button data-ch="${k}" data-i="${i}" class="${S[k]===i?"on":""}">${ic(icn,14)}${l}</button>`).join("")}</span>`;
+const reset=(k,def)=>S[k]!==def?`<button class="reset" data-reset="${k}" data-def="${def}" title="Back to the default, ${def}">${ic("undo",14)}Reset to ${def}</button>`:"";
+
+function capSec(){
+ const on=S.s!=="off";
+ if(!on)return `<div class="sec"><h3>${ic("chart",16)}Monthly data cap<span class="h">for internet plans with a monthly limit</span><span class="r">${`<button class="sw" data-cap></button>`}</span></h3>
+  <div class="row"><div class="t"><b>No cap</b><small>Membrane still counts what moves; Statistics shows it month by month</small></div><div class="c"><button class="lnk">${ic("chart",14)}Statistics</button></div></div></div>`;
+ const hit=S.s==="hit";const used=hit?2000:412,d=hit?1450:298,u=hit?550:114,pace=hit?0:760;
+ const w=x=>(Math.min(100,x/2000*100)).toFixed(2)+"%";
+ return `<div class="sec"><h3>${ic("chart",16)}Monthly data cap<span class="h">for internet plans with a monthly limit</span><span class="r"><button class="sw on" data-cap></button></span></h3>
+  ${hit?`<div class="banner">${ic("alert",18)}<div class="t"><b>The cap is reached, so every torrent is paused</b><small>2 TB used on 28 December · resets in 4 days, on 1 January</small></div><button class="btn">${ic("play",14)}Resume anyway</button></div>`:""}
+  <div class="capsum"><div class="l1"><span class="big">${used>=1000?(used/1000)+" TB":used+" GB"}</span><span class="of">of 2 TB this month</span>
+   <span class="r">${hit?"Resets in 4 days":"Resets in 15 days"} · <button class="lnk">${ic("chart",14)}Statistics</button></span></div>
+   <div class="capbar"><i class="dn" style="width:${w(d)}"></i><i class="upp" style="width:${w(u)}"></i>${pace?`<i class="pace" style="width:${w(pace-used)}"></i>`:""}</div>
+   <div class="note"><span><i style="background:var(--bar-down)"></i>Downloaded ${hit?"1.45 TB":"298 GB"}</span><span><i style="background:var(--bar-done)"></i>Uploaded ${hit?"550 GB":"114 GB"}</span>${pace?`<span><i style="background:repeating-linear-gradient(-45deg,var(--ink-faint) 0 1.5px,transparent 1.5px 3.5px)"></i>On pace for 760 GB</span>`:""}</div></div>
+  <div class="row"><div class="t"><b>Cap</b><small>Counted from the 1st of each month</small></div><div class="c">${amt(S.capV,S.capU,44)}</div></div>
+  <div class="row"><div class="t"><b>When the cap is reached</b><small>${["Every torrent pauses until the 1st","Everything goes on at 1 MB/s in total","Membrane tells you and carries on"][S.act]}</small></div><div class="c">${choice("act",[["pause","Pause all"],["dnl","Slow to 1 MB/s"],["alert","Only tell me"]])}</div></div>
+  <div class="row"><div class="t"><b>Count uploads</b><small>Most plans count both directions</small></div><div class="c">${sw("countUp")}</div></div>
+ </div>`}
+
+function limitRow(dir){const dn=dir==="d",on=S[dir+"On"],v=S[dir+"V"],max=dn?40:10;
+ return `<div class="row"><span class="lead" style="color:${dn?"var(--bar-down)":"var(--up)"}">${ic(dn?"dnl":"upl",16)}</span>
+  <div class="t"><b>${dn?"Download":"Upload"} limit</b><small>now <span class="${dn?"d2":"u2"}" style="font-weight:400">${dn?"8.4 MB/s":"320 KB/s"}</span>${on?"":" · no limit"}</small></div>
+  <div class="c" style="${on?"":"opacity:.45"}"><div class="slider" data-sl="${dir}" style="--tint:${dn?"var(--bar-down)":"var(--bar-done)"}"><i style="width:${v/max*100}%"></i><em style="left:calc(9px + (100% - 18px) * ${v/max})"></em></div>${amt(v,"MB/s",46)}</div>
+  ${sw(dir+"On")}</div>`}
+
+function speedSec(){return `<div class="sec"><h3>${ic("bolt",16)}Speed limits<span class="h">for all torrents together; one torrent can have its own in Torrent settings</span></h3>
+  ${limitRow("d")}${limitRow("u")}</div>`}
+
+function schedSec(){const off=!S.sch;
+ return `<div class="sec ${off?"off":""}"><h3>${ic("clock",16)}Scheduled limits<span class="h">other limits during these hours, for example while you work</span><span class="r">${sw("sch")}</span></h3>
+  <div class="row"><div class="t"><b>Hours</b><small>Outside them the limits above apply</small></div><div class="c">${num("08:00",60)}<span class="to">to</span>${num("18:00",60)}</div></div>
+  <div class="row"><div class="t"><b>Days</b></div><div class="c"><div class="days">${"MTWTFSS".split("").map((l,i)=>`<button data-day="${i}" class="${S.days[i]?"on":""}" title="${["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][i]}">${l}</button>`).join("")}</div></div></div>
+  <div class="row"><div class="t"><b>Limits during these hours</b><small>Download and upload</small></div><div class="c"><span class="d2">${ic("dnl",15)}</span>${amt(2,"MB/s",40)}<span class="u2" style="margin-left:6px">${ic("upl",15)}</span>${amt(256,"KB/s",48)}</div></div>
+ </div>`}
+
+function connSec(){return `<div class="sec"><h3>${ic("people",16)}Connections<span class="h">how many peers Membrane talks to</span></h3>
+  <div class="row"><div class="t"><b>Peers per torrent</b><small>Default 100</small></div><div class="c">${reset("peers",100)}${num(S.peers)}</div></div>
+  <div class="row"><div class="t"><b>Total connections</b><small>Shared by all torrents · default 500</small></div><div class="c">${reset("total",500)}${num(S.total)}</div></div>
+  <div class="row"><div class="t"><b>Active downloads</b><small>Others wait in the queue · 0 runs all · default 3</small></div><div class="c">${reset("active",3)}${num(S.active)}</div></div>
+ </div>`}
+
+function body(){
+ if(S.page!=="speed"){const p=PAGES.find(x=>x[0]===S.page);return `<div class="later"><div>${ic(p[1],28)}${p[2]}<small>Designed next, once Speed &amp; data is approved.</small></div></div>`}
+ return `<div class="page">${capSec()}${speedSec()}${schedSec()}${connSec()}<div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
+
+function render(){document.documentElement.dataset.theme=S.t;
+ for(const [id,k,a] of [["thm","t","t"],["st","s","s"],["wh","h","h"]])document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("on",String(S[k])===b.dataset[a]));
+ document.getElementById("win").style.setProperty("--wh",S.h+"px");
+ document.getElementById("what").innerHTML=WHAT[S.s];
+ const hit=S.s==="hit",off=S.s==="off";
+ document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+  <div class="nav"><button>${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dnl")}Downloading<span class="n">${hit?0:7}</span></button><button>${ic("upl")}Seeding<span class="n">${hit?0:5}</span></button><button>${ic("pause")}Paused<span class="n">${hit?14:2}</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
+  <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
+  <div class="grow"></div><div class="stats"><span>Download</span><span class="d">${hit?"0 B/s":"32.4 MB/s"}</span><span>Upload</span><span class="u">${hit?"0 B/s":"4.4 MB/s"}</span><span>Free space</span><span>212 GB</span><span>This month</span><span class="${hit?"w":""}">${hit?"2 TB":"412 GB"}${off?"":` <small style="color:var(--ink-faint)">of 2 TB</small>`}</span></div>
+  <div class="nav" style="margin-top:6px"><button class="on">${ic("gear")}Settings</button></div></aside>
+ <div class="main"><div class="scroll" id="scroll">${body()}</div>
+ <div class="top"><h1>Settings</h1>
+  <div class="pages">${PAGES.map(([k,icn,l])=>`<button data-page="${k}" class="${S.page===k?"on":""}">${ic(icn,15)}${l}</button>`).join("")}</div>
+  <div class="sp"></div><button class="pill">${ic("search",16)}Search</button>
+  <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div></div>`}
+
+document.addEventListener("click",e=>{let x;const sc=document.getElementById("scroll")?.scrollTop||0;let keep=true;
+ if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;
+ else if(x=e.target.closest("[data-s]")){S.s=x.dataset.s;S.page="speed"}
+ else if(x=e.target.closest("[data-h]"))S.h=+x.dataset.h;
+ else if(x=e.target.closest("[data-page]")){S.page=x.dataset.page;keep=false}
+ else if(x=e.target.closest("[data-cap]"))S.s=S.s==="off"?"on":"off";
+ else if(x=e.target.closest("[data-sw]"))S[x.dataset.sw]=!S[x.dataset.sw];
+ else if(x=e.target.closest("[data-ch]"))S[x.dataset.ch]=+x.dataset.i;
+ else if(x=e.target.closest("[data-day]"))S.days[+x.dataset.day]^=1;
+ else if(x=e.target.closest("[data-reset]"))S[x.dataset.reset]=+x.dataset.def;
+ else if(x=e.target.closest("[data-sl]")){const r=x.getBoundingClientRect(),p=Math.max(0,Math.min(1,(e.clientX-r.left-9)/(r.width-18))),dn=x.dataset.sl==="d";S[x.dataset.sl+"V"]=Math.max(1,Math.round(p*(dn?40:10)))}
+ else return;
+ render();const s=document.getElementById("scroll");if(s)s.scrollTop=keep?sc:0});
+const q=new URLSearchParams(location.search);for(const k of ["t","s"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
+if(q.get("scroll"))requestAnimationFrame(()=>{document.getElementById("scroll").scrollTop=+q.get("scroll")});
+render();
+</script></body></html>
