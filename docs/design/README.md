@@ -8,7 +8,7 @@ it first (with `source/`) and get it approved.
 
 | Screen | Mockups |
 |---|---|
-| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page` |
+| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page` |
 | Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
@@ -60,6 +60,24 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   has none. Priority is a quiet button with a chevron that opens High, Normal, Skip: Normal
   grey, High orange, Skip faint, Mixed for a folder whose files differ. The bottom bar shows
   for a selected file: its name and size, then Open and Show in folder pills.
+- **Peers page** replaces the main area like Files, with the same 36 px rows and glass top
+  bar (round Back pill, "Peers" over the torrent's name). Summary line ("10 peers of 42 seen
+  · 6 sending to you · 4 seeds") with country chips on the right to filter. Columns Country
+  (flag and code), Address (with transport, "uTP · encrypted", faint), Client, Found via
+  (DHT, Tracker, PEX, Local network, or Incoming with a small arrow), Has, Download, Upload,
+  Got · Sent. Click a column name to sort. Peers moving data come first, idle ones under a
+  quiet "Idle" label. The 2 px line under a row is how much that peer has: green for a seed,
+  grey otherwise. Idle speeds show "–".
+- **Info page** replaces the main area like Files and Peers (round Back pill, "Info" over the
+  torrent's name), content in a centred column of up to 880 px. Top: the percentage at 40 px
+  light, "2.6 GB of 4.2 GB", and on the right the speeds and time left. Under it the pieces
+  bar: one 8 px rounded bar where every piece you have is a green stripe at its place in the
+  torrent and pieces arriving now are blue; neighbouring pieces merge into solid runs. A
+  legend (Have, Downloading now, Missing) and "1,248 of 2,016 pieces". Then a row split in
+  two: the speed of the last 10 minutes (download line with a faint fill, upload line in
+  green) and the Swarm map, a placeholder for now. Then Details, two columns of label and
+  value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
+  (with Open), private, info hash (with Copy).
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.
