@@ -112,7 +112,7 @@
     <TorrentsView onpage={open} />
   {/if}
   </div>
-  {#if barPage}<TorrentBar current={barPage} onpage={open} />{/if}
+  {#if barPage}<TorrentBar current={barPage} onpage={(p) => open(p === barPage ? "list" : p)} />{/if}
 </div>
 {/if}
 

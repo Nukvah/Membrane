@@ -362,6 +362,11 @@ impl DetailView {
         });
         d.set_kv_ratio(format!("{:.2}", row.ratio()));
         d.set_kv_save(save_text(row, detail));
+        let (big, line) = head_text(row, chrono::Local::now());
+        d.set_head_progress(row.progress());
+        d.set_head_tone(crate::row_tone(row));
+        d.set_head_big(big.into());
+        d.set_head_line(line.into());
     }
 
     // ---- Info page ----
@@ -1195,6 +1200,55 @@ fn breakable(s: &str) -> String {
 fn progress_text(r: &TorrentRow) -> String {
     let pct = (r.progress() * 100.0).floor();
     format!("{pct:.0}% · {}", state_word(r))
+}
+
+/// The completion in the pages' top bar: the big word and the quiet line under it.
+/// "63%" over "2.1 GB of 3.4 GB · 4 min left", "Seeding" over "ratio 1.42 · ↑ 1.2 MB/s",
+/// "Completed" over "3.4 GB · finished Dec 15".
+fn head_text(r: &TorrentRow, now: chrono::DateTime<chrono::Local>) -> (String, String) {
+    let pct = format!("{:.0}%", (r.progress() * 100.0).floor());
+    let of = format!(
+        "{} of {}",
+        format::size(r.done_bytes),
+        format::size(r.total_bytes)
+    );
+    if let Some(e) = r.error.as_deref().filter(|e| !e.is_empty()) {
+        return (pct, format!("{e} · {of}"));
+    }
+    let done = r.total_bytes > 0 && r.done_bytes >= r.total_bytes;
+    match r.status {
+        Status::Seeding => (
+            "Seeding".into(),
+            format!("ratio {:.2} · ↑ {}", r.ratio(), format::speed(r.up_speed)),
+        ),
+        Status::Paused if done => {
+            let at = r
+                .completed_at
+                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+                .map(|t| format::finished_on(t.with_timezone(&chrono::Local), now));
+            let size = format::size(r.total_bytes);
+            (
+                "Completed".into(),
+                match at {
+                    Some(at) => format!("{size} · finished {at}"),
+                    None => size,
+                },
+            )
+        }
+        Status::Downloading => (
+            pct,
+            match r.eta {
+                Some(eta) => format!("{of} · {} left", format::eta(eta)),
+                None => of,
+            },
+        ),
+        Status::Paused => (pct, format!("Paused · {of}")),
+        Status::Queued => ("Queued".into(), format!("Waiting in queue · {of}")),
+        Status::Stalled => (pct, format!("No peers available · {of}")),
+        Status::Checking => (pct, format!("Checking files · {of}")),
+        Status::Fetching => (pct, "Fetching file list".into()),
+        Status::Error => (pct, format!("Error · {of}")),
+    }
 }
 
 /// "24 min left", "seeding", "paused"…
