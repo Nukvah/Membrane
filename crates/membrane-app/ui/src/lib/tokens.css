@@ -96,6 +96,10 @@
   --pill-hover: #FAFAFB;
   --pill-line: #00000012;
   --pill-shadow: 0 1px 2px #0000000F, 0 4px 14px #00000014;
+  /* Window buttons: white circles with a smaller shadow than the pills. */
+  --caption-shadow: 0 1px 2px #0000000F, 0 2px 8px #0000000F;
+  --caption-hover: #F1F1F3;
+  --caption-down: #E7E7EA;
   --accent-glow: 0 1px 2px #2459D633, 0 4px 14px #2459D640;
   --glass: #F4F4F5B8;
   --scroll-thumb: #0000002E;
@@ -198,6 +202,9 @@
   --pill-hover: #26262B;
   --pill-line: #FFFFFF1F;
   --pill-shadow: 0 1px 2px #00000066, 0 4px 14px #00000080;
+  --caption-shadow: 0 1px 2px #00000066, 0 2px 8px #00000066;
+  --caption-hover: #26262A;
+  --caption-down: #303035;
   --accent-glow: 0 1px 2px #00000066, 0 4px 14px #5B8CF040;
   --glass: #0B0B0CB3;
   --scroll-thumb: #FFFFFF2E;

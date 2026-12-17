@@ -6,7 +6,7 @@
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "../view.svelte";
   import { followTheme } from "../lib/theme.svelte";
-  import { Check, Icon, PillButton, dragWindow } from "../lib/controls";
+  import { CaptionButtons, Check, Icon, PillButton, dragWindow } from "../lib/controls";
 
   followTheme();
 
@@ -256,9 +256,7 @@
         <Icon name="gear" size={16} />Torrent settings{#if changed}<span class="badge">{changed}</span>{/if}
       </button>
     {/if}
-    <button class="close" aria-label="Close" tabindex="-1" onclick={() => frame("close")}>
-      <Icon name="close" size={15} />
-    </button>
+    <CaptionButtons closeOnly />
   </header>
 
   {#if popOpen}
@@ -329,20 +327,6 @@
   .ttl { display: flex; flex: 0 1 auto; flex-direction: column; min-width: 0; line-height: 1.3; }
   h1 { margin: 0; font-size: 15px; font-weight: 500; }
   .ttl span { overflow: hidden; color: var(--ink-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-  .close {
-    display: grid;
-    flex: none;
-    place-items: center;
-    align-self: flex-start;
-    width: 46px;
-    height: var(--caption-height);
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--ink-dim);
-    cursor: default;
-  }
-  .close:hover { background: #C42B1C; color: #FFFFFF; }
 
   .pill {
     display: inline-flex;

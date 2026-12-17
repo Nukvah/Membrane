@@ -17,7 +17,7 @@ it first (with `source/`) and get it approved.
 | Settings | `settings-speed` (+ `-full`, `-1280x720`), `settings-general` (+ `-full`), `settings-about` |
 | Settings › Import | `settings-import` (+ `-full`, `-1280x720`), `settings-import-transmission`, `settings-import-done` (light only for now) |
 | Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (approved Dec 2026; the old `statistics*` mockups predate the main window style) |
-| Window buttons | proposed, circles and rounded squares side by side in [`source/window-buttons/prototype.html`](source/window-buttons/prototype.html) |
+| Window buttons | circles approved and built Dec 2026; circles and rounded squares side by side in [`source/window-buttons/prototype.html`](source/window-buttons/prototype.html) |
 | Updater | [`updater/`](updater/README.md): sidebar card, What's new, updating, Settings › About › Updates (light only for now) |
 | Welcome | [`welcome/`](welcome/README.md): first start, quick settings, import offer, Skip; empty list |
 
@@ -26,8 +26,11 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 
 ## Rules
 
-- **Own window frame**: no system title bar; minimize, maximize and close sit at the top
-  bar's right end.
+- **Own window frame**: no system title bar. Minimize, maximize and close are 30 px white
+  circles (like the pills, smaller shadow), 6 px apart, centred in the top bar at its right
+  end after a thin divider ([`source/window-buttons/prototype.html`](source/window-buttons/prototype.html),
+  approved Dec 2026). Hover fills them, Close turns red; faint while the window is in the
+  background. Dialogs such as Add torrent have Close only.
 - **Scaling**: the geometry is the same at 1080p, 1440p and on a 4K TV at 300 %. 1280×720
   logical (4K at 300 %) is the smallest layout designed for.
 - **Font**: Funnel Sans, weight 300 by default; its digits are tabular, so live numbers use it
