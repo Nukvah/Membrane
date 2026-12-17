@@ -128,7 +128,9 @@
     padding: 4px;
     border: 1px solid var(--dialog-line);
     border-radius: 8px;
-    background: var(--surface);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
     box-shadow: 0 4px 14px var(--shadow);
   }
   button {

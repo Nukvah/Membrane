@@ -397,7 +397,9 @@
     box-sizing: border-box;
     padding: 8px 11px;
     border-radius: 9px;
-    background: var(--pill);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
     box-shadow: inset 0 0 0 1px var(--pill-line), var(--pill-shadow);
     font-size: 12px;
     white-space: nowrap;
