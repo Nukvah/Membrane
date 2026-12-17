@@ -317,6 +317,9 @@ pub struct AppOptions {
     pub inspector_width: f32,
     /// How far back the Info page's speed chart goes, in seconds (60, 300 or 900).
     pub speed_span: u32,
+    /// The list's sort for each sidebar view that doesn't use its default: "status-2" or
+    /// "folder:D:\\Video" to "size" or "size:rev".
+    pub list_sorts: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for AppOptions {
@@ -330,6 +333,7 @@ impl Default for AppOptions {
             short_file_names: true,
             inspector_width: 400.0,
             speed_span: 60,
+            list_sorts: Default::default(),
         }
     }
 }

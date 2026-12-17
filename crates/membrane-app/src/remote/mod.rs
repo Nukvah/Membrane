@@ -849,6 +849,8 @@ impl Remote {
                     (Some("folder"), _) => Shape::Folder,
                     _ => Shape::Unknown,
                 },
+                trackers: Vec::new(),
+                private: false,
             })
             .collect()
     }

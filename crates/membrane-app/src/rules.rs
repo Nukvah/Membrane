@@ -441,6 +441,8 @@ mod tests {
             added_at: None,
             folder: Default::default(),
             shape: Default::default(),
+            trackers: Vec::new(),
+            private: false,
         }
     }
 
