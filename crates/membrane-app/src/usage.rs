@@ -24,6 +24,8 @@ pub struct Month {
     pub capped: bool,
     /// Torrents the "Pause all" action paused, by info hash, to resume next month.
     pub paused_by_cap: Vec<String>,
+    /// Resume anyway: the cap was reached and the user chose to carry on until the 1st.
+    pub carry_on: bool,
 }
 
 impl Month {
@@ -286,6 +288,21 @@ mod tests {
         assert_eq!(ended.down(), 10);
         assert_eq!(u.month.month, "2026-12");
         assert_eq!(u.month.used(true), 0);
+    }
+
+    #[test]
+    fn resume_anyway_lasts_until_the_month_ends() {
+        let mut u = Usage::load(None, day(11, 30));
+        u.month.capped = true;
+        u.month.carry_on = true;
+        // Saved and read back, it holds; a file from before it existed reads as off.
+        let saved: Month = toml::from_str(&toml::to_string(&u.month).unwrap()).unwrap();
+        assert!(saved.carry_on);
+        let old: Month = toml::from_str("month = \"2026-11\"\ncapped = true\n").unwrap();
+        assert!(!old.carry_on);
+        u.roll(day(12, 1)).unwrap();
+        assert!(!u.month.carry_on);
+        assert!(!u.month.capped);
     }
 
     #[test]

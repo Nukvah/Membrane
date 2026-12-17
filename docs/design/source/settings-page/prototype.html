@@ -400,7 +400,7 @@ Object.assign(WHAT,{
  code:"<b>Linked, pairing.</b> Show pairing code turned into the code, big and spaced, with how long it lasts and Cancel. It is typed into Pair on the other computer and approved here once.",
  web:"<b>Web interface.</b> A page any browser on your network can open. Address with an On chip, Copy and Open in browser; port; password (Change once set); only from this network. The note says the page is not encrypted.",
  ok:"<b>General.</b> Downloads, favourite folders, network, seeding, the app and its look. Favourite folders are the same list as in Add torrent, with the same filled hearts: click a heart to drop a folder, hover a row to make it the default. Theme is three small previews instead of words.",
- attn:"<b>Needs a look.</b> What it looks like when something wants you: the port is closed (orange chip, with Test again), another app opens magnet links (Use Membrane), and the interface size changed, which needs a restart (Restart now)."});
+ attn:"<b>Needs a look.</b> What it looks like when something wants you: the port is closed (orange chip), another app opens magnet links (Use Membrane), and the interface size changed, which needs a restart (Restart now)."});
 const PAGES=[["speed","bolt","Speed & data"],["general","gear","General"],["remote","monitor","Remote"],["import","download","Import"],["about","info","About"]];
 
 const sw=(k)=>`<button class="sw ${S[k]?"on":""}" data-sw="${k}" role="switch" aria-checked="${!!S[k]}"></button>`;
@@ -463,7 +463,7 @@ function generalBody(){const attn=S.g==="attn";S.size=attn?(S.size||3):S.size;co
   <div class="row"><div class="t"><b>Pre-allocate disk space</b><small>Reserves the full size up front</small></div><div class="c">${sw("prealloc")}</div></div>
  </div>
  <div class="sec"><h3>${ic("globe",16)}Network<span class="h">how peers find and reach you</span></h3>
-  <div class="row"><div class="t"><b>Listening port</b><small>${attn?"Peers can't connect in: forward the port on your router, or turn on UPnP":"TCP and uTP · open once a peer connects in"}</small></div><div class="c">${attn?`<span class="chip bad">${ic("alert",13)}Closed</span><button class="reset" style="color:var(--ink-dim)">${ic("refresh",14)}Test again</button>`:`<span class="chip ok">${ic("check",13)}Open</span>`}${num(41256,64)}</div></div>
+  <div class="row"><div class="t"><b>Listening port</b><small>${attn?"Peers can't connect in: forward the port on your router, or turn on UPnP":"TCP and uTP · open once a peer connects in"}</small></div><div class="c">${attn?`<span class="chip bad">${ic("alert",13)}Closed</span>`:`<span class="chip ok">${ic("check",13)}Open</span>`}${num(41256,64)}</div></div>
   <div class="row"><div class="t"><b>Map the port with UPnP</b><small>Lets peers reach you behind a router</small></div><div class="c">${sw("upnp")}</div></div>
   <div class="row"><div class="t"><b>DHT, peer exchange, local discovery</b><small>Find peers without trackers</small></div><div class="c">${sw("disc")}</div></div>
   <div class="row"><div class="t"><b>Encryption</b><small>${["Plain connections only; encrypted peers are turned away","Encrypt whenever the peer can","Only peers that encrypt; fewer peers"][S.enc]}</small></div><div class="c">${choice("enc",[["close","Off"],["shield","When possible"],["lock","Always"]])}</div></div>

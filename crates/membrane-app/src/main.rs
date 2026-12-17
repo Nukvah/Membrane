@@ -2507,7 +2507,13 @@ impl App {
         // Data cap.
         let used = self.usage.month.used(s.cap.count_uploads);
         let cap = s.cap.bytes();
-        let over = s.cap.on && cap > 0 && used >= cap;
+        // After Resume anyway the cap holds nothing back until the month ends, unless
+        // the cap is raised above what is used: then it counts again.
+        if self.usage.month.carry_on && (!s.cap.on || used < cap) {
+            self.usage.month.carry_on = false;
+            self.usage.mark();
+        }
+        let over = s.cap.on && cap > 0 && used >= cap && !self.usage.month.carry_on;
         self.check_cap(ui, &rows, used, cap, over);
 
         // Download queue (held while the cap has paused everything). It waits until every
@@ -4285,6 +4291,27 @@ fn wire_settings(ui: &AppWindow) {
         if !KOFI_URL.is_empty() {
             open::url(KOFI_URL);
         }
+    });
+    d.on_cap_carry_on(|| {
+        with_app(|app, ui| {
+            // The next tick (within a second) sees the cap as not reached, so check_cap
+            // resumes what it paused and the 1 MB/s hold ends.
+            app.usage.month.carry_on = true;
+            app.usage.mark();
+            app.usage.save();
+            app.notice(
+                ui,
+                "Carrying on past the data cap until the 1st.".to_owned(),
+            );
+        })
+    });
+    d.on_open_web(|| {
+        with_app(|_, ui| {
+            let address = ui.global::<SettingsData>().get_web_address();
+            if address.starts_with("http://") || address.starts_with("https://") {
+                open::url(&address);
+            }
+        })
     });
     d.on_skip_schedule(|| {
         with_app(|app, ui| {

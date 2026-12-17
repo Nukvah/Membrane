@@ -410,7 +410,9 @@ impl SettingsView {
             format::size(month.up()),
             if count_up { "" } else { " (not counted)" }
         ));
-        d.set_cap_state(if used >= cap {
+        d.set_cap_state(if used >= cap && month.carry_on {
+            3
+        } else if used >= cap {
             2
         } else if used as f64 >= cap as f64 * 0.8 {
             1

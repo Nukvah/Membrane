@@ -156,6 +156,9 @@
         {#if S("web-address")}
           <span class="addr"><Icon name="globe" size={15} />{S("web-address")}</span>
           <button class="ibtn" title="Copy" aria-label="Copy the address" onclick={() => copy(S("web-address"))}><Icon name="copy" size={15} /></button>
+          {#if Number(S("web-state")) === 0}
+            <button class="ibtn" title="Open in browser" aria-label="Open in browser" onclick={() => call("SettingsData.open-web")}><Icon name="open" size={15} /></button>
+          {/if}
         {/if}
       </Row>
       <Row label="Port" hint="1024 to 65535"><Num k="web-port" label="Web interface port" width={72} /></Row>

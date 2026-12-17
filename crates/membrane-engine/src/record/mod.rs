@@ -105,9 +105,10 @@ struct RecPeer {
     joined: Instant,
     /// HAVEs since the last second, to write together.
     haves: Vec<u32>,
-    /// Byte counters at the last speed look.
-    fetched: u64,
-    uploaded: u64,
+    /// Byte counters at the last speed look; `None` until the first look after it joined.
+    /// The engine's counters go on from an earlier connection to the same address, so a
+    /// peer that comes back must not count them as sent in its first second.
+    counted: Option<(u64, u64)>,
     looked: Instant,
     /// The speed bytes last written, and when.
     down: Option<u8>,
@@ -253,8 +254,7 @@ impl Recorder {
                 n,
                 joined: now,
                 haves: Vec::new(),
-                fetched: 0,
-                uploaded: 0,
+                counted: None,
                 looked: now,
                 down: None,
                 up: None,
@@ -553,15 +553,20 @@ impl Recorder {
             let Some(p) = self.peers.get_mut(&pn.addr) else {
                 continue;
             };
+            let Some((fetched, uploaded)) = p.counted else {
+                // First look: where its counters stand now is where its speed counts from.
+                p.counted = Some((pn.fetched, pn.uploaded));
+                p.looked = now;
+                continue;
+            };
             let secs = now.duration_since(p.looked).as_secs_f64();
             if secs <= 0.0 {
                 continue;
             }
-            let down = format::speed_byte(pn.fetched.saturating_sub(p.fetched) as f64 / secs);
-            let up = format::speed_byte(pn.uploaded.saturating_sub(p.uploaded) as f64 / secs);
+            let down = format::speed_byte(pn.fetched.saturating_sub(fetched) as f64 / secs);
+            let up = format::speed_byte(pn.uploaded.saturating_sub(uploaded) as f64 / secs);
             let busy = p.busy_now;
-            p.fetched = pn.fetched;
-            p.uploaded = pn.uploaded;
+            p.counted = Some((pn.fetched, pn.uploaded));
             p.looked = now;
             // Busy again from now, until the tick sees otherwise.
             p.busy_now = !pn.choked && pn.asked > 0;
@@ -731,6 +736,51 @@ mod tests {
         assert!(path.exists());
         drop(r);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_peer_that_comes_back_starts_its_speed_from_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = Recorder::start(
+            dir.path(),
+            RecordingStart {
+                piece_len: 16384,
+                pieces: 64,
+                flags: 0,
+                have: 0,
+                wanted: 64,
+                app_version: "9.9.9".into(),
+            },
+        )
+        .unwrap();
+        let mirelle: SocketAddr = "10.1.2.3:6881".parse().unwrap();
+        // Its counters already hold 200 MB from an earlier connection.
+        let now = |fetched, uploaded| PeerNow {
+            addr: mirelle,
+            choked: false,
+            asked: 4,
+            rate: 0.0,
+            fetched,
+            uploaded,
+        };
+        r.peer_up(mirelle, PeerSource::Pex, 0);
+        r.second(&[now(200_000_000, 900_000_000)], &[], [0, 0, 100, 500], 0);
+        std::thread::sleep(Duration::from_millis(250));
+        r.second(&[now(200_100_000, 900_000_000)], &[], [0, 0, 100, 500], 0);
+        let path = r.path.clone();
+        drop(r);
+        let rec = read(&path);
+        let downs: Vec<f64> = rec
+            .records
+            .iter()
+            .filter_map(|(_, r)| match r {
+                Record::Speed { down: Some(b), .. } => Some(format::speed_of(*b)),
+                _ => None,
+            })
+            .collect();
+        assert!(!downs.is_empty());
+        // 100 kB in about a quarter of a second, not 200 MB at once.
+        assert!(downs.iter().all(|&d| d < 1_000_000.0), "{downs:?}");
     }
 
     #[test]

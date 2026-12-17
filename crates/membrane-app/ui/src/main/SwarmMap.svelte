@@ -308,8 +308,9 @@
         cx.fillStyle = col;
         const n = 2 + Math.round(w * 4);
         for (let i = 0; i < n; i++) {
+          // u runs from the peer (0) to you, the sun (1): download comes in, upload goes out.
           let u = (s.lights[i] + (still ? 0 : t * (0.18 + w * 0.5))) % 1;
-          if (inward) u = 1 - u;
+          if (!inward) u = 1 - u;
           cx.globalAlpha = s.a * (0.5 + 0.5 * Math.sin(u * Math.PI));
           cx.beginPath();
           cx.arc(s.x + (sun.x - s.x) * u, s.y + (sun.y - s.y) * u, (1.3 + w * 1.1) * Math.min(1, s.size * 1.3), 0, Math.PI * 2);
