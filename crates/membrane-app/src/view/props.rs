@@ -5095,6 +5095,32 @@ impl SettingsData<'_> {
                 .map_err(|e| e.to_string())
             });
     }
+    pub fn on_cap_carry_on(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.cap-carry-on", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_open_web(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.open-web", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
     pub fn on_skip_schedule(&self, f: impl Fn() + 'static) {
         self.0
             .props()

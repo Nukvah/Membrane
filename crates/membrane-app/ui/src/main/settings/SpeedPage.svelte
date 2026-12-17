@@ -36,7 +36,18 @@
           <Icon name="alert" size={18} />
           <div class="t">
             <b>{["The cap is reached, so every torrent is paused", "The cap is reached, so everything is slowed to 1 MB/s", "The cap is reached"][action]}</b>
-            <small>{S("cap-resets") ?? ""} · raise the cap below to go on now</small>
+            <small>{S("cap-resets") ?? ""} · {action === 2 ? "raise the cap below to stop seeing this" : "raise the cap below, or carry on for the rest of the month"}</small>
+          </div>
+          {#if action !== 2}
+            <button class="btn" onclick={() => call("SettingsData.cap-carry-on")}><Icon name="play" size={14} />Resume anyway</button>
+          {/if}
+        </div>
+      {:else if capState === 3}
+        <div class="banner calm">
+          <Icon name="info" size={18} />
+          <div class="t">
+            <b>The cap is reached, and Membrane carries on until the 1st</b>
+            <small>{S("cap-resets") ?? ""} · you chose Resume anyway</small>
           </div>
         </div>
       {/if}

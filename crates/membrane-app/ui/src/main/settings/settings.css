@@ -82,6 +82,8 @@
 .settings .banner .t { flex: 1; }
 .settings .banner .t b { display: block; font-weight: 500; }
 .settings .banner .t small { color: var(--ink-dim); font-size: 12.5px; }
+.settings .banner.calm { background: var(--surface-soft); }
+.settings .banner.calm > :first-child { color: var(--ink-faint); }
 .settings .tilebar { display: flex; align-items: center; gap: 10px; margin: 2px 0 6px; padding: 9px 10px 9px 14px; border-radius: 10px; background: var(--row-icon-selected); }
 .settings .tilebar > :first-child { color: var(--accent); }
 .settings .tilebar .t { flex: 1; font-weight: 400; }
