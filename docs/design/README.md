@@ -82,12 +82,12 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 - **Swarm page** (proposed, not approved yet; [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html)):
   opens from the Info page's Swarm map and replaces the main area like Peers (round Back pill,
   "Swarm" over the torrent's name, Orbit / From above, and a Live pill that pauses the motion).
-  The live swarm as a 3D star map drawn on a canvas: you are the sun in the middle, each
+  The live swarm as a 3D star map drawn on a canvas over the plain window background: you are the sun in the middle, each
   connected peer a star. Distance is response time (log scale, faint rings at 10, 50, 150 and
   500 ms); size is how much data it moves; seeds are green, other peers white with a green ring
   for how much they have; idle peers are dimmer. Peers of one country sit in one sector, joined by
   faint constellation lines. Blue light flows in along a line for download, green flows out for
-  upload. Peers seen but not connected are faint dust at the edge. New peers arrive with a flare,
+  upload. New peers arrive with a flare,
   leaving ones fade. The camera never moves by itself: drag with the mouse to turn the map,
   scroll to zoom. Hover shows a card (address, client, has, speeds, response, found via); click
   selects, and the bottom bar shows the peer with Show in Peers and Disconnect. Under reduced

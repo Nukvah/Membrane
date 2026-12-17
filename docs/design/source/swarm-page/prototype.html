@@ -78,7 +78,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .selinfo .dn{color:#2563EB}[data-theme=dark] .selinfo .dn{color:#60A5FA}.selinfo .up{color:var(--up)}
 </style></head><body>
 <div class="picker"><div class="seg" id="thm"><button data-t="light">Light</button><button data-t="dark" class="on">Dark</button></div></div>
-<div class="picker" style="padding-top:0"><div class="what"><b>Swarm page.</b> The live swarm as a star map in 3D. You are the sun in the middle. Each peer is a star: the nearer, the faster it answers; the bigger, the more data it moves. Seeds glow green. Streams of light show data coming in (blue) and going out (green). Peers from one country sit together like a constellation. Faint dust far out is peers seen but not connected. The camera stays still: drag with the mouse to turn the map, scroll to zoom, hover a star, click to select.</div></div>
+<div class="picker" style="padding-top:0"><div class="what"><b>Swarm page.</b> The live swarm as a star map in 3D. You are the sun in the middle. Each peer is a star: the nearer, the faster it answers; the bigger, the more data it moves. Seeds glow green. Streams of light show data coming in (blue) and going out (green). Peers from one country sit together like a constellation. The camera stays still: drag with the mouse to turn the map, scroll to zoom, hover a star, click to select.</div></div>
 <div class="win" id="win">
  <aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
   <div class="nav" id="nav1"></div><div class="div"></div><div class="nav" id="nav2"></div>
@@ -139,8 +139,6 @@ const rOf=rtt=>70+300*Math.log(1+Math.min(rtt,500)/10)/Math.log(51);
 function mk(a,born){const[cc,addr,tr,cl,has,dn,up,rtt,src]=a;const th=SECTOR[cc]+(rnd()-.5)*.55,el=(rnd()-.5)*1.1;
  return{cc,addr,tr,cl,has,dn,up,rtt,src,th,el,spin:.02+rnd()*.03,a:born?0:1,flare:born?1:0,gone:false,ph:rnd()*6.28,parts:Array.from({length:6},()=>rnd())}}
 const peers=START.map(a=>mk(a,false));
-const dust=Array.from({length:32},()=>({th:rnd()*6.28,el:(rnd()-.5)*1.4,r:390+rnd()*70,ph:rnd()*6.28}));
-const sky=Array.from({length:140},()=>({x:rnd(),y:rnd(),s:rnd(),ph:rnd()*6.28}));
 
 const S={t:"dark",view:"orbit",live:true,hover:null,sel:null,yaw:.6,pitch:.5,zoom:1.12,drag:null,idle:0};
 const reduce=matchMedia("(prefers-reduced-motion: reduce)");
@@ -149,7 +147,7 @@ function size(){const r=cv.getBoundingClientRect();DPR=window.devicePixelRatio||
 size();addEventListener("resize",size);
 
 function colors(){const d=S.t==="dark";return{d,
- bg:d?"#0B0B0D":"#FBFBFC",ring:d?"#FFFFFF":"#18181B",ink:d?"#ECECEF":"#18181B",faint:d?"#8C8C95":"#7C7E86",
+ bg:d?"#111113":"#FFFFFF",ring:d?"#FFFFFF":"#18181B",ink:d?"#ECECEF":"#18181B",faint:d?"#8C8C95":"#7C7E86",
  down:d?"#60A5FA":"#2563EB",up:d?"#4CC27E":"#16A34A",seed:d?"#4CC27E":"#22A35A",part:d?"#C9CCD4":"#8A8D96",
  sun:d?"#5B8CF0":"#2459D6",star:d?"#F2F2F5":"#3A3B42"}}
 // Camera: yaw around the vertical axis, pitch above the plane, simple perspective.
@@ -178,16 +176,11 @@ function event(){const idle=peers.filter(p=>!p.gone&&rate(p)===0&&p!==S.sel);con
  summary()}
 
 function draw(t,still){const C=colors();cx.setTransform(DPR,0,0,DPR,0,0);cx.fillStyle=C.bg;cx.fillRect(0,0,W,H);
- if(C.d){for(const s of sky){const tw=still?.5:.5+.5*Math.sin(t*1.3+s.ph);cx.fillStyle=`rgba(255,255,255,${.05+s.s*.12*tw})`;cx.fillRect(s.x*W,s.y*H,s.s>.85?1.6:1,s.s>.85?1.6:1)}}
  // Orbit rings in the plane: response time.
  cx.font='400 11px "Funnel Sans",system-ui,sans-serif';
  for(const ms of [10,50,150,500]){const r=rOf(ms);cx.beginPath();for(let i=0;i<=120;i++){const a=i/120*6.2832;const q=proj(Math.cos(a)*r,0,Math.sin(a)*r);i?cx.lineTo(q.x,q.y):cx.moveTo(q.x,q.y)}
   cx.strokeStyle=C.ring;cx.globalAlpha=C.d?.09:.1;cx.setLineDash([2,5]);cx.lineWidth=1;cx.stroke();cx.setLineDash([]);
   const q=proj(r*Math.cos(-S.yaw),0,r*Math.sin(-S.yaw));cx.globalAlpha=.9;cx.fillStyle=C.faint;cx.textAlign="left";cx.fillText(ms+" ms",q.x+6,q.y+4)}
- cx.globalAlpha=1;
- // Dust: peers seen but not connected.
- for(const d of dust){const th=d.th;const q=proj(Math.cos(th)*Math.cos(d.el)*d.r,Math.sin(d.el)*d.r*.75,Math.sin(th)*Math.cos(d.el)*d.r);
-  cx.fillStyle=C.faint;cx.globalAlpha=(C.d?.35:.4)*Math.min(1,q.f);cx.beginPath();cx.arc(q.x,q.y,1.2*q.f,0,6.2832);cx.fill()}
  cx.globalAlpha=1;
  const sun=proj(0,0,0);
  const list=peers.map(p=>{const[x,y,z]=pos(p);return{p,q:proj(x,y,z)}});
@@ -256,6 +249,6 @@ function summary(){const live=peers.filter(p=>!p.gone);const send=live.filter(p=
 function legend(){const C=colors();document.getElementById("legend").innerHTML=
  `<span><i style="background:${C.seed}"></i>Seed</span><span><i style="background:${C.star};box-shadow:0 0 0 2px ${C.bg},0 0 0 3.4px ${C.seed}"></i>Peer, ring = how much it has</span>
   <span><b class="ln" style="background:${C.down}"></b>Coming to you</span><span><b class="ln" style="background:${C.up}"></b>Going out</span>
-  <span class="hint">Nearer is faster to answer · bigger moves more · dust is seen, not connected</span>`}
+  <span class="hint">Nearer is faster to answer · bigger moves more</span>`}
 summary();legend();requestAnimationFrame(frame);
 </script></body></html>
