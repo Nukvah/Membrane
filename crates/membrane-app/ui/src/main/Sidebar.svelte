@@ -20,7 +20,7 @@
     if (pop && !(e.target as Element).closest?.("[data-pop]")) pop = null;
   }
 
-  // The window owns which view shows (1 settings, 3 statistics); the app is told after.
+  // The window owns which view shows (1 settings, 2 create torrent, 3 statistics); the app is told after.
   function show(v: number) {
     set("view", v);
     call("view-changed", v);
@@ -85,7 +85,7 @@
 
   <div class="rule"></div>
   <nav>
-    <button onclick={() => call("create-torrent")}><Icon name="file-plus" /><span class="label">Create torrent</span></button>
+    <button class:on={current === 2} onclick={() => call("create-torrent")}><Icon name="file-plus" /><span class="label">Create torrent</span></button>
     <button class:on={current === 3} onclick={() => show(3)}><Icon name="chart" /><span class="label">Statistics</span></button>
   </nav>
 

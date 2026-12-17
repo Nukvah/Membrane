@@ -1,7 +1,7 @@
 <script lang="ts">
   // The main window: the sidebar on the left, and on the right either the torrent list or a
   // page for the selected torrent (Files, Peers with its swarm map, Trackers, Info and its Piece map),
-  // Statistics or Settings.
+  // Statistics, Create torrent or Settings.
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "./view.svelte";
   import { followTheme } from "./lib/theme.svelte";
@@ -12,6 +12,7 @@
   import FilesPage from "./main/FilesPage.svelte";
   import PeersPage from "./main/PeersPage.svelte";
   import StatisticsPage from "./main/StatisticsPage.svelte";
+  import CreatePage from "./main/CreatePage.svelte";
   import TrackersPage from "./main/TrackersPage.svelte";
   import InfoPage from "./main/InfoPage.svelte";
   import PieceMapPage from "./main/PieceMapPage.svelte";
@@ -85,6 +86,8 @@
   <div class="page">
   {#if other === 3}
     <StatisticsPage onopen={openInfo} />
+  {:else if other === 2}
+    <CreatePage onopen={openInfo} />
   {:else if other === 1}
     <SettingsPage />
   {:else if page === "files"}

@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use crate::view::SharedString;
+use crate::view::{CreateFile, ModelRc, SharedString, VecModel};
 use membrane_core::{CreateRequest, Engine, PreviewTask, Priority, Status, TorrentRow};
 
 use crate::{
@@ -45,6 +45,10 @@ pub struct CreateState {
     generation: u64,
     /// When reading the files started, for "about 20 s left".
     started: Option<std::time::Instant>,
+    /// The .torrent file just made, for Show in folder.
+    done_path: Option<PathBuf>,
+    /// Its info hash, to find it in the list.
+    done_hash: Option<String>,
 }
 
 /// Speed caps set on the engine per torrent, so they're only set again when they change.
@@ -142,10 +146,17 @@ pub fn wire(ui: &AppWindow) {
     });
 
     let c = ui.global::<CreateData>();
+    // Seeding right away is on until switched off; nothing made yet.
+    c.set_seed(true);
+    c.set_piece_auto("Auto".into());
+    c.set_done_id(-1);
     c.on_browse_file(|| with_app(|app, ui| app.browse_create(ui, false)));
     c.on_browse_folder(|| with_app(|app, ui| app.browse_create(ui, true)));
     c.on_create(|| with_app(|app, ui| app.pick_torrent_file(ui)));
     c.on_stop(|| with_app(|app, ui| app.stop_create(ui)));
+    c.on_browse_save(|| with_app(|app, ui| app.browse_create_save(ui)));
+    c.on_clear(|| with_app(|app, ui| app.clear_create(ui)));
+    c.on_show_in_folder(|| with_app(|app, _| app.show_created()));
 
     let d = ui.global::<DetailData>();
     d.on_file_pressed(|line, ctrl, shift| {
@@ -652,8 +663,12 @@ impl App {
         }
     }
 
-    /// Back to the list after a torrent was made, ready for the next one.
-    fn finish_create(&mut self, ui: &AppWindow) {
+    /// Start over / Create another: an empty page, ready for the next one. Trackers, Private,
+    /// piece size and seeding stay, since the next torrent often goes to the same place.
+    fn clear_create(&mut self, ui: &AppWindow) {
+        if self.create.task.is_some() {
+            return;
+        }
         let c = ui.global::<CreateData>();
         for set in [
             CreateData::set_source,
@@ -662,17 +677,22 @@ impl App {
             CreateData::set_name,
             CreateData::set_comment,
             CreateData::set_hint,
+            CreateData::set_save_dir,
+            CreateData::set_done_file,
+            CreateData::set_done_note,
+            CreateData::set_magnet,
         ] {
             set(&c, SharedString::new());
         }
-        c.set_private(false);
-        c.set_piece_size(0);
-        c.set_seed(true);
+        c.set_hint_is_error(false);
         c.set_piece_auto("Auto".into());
-        if ui.get_view() == 2 {
-            ui.set_view(0);
-            ui.invoke_focus_list();
-        }
+        c.set_bytes(0.0);
+        c.set_files(ModelRc::default());
+        c.set_file_count(0);
+        c.set_done(false);
+        c.set_done_id(-1);
+        self.create.done_path = None;
+        self.create.done_hash = None;
     }
 
     /// Stop reading the files; the page keeps what was filled in.
@@ -688,14 +708,22 @@ impl App {
         if c.get_busy() {
             return;
         }
+        if c.get_done() {
+            self.clear_create(ui);
+        }
         let is_folder = path.is_dir();
-        let (files, bytes) = count_files(&path);
+        let files = list_files(&path);
+        let bytes: u64 = files.iter().map(|f| f.1).sum();
         let title = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let count = if is_folder {
-            format!("{} {} · ", files, if files == 1 { "file" } else { "files" })
+            format!(
+                "{} {} · ",
+                files.len(),
+                if files.len() == 1 { "file" } else { "files" }
+            )
         } else {
             String::new()
         };
@@ -708,7 +736,30 @@ impl App {
             path.display()
         ));
         c.set_name(title);
+        c.set_bytes(bytes as f64);
         c.set_piece_auto(format!("Auto · {}", piece_label(auto_piece_length(bytes))));
+        c.set_file_count(files.len() as i32);
+        let biggest = files.first().map_or(1, |f| f.1.max(1));
+        let rows: Vec<CreateFile> = if is_folder {
+            files
+                .iter()
+                .take(MAX_LISTED)
+                .map(|(p, len)| CreateFile {
+                    path: p.clone(),
+                    size: format::size(*len),
+                    share: (*len as f64 / biggest as f64) as f32,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        c.set_files(ModelRc::new(VecModel::from(rows)));
+        // The .torrent goes next to what is shared, unless another folder is picked.
+        c.set_save_dir(
+            path.parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+        );
         c.set_hint(SharedString::new());
         c.set_hint_is_error(false);
     }
@@ -739,38 +790,63 @@ impl App {
         });
     }
 
-    /// Create pressed: ask where the .torrent file goes, then make it.
-    fn pick_torrent_file(&mut self, ui: &AppWindow) {
+    /// Change… beside "Save the .torrent to".
+    fn browse_create_save(&mut self, ui: &AppWindow) {
         if self.native_dialog_open {
             return;
         }
-        let c = ui.global::<CreateData>();
-        let source = PathBuf::from(c.get_source().trim());
-        if !source.exists() {
-            c.set_hint("That file or folder doesn't exist.".into());
-            c.set_hint_is_error(true);
-            return;
-        }
-        let name = source
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "new".into());
-        let dir = source.parent().map(Path::to_owned).unwrap_or_default();
+        let start = PathBuf::from(ui.global::<CreateData>().get_save_dir().as_str());
         self.native_dialog_open = true;
         std::thread::spawn(move || {
-            let picked = rfd::FileDialog::new()
-                .set_title("Save the .torrent file")
-                .add_filter("Torrent files", &["torrent"])
-                .set_directory(dir)
-                .set_file_name(format!("{name}.torrent"))
-                .save_file();
+            let mut d = rfd::FileDialog::new().set_title("Save the .torrent file in");
+            if start.is_dir() {
+                d = d.set_directory(start);
+            }
+            let picked = d.pick_folder();
             with_app_later(move |app, ui| {
                 app.native_dialog_open = false;
-                if let Some(to) = picked {
-                    app.start_create(ui, source, to);
+                if let Some(p) = picked {
+                    ui.global::<CreateData>()
+                        .set_save_dir(p.display().to_string());
                 }
             });
         });
+    }
+
+    /// Create pressed: the .torrent goes in the chosen folder, named after the torrent.
+    fn pick_torrent_file(&mut self, ui: &AppWindow) {
+        let c = ui.global::<CreateData>();
+        if c.get_busy() {
+            return;
+        }
+        let source = PathBuf::from(c.get_source().trim());
+        if !source.exists() {
+            c.set_hint("That file or folder doesn't exist any more.".into());
+            c.set_hint_is_error(true);
+            return;
+        }
+        let dir_text = c.get_save_dir().trim().to_owned();
+        let dir = if dir_text.is_empty() {
+            source.parent().map(Path::to_owned).unwrap_or_default()
+        } else {
+            PathBuf::from(dir_text)
+        };
+        if !dir.is_dir() {
+            c.set_hint(format!("The folder {} doesn't exist.", dir.display()));
+            c.set_hint_is_error(true);
+            return;
+        }
+        let name = c.get_name().trim().to_owned();
+        let base = if c.get_is_folder() && !name.is_empty() {
+            name
+        } else {
+            source
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "new".into())
+        };
+        let to = free_torrent_path(&dir, &safe_file_name(&base));
+        self.start_create(ui, source, to);
     }
 
     fn start_create(&mut self, ui: &AppWindow, source: PathBuf, mut save_to: PathBuf) {
@@ -785,9 +861,7 @@ impl App {
             .filter(|l| !l.is_empty())
             .map(str::to_owned)
             .collect();
-        if let Some(bad) = trackers.iter().find(|t| {
-            !(t.starts_with("udp://") || t.starts_with("http://") || t.starts_with("https://"))
-        }) {
+        if let Some(bad) = trackers.iter().find(|t| !is_tracker(t)) {
             c.set_hint(format!(
                 "Not a tracker address: {bad}. It starts with udp://, http:// or https://."
             ));
@@ -798,7 +872,7 @@ impl App {
         let name = c.get_name().trim().to_owned();
         let req = CreateRequest {
             path: source.clone(),
-            trackers,
+            trackers: trackers.clone(),
             private: c.get_private(),
             comment: (!comment.is_empty()).then_some(comment),
             // A single file is seeded under its own name, so only a folder's can change.
@@ -814,15 +888,19 @@ impl App {
             seed: c.get_seed(),
         };
         let seed = req.seed;
+        let piece = req.piece_length.unwrap_or(1 << 20);
         self.create.generation += 1;
         let generation = self.create.generation;
         self.create.progress = Arc::new(AtomicU64::new(0));
         self.create.total = folder_size(&source);
         self.create.started = Some(std::time::Instant::now());
+        c.set_hint(SharedString::new());
+        c.set_hint_is_error(false);
         c.set_busy(true);
         c.set_progress(0.0);
         c.set_progress_label(format!("0 B of {}", format::size(self.create.total)));
         c.set_eta(SharedString::new());
+        let total = self.create.total;
         self.create.task = Some(self.engine().create_torrent(
             req,
             self.create.progress.clone(),
@@ -836,19 +914,7 @@ impl App {
                     c.set_busy(false);
                     match result {
                         Ok(path) => {
-                            let file = path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_default();
-                            app.finish_create(ui);
-                            app.notice(
-                                ui,
-                                if seed {
-                                    format!("Saved {file} and started seeding it.")
-                                } else {
-                                    format!("Saved {file}.")
-                                },
-                            );
+                            app.create_done(ui, &path, &trackers, seed, total, piece);
                             after(Duration::from_millis(250), |app, ui| app.refresh(ui));
                         }
                         Err(e) => {
@@ -863,6 +929,87 @@ impl App {
             },
         ));
         self.tick_create(ui, generation);
+    }
+
+    /// The torrent is made: the page shows where it went, its magnet link and what's next.
+    fn create_done(
+        &mut self,
+        ui: &AppWindow,
+        path: &Path,
+        trackers: &[String],
+        seed: bool,
+        total: u64,
+        piece: u32,
+    ) {
+        let c = ui.global::<CreateData>();
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let dir = path
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let summary = std::fs::read(path)
+            .ok()
+            .and_then(|b| membrane_core::torrent_summary(&b).ok());
+        let pieces = summary
+            .as_ref()
+            .map_or(total.div_ceil(piece.max(1) as u64), |s| {
+                s.piece_count as u64
+            });
+        let mut note = format!("In {dir}");
+        if seed {
+            note.push_str(" · seeding from the files where they are");
+        }
+        note.push_str(&format!(
+            " · {} pieces of {}",
+            thousands(pieces),
+            piece_label(piece)
+        ));
+        let magnet = summary.as_ref().map_or_else(String::new, |s| {
+            let enc = url_encode;
+            let mut link = format!("magnet:?xt=urn:btih:{}&dn={}", s.info_hash, enc(&s.name));
+            for t in trackers {
+                link.push_str("&tr=");
+                link.push_str(&enc(t));
+            }
+            link
+        });
+        self.create.done_path = Some(path.to_owned());
+        self.create.done_hash = summary.map(|s| s.info_hash);
+        c.set_done_file(file);
+        c.set_done_note(note);
+        c.set_magnet(magnet);
+        c.set_done_id(-1);
+        c.set_done(true);
+        if seed {
+            self.find_created(ui, 0);
+        }
+    }
+
+    /// Looks for the new torrent in the list, for Show in list; it shows up after a moment.
+    fn find_created(&mut self, ui: &AppWindow, tries: u32) {
+        let Some(hash) = self.create.done_hash.clone() else {
+            return;
+        };
+        let c = ui.global::<CreateData>();
+        if !c.get_done() {
+            return;
+        }
+        if let Some(r) = self.local().all().iter().find(|r| r.info_hash == hash) {
+            c.set_done_id(r.id as i32);
+        } else if tries < 20 {
+            after(Duration::from_millis(500), move |app, ui| {
+                app.find_created(ui, tries + 1)
+            });
+        }
+    }
+
+    fn show_created(&mut self) {
+        if let Some(p) = &self.create.done_path {
+            open::reveal(p);
+        }
     }
 
     fn tick_create(&mut self, ui: &AppWindow, generation: u64) {
@@ -897,6 +1044,94 @@ impl App {
     }
 }
 
+/// Files listed under "What to share"; the rest are counted only.
+const MAX_LISTED: usize = 200;
+
+/// Every file in a folder (path inside it, "/" between folders) with its size, biggest
+/// first; a single file is listed by its name.
+fn list_files(path: &Path) -> Vec<(String, u64)> {
+    if path.is_file() {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        return vec![(name, path.metadata().map(|m| m.len()).unwrap_or(0))];
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![path.to_owned()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => stack.push(e.path()),
+                Ok(t) if t.is_file() => {
+                    let p = e.path();
+                    let rel = p
+                        .strip_prefix(path)
+                        .unwrap_or(&p)
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    out.push((rel, e.metadata().map(|m| m.len()).unwrap_or(0)));
+                }
+                _ => {}
+            }
+        }
+    }
+    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    out
+}
+
+/// "name.torrent" in `dir`, or "name (2).torrent" and so on when that is taken.
+fn free_torrent_path(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(format!("{name}.torrent"));
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|n| dir.join(format!("{name} ({n}).torrent")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
+}
+
+/// A tracker address Create accepts: udp://, http:// or https:// and something after it.
+fn is_tracker(t: &str) -> bool {
+    ["udp://", "http://", "https://"]
+        .iter()
+        .any(|s| t.len() > s.len() && t[..s.len()].eq_ignore_ascii_case(s))
+}
+
+/// 1,248 with thousands separated.
+fn thousands(n: u64) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Percent-encodes a magnet link value.
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// The piece size "Auto" picks: about 1,500 pieces, from 256 KiB to 16 MiB.
 fn auto_piece_length(bytes: u64) -> u32 {
     let mut piece: u32 = 256 << 10;
@@ -913,31 +1148,6 @@ fn piece_label(bytes: u32) -> String {
     } else {
         format!("{} KB", bytes >> 10)
     }
-}
-
-/// Files and bytes in a file, or in all files under a folder.
-fn count_files(path: &Path) -> (u64, u64) {
-    if path.is_file() {
-        return (1, path.metadata().map(|m| m.len()).unwrap_or(0));
-    }
-    let (mut files, mut total) = (0, 0);
-    let mut stack = vec![path.to_owned()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            match e.file_type() {
-                Ok(t) if t.is_dir() => stack.push(e.path()),
-                Ok(t) if t.is_file() => {
-                    files += 1;
-                    total += e.metadata().map(|m| m.len()).unwrap_or(0);
-                }
-                _ => {}
-            }
-        }
-    }
-    (files, total)
 }
 
 /// Bytes in a file, or in all files under a folder.
@@ -984,7 +1194,16 @@ fn safe_file_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_file_name;
+    use super::{is_tracker, safe_file_name, url_encode};
+
+    #[test]
+    fn trackers_and_magnet_values() {
+        assert!(is_tracker("udp://tracker.moonforge.example:6969"));
+        assert!(is_tracker("HTTPS://torrent.moonforge.example/announce"));
+        assert!(!is_tracker("tracker.moonforge.example:6969"));
+        assert!(!is_tracker("udp://"));
+        assert_eq!(url_encode("Starfall Field/1"), "Starfall+Field%2F1");
+    }
 
     #[test]
     fn file_names_are_safe() {

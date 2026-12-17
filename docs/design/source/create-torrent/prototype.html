@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Create torrent</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+@font-face{font-family:"Roboto Mono";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/RobotoMono-Regular.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-on:#E4E4E7;--field:#F1F1F3;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--warn:#C2570C;--bad:#DC2626;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-track:#ECECEF;--toggle-off:#D4D4D8;--tile:#DCE6FB;--shine:#FFFFFF99;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;
+  --glass:#F4F4F5B8;--card:#FFFFFF;--warn-bg:#FFF4EC;--ok-bg:#EAF7EF;--bad-bg:#FDECEC;--fav:#E11D48;--folder:#F2B630;
+  --cap-hover:#F1F1F3;--close:#DC2626;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-on:#1F1F23;--field:#1E1E21;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--warn:#F08A4B;--bad:#F87171;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-track:#26262A;--toggle-off:#3A3A40;--tile:#1E2C4C;--shine:#FFFFFF59;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;
+  --glass:#0B0B0CB3;--card:#1A1A1D;--warn-bg:#2A1A10;--ok-bg:#112A1B;--bad-bg:#2C1414;--fav:#FB7185;--folder:#E0A82A;
+  --cap-hover:#26262A;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit;background:none;border:0;padding:0}
+button{cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+/* prototype controls (not part of the app) */
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:700px;text-align:center;line-height:1.5}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:var(--wh,760px);margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative}
+
+/* sidebar, as built */
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.brand img{width:22px;height:22px;object-fit:contain}
+.brand .on-dark{display:none}[data-theme="dark"] .brand .on-dark{display:block}[data-theme="dark"] .brand .on-light{display:none}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.nav .fav svg{color:var(--fav)}
+.side h6{margin:14px 10px 6px;font:400 12px "Funnel Sans";color:var(--ink-faint)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats>span:nth-child(odd){color:var(--ink-dim)}.stats>span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}
+
+/* main area with glass top and bottom bars */
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.scroll{position:absolute;inset:0;overflow:auto;padding:52px 0 56px}
+.scroll::-webkit-scrollbar{width:10px}.scroll::-webkit-scrollbar-track{background:none;margin:52px 0 56px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.top{position:absolute;left:0;right:0;top:0;height:52px;z-index:3;display:flex;align-items:center;gap:10px;padding:0 12px 0 22px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4);border-bottom:1px solid var(--line)}
+.top h1{margin:0;font:500 15px "Funnel Sans";display:flex;align-items:center;gap:9px}
+.top h1 svg{color:var(--ink-faint);width:17px;height:17px}
+.top .sub{color:var(--ink-faint);font-size:12.5px;font-weight:400}
+.sp{flex:1}
+.vr{width:1px;height:22px;background:var(--line);margin:0 4px 0 6px;flex:none}
+.caps{display:flex;align-items:center;gap:6px;flex:none}
+.cap{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:var(--ink-dim);background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #0000000F,0 2px 8px #0000000F;cursor:default}
+[data-theme="dark"] .cap{box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #00000066,0 2px 8px #00000066}
+.cap svg{width:14px;height:14px;stroke-width:1.7}
+.cap:hover{background:var(--cap-hover);color:var(--ink)}.cap.x:hover{background:var(--close);color:#fff}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill svg{width:16px;height:16px}
+.pill:hover{background:var(--field)}
+.pill.acc{background:var(--accent);color:#fff;box-shadow:0 1px 2px #0000001a,0 4px 16px color-mix(in srgb,var(--accent) 35%,transparent)}
+.pill.acc:hover{filter:brightness(1.08)}
+.pill.acc:disabled{opacity:.45;cursor:default;filter:none;box-shadow:none}
+.pill.quiet{background:none;box-shadow:none;color:var(--ink-dim);font-weight:400}.pill.quiet:hover{background:var(--field);color:var(--ink)}
+
+.bot{position:absolute;left:0;right:0;bottom:0;height:56px;z-index:3;display:flex;align-items:center;gap:10px;padding:0 16px 0 22px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4);border-top:1px solid var(--line)}
+.bot .msg{flex:1;min-width:0;display:flex;align-items:center;gap:9px;white-space:nowrap;overflow:hidden;color:var(--ink-dim)}
+.bot .msg b{font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.bot .msg .dim{color:var(--ink-faint)}
+.bot .msg>svg{width:16px;height:16px}
+.bot .msg.ok>svg{color:var(--up)}.bot .msg.bad{color:var(--bad)}.bot .msg.bad>svg{color:var(--bad)}
+.prog{flex:1;min-width:0;display:flex;flex-direction:column;gap:7px;max-width:none;margin-right:18px}
+.prog .l{display:flex;gap:5px;color:var(--ink-dim);font-size:12.5px}.prog .l b{color:var(--ink);font-weight:500}.prog .l .r{margin-left:auto;color:var(--ink-faint)}
+.pbar{height:6px;border-radius:3px;background:var(--bar-track);overflow:hidden;position:relative}
+.pbar i{position:absolute;inset:0 auto 0 0;background:var(--bar-down);border-radius:3px;overflow:hidden}
+.pbar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--shine),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:sweep 2s linear infinite}
+@keyframes sweep{from{background-position:-60% 0}to{background-position:160% 0}}
+@media (prefers-reduced-motion:reduce){.pbar i::after{animation:none;opacity:0}}
+
+/* page column, like Settings */
+.page{max-width:784px;margin:0 auto;padding:22px 32px 40px}
+.sec{margin-top:34px}.sec:first-child{margin-top:4px}
+.sec h3{display:flex;align-items:center;gap:10px;margin:0;padding-bottom:10px;border-bottom:1px solid var(--line);font:500 14px "Funnel Sans"}
+.sec h3>svg{color:var(--ink-faint);width:16px;height:16px;margin-right:-2px}
+.sec h3 span.h{color:var(--ink-faint);font-weight:400;font-size:12.5px}
+.sec h3 .r{margin-left:auto;display:flex;gap:12px;align-items:center}
+.busy .sec{opacity:.55;pointer-events:none}
+.busy .sec.src{opacity:1}
+
+.row{display:flex;align-items:center;gap:16px;min-height:56px;padding:10px 0;border-bottom:1px solid var(--line-soft)}
+.row:last-child{border-bottom:0}
+.row .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row .t b{font-weight:500;font-size:13.5px}
+.row .t small{color:var(--ink-dim);font-size:12.5px}
+.row .c{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.row.top-al{align-items:flex-start}.row.top-al .t{padding-top:6px}
+
+/* controls, as in the gallery */
+.sw{position:relative;flex:none;width:36px;height:20px;border-radius:10px;background:var(--toggle-off);transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 0 2px #00000030;transition:transform .15s}
+.sw.on{background:var(--accent)}.sw.on::after{transform:translateX(16px)}
+.fld{display:flex;align-items:center;gap:8px;width:340px;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.fld input{flex:1;min-width:0;outline:0;font-weight:400}
+.fld input::placeholder{color:var(--ink-faint);font-weight:300}
+.fld svg{width:14px;height:14px;color:var(--ink-faint)}
+.fld:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.fld.lock{background:var(--field);border-color:transparent;color:var(--ink-dim)}
+.choice{display:inline-flex;height:32px;padding:2px;border-radius:8px;background:var(--field)}
+.choice button{display:inline-flex;align-items:center;gap:6px;padding:0 11px;border-radius:6px;color:var(--ink-dim);font-weight:400;border:1px solid transparent;white-space:nowrap}
+.choice button svg{width:14px;height:14px}
+.choice button.on{background:var(--surface);color:var(--ink);font-weight:500;border-color:var(--line);box-shadow:0 1px 2px #0000000d}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 13px 0 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-weight:400;white-space:nowrap}
+.btn svg{width:15px;height:15px}
+.btn:hover{background:var(--field)}
+.chip{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border-radius:8px;background:var(--field);font-weight:400;white-space:nowrap;max-width:300px;overflow:hidden;text-overflow:ellipsis}
+.fold{width:18px;height:18px;flex:none}
+.fold path{fill:var(--folder);stroke:var(--folder)}
+
+/* What to share */
+.drop{margin-top:14px;border:1.5px dashed color-mix(in srgb,var(--ink-faint) 45%,transparent);border-radius:12px;padding:30px 20px 28px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;transition:background .15s,border-color .15s}
+.drop .ic{width:44px;height:44px;border-radius:12px;background:var(--tile);color:var(--accent);display:grid;place-items:center;margin-bottom:6px}
+.drop .ic svg{width:22px;height:22px}
+.drop b{font-weight:500;font-size:14px}
+.drop small{color:var(--ink-dim);font-size:12.5px}
+.drop .acts{display:flex;gap:10px;margin-top:12px}
+.drop.over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.drop.over .ic{background:var(--accent);color:#fff}
+
+.picked{display:flex;align-items:center;gap:14px;padding:16px 0 14px}
+.picked .big{width:44px;height:44px;border-radius:12px;background:var(--field);display:grid;place-items:center;flex:none}
+.picked .big svg{width:24px;height:24px}
+.picked .big.file{color:var(--ink-dim)}
+.picked .t{flex:1;min-width:0}
+.picked .t b{display:block;font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.picked .t small{display:block;color:var(--ink-dim);font-size:12.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.picked .t small span{color:var(--ink-faint)}
+
+.files{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.files .f{display:flex;align-items:center;gap:10px;height:32px;padding:0 14px;border-bottom:1px solid var(--line-soft);font-size:12.5px}
+.files .f:last-child{border-bottom:0}
+.files .f svg{width:15px;height:15px;color:var(--ink-faint)}
+.files .f .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.files .f .nm span{color:var(--ink-faint);font-weight:300}
+.files .f .sz{color:var(--ink-faint)}
+.files .f .bar{width:80px;height:4px;border-radius:2px;background:var(--bar-track);overflow:hidden}
+.files .f .bar i{display:block;height:100%;background:color-mix(in srgb,var(--ink-faint) 55%,transparent);border-radius:2px}
+.files .more{display:flex;align-items:center;gap:6px;height:32px;padding:0 14px;color:var(--accent);font-weight:400;font-size:12.5px;width:100%}
+.files .more svg{width:14px;height:14px}
+
+/* pieces: same stripes as the Info pieces bar, here filling up while reading */
+.pcs{display:flex;gap:2px;margin-top:2px}
+
+/* trackers */
+.trk{width:100%;margin-top:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.trk:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.trk .ln{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px 0 12px;border-bottom:1px solid var(--line-soft);font-size:13px;font-weight:400}
+.trk .ln .g{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;flex:none;background:var(--field);color:var(--ink-faint)}
+.trk .ln .g svg{width:13px;height:13px}
+.trk .ln .u{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trk .ln .x{width:24px;height:24px;border-radius:12px;display:grid;place-items:center;color:var(--ink-faint);opacity:0}
+.trk .ln:hover .x{opacity:1}.trk .ln .x:hover{background:var(--field);color:var(--ink)}
+.trk .ln .x svg{width:13px;height:13px}
+.trk .ln.bad{background:var(--bad-bg)}.trk .ln.bad .g{background:none;color:var(--bad)}.trk .ln.bad .u{color:var(--bad)}
+.trk .add{display:flex;align-items:center;gap:10px;height:38px;padding:0 12px}
+.trk .add svg{width:15px;height:15px;color:var(--accent)}
+.trk .add input{flex:1;outline:0;font-weight:400}
+.trk .add input::placeholder{font-weight:300;color:var(--ink-faint)}
+.trk .add kbd{font:400 11.5px "Funnel Sans";color:var(--ink-faint);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+.note{display:flex;align-items:center;gap:7px;margin-top:9px;color:var(--ink-faint);font-size:12.5px}
+.note svg{width:14px;height:14px}
+.note.bad{color:var(--bad)}
+.note.warn{color:var(--warn)}
+.lnk{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-weight:400;font-size:12.5px}
+.lnk:hover{text-decoration:underline}
+.lnk svg{width:14px;height:14px}
+
+/* done */
+.done{display:flex;align-items:center;gap:14px;margin:4px 0 6px;padding:14px 16px;border-radius:12px;background:var(--ok-bg)}
+.done .ok{width:36px;height:36px;border-radius:18px;background:var(--up);color:#fff;display:grid;place-items:center;flex:none}
+.done .ok svg{width:18px;height:18px;stroke-width:2.2}
+.done .t{flex:1;min-width:0}.done .t b{display:block;font-weight:500;font-size:14px}.done .t small{color:var(--ink-dim);font-size:12.5px}
+.mag{display:flex;align-items:center;gap:10px;margin-top:10px;height:36px;padding:0 6px 0 12px;border-radius:9px;background:var(--field);font:400 12px "Roboto Mono",monospace;color:var(--ink-dim)}
+.mag svg{width:14px;height:14px;color:var(--ink-faint)}
+.mag span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mag .btn{height:26px;font-family:"Funnel Sans";font-size:12.5px;color:var(--ink);padding:0 10px 0 8px}
+.mag .btn svg{color:var(--ink-dim);width:13px;height:13px}
+</style></head><body>
+<div class="picker">
+  <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+  <div class="seg" id="st"><button data-s="empty">Nothing yet</button><button data-s="drag">Dragging</button><button data-s="folder" class="on">A folder</button><button data-s="file">One file</button><button data-s="bad">Bad tracker</button><button data-s="busy">Creating</button><button data-s="done">Done</button></div>
+  <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+<div class="win" id="win"></div>
+<script>
+// Paths from crates/membrane-app/ui/src/lib/icons.ts, unchanged.
+const P={"play":"M8 5.5v13l10.5-6.5z","pause":"M8.5 5.5v13M15.5 5.5v13","trash":"M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7","search":"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5","plus":"M12 5v14M5 12h14","close":"M6 6l12 12M18 6L6 18","window-min":"M6 12h12","window-max":"M6.5 6.5h11v11h-11z","folder":"M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z","file":"M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5","chart":"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3","file-plus":"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6","download":"M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3","upload":"M12 15V4.5M7.5 9L12 4.5 16.5 9M4.5 14.5v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4","link":"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1","check":"M5.5 12.5l4.5 4.5 8.5-9.5","chevron-down":"M6 9.5l6 6 6-6","chevron-up":"M6 14.5l6-6 6 6","heart":"M12 20.5L4.4 12.8a4.6 4.6 0 0 1 7.6-5.6a4.6 4.6 0 0 1 7.6 5.6z","arrow-up-long":"M12 19V5M6.5 10.5L12 5l5.5 5.5","arrow-down-long":"M12 5v14M6.5 13.5L12 19l5.5-5.5","arrow-right-long":"M5 12h14M13.5 6.5L19 12l-5.5 5.5","open":"M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10","globe":"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9","gear":"M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6","list":"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01","alert":"M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z","copy":"M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9","refresh":"M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4","lock":"M6.5 11h11v9h-11zM9 11V8a3 3 0 0 1 6 0v3","info":"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01","undo":"M9 7.5L4.5 12 9 16.5M4.5 12H15a4.5 4.5 0 0 0 0-9h-2","clock":"M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4.5l3 2","edit":"M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4","bolt":"M13 2.5L4.5 13.5H12l-1 8 8.5-11H12z"};
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+const fold=(s=18)=>`<svg class="i fold" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P.folder}"/></svg>`;
+
+// ---- made-up data ----
+const FOLDER={name:"Starfall Field Recordings",dir:"D:\\Music",bytes:1.84e9,files:[
+ ["Tidepool at dawn.flac",412e6],["Lighthouse rain, 40 min.flac",388e6],["Gulls over Moonforge pier.flac",241e6],
+ ["Night ferry engine room.flac",198e6],["Shingle beach, slow waves.flac",176e6],["notes/recording log.pdf",2.1e6]],count:24};
+const FILE={name:"Mirelle Open Dataset v4.tar",dir:"D:\\Datasets",bytes:4.21e9};
+const TRK0=["udp://tracker.moonforge.example:6969/announce","https://torrent.moonforge.example/announce"];
+const S={t:"light",s:"folder",h:760,piece:0,priv:false,seed:true,showAll:false,trk:[...TRK0],dirFav:false};
+
+const fmt=b=>b>=1e12?(b/1e12).toFixed(2)+" TB":b>=1e9?(b/1e9).toFixed(1)+" GB":b>=1e6?Math.round(b/1e6)+" MB":Math.round(b/1e3)+" KB";
+const SIZES=[0,256<<10,1<<20,4<<20,16<<20];
+const plabel=p=>p>=1<<20?(p>>20)+" MB":(p>>10)+" KB";
+function auto(bytes){let p=256<<10;while(p<(16<<20)&&bytes/p>1500)p*=2;return p}
+const num=n=>n.toLocaleString("en-US");
+
+const WHAT={
+ empty:"<b>Nothing picked yet.</b> Create torrent opens in the main area like Statistics, with the sidebar entry lit. The drop area takes a file or a folder dropped anywhere on the page; the two pills open the system pickers. Create waits in the bottom bar.",
+ drag:"<b>Dragging a folder over the window.</b> The whole page takes the drop; the drop area lights up in the accent colour.",
+ folder:"<b>A folder picked.</b> Its name, size and where it is, with Change. The biggest files are listed so you can see what goes in (Show all lists the rest). The name is editable for a folder. Piece size is Auto by default and says what it picked; the other sizes are one click. Trackers are one per line, each checked as you type. The .torrent goes next to the shared folder unless you change it, so Create no longer asks where to save.",
+ file:"<b>One file.</b> A single file keeps its own name (peers see the file name), so Name is locked with a short reason. Private is on here and there are no trackers yet, so a warning says nobody could find it.",
+ bad:"<b>A line that isn't a tracker.</b> The line turns red where it is, the note under the list says why, and the bottom bar says what stops Create.",
+ busy:"<b>Creating.</b> Reading the files to hash every piece. The bottom bar shows how far and about how long is left, with Stop. The form fades and can't change until it ends or is stopped (stopping keeps what was filled in).",
+ done:"<b>Done.</b> A green card at the top says where the .torrent was saved and that it is seeding, with its magnet link and Copy. The bottom bar offers Show in folder, Show in list (opens the torrent's Info) and Create another, which empties the page."
+};
+
+function side(){
+ const st=[["list","All",42],["arrow-down-long","Downloading",3],["arrow-up-long","Seeding",31],["pause","Paused",6],["check","Finished",33]];
+ return `<aside class="side"><div class="brand"><img class="on-light" src="../../../../crates/membrane-app/ui/src/assets/logo-dark-ink.png" alt=""><img class="on-dark" src="../../../../crates/membrane-app/ui/src/assets/logo-light-ink.png" alt="">Membrane</div>
+ <div class="nav">${st.map(([i,l,n])=>`<button>${ic(i)}${l}<span class="n">${n}</span></button>`).join("")}</div>
+ <h6>Folders</h6><div class="nav">${[["Downloads",20],["Datasets",8],["Music",5]].map(([l,n])=>`<button><span class="fav">${ic("heart")}</span>${l}<span class="n">${n}</span></button>`).join("")}</div>
+ <div class="div"></div>
+ <div class="nav"><button class="on">${ic("file-plus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
+ <div class="grow"></div>
+ <div class="stats"><span>Download</span><span class="d">8.4 MB/s</span><span>Upload</span><span class="u">320 KB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>412 GB <span style="color:var(--ink-faint);font-weight:300">of 2 TB</span></span></div>
+ <div class="nav"><button>${ic("gear")}Settings</button></div></aside>`;
+}
+
+function source(){
+ const s=S.s;
+ if(s==="empty"||s==="drag") return `<div class="drop${s==="drag"?" over":""}"><div class="ic">${ic(s==="drag"?"download":"upload")}</div>
+   <b>${s==="drag"?"Drop to share Starfall Field Recordings":"Drop a file or folder here"}</b>
+   <small>${s==="drag"?"24 files · 1.8 GB":"Everything inside a folder goes into one torrent"}</small>
+   ${s==="drag"?"":`<div class="acts"><button class="pill">${ic("file")}Choose file…</button><button class="pill">${ic("folder")}Choose folder…</button></div>`}</div>`;
+ if(s==="file") return `<div class="picked"><div class="big file">${ic("file",24)}</div><div class="t"><b>${FILE.name}</b><small>${fmt(FILE.bytes)} <span>·</span> ${FILE.dir}</small></div>
+   <button class="btn">${ic("refresh")}Change…</button></div>`;
+ const list=S.showAll?FOLDER.files:FOLDER.files.slice(0,4),max=FOLDER.files[0][1];
+ return `<div class="picked"><div class="big">${fold(26)}</div><div class="t"><b>${FOLDER.name}</b><small>${FOLDER.count} files · ${fmt(FOLDER.bytes)} <span>·</span> ${FOLDER.dir}\\${FOLDER.name}</small></div>
+   ${S.s==="busy"||S.s==="done"?"":`<button class="btn">${ic("refresh")}Change…</button>`}</div>
+   <div class="files">${list.map(([n,b])=>{const k=n.lastIndexOf("/");return `<div class="f">${ic("file")}<span class="nm">${k>0?`<span>${n.slice(0,k+1)}</span>${n.slice(k+1)}`:n}</span><span class="bar"><i style="width:${Math.max(3,b/max*100)}%"></i></span><span class="sz">${fmt(b)}</span></div>`}).join("")}
+   <button class="more" data-a="all">${ic(S.showAll?"chevron-up":"chevron-down")}${S.showAll?"Show fewer":"Show all 24 files, biggest first"}</button></div>`;
+}
+
+function page(){
+ const s=S.s,none=s==="empty"||s==="drag",one=s==="file";
+ const bytes=one?FILE.bytes:FOLDER.bytes,a=auto(bytes),p=S.piece?SIZES[S.piece]:a,pieces=Math.ceil(bytes/p);
+ const trk=s==="bad"?[TRK0[0],"tracker.moonforge.example:6969",TRK0[1]]:one||none?[]:S.trk;
+ const badAt=trk.findIndex(t=>!/^(udp|https?):\/\//.test(t));
+ const priv=one?true:S.priv;
+ let h="";
+ if(s==="done") h+=`<div class="done"><div class="ok">${ic("check")}</div><div class="t"><b>Saved Starfall Field Recordings.torrent</b><small>In D:\\Music · seeding from the files where they are · ${num(pieces)} pieces of ${plabel(p)}</small>
+   <div class="mag">${ic("link")}<span>magnet:?xt=urn:btih:6f1c0e9a4b2d87e35a90c1f4d2b8e7a3c5f09d12&amp;dn=Starfall+Field+Recordings&amp;tr=udp%3A%2F%2Ftracker.moonforge.example%3A6969</span><button class="btn">${ic("copy")}Copy</button></div></div></div>`;
+ h+=`<div class="sec src"><h3>${ic("upload")}What to share <span class="h">a single file, or a folder with everything inside it</span></h3>${source()}</div>`;
+ if(none) h+=`<div class="sec" style="opacity:.45;pointer-events:none">`; else h+=`<div class="sec">`;
+ h+=`<h3>${ic("info")}About it <span class="h">stored in the .torrent file</span></h3>
+  <div class="row"><div class="t"><b>Name</b><small>${one?"A single file keeps its own name":"Shown to everyone who adds it"}</small></div>
+   <div class="c">${one?`<div class="fld lock">${ic("lock")}<input value="${FILE.name}" disabled></div>`:`<div class="fld">${ic("edit")}<input value="${none?"":FOLDER.name}" placeholder="From the file or folder"></div>`}</div></div>
+  <div class="row"><div class="t"><b>Comment</b><small>Optional, shown in the torrent's Info</small></div>
+   <div class="c"><div class="fld">${ic("edit")}<input value="${s==="folder"||s==="busy"||s==="done"?"Recorded on the coast, spring 2025":""}" placeholder="Optional"></div></div></div>
+  <div class="row"><div class="t"><b>Piece size</b><small>${none?"Auto picks about 1,500 pieces":`${num(pieces)} pieces of ${plabel(p)}${S.piece?"":" · Auto aims for about 1,500"}`}</small></div>
+   <div class="c"><div class="choice">${SIZES.map((z,i)=>`<button data-p="${i}" class="${S.piece===i?"on":""}">${i===0?ic("bolt")+`Auto${none?"":" · "+plabel(a)}`:plabel(z)}</button>`).join("")}</div></div></div></div>`;
+ h+=`<div class="sec"${none?' style="opacity:.45;pointer-events:none"':""}><h3>${ic("globe")}Trackers <span class="h">where peers look for each other</span><span class="r"><button class="lnk">${ic("copy")}Paste</button></span></h3>
+  <div class="trk">${trk.map((t,i)=>`<div class="ln${i===badAt?" bad":""}"><span class="g">${ic(i===badAt?"alert":"globe")}</span><span class="u">${t}</span><button class="x" data-x="${i}" title="Remove">${ic("close")}</button></div>`).join("")}
+   <div class="add">${ic("plus")}<input placeholder="${trk.length?"Add another: udp://, http:// or https://":"Add a tracker: udp://, http:// or https://"}"><kbd>Enter</kbd></div></div>
+  ${badAt>=0?`<div class="note bad">${ic("alert")}Line ${badAt+1} isn't a tracker address. It starts with udp://, http:// or https://.</div>`
+   :priv&&!trk.length?`<div class="note warn">${ic("alert")}A private torrent with no tracker can't be found by anyone. Add one, or turn Private off.</div>`
+   :`<div class="note">${ic("info")}${trk.length?`${trk.length} ${trk.length===1?"tracker":"trackers"}, tried in this order.`:""} No trackers is fine too: peers still find it through DHT.</div>`}
+  <div class="row" style="margin-top:6px"><div class="t"><b>Private</b><small>Only the trackers above; no DHT, peer exchange or local discovery</small></div><div class="c">${priv?`<span style="color:var(--ink-faint)">${ic("lock",15)}</span>`:""}<span class="sw${priv?" on":""}" data-a="priv"></span></div></div></div>`;
+ h+=`<div class="sec"${none?' style="opacity:.45;pointer-events:none"':""}><h3>${ic("play")}After creating</h3>
+  <div class="row"><div class="t"><b>Save the .torrent to</b><small>Next to what you share, unless you pick another folder</small></div>
+   <div class="c"><span class="chip">${fold(16)}${one?FILE.dir:FOLDER.dir}</span><button class="btn">${ic("open")}Change…</button></div></div>
+  <div class="row"><div class="t"><b>Start seeding right away</b><small>Adds it to your list from the files where they are</small></div><div class="c"><span class="sw${S.seed?" on":""}" data-a="seed"></span></div></div></div>`;
+ return h;
+}
+
+function bottom(){
+ const s=S.s;
+ if(s==="empty"||s==="drag") return `<div class="msg">${ic("info")}<span>Pick a file or folder first</span></div><button class="pill acc" disabled>${ic("file-plus")}Create torrent</button>`;
+ if(s==="bad") return `<div class="msg bad">${ic("alert")}<span>Fix tracker line 2 to create it</span></div><button class="pill quiet">${ic("undo")}Start over</button><button class="pill acc" disabled>${ic("file-plus")}Create torrent</button>`;
+ if(s==="busy") return `<div class="prog"><div class="l"><span>Reading pieces</span><b>1.1 GB</b><span>of 1.8 GB</span><span class="r">${ic("clock",13).replace('class="i"','class="i" style="display:inline;vertical-align:-2px;width:13px;height:13px"')} about 20 s left</span></div><div class="pbar"><i style="width:61%"></i></div></div><div class="sp"></div><button class="pill">${ic("close")}Stop</button>`;
+ if(s==="done") return `<div class="msg ok">${ic("check")}<b>Starfall Field Recordings.torrent</b><span class="dim">seeding · 1.8 GB</span></div>
+   <button class="pill">${ic("folder")}Show in folder</button><button class="pill">${ic("list")}Show in list</button><button class="pill acc">${ic("plus")}Create another</button>`;
+ const one=s==="file",bytes=one?FILE.bytes:FOLDER.bytes,p=S.piece?SIZES[S.piece]:auto(bytes);
+ const nm=one?FILE.name:FOLDER.name;
+ return `<div class="msg">${ic("file")}<b>${nm}.torrent</b><span class="dim">${fmt(bytes)} · ${num(Math.ceil(bytes/p))} pieces · ${one?"private, no trackers":S.trk.length+" trackers"}</span></div>
+  <button class="pill quiet">${ic("undo")}Start over</button><button class="pill acc">${ic("file-plus")}Create torrent</button>`;
+}
+
+function render(){
+ document.documentElement.dataset.theme=S.t;
+ document.getElementById("win").style.setProperty("--wh",S.h+"px");
+ document.getElementById("what").innerHTML=WHAT[S.s];
+ document.getElementById("win").innerHTML=side()+`<div class="main"><div class="scroll"><div class="page${S.s==="busy"?" busy":""}">${page()}</div></div>
+  <div class="top"><h1>${ic("file-plus")}Create torrent</h1><div class="sp"></div><span class="vr"></span>
+   <div class="caps"><button class="cap" title="Minimize">${ic("window-min",14)}</button><button class="cap" title="Maximize">${ic("window-max",14)}</button><button class="cap x" title="Close">${ic("close",14)}</button></div></div>
+  <div class="bot">${bottom()}</div></div>`;
+}
+function seg(id,key,attr,f){document.getElementById(id).onclick=e=>{const b=e.target.closest("button");if(!b)return;
+ for(const x of document.querySelectorAll(`#${id} button`))x.classList.toggle("on",x===b);S[key]=f?f(b.dataset[attr]):b.dataset[attr];
+ if(key==="s"){S.showAll=false;S.trk=[...TRK0]}render()}}
+seg("thm","t","t");seg("st","s","s");seg("wh","h","h",Number);
+document.getElementById("win").onclick=e=>{const t=e.target.closest("[data-p],[data-a],[data-x]");if(!t)return;
+ if(t.dataset.p)S.piece=+t.dataset.p;
+ if(t.dataset.a==="priv")S.priv=!S.priv;
+ if(t.dataset.a==="seed")S.seed=!S.seed;
+ if(t.dataset.a==="all")S.showAll=!S.showAll;
+ if(t.dataset.x)S.trk.splice(+t.dataset.x,1);
+ render()};
+document.getElementById("win").onkeydown=e=>{const i=e.target.closest(".trk .add input");if(!i||e.key!=="Enter"||!i.value.trim())return;
+ S.trk.push(i.value.trim());render();document.querySelector(".trk .add input").focus()};
+render();
+</script>
+</body></html>

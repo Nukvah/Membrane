@@ -13,7 +13,7 @@ it first (with `source/`) and get it approved.
 | Trackers page | clickable source in [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html) |
 | Add torrent | floating window in [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html) (approved and built Dec 2026; the `add-torrent*` mockups are the old dialog) |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
-| Create torrent | `create-torrent`, `create-torrent-empty` |
+| Create torrent | page in the main area in [`source/create-torrent/prototype.html`](source/create-torrent/prototype.html) (approved and built Dec 2026; the `create-torrent*` mockups are the old page) |
 | Settings | every page, Quick speed limits and Free space in [`source/settings-page/prototype.html`](source/settings-page/prototype.html) (approved and built Dec 2026; the `settings-*` mockups are the old pages) |
 | Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (approved Dec 2026; the old `statistics*` mockups predate the main window style) |
 | Window buttons | circles approved and built Dec 2026; circles and rounded squares side by side in [`source/window-buttons/prototype.html`](source/window-buttons/prototype.html) |
@@ -116,6 +116,18 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
+- **Create torrent** (approved Dec 2026, [`source/create-torrent/prototype.html`](source/create-torrent/prototype.html))
+  replaces the main area like Statistics (the sidebar entry lit), flat sections like Settings
+  in a 784 px column. What to share: a drop area (a drop anywhere on the window counts) with
+  Choose file and Choose folder; once picked, its name, size and path with Change, and the
+  biggest files with Show all. About it: Name (locked for a single file, which keeps its own
+  name), Comment, Piece size (Auto says what it picked and how many pieces). Trackers: one per
+  row, checked as typed, a bad one red and blocking Create; a pasted list adds one per line;
+  Private, with a warning when it has no tracker. After creating: the .torrent goes next to
+  what is shared unless another folder is picked (no save dialog), Start seeding right away.
+  The glass bottom bar shows the summary, Start over and Create torrent; then the progress,
+  time left and Stop (the form fades); then a green card with the magnet link and Copy, and
+  Show in folder, Show in list (opens its Info) and Create another.
 - **Swarm map** (approved Dec 2026,
   [`source/peers-swarm/prototype.html`](source/peers-swarm/prototype.html); first drawn as a page
   of its own in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html)): a dock
