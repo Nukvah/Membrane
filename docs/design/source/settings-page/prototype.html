@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<title>Membrane: Settings, Speed &amp; data</title>
+<title>Membrane: Settings</title>
 <style>
 @font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
 @font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
@@ -140,10 +140,51 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .later{height:100%;display:grid;place-items:center;text-align:center;color:var(--ink-dim)}
 .later svg{width:28px;height:28px;margin:0 auto 10px;color:var(--ink-faint)}
 .later small{display:block;color:var(--ink-faint);margin-top:4px}
+
+/* General: favourite folders, a list like Add torrent's */
+:root,[data-theme="light"]{--fav:#E11D48;--fav-fill:#FDE2E7;--bar-paused:#B8BAC0;--ok-bg:#E8F6EE;--row-hover:#F7F7F8}
+[data-theme="dark"]{--fav:#FB7185;--fav-fill:#4C1D2A;--bar-paused:#55555D;--ok-bg:#12261A;--row-hover:#161618}
+.sec h3 .fav{color:var(--fav)}.sec h3 .fav svg{fill:var(--fav-fill);color:var(--fav)}
+.folderbox{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border-radius:8px;background:var(--field);font-weight:400;max-width:300px}
+.folderbox span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fi{width:18px;height:18px;flex:none}
+.flist{margin:2px 0 8px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);overflow:hidden;padding:4px}
+.frow{display:flex;align-items:center;gap:10px;height:40px;padding:0 6px 0 12px;border-radius:7px}
+.frow:hover{background:var(--row-hover)}
+.frow .fn{width:120px;flex:none;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frow .fp{flex:1;min-width:0;color:var(--ink-faint);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frow .fb{display:block;width:64px;height:3px;border-radius:2px;background:var(--bar-track);overflow:hidden;flex:none}.frow .fb i{display:block;height:100%;background:var(--bar-paused)}
+.frow .ff{width:84px;text-align:right;color:var(--ink-faint);font-size:12.5px}
+.frow .def{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:11px;background:var(--tile);color:var(--accent);font-size:11.5px;font-weight:500;flex:none}
+.frow .def svg{width:12px;height:12px}
+.frow .slot{width:112px;display:flex;justify-content:flex-end;flex:none}
+.frow .mk{opacity:0;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px 0 7px;border-radius:13px;color:var(--ink-faint);font-size:12px;font-weight:400;flex:none}
+.frow:hover .mk{opacity:1}.frow .mk:hover{background:var(--field);color:var(--ink)}
+.frow .mk svg{width:13px;height:13px}
+.hrt{width:28px;height:28px;display:grid;place-items:center;border-radius:14px;color:var(--fav);flex:none}
+.hrt svg{fill:var(--fav);width:16px;height:16px;transition:transform .15s}.hrt:hover{background:var(--field)}.hrt:hover svg{transform:scale(1.12)}
+.frow.add{color:var(--accent);font-weight:400}.frow.add .pi{width:18px;display:grid;place-items:center}
+.frow.add small{color:var(--ink-faint);font-size:12.5px;margin-left:auto;padding-right:8px}
+.chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px 0 8px;border-radius:12px;font-size:12px;font-weight:500;white-space:nowrap}
+.chip svg{width:13px;height:13px}
+.chip.ok{background:var(--ok-bg);color:var(--up)}.chip.bad{background:var(--warn-bg);color:var(--warn)}
+.btn.acc{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}.btn.acc:hover{filter:brightness(1.08);background:var(--accent)}
+.themes{display:flex;gap:12px}
+.th{display:flex;flex-direction:column;align-items:center;gap:7px;font-weight:400;color:var(--ink-dim)}
+.th .pv{width:92px;height:58px;border-radius:8px;overflow:hidden;display:flex;border:1px solid var(--line);position:relative}
+.th.on{color:var(--ink);font-weight:500}.th.on .pv{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.pv .s{width:26px;padding:7px 4px;display:flex;flex-direction:column;gap:4px}.pv .s i{height:3px;border-radius:2px}
+.pv .m{flex:1;padding:8px 7px;display:flex;flex-direction:column;gap:6px}.pv .m i{height:3px;border-radius:2px;display:block}
+.pv .m i.b{height:4px}
+.th .lb{display:flex;align-items:center;gap:6px}.th .lb .radio{width:14px;height:14px;border-radius:7px;box-shadow:inset 0 0 0 1.5px var(--ink-faint)}
+.th.on .lb .radio{box-shadow:inset 0 0 0 4.5px var(--accent)}
+.restart{display:flex;align-items:center;gap:10px;margin:2px 0 6px;padding:9px 10px 9px 14px;border-radius:10px;background:var(--tile)}
+.restart>svg{color:var(--accent)}.restart .t{flex:1;font-weight:400}
 </style></head><body>
 <div class="picker">
   <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
-  <div class="seg" id="st"><button data-s="on" class="on">Data cap on</button><button data-s="hit">Cap reached</button><button data-s="off">No data cap</button></div>
+  <div class="seg" id="pg"><button data-pg="speed" class="on">Speed &amp; data</button><button data-pg="general">General</button></div>
+  <div class="seg" id="st"></div>
   <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
 </div>
 <div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
@@ -166,10 +207,19 @@ const P={
  people:"M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8",
  clock:"M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4.5l3 2",
  undo:"M9 7.5L4.5 12 9 16.5M4.5 12H15a4.5 4.5 0 0 0 0-9h-2",
+ folder:"M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
+ heart:"M12 19.5s-7.5-4.4-7.5-10a4.2 4.2 0 0 1 7.5-2.6a4.2 4.2 0 0 1 7.5 2.6c0 5.6-7.5 10-7.5 10z",
+ plus:"M12 5v14M5 12h14",open:"M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10",globe:"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9",
+ upload:"M12 15V4.5M7.5 9L12 4.5 16.5 9M4.5 14.5v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4",trash:"M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7",
+ lock:"M6.5 11h11v9h-11zM9 11V8a3 3 0 0 1 6 0v3",shield:"M12 3.5l7 2.8v5.2c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6.3z",moon:"M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z",
+ refresh:"M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4",link:"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",dash:"M7 12h10",
  chd:"M6 9.5l6 6 6-6",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5"};
 const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
 
-const S={t:"light",s:"on",h:760,page:"speed",
+const FAV=[{n:"Downloads",p:"D:\\Downloads",free:212,disk:931,def:1},{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212,disk:931},{n:"OS images",p:"D:\\Downloads\\OS images",free:212,disk:931},{n:"Audio",p:"E:\\Media\\Audio",free:18,disk:465},{n:"Video",p:"F:\\Video",free:1210,disk:3726}];
+const FOLDER=`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`;
+const tb=g=>g>=1000?(g/1000).toFixed(2)+" TB":g+" GB";
+const S={t:"light",s:"on",g:"ok",fav:FAV.map(f=>({...f})),sep:false,startNow:true,prealloc:false,upnp:true,disc:true,enc:1,then:0,login:false,tray:true,notify:true,theme:2,size:0,h:760,page:"speed",
  cap:true,capV:"2",capU:"TB",act:0,countUp:true,
  dOn:true,dV:25,uOn:true,uV:5,
  sch:true,days:[1,1,1,1,1,0,0],
@@ -178,12 +228,17 @@ const WHAT={
  on:"<b>Speed &amp; data, data cap on.</b> The first Settings page. The cap's use this month sits at the top in the same colours as Statistics (striped = where the month is heading); the full charts stay on Statistics, one click away. Every action has an icon from the app's set.",
  hit:"<b>Cap reached.</b> The month has used the whole cap, so Membrane paused everything. A banner says so here, with Resume anyway (for the rest of the month), and the Cap row right under it to raise the cap; the sidebar's This month turns orange.",
  off:"<b>No data cap.</b> The switch in the heading turns the cap off: the summary and its rows fold away, leaving one line that says nothing is counted against a cap."};
+const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]]};
+Object.assign(WHAT,{
+ ok:"<b>General.</b> Downloads, favourite folders, network, seeding, the app and its look. Favourite folders are the same list as in Add torrent, with the same filled hearts: click a heart to drop a folder, hover a row to make it the default. Theme is three small previews instead of words.",
+ attn:"<b>Needs a look.</b> What it looks like when something wants you: the port is closed (orange chip, with Test again), another app opens magnet links (Use Membrane), and the interface size changed, which needs a restart (Restart now)."});
 const PAGES=[["speed","bolt","Speed & data"],["general","gear","General"],["remote","monitor","Remote"],["import","download","Import"],["about","info","About"]];
 
 const sw=(k)=>`<button class="sw ${S[k]?"on":""}" data-sw="${k}" role="switch" aria-checked="${!!S[k]}"></button>`;
 const amt=(v,u,w=52)=>`<span class="amt" style="--w:${w}px"><input value="${v}"><button class="u">${u}${u?ic("chd",12):""}</button></span>`;
 const num=(v,w=64)=>`<span class="amt" style="--w:${w}px"><input value="${v}"></span>`;
-const choice=(k,opts)=>`<span class="choice">${opts.map(([icn,l],i)=>`<button data-ch="${k}" data-i="${i}" class="${S[k]===i?"on":""}">${ic(icn,14)}${l}</button>`).join("")}</span>`;
+const choice=(k,opts)=>`<span class="choice">${opts.map(([icn,l],i)=>`<button data-ch="${k}" data-i="${i}" class="${S[k]===i?"on":""}">${icn?ic(icn,14):""}${l}</button>`).join("")}</span>`;
+const fixed=(ph,u,w)=>`<span class="amt" style="--w:${w}px"><input placeholder="${ph}"><span class="u">${u}</span></span>`;
 const reset=(k,def)=>S[k]!==def?`<button class="reset" data-reset="${k}" data-def="${def}" title="Back to the default, ${def}">${ic("undo",14)}Reset to ${def}</button>`:"";
 
 function capSec(){
@@ -225,15 +280,61 @@ function connSec(){return `<div class="sec"><h3>${ic("people",16)}Connections<sp
   <div class="row"><div class="t"><b>Active downloads</b><small>Others wait in the queue · 0 runs all · default 3</small></div><div class="c">${reset("active",3)}${num(S.active)}</div></div>
  </div>`}
 
+
+function generalBody(){const attn=S.g==="attn";S.size=attn?(S.size||3):S.size;const def=S.fav.find(f=>f.def)||{p:"D:\\Downloads"};
+ const fav=`<div class="flist">${S.fav.map((f,i)=>`<div class="frow">${FOLDER}<span class="fn">${f.n}</span><span class="fp">${f.p}</span><span class="fb"><i style="width:${(1-f.free/f.disk)*100}%"></i></span><span class="ff">${tb(f.free)} free</span><span class="slot">${f.def?`<span class="def">${ic("check",12)}Default</span>`:`<button class="mk" data-def="${i}">${ic("check",13)}Make default</button>`}</span><button class="hrt" data-unfav="${i}" title="Remove from favourites">${ic("heart",16)}</button></div>`).join("")}
+  <button class="frow add" style="width:100%">${`<span class="pi">${ic("plus",16)}</span>`}Add a folder<small>${S.fav.length} of 8</small></button></div>`;
+ return `<div class="page">
+ <div class="sec"><h3><span class="fav">${ic("heart",16)}</span>Favourite folders<span class="h">show in the sidebar and in Add torrent; new torrents go to the default one</span></h3>
+  ${fav}</div>
+ <div class="sec"><h3>${ic("folder",16)}Downloads<span class="h">for torrents added from now on</span></h3>
+  <div class="row"><div class="t"><b>Save new torrents to</b><small>The default favourite; Add torrent can pick another</small></div><div class="c"><span class="folderbox">${FOLDER}<span>${def.p}</span></span><button class="btn">${ic("open",15)}Change…</button></div></div>
+  <div class="row"><div class="t"><b>Keep unfinished files in a separate folder</b><small>${S.sep?`Kept in ${def.p}\\Unfinished until complete, then moved`:"Off: files grow where they end up"}</small></div><div class="c">${sw("sep")}</div></div>
+  <div class="row"><div class="t"><b>Start torrents right away</b><small>Otherwise they are added paused</small></div><div class="c">${sw("startNow")}</div></div>
+  <div class="row"><div class="t"><b>Pre-allocate disk space</b><small>Reserves the full size up front</small></div><div class="c">${sw("prealloc")}</div></div>
+ </div>
+ <div class="sec"><h3>${ic("globe",16)}Network<span class="h">how peers find and reach you</span></h3>
+  <div class="row"><div class="t"><b>Listening port</b><small>${attn?"Peers can't connect in: forward the port on your router, or turn on UPnP":"TCP and uTP · open once a peer connects in"}</small></div><div class="c">${attn?`<span class="chip bad">${ic("alert",13)}Closed</span><button class="reset" style="color:var(--ink-dim)">${ic("refresh",14)}Test again</button>`:`<span class="chip ok">${ic("check",13)}Open</span>`}${num(41256,64)}</div></div>
+  <div class="row"><div class="t"><b>Map the port with UPnP</b><small>Lets peers reach you behind a router</small></div><div class="c">${sw("upnp")}</div></div>
+  <div class="row"><div class="t"><b>DHT, peer exchange, local discovery</b><small>Find peers without trackers</small></div><div class="c">${sw("disc")}</div></div>
+  <div class="row"><div class="t"><b>Encryption</b><small>${["Plain connections only; encrypted peers are turned away","Encrypt whenever the peer can","Only peers that encrypt; fewer peers"][S.enc]}</small></div><div class="c">${choice("enc",[["close","Off"],["shield","When possible"],["lock","Always"]])}</div></div>
+ </div>
+ <div class="sec"><h3>${ic("upload",16)}Seeding<span class="h">when a finished torrent stops sharing; one torrent can differ in Torrent settings</span></h3>
+  <div class="row"><div class="t"><b>Stop at ratio</b><small>Empty: no limit</small></div><div class="c">${fixed("–","ratio",56)}</div></div>
+  <div class="row"><div class="t"><b>Or after</b><small>Counted from when it finished</small></div><div class="c">${fixed("–","days",56)}</div></div>
+  <div class="row"><div class="t"><b>Then</b><small>${S.then?"Removing keeps the downloaded files":"It stays in the list, paused"}</small></div><div class="c">${choice("then",[["pause","Pause"],["trash","Remove from list"]])}</div></div>
+ </div>
+ <div class="sec"><h3>${ic("monitor",16)}App<span class="h">start, tray and notifications</span></h3>
+  <div class="row"><div class="t"><b>Open at login</b><small>Starts in the tray</small></div><div class="c">${sw("login")}</div></div>
+  <div class="row"><div class="t"><b>Close to tray</b><small>Downloads go on with the window closed</small></div><div class="c">${sw("tray")}</div></div>
+  <div class="row"><div class="t"><b>Notify when a download finishes</b></div><div class="c">${sw("notify")}</div></div>
+  <div class="row"><div class="t"><b>Open magnet links and .torrent files</b><small>${attn?"Another app opens them now":"Membrane opens them"}</small></div><div class="c">${attn?`<button class="btn acc">${ic("link",15)}Use Membrane</button>`:`<span class="chip ok">${ic("check",13)}Membrane</span>`}</div></div>
+ </div>
+ <div class="sec"><h3>${ic("moon",16)}Look</h3>
+  <div class="row"><div class="t"><b>Theme</b><small>Follow system switches with Windows or GNOME</small></div><div class="c"><div class="themes">${[["Light","l"],["Dark","d"],["Follow system","s"]].map(([l,k],i)=>`<button class="th ${S.theme===i?"on":""}" data-theme-i="${i}">${preview(k)}<span class="lb"><span class="radio"></span>${l}</span></button>`).join("")}</div></div></div>
+  <div class="row"><div class="t"><b>Interface size</b><small>Auto follows the system scale · applies after a restart</small></div><div class="c">${choice("size",[["monitor","Auto"],["","100%"],["","125%"],["","150%"],["","200%"],["","300%"]])}</div></div>
+  ${attn?`<div class="restart">${ic("refresh",16)}<span class="t">The new interface size shows after a restart</span><button class="btn acc">${ic("refresh",15)}Restart now</button></div>`:""}
+ </div>
+ <div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
+
+function preview(k){const L={bg:"#FFFFFF",sd:"#F4F4F5",ln:"#E4E4E7",b:"#2563EB",g:"#22A35A"},D={bg:"#111113",sd:"#0B0B0C",ln:"#2A2A2E",b:"#60A5FA",g:"#2F9E5E"};
+ const half=(c)=>`<div class="s" style="background:${c.sd}"><i style="background:${c.ln}"></i><i style="background:${c.ln}"></i><i style="background:${c.ln}"></i></div><div class="m" style="background:${c.bg}"><i style="background:${c.ln};width:70%"></i><i class="b" style="background:${c.b};width:60%"></i><i style="background:${c.ln};width:55%"></i><i class="b" style="background:${c.g}"></i></div>`;
+ if(k==="s")return `<span class="pv"><span style="display:flex;width:100%;clip-path:polygon(0 0,100% 0,0 100%);position:absolute;inset:0">${half(L)}</span><span style="display:flex;width:100%;clip-path:polygon(100% 0,100% 100%,0 100%);position:absolute;inset:0">${half(D)}</span></span>`;
+ return `<span class="pv">${half(k==="l"?L:D)}</span>`}
+
 function body(){
- if(S.page!=="speed"){const p=PAGES.find(x=>x[0]===S.page);return `<div class="later"><div>${ic(p[1],28)}${p[2]}<small>Designed next, once Speed &amp; data is approved.</small></div></div>`}
+ if(S.page==="general")return generalBody();
+ if(S.page!=="speed"){const p=PAGES.find(x=>x[0]===S.page);return `<div class="later"><div>${ic(p[1],28)}${p[2]}<small>Designed next, once General is approved.</small></div></div>`}
  return `<div class="page">${capSec()}${speedSec()}${schedSec()}${connSec()}<div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
 
 function render(){document.documentElement.dataset.theme=S.t;
- for(const [id,k,a] of [["thm","t","t"],["st","s","s"],["wh","h","h"]])document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("on",String(S[k])===b.dataset[a]));
+ const key=S.page==="general"?"g":"s";const sts=STATES[S.page]||STATES.speed;
+ document.getElementById("st").innerHTML=sts.map(([k,l])=>`<button data-s="${k}" class="${S[key]===k?"on":""}">${l}</button>`).join("");
+ document.querySelectorAll("#pg button").forEach(b=>b.classList.toggle("on",b.dataset.pg===S.page));
+ for(const [id,k,a] of [["thm","t","t"],["wh","h","h"]])document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("on",String(S[k])===b.dataset[a]));
  document.getElementById("win").style.setProperty("--wh",S.h+"px");
- document.getElementById("what").innerHTML=WHAT[S.s];
- const hit=S.s==="hit",off=S.s==="off";
+ document.getElementById("what").innerHTML=WHAT[S.page==="general"?S.g:S.s];
+ const hit=S.page==="speed"&&S.s==="hit",off=S.s==="off";
  document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
   <div class="nav"><button>${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dnl")}Downloading<span class="n">${hit?0:7}</span></button><button>${ic("upl")}Seeding<span class="n">${hit?0:5}</span></button><button>${ic("pause")}Paused<span class="n">${hit?14:2}</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
   <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
@@ -247,7 +348,11 @@ function render(){document.documentElement.dataset.theme=S.t;
 
 document.addEventListener("click",e=>{let x;const sc=document.getElementById("scroll")?.scrollTop||0;let keep=true;
  if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;
- else if(x=e.target.closest("[data-s]")){S.s=x.dataset.s;S.page="speed"}
+ else if(x=e.target.closest("[data-s]")){if(S.page==="general"){S.g=x.dataset.s;S.size=0}else{S.s=x.dataset.s;S.page="speed"}}
+ else if(x=e.target.closest("[data-pg]")){S.page=x.dataset.pg;keep=false}
+ else if(x=e.target.closest("[data-unfav]")){const i=+x.dataset.unfav,was=S.fav[i].def;S.fav.splice(i,1);if(was&&S.fav[0])S.fav[0].def=1}
+ else if(x=e.target.closest("[data-def]")){S.fav.forEach((f,i)=>f.def=i===+x.dataset.def?1:0)}
+ else if(x=e.target.closest("[data-theme-i]"))S.theme=+x.dataset.themeI;
  else if(x=e.target.closest("[data-h]"))S.h=+x.dataset.h;
  else if(x=e.target.closest("[data-page]")){S.page=x.dataset.page;keep=false}
  else if(x=e.target.closest("[data-cap]"))S.s=S.s==="off"?"on":"off";
@@ -258,7 +363,7 @@ document.addEventListener("click",e=>{let x;const sc=document.getElementById("sc
  else if(x=e.target.closest("[data-sl]")){const r=x.getBoundingClientRect(),p=Math.max(0,Math.min(1,(e.clientX-r.left-9)/(r.width-18))),dn=x.dataset.sl==="d";S[x.dataset.sl+"V"]=Math.max(1,Math.round(p*(dn?40:10)))}
  else return;
  render();const s=document.getElementById("scroll");if(s)s.scrollTop=keep?sc:0});
-const q=new URLSearchParams(location.search);for(const k of ["t","s"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
+const q=new URLSearchParams(location.search);for(const k of ["t","s","g","page"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
 if(q.get("scroll"))requestAnimationFrame(()=>{document.getElementById("scroll").scrollTop=+q.get("scroll")});
 render();
 </script></body></html>
