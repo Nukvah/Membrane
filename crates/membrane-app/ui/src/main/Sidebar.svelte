@@ -154,6 +154,7 @@
     align-items: center;
     gap: 11px;
     width: 100%;
+    min-height: 31px;
     padding: 7px 10px;
     border: 0;
     border-radius: 7px;
