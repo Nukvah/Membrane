@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Window buttons</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-hover:#EBEBED;--side-on:#E4E4E7;--field:#F1F1F3;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--warn:#C2570C;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-paused:#B8BAC0;--bar-track:#ECECEF;--shine:#FFFFFF99;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;--accent-glow:0 1px 2px #2459D633,0 4px 14px #2459D640;
+  --glass:#F4F4F5B8;--row-hover:#F7F7F8;--row-sel:#EAF0FD;--box:#B4B6BC;--high:#C2570C;--high-fill:#FBE7D9;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-hover:#141416;--side-on:#1F1F23;--field:#1E1E21;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#74747C;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--warn:#F08A4B;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-paused:#55555D;--bar-track:#26262A;--shine:#FFFFFF59;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;--accent-glow:0 1px 2px #00000066,0 4px 14px #5B8CF040;
+  --glass:#0B0B0CB3;--row-hover:#161618;--row-sel:#16203A;--box:#4A4A52;--high:#F08A4B;--high-fill:#3A2416;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+:root,[data-theme="light"]{--close:#DC2626;--close-down:#B91C1C;--cap-hover:#F1F1F3;--cap-down:#E7E7EA}
+[data-theme="dark"]{--close:#DC2626;--close-down:#B91C1C;--cap-hover:#26262A;--cap-down:#303035}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:760px;text-align:center;line-height:1.5}.what b{color:var(--ink);font-weight:500}
+h2.sec{width:1280px;margin:26px auto 12px;font:500 14px "Funnel Sans";color:var(--ink-dim);display:flex;align-items:center;gap:8px}
+
+/* side by side */
+.pair{width:1280px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.opt{background:var(--surface);border-radius:10px;box-shadow:0 18px 50px #14141E22;overflow:hidden}
+.opt .lab{display:flex;align-items:center;gap:10px;padding:14px 18px 12px;font:500 14px "Funnel Sans"}
+.opt .lab .sw{width:18px;height:18px;background:var(--ink-dim)}
+.opt .lab .f{margin-left:auto;color:var(--ink-faint);font-weight:400;font-size:12.5px}
+.crop{position:relative;height:190px;overflow:hidden;border-top:1px solid var(--line)}
+.crop .main{left:auto!important;width:860px}
+.crop .rows{position:absolute;inset:52px 0 0}
+.states{display:flex;justify-content:center;gap:22px;align-items:flex-start;padding:20px 10px 18px;border-top:1px solid var(--line);background:var(--side)}
+.states figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--ink-faint);font-size:12px}
+.states .zoom{zoom:1.5;display:flex;gap:6px;padding:6px 8px;border-radius:12px;background:var(--glass)}
+
+/* window */
+.win{width:1280px;height:720px;margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative;transition:transform .18s ease,opacity .18s ease}
+.win.max{border-radius:0}
+.win.gone{transform:translateY(30px) scale(.96);opacity:0}
+.side{width:208px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats span:nth-child(odd){color:var(--ink-dim)}.stats span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.scroll{position:absolute;inset:0;overflow:auto;padding:52px 0 0}
+.top{position:absolute;left:0;right:0;top:0;z-index:2;height:52px;display:flex;align-items:center;gap:8px;padding:0 9px 0 24px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.5);border-bottom:1px solid var(--line)}
+.top h1{margin:0;font:500 15px "Funnel Sans";white-space:nowrap}.top .cnt{color:var(--ink-faint)}
+.sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill .dim{color:var(--ink-dim);font-weight:400}
+.pill.search{width:220px;font-weight:400;color:var(--ink-faint);gap:8px;padding:0 13px 0 11px}
+.pill.accent{background:var(--accent);color:#fff;box-shadow:var(--accent-glow)}
+
+/* ---- the window buttons ---- */
+.vr{width:1px;height:22px;background:var(--line);margin:0 4px 0 6px;flex:none}
+.caps{display:flex;align-items:center;gap:6px;flex:none}
+.cap{width:30px;height:30px;display:grid;place-items:center;color:var(--ink-dim);flex:none;cursor:default;
+ transition:background-color .12s ease,color .12s ease,box-shadow .12s ease,transform .08s ease}
+.cap svg{width:14px;height:14px;stroke-width:1.7}
+.circle .cap{border-radius:50%}
+.square .cap{border-radius:9px}
+/* White: like the round pills */
+.white .cap{background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #0000000F,0 2px 8px #0000000F}
+[data-theme="dark"] .white .cap{box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #00000066,0 2px 8px #00000066}
+.white .cap:hover,.white .cap.h{background:var(--cap-hover);color:var(--ink)}
+/* Quiet: no fill until hovered */
+.quiet .cap:hover,.quiet .cap.h{background:var(--cap-hover);color:var(--ink)}
+.cap:active,.cap.a{background:var(--cap-down);color:var(--ink);transform:scale(.92)}
+.cap.x:hover,.cap.x.h{background:var(--close);color:#fff;box-shadow:0 1px 2px #DC262633,0 3px 10px #DC262640}
+.cap.x:active,.cap.x.a{background:var(--close-down);color:#fff}
+.inactive .cap{color:var(--ink-faint)}
+.inactive.white .cap{box-shadow:inset 0 0 0 1px var(--pill-line)}
+
+/* list rows */
+.label{display:flex;align-items:flex-end;height:38px;padding:0 24px 8px;color:var(--ink-faint);font-size:12px}
+.row{padding:12px 24px 13px;border-bottom:1px solid var(--line-soft)}
+.row .l1{display:flex;align-items:baseline;gap:10px;margin-bottom:9px}
+.row .nm{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .fc{color:var(--ink-faint);font-size:12.5px;white-space:nowrap}
+.row .nums{margin-left:auto;color:var(--ink-dim);font-size:12.5px;white-space:nowrap}
+.row .pc{width:42px;text-align:right;font-weight:500}
+.bar{height:6px;border-radius:3px;background:var(--bar-track);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px}
+.toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:6;padding:8px 14px;border-radius:17px;background:var(--ink);color:var(--surface);font-weight:400;font-size:12.5px;box-shadow:var(--pill-shadow)}
+</style></head><body>
+<div class="picker">
+ <div class="seg" id="thm"><button data-v="light" class="on">Light</button><button data-v="dark">Dark</button></div>
+ <div class="seg" id="fill"><button data-v="white" class="on">White, like pills</button><button data-v="quiet">Quiet until hovered</button></div>
+ <div class="seg" id="focus"><button data-v="on" class="on">Window active</button><button data-v="off">Window in background</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what">The three buttons leave the window's corner and sit <b>centred in the 52 px top bar</b>, in line with Sort, Search and Add, after a thin divider. 30 px each, 6 px apart, icons from the app's set. Hover fills them; Close turns red. Click Maximize to see Restore. Hover and click the buttons anywhere on this page.</div></div>
+
+<h2 class="sec">Side by side</h2>
+<div class="pair" id="pair"></div>
+
+<h2 class="sec">In the window <span class="seg" id="shape" style="margin-left:10px;font-size:13px"><button data-v="circle" class="on">Circles</button><button data-v="square">Rounded squares</button></span></h2>
+<div id="winwrap"></div>
+
+<script>
+// Paths copied from crates/membrane-app/ui/src/lib/icons.ts
+const P={
+ min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",restore:"M6.5 9h8.5v8.5h-8.5zM9 9V6.5h8.5V15H15",close:"M6 6l12 12M18 6L6 18",
+ search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",plus:"M12 5v14M5 12h14",sort:"M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3",
+ list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",up:"M12 19V5M6.5 10.5L12 5l5.5 5.5",
+ pause:"M8.5 5.5v13M15.5 5.5v13",check:"M5.5 12.5l4.5 4.5 8.5-9.5",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",
+ chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",heart:"M12 20.5L4.4 12.8a4.6 4.6 0 0 1 7.6-5.6a4.6 4.6 0 0 1 7.6 5.6z",
+ gear:"M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6"};
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+const S={theme:"light",fill:"white",focus:"on",shape:"circle",max:false};
+
+// Made-up torrents
+const T=[
+ ["Starfall Chronicles S2 (01-12) 1080p","12 files","↓ 8.4 MB/s · 24 min left · 19.1 GB",31,"var(--bar-down)"],
+ ["Moonforge Atlas, Complete Edition",  "4 files","↓ 2.1 MB/s · 1 h 10 min left · 6.8 GB",64,"var(--bar-down)"],
+ ["Mirelle and the Glass Tide",         "",       "Paused · 2.3 GB",12,"var(--bar-paused)"],
+ ["Lanternfall Soundtrack (FLAC)",      "28 files","↑ 320 KB/s · Seeding · 1.2 GB",100,"var(--bar-done)"],
+ ["Northwind Field Recordings",         "9 files","Done · 840 MB",100,"var(--bar-done)"],
+ ["Cobalt Harbor Maps 2026",            "",       "Done · 3.4 GB",100,"var(--bar-done)"],
+];
+const rows=()=>T.map((t,i)=>(i===3?`<div class="label">Finished</div>`:"")+`<div class="row"><div class="l1"><span class="nm">${t[0]}</span>${t[1]?`<span class="fc">${t[1]}</span>`:""}<span class="nums">${t[2]}</span><span class="pc">${t[3]}%</span></div><div class="bar"><i style="width:${t[3]}%;background:${t[4]}"></i></div></div>`).join("");
+
+function caps(shape,force){ // force: {min:"h"} etc. for the static states row
+ const f=force||{}, inact=S.focus==="off"?" inactive":"";
+ return `<div class="caps ${shape} ${S.fill}${inact}">
+  <button class="cap ${f.min||""}" title="Minimize" data-c="min">${ic("min",14)}</button>
+  <button class="cap ${f.max||""}" title="${S.max?"Restore":"Maximize"}" data-c="max">${ic(S.max?"restore":"max",14)}</button>
+  <button class="cap x ${f.x||""}" title="Close" data-c="close">${ic("close",14)}</button></div>`;
+}
+const topbar=shape=>`<header class="top"><h1>All torrents</h1><span class="cnt">15</span><span class="sp"></span>
+ <button class="pill">${ic("sort",15)}<span class="dim">Sort by</span> Activity</button>
+ <span class="pill search">${ic("search",15)}Search</span>
+ <button class="pill accent">${ic("plus",16)}Add</button><span class="vr"></span>${caps(shape)}</header>`;
+
+function pair(){
+ const one=(shape,name)=>`<div class="opt"><div class="lab"><span class="sw" style="border-radius:${shape==="circle"?"50%":"5px"}"></span>${name}<span class="f">30 × 30 · ${shape==="circle"?"fully round":"9 px corners"}</span></div>
+  <div class="crop"><div class="main" style="position:absolute;inset:0">${topbar(shape)}<div class="rows">${rows()}</div></div></div>
+  <div class="states">
+   <figure><div class="zoom">${caps(shape)}</div>Resting</figure>
+   <figure><div class="zoom">${caps(shape,{max:"h"})}</div>Hover</figure>
+   <figure><div class="zoom">${caps(shape,{x:"h"})}</div>Hover Close</figure>
+  </div></div>`;
+ document.getElementById("pair").innerHTML=one("circle","Circles")+one("square","Rounded squares");
+}
+function win(){
+ document.getElementById("winwrap").innerHTML=`<div class="win${S.max?" max":""}" id="win">
+ <aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+  <div class="nav"><button class="on">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dn")}Downloading<span class="n">7</span></button><button>${ic("up")}Seeding<span class="n">5</span></button><button>${ic("pause")}Paused<span class="n">2</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
+  <div class="div"></div><div class="nav"><button>${ic("heart")}Series<span class="n">4</span></button></div>
+  <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
+  <div class="grow"></div><div class="stats"><span>Download</span><span class="d">10.5 MB/s</span><span>Upload</span><span class="u">320 KB/s</span><span>Free space</span><span>212 GB</span></div>
+  <div class="nav" style="margin-top:6px"><button>${ic("gear")}Settings</button></div></aside>
+ <section class="main">${topbar(S.shape)}<div class="scroll">${rows()}${rows()}</div></section></div>`;
+}
+function render(){document.documentElement.dataset.theme=S.theme;pair();win();}
+function toast(msg){const w=document.getElementById("win");const t=document.createElement("div");t.className="toast";t.textContent=msg;w.appendChild(t);setTimeout(()=>t.remove(),1400);}
+
+document.addEventListener("click",e=>{
+ const sb=e.target.closest(".seg button");
+ if(sb){const g=sb.parentElement.id,k={thm:"theme",fill:"fill",focus:"focus",shape:"shape"}[g];S[k]=sb.dataset.v;
+  sb.parentElement.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b===sb));render();return;}
+ const c=e.target.closest(".cap");if(!c||c.closest(".states"))return;
+ if(c.dataset.c==="max"){S.max=!S.max;render();toast(S.max?"Maximized: the icon is now Restore":"Restored");}
+ else if(c.dataset.c==="min"){const w=document.getElementById("win");w.classList.add("gone");setTimeout(()=>w.classList.remove("gone"),650);}
+ else toast("Close: the window would close (or go to the tray)");
+});
+render();
+</script>
+</body></html>
