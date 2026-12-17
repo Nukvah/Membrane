@@ -8,7 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use membrane_core::{CreateRequest, Engine, EngineOptions, Priority, Status, Want};
+use membrane_core::{
+    AddRequest, CreateRequest, Engine, EngineOptions, Priority, Source, Status, Want,
+};
 
 fn base(name: &str) -> PathBuf {
     let base = std::env::temp_dir().join(format!(
@@ -222,6 +224,44 @@ fn an_older_state_folder_is_moved_over() {
     assert!(e.sequential(id));
     assert!(state.join("torrents.json").exists());
     assert!(!state.join("session.json").exists());
+    drop(e);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn priorities_picked_when_adding_are_kept() {
+    let base = base("add-priorities");
+    // Make the .torrent file with a throwaway engine and no state folder.
+    let torrent = {
+        let mut opts = EngineOptions::new(base.join("scratch"));
+        opts.enable_dht = false;
+        opts.upnp = false;
+        opts.enable_pex = false;
+        opts.enable_lsd = false;
+        let e = Engine::start(opts).unwrap();
+        let t = seed_album(&e, &base);
+        drop(e);
+        t
+    };
+
+    let e = engine(&base);
+    e.add_with(AddRequest {
+        only_files: Some(vec![0, 1]),
+        high_files: vec![0],
+        max_files: vec![1],
+        paused: true,
+        ..AddRequest::new(Source::parse(torrent.to_str().unwrap()).unwrap())
+    });
+    let id = the_torrent(&e);
+    let picked: Vec<Priority> = files(&e, id).into_iter().map(|(_, p)| p).collect();
+    assert_eq!(picked, [Priority::High, Priority::Max, Priority::Skip]);
+    std::thread::sleep(Duration::from_millis(500));
+    drop(e);
+
+    let e = engine(&base);
+    let id = the_torrent(&e);
+    let after: Vec<Priority> = files(&e, id).into_iter().map(|(_, p)| p).collect();
+    assert_eq!(after, picked, "the priorities come back after a restart");
     drop(e);
     let _ = std::fs::remove_dir_all(&base);
 }

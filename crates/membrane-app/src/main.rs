@@ -661,6 +661,17 @@ fn wire(ui: &AppWindow) {
             app.push_add(ui);
         })
     });
+    ui.on_add_file_priority(|line, p| {
+        with_app(move |app, ui| {
+            let p = priority_from_code(p);
+            app.files_model
+                .tree
+                .borrow_mut()
+                .set_priority(line.max(0) as usize, p);
+            app.files_model.changed();
+            app.push_add(ui);
+        })
+    });
     ui.on_add_expand_file(|i| {
         with_app(move |app, ui| {
             app.files_model.tree.borrow_mut().expand(i as usize);
@@ -855,14 +866,19 @@ fn wire_detail(ui: &AppWindow) {
         })
     });
     d.on_file_priority(|line, p| {
-        let p = match p {
-            0 => Priority::High,
-            2 => Priority::Skip,
-            4 => Priority::Max,
-            _ => Priority::Normal,
-        };
+        let p = priority_from_code(p);
         with_app(move |app, ui| app.set_priority(ui, line.max(0) as usize, p))
     });
+}
+
+/// The window's priority numbers: 0 high, 1 normal, 2 skip, 4 max (3 is a mixed folder).
+fn priority_from_code(p: i32) -> Priority {
+    match p {
+        0 => Priority::High,
+        2 => Priority::Skip,
+        4 => Priority::Max,
+        _ => Priority::Normal,
+    }
 }
 
 /// What the window runtime reports: the window's ✕, files dragged onto it, its size and
@@ -1955,6 +1971,8 @@ impl App {
                 save_dir: None,
                 root_folder: p.has_root_folder.then(|| p.name.clone()),
                 only_files: self.files_model.tree.borrow().only_files(),
+                high_files: self.files_model.tree.borrow().files_with(Priority::High),
+                max_files: self.files_model.tree.borrow().files_with(Priority::Max),
                 ..AddRequest::new(p.source())
             },
             None => AddRequest {
@@ -4494,6 +4512,7 @@ fn file_row(l: &Line, icons: &file_icons::SharedIcons) -> FileRow {
         name: l.name.as_str().into(),
         size: format::size(l.len),
         checked: l.checked as i32,
+        priority: detail_view::priority_code(l.priority),
         folder: l.folder,
         expanded: l.expanded,
     }

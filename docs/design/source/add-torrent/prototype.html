@@ -289,7 +289,7 @@ function render(){document.documentElement.dataset.theme=S.t;
    <div class="acts"><button class="pill sm" data-act="show">${ic("arrow-right-long",14)}Show in list</button><button class="pill sm" data-act="trk">${ic("plus",14)}Add 2 trackers</button></div></div></div></div>`;
 
  const addOff=sc==="empty"||sc==="dupe";
- const TS=[["ratio","Stop seeding at ratio","2.0","",""],["time","Stop seeding after","never","h",""],["dl","Download limit","none","MB/s",""],["ul","Upload limit","none","MB/s",""],["peers","Max peers","80","",""]];
+ const TS=[["ratio","Stop seeding at ratio","2.0","",""],["time","Stop seeding after","never","h",""],["dl","Download limit","none","MB/s",""],["ul","Upload limit","none","MB/s",""]];
  const nTs=TS.filter(([k])=>S.ts[k]).length;
  const pop=`<div class="pop"><div class="ph">${ic("gear",15)}<b>This torrent only</b><span class="sp"></span><button class="lnk" data-act="tsreset" ${nTs?"":"disabled"}>${ic("refresh",13)}Use defaults</button></div>
   ${TS.map(([k,l,d,u])=>`<label class="prow"><span>${l}</span><span class="pf ${S.ts[k]?"set":""}"><input data-ts="${k}" value="${S.ts[k]}" placeholder="${d==="never"?"Never":d==="none"?"No limit":"Default · "+d}">${u&&S.ts[k]?`<em>${u}</em>`:""}</span></label>`).join("")}

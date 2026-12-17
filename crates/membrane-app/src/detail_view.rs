@@ -1108,13 +1108,7 @@ fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
         size,
         percent,
         progress,
-        priority: match l.priority {
-            Some(Priority::High) => 0,
-            Some(Priority::Normal) => 1,
-            Some(Priority::Skip) => 2,
-            None => 3,
-            Some(Priority::Max) => 4,
-        },
+        priority: priority_code(l.priority),
         complete: l.done >= l.len,
         tail: if skip > 0 {
             breakable(&l.name[skip..])
@@ -1502,6 +1496,17 @@ fn short_path(p: &Path) -> String {
         return format!("~{sep}{}", rest.display());
     }
     p.display().to_string()
+}
+
+/// The window's priority numbers: 0 high, 1 normal, 2 skip, 3 mixed (a folder), 4 max.
+pub(crate) fn priority_code(p: Option<Priority>) -> i32 {
+    match p {
+        Some(Priority::High) => 0,
+        Some(Priority::Normal) => 1,
+        Some(Priority::Skip) => 2,
+        None => 3,
+        Some(Priority::Max) => 4,
+    }
 }
 
 #[cfg(test)]

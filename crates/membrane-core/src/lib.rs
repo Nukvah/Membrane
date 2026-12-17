@@ -337,6 +337,11 @@ pub struct AddRequest {
     pub root_folder: Option<String>,
     /// Indexes of the files to download. `None` downloads all of them.
     pub only_files: Option<Vec<usize>>,
+    /// Files to fetch before the others (High), and files to fetch before anything else
+    /// (Max), as [`Engine::set_priority`] would set them. Given here so the very first
+    /// pieces asked for already follow them.
+    pub high_files: Vec<usize>,
+    pub max_files: Vec<usize>,
     /// Add without starting.
     pub paused: bool,
     /// Download pieces in order, to watch a video while it downloads.
@@ -357,6 +362,8 @@ impl AddRequest {
             save_dir: None,
             root_folder: None,
             only_files: None,
+            high_files: Vec::new(),
+            max_files: Vec::new(),
             paused: false,
             sequential: false,
             have_pieces: None,
@@ -628,6 +635,8 @@ impl Engine {
                         .transpose()?,
                     initial_peers,
                     membrane_sequential: req.sequential,
+                    membrane_high_priority: req.high_files,
+                    membrane_max_priority: req.max_files,
                     membrane_renamed: req.renamed,
                     ..Default::default()
                 };
