@@ -80,7 +80,8 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   colours as the bar (have green, arriving now blue, missing grey). Hover a square for its
   number, state, file and how many connected peers have it. Above ~3,000 pieces one square
   stands for several pieces (the heading says how many) and shows the least done of them.
-  The speed chart is as tall as the map. The Swarm map opens from the Peers page only. Then Details, two columns of label and
+  The speed chart is as tall as the map. The Swarm map opens from the Peers page only.
+  Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
