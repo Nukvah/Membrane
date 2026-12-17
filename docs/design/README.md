@@ -75,12 +75,12 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   torrent and pieces arriving now are blue; neighbouring pieces merge into solid runs. A
   legend (Have, Downloading now, Missing) and "1,248 of 2,016 pieces". Then a row split in
   two: the speed of the last 10 minutes (download line with a faint fill, upload line in
-  green) and the Swarm card: the Swarm page's map, small and still, in a hairline card
-  ("10 peers · 6 sending to you" beside the heading). Same orbit view, rings at 10, 50, 150 and
-  500 ms, seeds green, other peers with their green "has" ring, blue lines for data coming in
-  and green for going out, each with a few dots. It redraws with the live numbers, but nothing
-  moves by itself. Hover lifts the card and shows a "Swarm map →" pill; click opens the Swarm
-  page. Then Details, two columns of label and
+  green) and the Piece map ("2,016 pieces · 2 MB each"): every piece of the torrent as one
+  small square, in order left to right and top to bottom, inside a hairline card, in the same
+  colours as the bar (have green, arriving now blue, missing grey). Hover a square for its
+  number, state, file and how many connected peers have it. Above ~3,000 pieces one square
+  stands for several pieces (the heading says how many) and shows the least done of them.
+  The speed chart is as tall as the map. The Swarm map opens from the Peers page only. Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the

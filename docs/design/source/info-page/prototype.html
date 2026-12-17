@@ -130,13 +130,13 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .sec h3 span{color:var(--ink-faint);font-weight:400;font-size:12.5px}
 .sec h3 .r{margin-left:auto;display:flex;gap:16px}
 .split{display:grid;grid-template-columns:1.4fr 1fr;gap:36px}
-.swarm{position:relative;display:block;width:100%;height:120px;border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden;cursor:pointer}
-.swarm:hover{box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow)}
-.swarm svg{position:absolute;inset:0;width:100%;height:100%}
-.swarm .go{position:absolute;right:8px;bottom:8px;display:flex;align-items:center;gap:5px;height:24px;padding:0 10px;border-radius:12px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-size:12px;font-weight:500;opacity:0;transition:opacity .15s}
-.swarm:hover .go,.swarm.hov .go{opacity:1}
-.swarm .go svg.i{position:static;width:13px;height:13px}
-.chart{height:120px;width:100%;display:block}
+.pmap{position:relative;display:grid;grid-template-columns:repeat(var(--cols),1fr);gap:1px;padding:8px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line)}
+.pmap i{aspect-ratio:1;border-radius:1px;background:var(--bar-track)}
+.pmap i.h{background:var(--bar-done)}.pmap i.f{background:var(--bar-down)}
+.pmap i.hov{outline:1.5px solid var(--ink);outline-offset:1px;position:relative;z-index:1}
+.ptip{position:absolute;z-index:3;padding:8px 11px;border-radius:9px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-size:12px;white-space:nowrap;pointer-events:none}
+.ptip b{font-weight:500}.ptip div{color:var(--ink-faint);margin-top:2px}
+.chart{height:172px;width:100%;display:block}
 .pcs{display:grid;grid-template-columns:repeat(100,1fr);gap:2px}
 .pcs i{height:10px;border-radius:2px;background:var(--bar-track)}
 .pcs i.h{background:var(--bar-done)}.pcs i.f{background:var(--bar-down)}.pcs i.p{background:color-mix(in srgb,var(--bar-done) 40%,var(--bar-track))}
@@ -167,53 +167,33 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 <div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
 <div class="win" id="win"></div>
 <script>
-const P={search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",check:"M5.5 12.5l4.5 4.5 8.5-9.5",larr:"M19 12H5M10.5 6.5L5 12l5.5 5.5",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upa:"M12 19V5M6.5 10.5L12 5l5.5 5.5",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8",chevd:"M6 9.5l6 6 6-6"};
+const P={search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",check:"M5.5 12.5l4.5 4.5 8.5-9.5",larr:"M19 12H5M10.5 6.5L5 12l5.5 5.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upa:"M12 19V5M6.5 10.5L12 5l5.5 5.5",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8",chevd:"M6 9.5l6 6 6-6"};
 const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
 
 const S={t:"light",o:"a",p:"s2",hov:location.hash==="#hover"};
 function chart(){let d="",u="",pts=[],up=[];for(let i=0;i<=120;i++){const x=i/120*800;const y=120-(60+38*Math.sin(i/9)+14*Math.sin(i/3.3)+18/(1+Math.exp(-(i-90)/4)))*0.95;pts.push([x,Math.max(8,y)]);up.push([x,120-(12+6*Math.sin(i/5))])}
  d=pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join("");u=up.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join("");
- return `<svg class="chart" viewBox="0 0 800 120" preserveAspectRatio="none"><path d="${d}L800 120L0 120Z" fill="var(--bar-down)" opacity=".10"/><path d="${d}" fill="none" stroke="var(--bar-down)" stroke-width="1.8" vector-effect="non-scaling-stroke"/><path d="${u}" fill="none" stroke="var(--up)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`}
+ return `<svg class="chart" viewBox="0 0 800 120" preserveAspectRatio="none" style="height:172px"><path d="${d}L800 120L0 120Z" fill="var(--bar-down)" opacity=".10"/><path d="${d}" fill="none" stroke="var(--bar-down)" stroke-width="1.8" vector-effect="non-scaling-stroke"/><path d="${u}" fill="none" stroke="var(--up)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`}
 // 2,016 pieces in runs, the way they arrive: a solid start, then stretches with gaps.
-function runs(){const N=2016,st=new Uint8Array(N);let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+function pieceStates(){const N=2016,st=new Uint8Array(N);let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
  let i=0;while(i<N){const head=i<700;const len=Math.floor(head?60+rnd()*200:6+rnd()*40);const v=i===0||head?(rnd()<.93?1:0):(rnd()<.45?1:0);for(let k=i;k<Math.min(N,i+len);k++)st[k]=v;i+=len}
  [1012,1013,1014,1290,1291,1530,1531,1532,1533,1820,1821,1960].forEach(k=>{for(let j=0;j<6;j++)st[k+j]=2});
+ return st}
+function runs(){const N=2016,st=pieceStates();
  const out=[];let s0=0;for(let k=1;k<=N;k++){if(k===N||st[k]!==st[s0]){out.push([s0,k-s0,st[s0]]);s0=k}}return out}
 function pbar(){return `<svg class="pstripes" viewBox="0 0 2016 10" preserveAspectRatio="none">${runs().filter(r=>r[2]).map(([x,w,v])=>`<rect x="${x}" width="${w}" height="10" fill="${v===2?"var(--bar-down)":"var(--bar-done)"}"/>`).join("")}</svg>`}
-// The Swarm page's map, small and still: the same orbit view, rings at 10, 50, 150 and 500 ms,
-// seeds green, other peers dark (light: white) with a green ring for how much they have.
-// Lines: blue for data coming to you, green for data going out. It redraws with the live
-// numbers but nothing moves by itself; click opens the Swarm page.
-function swarm(){const dark=S.t==="dark";
- const C=dark?{ring:"#FFFFFF",star:"#F2F2F5",seed:"#4CC27E",down:"#60A5FA",up:"#4CC27E",sun:"#5B8CF0",core:"#E8EEFF",glow:.4}:{ring:"#18181B",star:"#3A3B42",seed:"#22A35A",down:"#2563EB",up:"#16A34A",sun:"#2459D6",core:"#2459D6",glow:.25};
- const W=330,H=120,cx=W/2,cy=H/2+1,K=.34;
- const rOf=ms=>ms==null?158:ms<10?8+ms*2.6:34+Math.log(ms/10)/Math.log(50)*114;
- const at=(ms,deg)=>{const r=rOf(ms),a=deg*Math.PI/180;return[cx+Math.cos(a)*r,cy+Math.sin(a)*r*K]};
- // country, response ms, angle, seed, has, down KB/s, up KB/s
- const P=[["DE",24,-22,1,1,3100,0],["DE",30,16,0,.63,180,95],["NL",38,128,1,1,2400,0],["NL",null,148,0,.91,0,0],["SE",140,-96,0,.82,1300,220],["FR",60,52,1,1,940,0],["JP",220,104,0,.47,410,610],["PL",300,192,0,.12,0,1100],["IT",90,-150,1,1,0,0],["AT",12,236,0,.05,0,0]];
- let d=`<defs><radialGradient id="sg"><stop offset="0" stop-color="${C.sun}" stop-opacity=".55"/><stop offset=".3" stop-color="${C.sun}" stop-opacity=".2"/><stop offset="1" stop-color="${C.sun}" stop-opacity="0"/></radialGradient>
-  <radialGradient id="gs"><stop offset="0" stop-color="${C.seed}" stop-opacity="${C.glow}"/><stop offset="1" stop-color="${C.seed}" stop-opacity="0"/></radialGradient>
-  <radialGradient id="gp"><stop offset="0" stop-color="${C.star}" stop-opacity="${C.glow}"/><stop offset="1" stop-color="${C.star}" stop-opacity="0"/></radialGradient></defs>`;
- [10,50,150,500].forEach(ms=>{const r=rOf(ms);d+=`<ellipse cx="${cx}" cy="${cy}" rx="${r}" ry="${r*K}" fill="none" stroke="${C.ring}" stroke-opacity=".12" stroke-dasharray="1.5 4"/>`});
- const pts=P.map(p=>at(p[1],p[2]));
- // constellations: peers of one country
- const seen={};P.forEach((p,i)=>{if(seen[p[0]]!=null){const j=seen[p[0]];d+=`<line x1="${pts[j][0]}" y1="${pts[j][1]}" x2="${pts[i][0]}" y2="${pts[i][1]}" stroke="${C.ring}" stroke-opacity=".12"/>`}seen[p[0]]=i});
- // streams, with a few still lights along them
- P.forEach((p,i)=>{const[x,y]=pts[i];[[p[5],C.down],[p[6],C.up]].forEach(([v,col],k)=>{if(!v)return;const w=Math.min(1,v/3000);
-  d+=`<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${col}" stroke-opacity="${.18+.3*w}" stroke-width="${.6+w}"/>`;
-  const n=1+Math.round(w*3);for(let j=0;j<n;j++){const u=(j+.5+k*.3)/(n+.4);d+=`<circle cx="${x+(cx-x)*u}" cy="${y+(cy-y)*u}" r="${.9+w*.7}" fill="${col}" opacity=".8"/>`}})});
- // you
- d+=`<circle cx="${cx}" cy="${cy}" r="26" fill="url(#sg)"/><circle cx="${cx}" cy="${cy}" r="4" fill="${C.core}"/>`;
- // stars, far (top) ones first
- P.map((p,i)=>[p,i]).sort((a,b)=>pts[a[1]][1]-pts[b[1]][1]).forEach(([p,i])=>{const[x,y]=pts[i];const rate=p[5]+p[6];const core=1.6+Math.sqrt(rate/100)*.42;const dim=rate?1:.5;
-  d+=`<g opacity="${dim}"><circle cx="${x}" cy="${y}" r="${core*(rate?3.4:2.2)}" fill="url(#${p[3]?"gs":"gp"})"/>`;
-  if(!p[3]){const R=core+1.7,c=2*Math.PI*R;d+=`<circle cx="${x}" cy="${y}" r="${R}" fill="none" stroke="${C.seed}" stroke-opacity=".25" stroke-width="1"/><circle cx="${x}" cy="${y}" r="${R}" fill="none" stroke="${C.seed}" stroke-width="1" stroke-dasharray="${c*p[4]} ${c}" transform="rotate(-90 ${x} ${y})"/>`}
-  d+=`<circle cx="${x}" cy="${y}" r="${core}" fill="${p[3]?C.seed:C.star}"/></g>`});
- return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${d}</svg>`}
+// The piece map: every piece of the torrent, one square each, in order, left to right and
+// top to bottom; the same states as the bar above. Hover a square for its number, its file and
+// how many connected peers have it. Above ~3,000 pieces one square stands for several pieces
+// (the heading says how many) and shows the least done of them.
+function pmap(){const st=pieceStates(),cols=63;let h="";const hov=S.hov?1013:-1;
+ for(let k=0;k<st.length;k++)h+=`<i class="${st[k]===1?"h":st[k]===2?"f":""}${k===hov?" hov":""}"></i>`;
+ let tip="";if(S.hov){const c=hov%cols,r=Math.floor(hov/cols);tip=`<div class="ptip" style="left:${8+c*5.05-24}px;top:${8+r*5.05+14}px"><b>Piece 1,014</b> · downloading<div>Lecture 06.mkv · 7 of 10 peers have it</div></div>`}
+ return `<div class="pmap" style="--cols:${cols}">${h}${tip}</div>`}
 function pieces(){let h="";for(let i=0;i<300;i++){const r=Math.sin(i*12.9898)*43758.5453%1;const v=Math.abs(r);h+=`<i class="${i<170||v<.25?"h":v<.33?"f":v<.45?"p":""}"></i>`}return `<div class="pcs">${h}</div>`}
 const KV=[["Size","4.2 GB · 11 files, 1 skipped"],["Uploaded","310 MB"],["Ratio","0.12"],["Peers","10 connected of 42"],["Availability","3.4 copies"],["Pieces","1,248 of 2,016 · 2 MB each"],["Added","14 Dec 2026, 21:40"],["Completed","–"],["Save to",'D:\\Downloads<button class="lnk">Open</button>'],["Private","No"],["Info hash",'<span class="mono">8f3a…c41e</span><button class="lnk">Copy</button>']];
 function render(){document.documentElement.dataset.theme=S.t;document.querySelectorAll("#thm button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.t));document.querySelectorAll("#opt button").forEach(b=>b.classList.toggle("on",b.dataset.o===S.o));document.querySelectorAll("#pst button").forEach(b=>b.classList.toggle("on",b.dataset.p===S.p));
- document.getElementById("what").innerHTML="<b>Swarm card.</b> The Swarm page's map, small and still: you in the middle, peers on the response-time rings, blue lines for data coming in, green for going out. Click it to open the Swarm page.";
+ document.getElementById("what").innerHTML="<b>Piece map.</b> Every piece of the torrent as one square, in order: green have, blue arriving now, grey missing. Hover a square for its number, file and how many peers have it.";
  const kv=`<div class="sec"><h3>Details</h3><dl class="kv" style="margin:0">${KV.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>`;
  document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
   <div class="nav"><button class="on">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dn")}Downloading<span class="n">7</span></button><button>${ic("upa")}Seeding<span class="n">5</span></button><button>${ic("pause")}Paused<span class="n">2</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
@@ -224,7 +204,7 @@ function render(){document.documentElement.dataset.theme=S.t;document.querySelec
   <div class="hero"><span class="big">62%</span><span class="of">2.6 GB of 4.2 GB</span><span class="now"><b>↓ 8.4 MB/s</b> <span>· 3m left ·</span> <span class="u2">↑ 220 KB/s</span></span></div>
   <div class="pwrap">${pbar()}</div><div class="pnote"><span><i style="background:var(--bar-done)"></i>Have</span><span><i style="background:var(--bar-down)"></i>Downloading now</span><span><i style="background:var(--bar-track)"></i>Missing</span><span class="r">1,248 of 2,016 pieces</span></div>
   ${S.o==="a"?`<div class="sec split"><div><h3>Speed<span>last 10 minutes</span><span class="r"><span style="color:var(--bar-down)">↓ 8.4 MB/s</span><span class="u2">↑ 220 KB/s</span></span></h3>${chart()}</div>
-  <div><h3>Swarm<span>10 peers · 6 sending to you</span></h3><button class="swarm${S.hov?" hov":""}" title="Open the Swarm map">${swarm()}<span class="go">Swarm map ${ic("rarr",13)}</span></button></div></div>`:""}
+  <div><h3>Piece map<span>2,016 pieces · 2 MB each</span></h3>${pmap()}</div></div>`:""}
   ${kv}
  </div></div>
  <div class="top"><button class="pill round" title="Back">${ic("larr")}</button><div class="ttl"><h1>Info</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div>
