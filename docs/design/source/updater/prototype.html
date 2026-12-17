@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Updater</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+@font-face{font-family:"Roboto Mono";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/RobotoMono-Regular.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-on:#E4E4E7;--field:#F1F1F3;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--warn:#C2570C;--bad:#DC2626;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-track:#ECECEF;--toggle-off:#D4D4D8;--tile:#DCE6FB;--shine:#FFFFFF99;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;
+  --glass:#F4F4F5B8;--card:#FFFFFF;--warn-bg:#FFF4EC;--ok-bg:#EAF7EF;--bad-bg:#FDECEC;--fav:#E11D48;--folder:#F2B630;
+  --cap-hover:#F1F1F3;--close:#DC2626;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-on:#1F1F23;--field:#1E1E21;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--warn:#F08A4B;--bad:#F87171;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-track:#26262A;--toggle-off:#3A3A40;--tile:#1E2C4C;--shine:#FFFFFF59;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;
+  --glass:#0B0B0CB3;--card:#1A1A1D;--warn-bg:#2A1A10;--ok-bg:#112A1B;--bad-bg:#2C1414;--fav:#FB7185;--folder:#E0A82A;
+  --cap-hover:#26262A;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit;background:none;border:0;padding:0}
+button{cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+/* prototype controls (not part of the app) */
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:700px;text-align:center;line-height:1.5}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:var(--wh,760px);margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative}
+
+/* sidebar, as built */
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.brand img{width:22px;height:22px;object-fit:contain}
+.brand .on-dark{display:none}[data-theme="dark"] .brand .on-dark{display:block}[data-theme="dark"] .brand .on-light{display:none}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.nav .fav svg{color:var(--fav)}
+.side h6{margin:14px 10px 6px;font:400 12px "Funnel Sans";color:var(--ink-faint)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats>span:nth-child(odd){color:var(--ink-dim)}.stats>span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}
+
+/* main area with glass top and bottom bars */
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.scroll{position:absolute;inset:0;overflow:auto;padding:52px 0 56px}
+.scroll::-webkit-scrollbar{width:10px}.scroll::-webkit-scrollbar-track{background:none;margin:52px 0 56px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.top{position:absolute;left:0;right:0;top:0;height:52px;z-index:3;display:flex;align-items:center;gap:10px;padding:0 12px 0 22px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4);border-bottom:1px solid var(--line)}
+.top h1{margin:0;font:500 15px "Funnel Sans";display:flex;align-items:center;gap:9px}
+.top h1 svg{color:var(--ink-faint);width:17px;height:17px}
+.top .sub{color:var(--ink-faint);font-size:12.5px;font-weight:400}
+.sp{flex:1}
+.vr{width:1px;height:22px;background:var(--line);margin:0 4px 0 6px;flex:none}
+.caps{display:flex;align-items:center;gap:6px;flex:none}
+.cap{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:var(--ink-dim);background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #0000000F,0 2px 8px #0000000F;cursor:default}
+[data-theme="dark"] .cap{box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #00000066,0 2px 8px #00000066}
+.cap svg{width:14px;height:14px;stroke-width:1.7}
+.cap:hover{background:var(--cap-hover);color:var(--ink)}.cap.x:hover{background:var(--close);color:#fff}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill svg{width:16px;height:16px}
+.pill:hover{background:var(--field)}
+.pill.acc{background:var(--accent);color:#fff;box-shadow:0 1px 2px #0000001a,0 4px 16px color-mix(in srgb,var(--accent) 35%,transparent)}
+.pill.acc:hover{filter:brightness(1.08)}
+.pill.acc:disabled{opacity:.45;cursor:default;filter:none;box-shadow:none}
+.pill.quiet{background:none;box-shadow:none;color:var(--ink-dim);font-weight:400}.pill.quiet:hover{background:var(--field);color:var(--ink)}
+
+.bot{position:absolute;left:0;right:0;bottom:0;height:56px;z-index:3;display:flex;align-items:center;gap:10px;padding:0 16px 0 22px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4);border-top:1px solid var(--line)}
+.bot .msg{flex:1;min-width:0;display:flex;align-items:center;gap:9px;white-space:nowrap;overflow:hidden;color:var(--ink-dim)}
+.bot .msg b{font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.bot .msg .dim{color:var(--ink-faint)}
+.bot .msg>svg{width:16px;height:16px}
+.bot .msg.ok>svg{color:var(--up)}.bot .msg.bad{color:var(--bad)}.bot .msg.bad>svg{color:var(--bad)}
+.prog{flex:1;min-width:0;display:flex;flex-direction:column;gap:7px;max-width:none;margin-right:18px}
+.prog .l{display:flex;gap:5px;color:var(--ink-dim);font-size:12.5px}.prog .l b{color:var(--ink);font-weight:500}.prog .l .r{margin-left:auto;color:var(--ink-faint)}
+.pbar{height:6px;border-radius:3px;background:var(--bar-track);overflow:hidden;position:relative}
+.pbar i{position:absolute;inset:0 auto 0 0;background:var(--bar-down);border-radius:3px;overflow:hidden}
+.pbar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--shine),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:sweep 2s linear infinite}
+@keyframes sweep{from{background-position:-60% 0}to{background-position:160% 0}}
+@media (prefers-reduced-motion:reduce){.pbar i::after{animation:none;opacity:0}}
+
+/* page column, like Settings */
+.page{max-width:784px;margin:0 auto;padding:22px 32px 40px}
+.sec{margin-top:34px}.sec:first-child{margin-top:4px}
+.sec h3{display:flex;align-items:center;gap:10px;margin:0;padding-bottom:10px;border-bottom:1px solid var(--line);font:500 14px "Funnel Sans"}
+.sec h3>svg{color:var(--ink-faint);width:16px;height:16px;margin-right:-2px}
+.sec h3 span.h{color:var(--ink-faint);font-weight:400;font-size:12.5px}
+.sec h3 .r{margin-left:auto;display:flex;gap:12px;align-items:center}
+.busy .sec{opacity:.55;pointer-events:none}
+.busy .sec.src{opacity:1}
+
+.row{display:flex;align-items:center;gap:16px;min-height:56px;padding:10px 0;border-bottom:1px solid var(--line-soft)}
+.row:last-child{border-bottom:0}
+.row .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row .t b{font-weight:500;font-size:13.5px}
+.row .t small{color:var(--ink-dim);font-size:12.5px}
+.row .c{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.row.top-al{align-items:flex-start}.row.top-al .t{padding-top:6px}
+
+/* controls, as in the gallery */
+.sw{position:relative;flex:none;width:36px;height:20px;border-radius:10px;background:var(--toggle-off);transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 0 2px #00000030;transition:transform .15s}
+.sw.on{background:var(--accent)}.sw.on::after{transform:translateX(16px)}
+.fld{display:flex;align-items:center;gap:8px;width:340px;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.fld input{flex:1;min-width:0;outline:0;font-weight:400}
+.fld input::placeholder{color:var(--ink-faint);font-weight:300}
+.fld svg{width:14px;height:14px;color:var(--ink-faint)}
+.fld:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.fld.lock{background:var(--field);border-color:transparent;color:var(--ink-dim)}
+.choice{display:inline-flex;height:32px;padding:2px;border-radius:8px;background:var(--field)}
+.choice button{display:inline-flex;align-items:center;gap:6px;padding:0 11px;border-radius:6px;color:var(--ink-dim);font-weight:400;border:1px solid transparent;white-space:nowrap}
+.choice button svg{width:14px;height:14px}
+.choice button.on{background:var(--surface);color:var(--ink);font-weight:500;border-color:var(--line);box-shadow:0 1px 2px #0000000d}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 13px 0 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-weight:400;white-space:nowrap}
+.btn svg{width:15px;height:15px}
+.btn:hover{background:var(--field)}
+.chip{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border-radius:8px;background:var(--field);font-weight:400;white-space:nowrap;max-width:300px;overflow:hidden;text-overflow:ellipsis}
+.fold{width:18px;height:18px;flex:none}
+.fold path{fill:var(--folder);stroke:var(--folder)}
+
+
+/* Updater: the sidebar card, What's new, the few seconds of updating */
+:root,[data-theme="light"]{--raised:#FFFFFF;--scrim:#18181B52;--row-hover:#F7F7F8;--bar-paused:#B8BAC0;--ok-bg:#E8F6EE}
+[data-theme="dark"]{--raised:#1A1A1D;--scrim:#0000008C;--row-hover:#161618;--bar-paused:#55555D;--ok-bg:#12261A}
+
+/* list behind, simplified */
+.lst{padding:4px 0}
+.tr{display:flex;align-items:center;gap:14px;height:62px;padding:0 22px;border-bottom:1px solid var(--line-soft)}
+.tr .fi{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--field);color:var(--ink-faint);flex:none}
+.tr .fi svg{width:17px;height:17px}
+.tr .b{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.tr .nm{display:flex;gap:10px;font-weight:400}.tr .nm span{margin-left:auto;color:var(--ink-faint);font-size:12.5px}
+.tr .bar{height:4px;border-radius:2px;background:var(--bar-track);overflow:hidden}.tr .bar i{display:block;height:100%;border-radius:2px}
+.tr .st{color:var(--ink-faint);font-size:12px}.tr .st b{font-weight:500;margin-right:6px}
+.search{display:inline-flex;align-items:center;gap:8px;height:34px;width:220px;padding:0 14px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);color:var(--ink-faint);font-weight:400}
+.search svg{width:16px;height:16px}
+
+/* the sidebar card, above the totals */
+.ucard{position:relative;margin:0 0 10px;padding:12px 12px 12px;border-radius:12px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow)}
+.ucard .hd{display:flex;align-items:flex-start;gap:10px;padding-right:18px}
+.ucard .tl{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--tile);color:var(--accent);flex:none}
+.ucard .tl svg{width:16px;height:16px}
+.ucard.ok .tl{background:var(--ok-bg);color:var(--up)}
+.ucard.bad .tl{background:var(--warn-bg);color:var(--warn)}
+.ucard .hd b{display:block;font-weight:500;line-height:1.3;padding-top:1px}
+.ucard .hd small{display:block;color:var(--ink-faint);font-size:12px;margin-top:2px}
+.ucard p{margin:9px 0 0;color:var(--ink-dim);font-size:12.5px;line-height:1.45}
+.ucard .x{position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:11px;display:grid;place-items:center;color:var(--ink-faint)}
+.ucard .x:hover{background:var(--field);color:var(--ink)}.ucard .x svg{width:12px;height:12px}
+.ucard .go{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;height:32px;margin-top:11px;border-radius:16px;background:var(--accent);color:#fff;font-weight:500;box-shadow:0 1px 2px #0000001a,0 4px 14px color-mix(in srgb,var(--accent) 30%,transparent)}
+.ucard .go svg{width:15px;height:15px}.ucard .go:hover{filter:brightness(1.08)}
+.ucard .go.plain{background:var(--field);color:var(--ink);box-shadow:none}
+.ucard .lnk{display:flex;justify-content:center;width:100%;margin-top:8px}
+.ucard .pbar{margin-top:11px}
+.ucard .pl{display:flex;margin-top:6px;color:var(--ink-faint);font-size:12px}.ucard .pl span{margin-left:auto}
+.lnk{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-weight:400;font-size:12.5px}
+.lnk:hover{text-decoration:underline}.lnk svg{width:14px;height:14px}
+
+/* dialog, as Dialog.svelte */
+.scrim{position:absolute;inset:0;z-index:10;display:grid;place-items:center;background:var(--scrim)}
+.dlg{width:580px;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 1px var(--pill-line),0 24px 60px #00000040;overflow:hidden}
+[data-theme="dark"] .dlg{box-shadow:inset 0 0 0 1px var(--pill-line),0 24px 60px #000000c0}
+.dlg .bd{padding:22px 22px 6px}
+.dlg .tt{display:flex;align-items:center;gap:14px}
+.dlg .tt img{width:44px;height:44px;flex:none;filter:drop-shadow(0 3px 8px #00000026)}
+.dlg .tile{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:var(--tile);color:var(--accent);flex:none}
+.dlg .tile svg{width:20px;height:20px}
+.dlg h2{margin:0 0 3px;font:500 15.5px "Funnel Sans"}
+.dlg .tt p{margin:0;color:var(--ink-dim)}
+.dlg h4{display:flex;align-items:center;gap:8px;margin:20px 0 8px;font:500 13px "Funnel Sans"}
+.dlg h4 svg{width:15px;height:15px;color:var(--ink-faint)}
+.notes{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+.notes li{display:flex;gap:10px;line-height:1.45;color:var(--ink-dim)}
+.notes li::before{content:"";width:5px;height:5px;border-radius:3px;background:var(--accent);margin-top:7px;flex:none}
+.facts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px 0 8px;border-radius:13px;background:var(--field);color:var(--ink-dim);font-size:12px;font-weight:400}
+.chip svg{width:14px;height:14px}.chip.ok{background:var(--ok-bg);color:var(--up)}
+.how{display:flex;gap:10px;margin-top:14px;padding:11px 13px;border-radius:10px;background:var(--field);color:var(--ink-dim);font-size:12.5px;line-height:1.5}
+.how svg{width:15px;height:15px;color:var(--ink-faint);margin-top:1px}
+.dlg .ft{display:flex;align-items:center;gap:8px;margin-top:16px;padding:14px 16px 14px 22px;border-top:1px solid var(--line);background:var(--glass)}
+.keys{display:flex;align-items:center;gap:6px;color:var(--ink-faint);font-size:12px}
+.kbd{padding:1px 6px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--line);font-size:11px}
+.dlg .ft .pill{height:32px;padding:0 13px 0 11px;border-radius:16px}
+
+/* updating */
+.steps{display:flex;flex-direction:column;gap:10px;margin:18px 0 4px}
+.steps div{display:flex;align-items:center;gap:10px;color:var(--ink-faint)}
+.steps div.done{color:var(--ink-dim)}.steps div.now{color:var(--ink);font-weight:400}
+.steps .dot{width:20px;height:20px;border-radius:10px;display:grid;place-items:center;flex:none;box-shadow:inset 0 0 0 1.5px var(--line)}
+.steps .done .dot{background:var(--up);color:#fff;box-shadow:none}.steps .dot svg{width:12px;height:12px;stroke-width:2.6}
+.steps .now .dot{box-shadow:inset 0 0 0 2px var(--line);position:relative}
+.steps .now .dot::after{content:"";position:absolute;inset:0;border-radius:10px;border:2px solid transparent;border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.steps .now .dot::after{animation:none}}
+.dlg .pbar{margin:16px 0 0}
+.dlg .quiet{margin:12px 0 18px;color:var(--ink-faint);font-size:12.5px;display:flex;gap:7px;align-items:center}
+.dlg .quiet svg{width:14px;height:14px}
+</style></head><body>
+<div class="picker">
+  <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+  <div class="seg" id="st"><button data-s="dl">Downloading</button><button data-s="ready" class="on">Ready</button><button data-s="news">What's new</button><button data-s="going">Updating</button><button data-s="done">Updated</button><button data-s="fail">Didn't download</button></div>
+  <div class="seg" id="k"><button data-k="win" class="on">Windows</button><button data-k="apt">Debian</button><button data-k="man">Other / Only tell me</button></div>
+  <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+<div class="win" id="win"></div>
+<script>
+// Paths from crates/membrane-app/ui/src/lib/icons.ts, unchanged.
+const P={"play":"M8 5.5v13l10.5-6.5z","pause":"M8.5 5.5v13M15.5 5.5v13","trash":"M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7","search":"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5","plus":"M12 5v14M5 12h14","close":"M6 6l12 12M18 6L6 18","window-min":"M6 12h12","window-max":"M6.5 6.5h11v11h-11z","window-restore":"M6.5 9h8.5v8.5h-8.5zM9 9V6.5h8.5V15H15","folder":"M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z","file":"M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5","chart":"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3","file-plus":"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6","download":"M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3","upload":"M12 15V4.5M7.5 9L12 4.5 16.5 9M4.5 14.5v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4","link":"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1","sort":"M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3","check":"M5.5 12.5l4.5 4.5 8.5-9.5","dash":"M7 12h10","chevron-right":"M9.5 6l6 6-6 6","chevron-left":"M14.5 6l-6 6 6 6","chevron-down":"M6 9.5l6 6 6-6","chevron-up":"M6 14.5l6-6 6 6","arrow-up":"M7 14.5l5-5 5 5","arrow-down":"M7 9.5l5 5 5-5","star":"M12 4.5l2.35 4.75 5.25.77-3.8 3.7.9 5.23L12 16.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.77z","heart":"M12 20.5L4.4 12.8a4.6 4.6 0 0 1 7.6-5.6a4.6 4.6 0 0 1 7.6 5.6z","arrow-up-long":"M12 19V5M6.5 10.5L12 5l5.5 5.5","arrow-down-long":"M12 5v14M6.5 13.5L12 19l5.5-5.5","arrow-left-long":"M19 12H5M10.5 6.5L5 12l5.5 5.5","arrow-right-long":"M5 12h14M13.5 6.5L19 12l-5.5 5.5","open":"M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10","arrow-in":"M7.5 7.5l9 9M16.5 9.5v7h-7","moon":"M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z","people":"M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8","monitor":"M3.5 5h17v11.5h-17zM8.5 20h7M12 16.5V20","globe":"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9","gear":"M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6","bolt":"M13 2.5L4.5 13.5H12l-1 8 8.5-11H12z","list":"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01","alert":"M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z","copy":"M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9","refresh":"M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4","shield":"M12 3.5l7 2.8v5.2c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6.3z","lock":"M6.5 11h11v9h-11zM9 11V8a3 3 0 0 1 6 0v3","info":"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01","calendar":"M5 6.5h14v13H5zM5 10.5h14M9 4v4M15 4v4","undo":"M9 7.5L4.5 12 9 16.5M4.5 12H15a4.5 4.5 0 0 0 0-9h-2","clock":"M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4.5l3 2","edit":"M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4","expand":"M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6"};
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+const LOGO=`<img class="on-light" src="../../../../crates/membrane-app/ui/src/assets/logo-dark-ink.png" alt=""><img class="on-dark" src="../../../../crates/membrane-app/ui/src/assets/logo-light-ink.png" alt="">`;
+const APP="../../../../crates/membrane-app/data/icon/app-256.png";
+const S={t:"light",s:"ready",k:"win",h:760};
+
+const WHAT={
+ dl:"<b>Downloading.</b> A new version was found on the daily check. The card sits at the foot of the sidebar, above the totals, and fills in while about 8 MB comes down. Nothing else changes; × hides it until the next start.",
+ ready:"<b>Ready.</b> Downloaded and its signature checked. One click restarts into the new version; What's new opens the notes first. Settings › About › Updates shows the same thing. On Debian the button is Update now (asks for your password); for a copy run from a folder, or with “Only tell me”, it is Download.",
+ news:"<b>What's new.</b> The dialog in the same style as Remove and Rename: the app icon, the version you have, the release notes, size and signature, and what will happen. Skip this version hides it until a newer one; Later installs quietly the next time Membrane quits. Enter restarts, Esc is Later.",
+ going:"<b>Updating.</b> The few seconds before Membrane closes: torrents saved, closing to install, opening again. The installer reopens Membrane by itself, so there is nothing to click. On Debian the middle step is the password prompt and apt.",
+ done:"<b>Updated.</b> Shown once, the first time the new version starts: green card, every torrent picked up where it left off, and What's new for the notes. It goes away with × or on the next start.",
+ fail:"<b>Didn't download.</b> The connection dropped, or the file didn't match its signature (then it is deleted). Membrane tries again at the next daily check; Try again goes now."
+};
+
+const NOTES=["Pages for Files, Peers, Trackers and Info, with a live piece map","Right-click menus, and Max priority for the files you want first","Create torrent and Statistics are pages in the main window","Fixes: icons look sharper at 125% display scaling"];
+
+function card(){
+ const k=S.k,s=S.s,x=`<button class="x" title="Hide until next start">${ic("close",12)}</button>`;
+ if(s==="dl") return `<div class="ucard">${x}<div class="hd"><span class="tl">${ic("download",16)}</span><div><b>Downloading</b><small>Membrane 0.2.1</small></div></div>
+   <div class="pbar"><i style="width:62%"></i></div><div class="pl">5.2 of 8.4 MB<span>62%</span></div></div>`;
+ if(s==="done") return `<div class="ucard ok">${x}<div class="hd"><span class="tl">${ic("check",16)}</span><div><b>Updated to 0.2.1</b><small>from 0.2.0</small></div></div>
+   <p>All 42 torrents picked up where they left off.</p><button class="lnk" style="margin-top:9px">${ic("info")}What's new</button></div>`;
+ if(s==="fail") return `<div class="ucard bad">${x}<div class="hd"><span class="tl">${ic("alert",16)}</span><div><b>Update didn't download</b><small>Membrane 0.2.1</small></div></div>
+   <p>The connection dropped at 62%. Membrane tries again tomorrow.</p><button class="go plain">${ic("refresh",15)}Try again</button></div>`;
+ const t=k==="man"?"New version out":"Update ready";
+ const sub=k==="win"?"Membrane 0.2.1":k==="apt"?"Membrane 0.2.1 via apt":"Membrane 0.2.1";
+ const p=k==="apt"?"Asks for your password, then apt installs it.":"";
+ const go=k==="win"?`${ic("refresh",15)}Restart to update`:k==="apt"?`${ic("shield",15)}Update now`:`${ic("open",15)}Download`;
+ return `<div class="ucard">${x}<div class="hd"><span class="tl">${ic("download",16)}</span><div><b>${t}</b><small>${sub}</small></div></div>
+   ${p?`<p>${p}</p>`:""}<button class="go" data-go>${go}</button><button class="lnk" data-news>${ic("info")}What's new</button></div>`;
+}
+
+function side(){
+ const st=[["list","All",42],["arrow-down-long","Downloading",3],["arrow-up-long","Seeding",31],["pause","Paused",6],["check","Finished",33]];
+ return `<aside class="side"><div class="brand">${LOGO}Membrane</div>
+ <div class="nav">${st.map(([i,l,n],k)=>`<button class="${k?"":"on"}">${ic(i)}${l}<span class="n">${n}</span></button>`).join("")}</div>
+ <h6>Folders</h6><div class="nav">${[["Downloads",20],["Datasets",8]].map(([l,n])=>`<button><span class="fav">${ic("heart")}</span>${l}<span class="n">${n}</span></button>`).join("")}</div>
+ <div class="div"></div>
+ <div class="nav"><button>${ic("file-plus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
+ <div class="grow"></div>
+ ${card()}
+ <div class="stats"><span>Download</span><span class="d">8.4 MB/s</span><span>Upload</span><span class="u">320 KB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>412 GB <span style="color:var(--ink-faint);font-weight:300">of 2 TB</span></span></div>
+ <div class="nav"><button>${ic("gear")}Settings</button></div></aside>`;
+}
+
+const ROWS=[["Moonforge OS 26.04 desktop.iso","4.2 GB",63,"d","63%","8.4 MB/s · 3 min left"],["Mirelle Open Dataset v4","22.6 GB",18,"d","18%","12.1 MB/s · 26 min left"],["Starfall Field Recordings","1.8 GB",100,"g","100%","Seeding · ↑ 1.1 MB/s"],["Kestrel Engine sample assets","640 MB",41,"p","41%","Paused"],["Lumen Archive 2019–2025","9.3 GB",100,"g","100%","Seeding · ↑ 0 B/s"],["Harbor Night timelapse 8K","3.1 GB",2,"d","2%","Waiting in queue"],["Driftwood Sessions Vol. 3","2.7 GB",100,"g","100%","Seeding · ↑ 240 KB/s"],["Quillmere audiobooks","5.9 GB",100,"g","100%","Finished"],["Cobalt Ridge 3D scans","14.4 GB",52,"d","52%","4.2 MB/s · 41 min left"],["Northwind mirror, weekly","780 MB",100,"g","100%","Seeding · ↑ 45 KB/s"],["Saltmarsh birdsong archive","1.1 GB",9,"d","9%","1.6 MB/s · 10 min left"]];
+function list(){const c={d:"var(--bar-down)",g:"var(--bar-done)",p:"var(--bar-paused)"};
+ return `<div class="lst">${ROWS.map(([n,z,p,k,a,s])=>`<div class="tr"><span class="fi">${ic("file")}</span><div class="b"><div class="nm">${n}<span>${z}</span></div><div class="bar"><i style="width:${p}%;background:${c[k]}"></i></div><div class="st"><b style="color:${c[k]}">${a}</b>${s}</div></div></div>`).join("")}</div>`}
+
+function dialog(){
+ const k=S.k;
+ if(S.s==="news"){
+  const go=k==="win"?`${ic("refresh",15)}Restart to update`:k==="apt"?`${ic("shield",15)}Update now`:`${ic("open",15)}Download`;
+  const how=k==="win"?"Membrane closes, installs the update and opens again by itself, usually in under 10 seconds. Downloads pause for that moment and resume. Later installs it quietly the next time you quit."
+   :k==="apt"?"Membrane asks for your password, apt installs the new version from Membrane's package source, and Membrane opens again. Software updates and apt upgrade bring it too."
+   :"This copy can't update itself. Download opens the release page; run the installer there and your torrents and settings stay.";
+  return `<div class="scrim"><div class="dlg"><div class="bd">
+   <div class="tt"><img src="${APP}" alt=""><div><h2>${k==="man"?"Membrane 0.2.1 is out":"Membrane 0.2.1 is ready"}</h2><p>You have 0.2.0 · released 14 December</p></div></div>
+   <h4>${ic("list")}What's new</h4><ul class="notes">${NOTES.map(n=>`<li>${n}</li>`).join("")}</ul>
+   <div style="margin-top:12px"><button class="lnk">${ic("open")}Full release notes on GitHub</button></div>
+   ${k==="man"?"":`<div class="facts"><span class="chip">${ic("download")}8.4 MB${k==="win"?", already downloaded":""}</span><span class="chip ok">${ic("shield")}Signature checked</span></div>`}
+   <div class="how">${ic(k==="man"?"info":"refresh")}<span>${how}</span></div></div>
+   <div class="ft"><span class="keys"><span class="kbd">Enter</span>${k==="win"?"restart":k==="apt"?"update":"download"}<span class="kbd">Esc</span>later</span><span class="sp"></span>
+    <button class="pill quiet">${ic("close",15)}Skip this version</button><button class="pill">${ic("clock",15)}Later</button><button class="pill acc">${go}</button></div></div></div>`;
+ }
+ if(S.s==="going"){
+  const mid=k==="apt"?"Installing with apt":"Closing Membrane to install";
+  return `<div class="scrim"><div class="dlg" style="width:440px"><div class="bd">
+   <div class="tt"><span class="tile">${ic("refresh",20)}</span><div><h2>Updating to 0.2.1</h2><p>Back in a few seconds</p></div></div>
+   <div class="steps"><div class="done"><span class="dot">${ic("check",12)}</span>Saved your torrents and their progress</div><div class="now"><span class="dot"></span>${mid}</div><div><span class="dot"></span>Opening again</div></div>
+   <div class="pbar"><i style="width:48%"></i></div>
+   <div class="quiet">${ic("info")}The window disappears for a moment. You don't need to do anything.</div></div></div></div>`;
+ }
+ return "";
+}
+const caps=`<span class="vr"></span><div class="caps"><button class="cap" title="Minimize">${ic("window-min",14)}</button><button class="cap" title="Maximize">${ic("window-max",14)}</button><button class="cap x" title="Close">${ic("close",14)}</button></div>`;
+
+function render(){
+ document.documentElement.dataset.theme=S.t;
+ const win=document.getElementById("win");
+ win.style.setProperty("--wh",S.h+"px");
+ document.getElementById("what").innerHTML=WHAT[S.s];
+ win.innerHTML=side()+`<div class="main"><div class="scroll" style="padding-bottom:0">${list()}</div>
+   <div class="top"><h1>All torrents</h1><div class="sp"></div><span class="search">${ic("search")}Search</span><button class="pill acc">${ic("plus")}Add</button>${caps}</div></div>${dialog()}`;
+}
+function seg(id,key,attr,f){document.getElementById(id).onclick=e=>{const b=e.target.closest("button");if(!b)return;
+ for(const x of document.querySelectorAll(`#${id} button`))x.classList.toggle("on",x===b);S[key]=f?f(b.dataset[attr]):b.dataset[attr];render()}}
+seg("thm","t","t");seg("st","s","s");seg("k","k","k");seg("wh","h","h",Number);
+const pick=s=>{S.s=s;for(const b of document.querySelectorAll("#st button"))b.classList.toggle("on",b.dataset.s===s);render()};
+document.getElementById("win").onclick=e=>{
+ if(e.target.closest("[data-news]"))pick("news");
+ else if(e.target.closest("[data-go]")||e.target.closest(".dlg .pill.acc"))pick(S.k==="man"?"ready":"going");
+ else if(e.target.classList.contains("scrim")||e.target.closest(".dlg .pill:not(.acc)"))pick("ready");
+};
+render();
+</script>
+</body></html>
