@@ -289,8 +289,12 @@ fn seed_fast_resume(session: &Session, dir: &std::path::Path, torrent: &[u8], ha
 #[derive(Debug, Clone)]
 pub struct Preview {
     pub name: String,
+    /// Hex v1 info hash, as in [`TorrentRow::info_hash`].
+    pub info_hash: String,
     /// Already in the list: adding it again does nothing.
     pub already_added: bool,
+    /// For one already in the list: trackers the link or file names that it doesn't have.
+    pub new_trackers: Vec<String>,
     /// Multi-file torrents are saved in a folder named after the torrent.
     pub has_root_folder: bool,
     /// Every file in the torrent, padding files left out.
@@ -667,6 +671,7 @@ impl Engine {
         let initial_peers = self.peers();
         let task = self.rt.spawn(async move {
             let result = async {
+                let named = source.magnet_trackers();
                 let add = source.to_add_torrent()?;
                 let opts = AddTorrentOptions {
                     list_only: true,
@@ -675,7 +680,34 @@ impl Engine {
                 };
                 match session.add_torrent(add, Some(opts)).await? {
                     AddTorrentResponse::ListOnly(r) => {
-                        let already_added = session.get(r.info_hash.into()).is_some();
+                        let existing = session.get(r.info_hash.into());
+                        let already_added = existing.is_some();
+                        let new_trackers = match &existing {
+                            Some(t) => {
+                                let mut offered = named;
+                                if let Ok(f) =
+                                    membrane_engine::meta::torrent_from_bytes(&r.torrent_bytes)
+                                {
+                                    offered.extend(
+                                        f.trackers
+                                            .iter()
+                                            .filter_map(|b| std::str::from_utf8(b).ok())
+                                            .map(str::to_owned),
+                                    );
+                                }
+                                let have = t.shared().trackers.read();
+                                let mut out: Vec<String> = Vec::new();
+                                for u in offered {
+                                    let known =
+                                        url::Url::parse(u.trim()).is_ok_and(|p| have.contains(&p));
+                                    if !known && !out.contains(&u) {
+                                        out.push(u);
+                                    }
+                                }
+                                out
+                            }
+                            None => Vec::new(),
+                        };
                         let files: Vec<PreviewFile> = r
                             .info
                             .iter_file_details()
@@ -695,7 +727,9 @@ impl Engine {
                         Ok(Preview {
                             has_root_folder: r.info.iter_file_details().count() > 1,
                             name,
+                            info_hash: r.info_hash.as_string(),
                             already_added,
+                            new_trackers,
                             files,
                             torrent: r.torrent_bytes,
                         })
