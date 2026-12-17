@@ -34,7 +34,14 @@
   let width = $state(0);
   let viewH = $state(0);
   let scrollTop = $state(0);
-  let hover: { piece: number; file: number; x: number; y: number } | undefined = $state();
+  /** The square under the mouse: x and y in the canvas, cx and cy its corner in the window,
+   *  and the page's box in the window (the tooltip stays in it, off the torrent bar). */
+  let hover:
+    | { piece: number; file: number; x: number; y: number; cx: number; cy: number; box: DOMRect }
+    | undefined = $state();
+  /** The tooltip's size, measured once it shows, so it can be kept inside the window. */
+  let tipW = $state(0);
+  let tipH = $state(0);
 
   const perRow = $derived(Math.max(1, Math.floor((width - 2 * PAD + (PITCH - SQUARE)) / PITCH)));
 
@@ -248,8 +255,24 @@
       hover = undefined;
       return;
     }
-    hover = { piece, file: l.file, x: PAD + col * PITCH, y: l.y - (scrollTop - areaTop()) };
+    const hx = PAD + col * PITCH;
+    const hy = l.y - (scrollTop - areaTop());
+    const box = scroller!.getBoundingClientRect();
+    hover = { piece, file: l.file, x: hx, y: hy, cx: r.left + hx, cy: r.top + hy, box };
   }
+
+  // Where the tooltip goes: under the square, its left edge a little before it; moved left at
+  // the page's right edge and above the square at its bottom, so it never leaves the page
+  // (or makes it scroll).
+  const EDGE = 8;
+  const tipAt = $derived.by(() => {
+    if (!hover) return { left: 0, top: 0 };
+    const b = hover.box;
+    const left = Math.max(EDGE, Math.min(hover.cx - 20, b.right - tipW - EDGE));
+    let top = hover.cy + SQUARE + 8;
+    if (top + tipH > b.bottom - EDGE) top = hover.cy - tipH - 8;
+    return { left, top: Math.max(b.top + EDGE, top) };
+  });
 
   const tip = $derived.by(() => {
     if (!hover) return undefined;
@@ -297,7 +320,8 @@
       <p class="empty">{states ? "" : "The pieces show once the file list is known"}</p>
     {/if}
     {#if hover && tip}
-      <div class="tip" style:left="{Math.max(8, Math.min(hover.x - 20, width - 330))}px" style:top="{hover.y + scrollTop + 18}px">
+      <div class="tip" bind:clientWidth={tipW} bind:clientHeight={tipH}
+        style:left="{tipAt.left}px" style:max-width="{hover.box.width - 2 * EDGE}px" style:top="{tipAt.top}px" style:visibility={tipW ? "visible" : "hidden"}>
         <b>{tip.head}</b> · {tip.what}
         <div>{tip.line}</div>
       </div>
@@ -366,9 +390,11 @@
   .area { position: relative; }
   .empty { margin: 80px 0; color: var(--ink-faint); text-align: center; }
 
+  /* Placed in the window, so it is never cut off by the page or adds to its scroll. */
   .tip {
-    position: absolute;
-    z-index: 3;
+    position: fixed;
+    z-index: 30;
+    box-sizing: border-box;
     padding: 8px 11px;
     border-radius: 9px;
     background: var(--pill);
@@ -378,5 +404,5 @@
     pointer-events: none;
   }
   .tip b { font-weight: 500; }
-  .tip div { margin-top: 2px; color: var(--ink-faint); }
+  .tip div { margin-top: 2px; overflow: hidden; color: var(--ink-faint); text-overflow: ellipsis; }
 </style>
