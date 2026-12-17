@@ -1,6 +1,7 @@
 <!-- One torrent: name, then on the right what it is doing, its size and percentage; under it
      a full-width bar, so every bar starts and ends at the same x. Downloading and seeding bars
-     shimmer; queued ones are faint stripes drifting right. -->
+     shimmer; queued ones are faint stripes drifting right. The value the list is sorted by ends
+     the line, in ink with the key's icon, and leaves the place it would show otherwise. -->
 <script lang="ts" module>
   export type Torrent = {
     id: number;
@@ -10,6 +11,10 @@
     percent: string;
     status: number;
     line: string;
+    /** The sorted-by value ("18 of 42 peers"); empty for Activity and Name. */
+    context: string;
+    /** The label it sits under for this sort; empty for none. */
+    group: string;
     ratio: string;
     tone: number;
     selected: boolean;
@@ -17,12 +22,16 @@
 </script>
 
 <script lang="ts">
+  import { Icon } from "../lib/controls";
+  import { SORTS } from "./SortPopover.svelte";
 
   let {
     t,
+    sortKey = 0,
     onpress,
     onopen,
-  }: { t: Torrent; onpress: (e: MouseEvent) => void; onopen: () => void } = $props();
+  }: { t: Torrent; sortKey?: number; onpress: (e: MouseEvent) => void; onopen: () => void } =
+    $props();
 
   // main.rs row_tone: 0 downloading, 1 seeding, 2 paused, 3 queued or checking,
   // 4 stalled, 5 error, 6 finished and stopped.
@@ -33,10 +42,17 @@
   // ("Seeding · ↑ 1.1 MB/s") shows the upload in green instead of the word.
   const parts = $derived(t.line.split(" · "));
   const seedUp = $derived(t.status === 2 && parts[1]?.startsWith("↑") ? parts[1] : "");
-  const lead = $derived(t.tone === 0 ? `↓ ${parts[0]}` : seedUp);
-  const rest = $derived(t.tone === 0 ? parts.slice(1).join(" · ") : seedUp ? "" : t.line);
-  const ratio = $derived(t.status === 2 ? `ratio ${t.ratio}` : "");
-  const bits = $derived([rest, ratio, t.size].filter(Boolean));
+  // Sort keys (SortPopover SORTS): 3 size, 4 progress, 5 time left, 6 down, 7 up, 8 ratio.
+  const ctx = $derived(t.context ? sortKey : -1);
+  const lead = $derived(
+    t.tone === 0 ? (ctx === 6 ? "" : `↓ ${parts[0]}`) : ctx === 7 ? "" : seedUp,
+  );
+  const rest = $derived(
+    t.tone === 0 ? (ctx === 5 ? "" : parts.slice(1).join(" · ")) : seedUp ? "" : t.line,
+  );
+  const ratio = $derived(t.status === 2 && ctx !== 8 ? `ratio ${t.ratio}` : "");
+  const size = $derived(ctx === 3 || ctx === 4 ? "" : t.size);
+  const bits = $derived([rest, ratio, size].filter(Boolean));
   // Offsets the shimmer per row, so the bars don't pulse together.
   const delay = $derived(`${((t.id * 0.37) % 2.2).toFixed(2)}s`);
 </script>
@@ -58,8 +74,11 @@
       {#if lead}<b class:up={!!seedUp}>{lead}</b>{/if}
       {#each bits as x, i}{lead || i ? " · " : ""}<span
           class:line={x === rest}>{x}</span>{/each}
+      {#if t.context}{lead || bits.length ? " · " : ""}<span class="ctx"
+          ><Icon name={SORTS[sortKey]?.icon ?? "sort"} size={13} weight={2} />{t.context}</span
+        >{/if}
     </span>
-    <span class="pct">{t.percent}</span>
+    <span class="pct" class:key={sortKey === 4}>{t.percent}</span>
   </div>
   <div class="bar"><i style:width="{Math.min(1, t.progress) * 100}%" style:--d={delay}></i></div>
 </div>
@@ -81,8 +100,10 @@
   .what { color: var(--ink-faint); font-size: 12.5px; white-space: nowrap; }
   .what b { color: var(--ink); font-weight: 500; }
   .what b.up { color: var(--up); font-weight: 400; }
+  .ctx { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-weight: 400; vertical-align: bottom; }
+  .ctx :global(svg) { color: var(--ink-dim); }
   .pct { width: 38px; color: var(--ink-faint); font-size: 13px; text-align: right; }
-  .down .pct { color: var(--ink); font-weight: 500; }
+  .down .pct, .pct.key { color: var(--ink); font-weight: 500; }
   .stuck .pct, .stuck .line { color: var(--bar-stuck); }
   .done .what { color: var(--ink-faint); }
 

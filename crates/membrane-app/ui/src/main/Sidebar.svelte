@@ -1,4 +1,4 @@
-<!-- The sidebar: status filters with counts, starred folders, Create torrent and Statistics,
+<!-- The sidebar: status filters with counts, favourite folders (hearts), Create torrent and Statistics,
      the totals and Settings. Errors shows only while a torrent has one. -->
 <script lang="ts">
   import { view, call, set } from "../view.svelte";
@@ -39,6 +39,10 @@
   const filter = $derived(view["filter"] ?? 0);
   const current = $derived((view["view"] ?? 0) as number);
   const list = $derived(current === 0);
+  // Counts follow the list's filters and search; then views show where else they match.
+  const counted = $derived(
+    !!(view["search"] ?? "").trim() || ((view["list-filters"]?.chips ?? []) as unknown[]).length > 0,
+  );
 
   // A status or folder always shows the list, also from Settings, Statistics or a torrent's page.
   function pick(key: number) {
@@ -56,9 +60,9 @@
     Membrane
   </div>
 
-  <nav>
+  <nav class:counted>
     {#each statuses as s (s.key)}
-      <button class:on={list && filter === s.key} onclick={() => pick(s.key)}>
+      <button class:on={list && filter === s.key} class:zero={!s.count} class:hit={!!s.count} onclick={() => pick(s.key)}>
         <Icon name={statusIcons[s.key] ?? "list"} />
         <span class="label">{s.label}</span>
         <span class="n">{s.count}</span>
@@ -68,10 +72,10 @@
 
   {#if folders.length}
     <h6>Folders</h6>
-    <nav>
+    <nav class:counted>
       {#each folders as f (f.key)}
-        <button class:on={list && filter === f.key} onclick={() => pick(f.key)}>
-          <Icon name="folder" />
+        <button class:on={list && filter === f.key} class:zero={!f.count} class:hit={!!f.count} onclick={() => pick(f.key)}>
+          <span class="fav"><Icon name="heart" /></span>
           <span class="label">{f.label}</span>
           <span class="n">{f.count}</span>
         </button>
@@ -160,6 +164,13 @@
     cursor: default;
   }
   nav button :global(svg) { color: var(--ink-dim); }
+  /* Favourite folders: filled hearts, as in Add torrent and Settings. */
+  .fav { display: inline-flex; }
+  nav button .fav :global(svg) { color: #E11D48; fill: #FDE2E7; }
+  :global([data-theme="dark"]) nav button .fav :global(svg) { color: #FB7185; fill: #4C1D2A; }
+  /* While filters are on, views with matches count in blue, the rest fade. */
+  nav.counted button.zero .label, nav.counted button.zero :global(svg) { opacity: 0.45; }
+  nav.counted button.hit:not(.on) .n { color: var(--accent); font-weight: 500; }
   nav button:hover { background: var(--side-hover); }
   nav button.on { background: var(--side-on); font-weight: 500; }
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

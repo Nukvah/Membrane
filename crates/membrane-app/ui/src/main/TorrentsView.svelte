@@ -1,33 +1,77 @@
-<!-- The main area: a glass top bar (title, Sort, Search, Add), the torrent list scrolling
-     under it, and a glass bottom bar for the selected torrent with pills that open its
-     Files, Peers, Trackers and Info pages. -->
+<!-- The main area: a glass top bar (title, Sort, Search or filter, Add), the torrent list
+     scrolling under it, and a glass bottom bar for the selected torrent with pills that open
+     its Files, Peers, Trackers and Info pages. Picked filters show as chips at the top of the
+     list; the sort decides the quiet labels between rows and the value each row ends with. -->
 <script lang="ts">
   import { view, call } from "../view.svelte";
-  import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
+  import { CaptionButtons, Icon, PillButton, dragWindow } from "../lib/controls";
   import TorrentRow, { type Torrent } from "./TorrentRow.svelte";
+  import SortPopover, { SORTS } from "./SortPopover.svelte";
+  import FilterPopover, { type FilterItem } from "./FilterPopover.svelte";
+  import type { IconName } from "../lib/icons";
 
   let { onpage }: { onpage: (page: "files" | "peers" | "trackers" | "info") => void } = $props();
 
-  // Index shared with list.rs Column.
-  const sorts = ["Name", "Size", "Progress", "Status", "Down", "Up", "Time", "Peers", "Ratio"];
+  type Chip = { kind: string; label: string; private: boolean };
+  type Option = { value: string; label: string; detail: string; count: number; on: boolean; flag: boolean };
+  type Filters = { chips: Chip[]; folders: Option[]; trackers: Option[]; added: number; "view-count": number };
 
   const torrents = $derived((view["torrents"] ?? []) as Torrent[]);
-  // Unfinished first, then the finished ones under a quiet label, each in the list's order.
-  const active = $derived(torrents.filter((t) => t.progress < 1));
-  const finished = $derived(torrents.filter((t) => t.progress >= 1));
   const selected = $derived(torrents.filter((t) => t.selected));
   const one = $derived(selected.length === 1 ? selected[0] : undefined);
+  const filters = $derived(
+    (view["list-filters"] ?? { chips: [], folders: [], trackers: [], added: -1, "view-count": 0 }) as Filters,
+  );
+  const sortKey = $derived((view["sort-column"] ?? 0) as number);
+  const rev = $derived(!!view["sort-desc"]);
+  const sort = $derived(SORTS[sortKey] ?? SORTS[0]);
+  const title = $derived((view["list-title"] ?? "") as string);
 
   let sortButton: HTMLButtonElement | undefined = $state();
+  let searchBox: HTMLLabelElement | undefined = $state();
+  let input: HTMLInputElement | undefined = $state();
   let sortOpen = $state(false);
+  let filterOpen = $state(false);
   let search = $state(view["search"] ?? "");
+  let kb = $state(0);
+
+  const q = $derived(search.trim());
+  const narrowed = $derived(filters.chips.length > 0 || q !== "");
+
+  // What the filter menu offers: the typed text as a name filter, then folders and trackers
+  // it matches (all of them while nothing is typed).
+  const items = $derived.by(() => {
+    const lq = q.toLowerCase();
+    const has = (...s: string[]) => !lq || s.some((x) => x.toLowerCase().includes(lq));
+    const out: FilterItem[] = [];
+    if (q) out.push({ kind: "name", value: q, label: q, count: torrents.length });
+    for (const f of filters.folders)
+      if (has(f.label, f.detail)) out.push({ kind: "folder", ...f });
+    for (const t of filters.trackers) if (has(t.label)) out.push({ kind: "tracker", ...t });
+    return out;
+  });
+
+  // Labels: an icon by sort and label, and how many rows sit under each.
+  function groupIcon(g: string): IconName {
+    if (g === "Finished" || g === "Done") return "check";
+    if (sortKey === 2) return "calendar";
+    return "pause";
+  }
+  const groupCounts = $derived.by(() => {
+    const c: Record<string, number> = {};
+    for (const t of torrents) if (t.group) c[t.group] = (c[t.group] ?? 0) + 1;
+    return c;
+  });
+
+  const chipIcon = (c: Chip): IconName =>
+    c.kind === "folder" ? "folder" : c.kind === "tracker" ? (c.private ? "lock" : "globe") : c.kind === "added" ? "calendar" : "search";
 
   function press(t: Torrent, e: MouseEvent) {
     call("row-pressed", t.id, e.ctrlKey || e.metaKey, e.shiftKey);
   }
   // Space pauses the selected torrents, or resumes them when none is running. Not while typing
   // or on a focused button, where Space is that control's own key.
-  function key(e: KeyboardEvent) {
+  function spaceKey(e: KeyboardEvent) {
     if (e.key !== " " || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !selected.length) return;
     if ((e.target as Element | null)?.closest?.("input, textarea, select, button, [contenteditable]")) return;
     e.preventDefault();
@@ -37,39 +81,125 @@
   function peersOf(t: Torrent & { peers?: string }) {
     return t.peers ? t.peers.split(" ")[0] : "";
   }
+  function setSearch(text: string) {
+    search = text;
+    view["search"] = text;
+    kb = 0;
+    call("search-edited", text);
+  }
+  function pick(it: FilterItem) {
+    call("list-filter", "chip", `${it.kind}:${it.value}`);
+    if (q) setSearch("");
+    if (it.kind === "name") filterOpen = false;
+  }
+  function key(e: KeyboardEvent) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const it = items[kb];
+      if (it) pick(it);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const n = Math.max(1, items.length);
+      kb = (kb + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    } else if (e.key === "Backspace" && !search && filters.chips.length) {
+      call("list-filter", "remove", String(filters.chips.length - 1));
+    } else if (e.key === "Escape") {
+      if (search) setSearch("");
+      else {
+        filterOpen = false;
+        input?.blur();
+      }
+    }
+  }
+  function onWindowKey(e: KeyboardEvent) {
+    spaceKey(e);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      filterOpen = true;
+      input?.focus();
+    }
+  }
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={onWindowKey} />
 
 <section class="area">
   <header class="glass top" use:dragWindow>
-    <h1>{view["list-title"] ?? ""}</h1>
-    <span class="count">{view["torrent-count"] ?? 0}</span>
+    <h1>{title}</h1>
+    <span class="count">
+      {#if narrowed}<b>{view["torrent-count"] ?? 0}</b> of {filters["view-count"]}{:else}{view["torrent-count"] ?? 0}{/if}
+    </span>
     <span class="grow"></span>
     <PillButton icon="sort" label="Sort" bind:el={sortButton} onclick={() => (sortOpen = !sortOpen)}>
-      <span class="dim">Sort by</span> {sorts[view["sort-column"] ?? 2] ?? ""}
+      <span class="dim">Sort by</span>
+      {sort.label}
+      {#if sort.dir}<span class="dir"><Icon name={rev ? "arrow-up-long" : "arrow-down-long"} size={14} /></span>{/if}
     </PillButton>
-    <label class="search">
+    <label class="search" class:open={filterOpen} bind:this={searchBox}>
       <Icon name="search" size={15} />
       <input
-        placeholder="Search"
-        bind:value={search}
-        oninput={() => call("search-edited", search)}
+        bind:this={input}
+        placeholder="Search or filter"
+        value={search}
+        onfocus={() => (filterOpen = true)}
+        onclick={() => (filterOpen = true)}
+        oninput={(e) => {
+          filterOpen = true;
+          setSearch(e.currentTarget.value);
+        }}
+        onkeydown={key}
       />
+      {#if search}
+        <button class="x" title="Clear" onclick={(e) => { e.preventDefault(); setSearch(""); }}>
+          <Icon name="close" size={13} />
+        </button>
+      {:else}
+        <span class="kbd">Ctrl F</span>
+      {/if}
     </label>
     <PillButton icon="plus" label="Add" accent onclick={() => call("open-add", false)} />
     <div class="captions"><CaptionButtons /></div>
   </header>
 
   <div class="list" role="listbox" aria-label="Torrents">
-    {#each active as t (t.id)}
-      <TorrentRow {t} onpress={(e) => press(t, e)} onopen={() => call("row-opened", t.id)} />
+    {#if narrowed}
+      <div class="strip">
+        <span class="shown"><b>{torrents.length}</b> of {filters["view-count"]} shown</span>
+        {#each filters.chips as c, i}
+          <span class="chip">
+            <Icon name={chipIcon(c)} size={14} />{c.label}
+            <button title="Remove" onclick={() => call("list-filter", "remove", String(i))}><Icon name="close" size={12} weight={2} /></button>
+          </span>
+        {/each}
+        {#if filters.chips.length}
+          <button class="lnk" onclick={() => call("list-filter", "clear", "")}><Icon name="close" size={14} />Clear all</button>
+          <span class="hint"><Icon name="info" size={14} />Filters stay as you switch views, until you clear them</span>
+        {/if}
+      </div>
+    {/if}
+    {#each torrents as t, i (t.id)}
+      {#if t.group && t.group !== torrents[i - 1]?.group}
+        <div class="label"><Icon name={groupIcon(t.group)} size={13} />{t.group}<small>{groupCounts[t.group]}</small></div>
+      {/if}
+      <TorrentRow {t} {sortKey} onpress={(e) => press(t, e)} onopen={() => call("row-opened", t.id)} />
     {/each}
-    {#if finished.length && active.length}<div class="label">Finished</div>{/if}
-    {#each finished as t (t.id)}
-      <TorrentRow {t} onpress={(e) => press(t, e)} onopen={() => call("row-opened", t.id)} />
-    {/each}
-    {#if !torrents.length}<p class="empty">{view["list-note"] || "No torrents here"}</p>{/if}
+    {#if !torrents.length}
+      {#if narrowed}
+        <div class="empty">
+          <div class="ic"><Icon name="search" size={22} /></div>
+          <h2>Nothing in {title} matches</h2>
+          <p>The counts in the sidebar show where else something matches.</p>
+          <div class="acts">
+            {#if view["filter"] !== 0}
+              <PillButton icon="list" label="Show in All torrents" onclick={() => { view["filter"] = 0; call("filter-changed", 0); }} />
+            {/if}
+            <PillButton icon="close" label="Clear filters" onclick={() => { setSearch(""); call("list-filter", "clear", ""); }} />
+          </div>
+        </div>
+      {:else}
+        <p class="note">{view["list-note"] || "No torrents here"}</p>
+      {/if}
+    {/if}
   </div>
 
   {#if selected.length}
@@ -98,14 +228,32 @@
 </section>
 
 {#if sortOpen && sortButton}
-  <Menu
+  <SortPopover
     anchor={sortButton}
-    items={sorts.map((label, i) => ({ label, strong: i === (view["sort-column"] ?? 2) }))}
-    onpick={(i) => {
+    key={sortKey}
+    {rev}
+    viewName={title}
+    onpick={(k) => {
       sortOpen = false;
-      call("sort-pick", i);
+      call("sort-pick", k);
     }}
+    onrev={(r) => call("sort-order", r)}
     onclose={() => (sortOpen = false)}
+  />
+{/if}
+
+{#if filterOpen && searchBox}
+  <FilterPopover
+    anchor={searchBox}
+    {q}
+    {items}
+    {kb}
+    added={filters.added}
+    viewName={title}
+    onpick={pick}
+    onadded={(i) => call("list-filter", "chip", `added:${i}`)}
+    onfavorite={(f) => call("list-filter", "favorite", f)}
+    onclose={() => (filterOpen = false)}
   />
 {/if}
 
@@ -139,25 +287,60 @@
   }
   .captions { position: absolute; top: 0; right: 0; }
   h1 { margin: 0; font-size: 15px; font-weight: 500; white-space: nowrap; }
-  .count { color: var(--ink-faint); }
+  .count { color: var(--ink-faint); white-space: nowrap; }
+  .count b { color: var(--ink); font-weight: 500; }
   .grow { flex: 1; }
   .dim { color: var(--ink-dim); font-weight: 400; }
+  .dir { display: inline-flex; margin-left: -2px; }
+  .dir :global(svg) { color: var(--ink-faint); }
   .search {
     display: flex;
     flex: none;
     align-items: center;
     gap: 8px;
-    width: 220px;
+    width: 236px;
     height: 34px;
-    padding: 0 13px 0 11px;
+    padding: 0 8px 0 11px;
     border-radius: 999px;
     background: var(--pill);
     color: var(--ink-faint);
     box-shadow: inset 0 0 0 1px var(--pill-line), var(--pill-shadow);
     cursor: text;
   }
-  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); }
-  .search input::placeholder { color: var(--ink-faint); }
+  .search.open { box-shadow: inset 0 0 0 1px var(--accent), var(--pill-shadow); }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font-weight: 400; }
+  .search input::placeholder { color: var(--ink-faint); font-weight: 300; }
+  .search .x { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 11px; background: none; color: var(--ink-faint); }
+  .search .x:hover { background: var(--field); color: var(--ink); }
+  .kbd { padding: 1px 6px; border-radius: 5px; color: var(--ink-faint); font-size: 11px; box-shadow: inset 0 0 0 1px var(--line); }
+
+  .strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 24px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .shown { margin-right: 4px; color: var(--ink-dim); }
+  .shown b { color: var(--ink); font-weight: 500; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 6px 0 10px;
+    border-radius: 14px;
+    background: var(--row-icon-selected);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  .chip > :global(svg) { color: var(--accent); }
+  .chip button { display: grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 9px; background: none; color: var(--ink-dim); }
+  .chip button:hover { background: #0000000f; color: var(--ink); }
+  :global([data-theme="dark"]) .chip button:hover { background: #ffffff14; }
+  .lnk { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 400; }
+  .hint { display: flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ink-faint); font-size: 12.5px; }
 
   .bottom {
     bottom: 0;
@@ -173,10 +356,18 @@
   .label {
     display: flex;
     align-items: flex-end;
+    gap: 7px;
     height: 38px;
     padding: 0 24px 8px;
+    border-bottom: 1px solid var(--line-soft);
     color: var(--ink-faint);
     font-size: 12px;
   }
-  .empty { margin: 80px 0; color: var(--ink-faint); text-align: center; }
+  .label small { margin-left: auto; font-size: 12px; }
+  .note { margin: 80px 0; color: var(--ink-faint); text-align: center; }
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 90px 24px 40px; text-align: center; }
+  .empty h2 { margin: 0; font-size: 15px; font-weight: 500; }
+  .empty p { margin: 0; max-width: 400px; color: var(--ink-faint); line-height: 1.5; }
+  .empty .ic { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: 4px; border-radius: 12px; background: var(--field); color: var(--ink-faint); }
+  .empty .acts { display: flex; gap: 8px; margin-top: 8px; }
 </style>
