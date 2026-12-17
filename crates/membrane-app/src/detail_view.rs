@@ -598,11 +598,17 @@ impl DetailView {
         }
         {
             let t = model.tree.borrow();
+            let files = t.file_count();
             d.set_file_head(format!(
-                "Files · {} of {} · {}",
-                thousands(t.checked_count() as u32),
-                thousands(t.file_count() as u32),
-                format::size(t.checked_bytes())
+                "{} {}",
+                thousands(files as u32),
+                if files == 1 { "file" } else { "files" }
+            ));
+            d.set_file_note(file_note(
+                t.total_bytes(),
+                files - t.checked_count(),
+                t.checked_done(),
+                t.checked_bytes(),
             ));
         }
         self.push_matches(d);
@@ -1087,6 +1093,17 @@ fn source_name(s: membrane_core::PeerSource) -> &'static str {
     }
 }
 
+/// The faint half of the Files page summary: "10.4 GB · 1 skipped · 48% done".
+fn file_note(total: u64, skipped: usize, done: u64, wanted: u64) -> String {
+    let mut parts = vec![format::size(total)];
+    if skipped > 0 {
+        parts.push(format!("{} skipped", thousands(skipped as u32)));
+    }
+    let pct = if wanted == 0 { 100 } else { (done as u128 * 100 / wanted as u128) as u64 };
+    parts.push(format!("{pct}% done"));
+    parts.join(" · ")
+}
+
 /// The faint half of the Peers page summary: "of 42 seen · 6 sending to you · 4 seeds".
 fn peer_note(seen: u32, sending: usize, seeds: usize) -> String {
     let mut parts = vec![format!("of {seen} seen")];
@@ -1215,6 +1232,12 @@ mod tests {
         assert!(k("9.0.0.1") < k("10.0.0.1"));
         assert_eq!(k("::ffff:10.0.0.7"), k("10.0.0.7"));
         assert!(k("203.0.113.9") < k("2001:db8::1"));
+    }
+
+    #[test]
+    fn file_summary() {
+        assert_eq!(file_note(0, 0, 0, 0), "0 B · 100% done");
+        assert!(file_note(10_000, 1, 480, 1000).ends_with(" · 1 skipped · 48% done"));
     }
 
     #[test]

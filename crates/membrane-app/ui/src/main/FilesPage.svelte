@@ -1,16 +1,17 @@
-<!-- The Files page: replaces the list for one torrent. Back, "Files" over the torrent's
-     name, search and Short names, then the tree: checkbox, name (wraps, never cut), size,
-     bar, percentage and priority. -->
+<!-- The Files page: replaces the list for one torrent, a dense tree under the same glass
+     bars as the list. A summary line, then columns Name, Size, Done, Priority; 36 px rows
+     with chevron, checkbox, the system icon for the file type, name, size, percentage and
+     priority. Progress is a 2 px line along the bottom of a row; a skipped file has none.
+     The bottom bar shows for a selection: its name and size, Open and Show in folder. -->
 <script lang="ts">
-  import { view, call, set } from "../view.svelte";
+  import { view, call } from "../view.svelte";
   import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
 
   let { title, onback }: { title: string; onback: () => void } = $props();
 
   type Line = {
     depth: number;
-    shown: string;
-    tail: string;
+    name: string;
     folder: boolean;
     expanded: boolean;
     checked: number;
@@ -19,85 +20,133 @@
     progress: number;
     priority: number;
     complete: boolean;
+    selected: boolean;
+    icon: string;
+    "has-icon": boolean;
   };
 
   // detail_view.rs tree_item: 0 high, 1 normal, 2 skip, 3 mixed (a folder).
-  const priorities = ["High", "Normal", "Skip"];
+  const priorities = ["High", "Normal", "Skip", "Mixed"];
+  // Sort keys as tree.rs FileSort numbers them.
+  const columns: { label: string; key: number }[] = [
+    { label: "Name", key: 0 },
+    { label: "Size", key: 1 },
+    { label: "Done", key: 2 },
+    { label: "Priority", key: 3 },
+  ];
 
   const lines = $derived((view["DetailData.files"] ?? []) as Line[]);
-  const short = $derived(!!view["DetailData.short-names"]);
+  const picked = $derived((view["DetailData.files-picked"] ?? 0) as number);
+  const chosen = $derived(picked === 1 ? lines.find((l) => l.selected) : undefined);
+  const sortKey = $derived((view["DetailData.file-sort"] ?? 0) as number);
+  const desc = $derived(!!view["DetailData.file-desc"]);
   let query = $state("");
   let menu: { line: number; anchor: HTMLElement } | undefined = $state();
 
-  function toggleShort() {
-    set("DetailData.short-names", !short);
-    call("DetailData.short-names-changed", !short);
+  function sortBy(key: number) {
+    if (key === sortKey) call("DetailData.file-sort-order", !desc);
+    else call("DetailData.file-sort-pick", key);
+  }
+
+  /** Blue while it downloads, green once done; nothing for a skipped file. */
+  function lineClass(l: Line) {
+    if (l.priority === 2) return "skip";
+    if (l.complete) return "done";
+    return l.progress > 0 ? "going" : "";
   }
 </script>
 
 <section class="page">
-  <header class="top" use:dragWindow>
-    <PillButton icon="chevron-left" label="Back" onclick={onback} />
+  <div class="scroll" class:picked={picked > 0}>
+    <div class="sum">
+      <b>{view["DetailData.file-head"] ?? ""}</b>
+      <span class="note">{view["DetailData.file-matches"] || view["DetailData.file-note"] || ""}</span>
+    </div>
+
+    <div class="head grid">
+      {#each columns as c (c.key)}
+        <button class:on={c.key === sortKey && c.key !== 0} onclick={() => sortBy(c.key)}>
+          {c.label}
+          {#if c.key === sortKey && c.key !== 0}<Icon name={desc ? "chevron-down" : "chevron-up"} size={11} />{/if}
+        </button>
+      {/each}
+    </div>
+
+    {#each lines as l, i (i)}
+      {@const cls = lineClass(l)}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        class="row grid {cls}"
+        class:folder={l.folder}
+        class:sel={l.selected}
+        role="row"
+        tabindex="-1"
+        onclick={(e) => call("DetailData.file-pressed", i, e.ctrlKey || e.metaKey, e.shiftKey)}
+        ondblclick={() => (l.folder ? call("DetailData.file-expand", i) : call("DetailData.file-open", i))}
+      >
+        <span class="name" style:padding-left="{l.depth * 22}px">
+          {#if l.folder}
+            <button class="chev" class:open={l.expanded} aria-label={l.expanded ? "Collapse" : "Expand"}
+              onclick={(e) => { e.stopPropagation(); call("DetailData.file-expand", i); }}>
+              <Icon name="chevron-right" size={14} />
+            </button>
+          {:else}<span class="chev"></span>{/if}
+          <button class="box" class:on={l.checked === 1} class:some={l.checked === 2} aria-label="Download this"
+            onclick={(e) => { e.stopPropagation(); call("DetailData.file-toggle", i); }}>
+            {#if l.checked === 1}<Icon name="check" size={12} weight={2.6} />{:else if l.checked === 2}<Icon name="dash" size={12} weight={2.6} />{/if}
+          </button>
+          {#if l["has-icon"] && l.icon}<img class="ficon" src={l.icon} alt="" />
+          {:else}<span class="ficon"><Icon name={l.folder ? "folder" : "file"} size={16} /></span>{/if}
+          <span class="text" title={l.name}>{l.name}</span>
+        </span>
+        <span class="size">{l.size}</span>
+        <span class="pct">{l.priority === 2 ? "–" : l.percent}</span>
+        <span class="pri">
+          <button class:high={l.priority === 0}
+            onclick={(e) => { e.stopPropagation(); menu = { line: i, anchor: e.currentTarget as HTMLElement }; }}>
+            {priorities[l.priority] ?? ""}<Icon name="chevron-down" size={12} />
+          </button>
+        </span>
+        {#if cls !== "skip"}
+          <span class="line" style:left="{24 + l.depth * 22 + 50}px"><i style:width="{Math.min(1, l.progress) * 100}%"></i></span>
+        {/if}
+      </div>
+    {/each}
+    {#if !lines.length}<p class="empty">{query ? "No file names match" : "The file list comes with the torrent's details"}</p>{/if}
+  </div>
+
+  <header class="glass top" use:dragWindow>
+    <PillButton round icon="arrow-left-long" label="Back" onclick={onback} />
     <div class="title">
       <h1>Files</h1>
       <span>{title}</span>
     </div>
     <span class="grow"></span>
+    <label class="search">
+      <Icon name="search" size={15} />
+      <input placeholder="Search files" bind:value={query} oninput={() => call("DetailData.file-search", query)} />
+    </label>
     <div class="captions"><CaptionButtons /></div>
   </header>
 
-  <div class="tools">
-    <label class="search">
-      <Icon name="search" size={15} />
-      <input
-        placeholder="Search files"
-        bind:value={query}
-        oninput={() => call("DetailData.file-search", query)}
-      />
-    </label>
-    <button class="chip" class:on={short} onclick={toggleShort}>Short names</button>
-    <span class="grow"></span>
-    <span class="head">{view["DetailData.file-matches"] || view["DetailData.file-head"] || ""}</span>
-  </div>
-
-  <div class="cols"><span>Name</span><span>Size</span><span>Progress</span><span>Priority</span></div>
-
-  <div class="tree">
-    {#each lines as l, i (i)}
-      <div class="line" class:skip={l.priority === 2} class:folder={l.folder}>
-        <span class="name" style:padding-left="{l.depth * 24}px">
-          {#if l.folder}
-            <button class="chev" class:open={l.expanded} aria-label={l.expanded ? "Collapse" : "Expand"}
-              onclick={() => call("DetailData.file-expand", i)}><Icon name="chevron-right" size={14} /></button>
-          {:else}<span class="chev"></span>{/if}
-          <button class="box" class:on={l.checked === 1} class:some={l.checked === 2}
-            aria-label="Download this" onclick={() => call("DetailData.file-toggle", i)}>
-            {#if l.checked === 1}<Icon name="check" size={12} weight={2.6} />{:else if l.checked === 2}<Icon name="dash" size={12} weight={2.6} />{/if}
-          </button>
-          <span class="text">{short && l.tail ? "…" + l.tail : l.shown}</span>
-        </span>
-        <span class="size">{l.size}</span>
-        <span class="prog">
-          <span class="bar"><i class:done={l.complete} style:width="{Math.min(1, l.progress) * 100}%"></i></span>
-          <span class="pct">{l.percent}</span>
-        </span>
-        <span class="pri">
-          {#if l.priority < 3}
-            <button class:high={l.priority === 0}
-              onclick={(e) => (menu = { line: i, anchor: e.currentTarget as HTMLElement })}>
-              {priorities[l.priority]} <Icon name="chevron-down" size={12} />
-            </button>
-          {/if}
-        </span>
-      </div>
-    {/each}
-  </div>
+  {#if picked > 0}
+    <footer class="glass bottom">
+      <span class="who">
+        {#if chosen}<span class="nm">{chosen.name}</span> <span class="sz">{chosen.size}</span>
+        {:else}<span class="nm">{picked} selected</span>{/if}
+      </span>
+      {#if view["DetailData.file-single"]}
+        <PillButton icon="open" label="Open" onclick={() => call("DetailData.files-open")} />
+      {/if}
+      <PillButton round icon="folder" label="Show in folder" onclick={() => call("DetailData.files-reveal")} />
+    </footer>
+  {/if}
 </section>
 
 {#if menu}
   <Menu
     anchor={menu.anchor}
-    items={priorities.map((label, p) => ({ label, strong: lines[menu!.line]?.priority === p }))}
+    items={priorities.slice(0, 3).map((label, p) => ({ label, strong: lines[menu!.line]?.priority === p }))}
     onpick={(p) => {
       call("DetailData.file-priority", menu!.line, p);
       menu = undefined;
@@ -107,70 +156,96 @@
 {/if}
 
 <style>
-  .page { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-  .top {
-    position: relative;
+  /* The tree scrolls under the glass bars, as the torrent list does. */
+  .page { position: relative; flex: 1; min-width: 0; }
+  .scroll { position: absolute; inset: 0; overflow-y: auto; padding: var(--bar-height) 0 24px; }
+  .scroll.picked { padding-bottom: 72px; }
+  .scroll::-webkit-scrollbar-track { margin-top: var(--bar-height); }
+  .scroll.picked::-webkit-scrollbar-track { margin-bottom: 57px; }
+  .glass {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 5;
     display: flex;
-    flex: none;
     align-items: center;
     gap: 12px;
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
+  }
+  .top {
+    top: 0;
     height: var(--bar-height);
     padding: 0 calc(var(--caption-width) + 10px) 0 14px;
     border-bottom: 1px solid var(--line);
-    background: var(--glass);
   }
   .captions { position: absolute; top: 0; right: 0; }
-  .title { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+  .title { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
   h1 { margin: 0; font-size: 15px; font-weight: 500; }
   .title span { overflow: hidden; color: var(--ink-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
   .grow { flex: 1; }
-
-  .tools { display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 26px 8px; }
   .search {
     display: flex;
+    flex: 0 1 230px;
     align-items: center;
     gap: 8px;
-    width: 240px;
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 8px;
-    background: var(--field);
+    min-width: 120px;
+    height: 34px;
+    padding: 0 13px 0 11px;
+    border-radius: 999px;
+    background: var(--pill);
     color: var(--ink-faint);
+    box-shadow: inset 0 0 0 1px var(--pill-line), var(--pill-shadow);
+    cursor: text;
   }
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); }
-  .chip {
-    height: 30px;
-    padding: 0 11px;
-    border: 0;
-    border-radius: 7px;
-    background: var(--field);
-    color: var(--ink-dim);
-    font-size: 12.5px;
-  }
-  .chip.on { background: var(--row-selected); color: var(--accent); font-weight: 500; }
-  .head { color: var(--ink-faint); font-size: 12.5px; }
+  .search input::placeholder { color: var(--ink-faint); }
 
-  .cols, .line {
+  .bottom { bottom: 0; height: 56px; padding: 0 12px 0 24px; border-top: 1px solid var(--line); }
+  .who { display: flex; flex: 1; gap: 8px; min-width: 0; font-size: 13px; }
+  .who .nm { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .who .sz { flex: none; color: var(--ink-faint); }
+
+  .sum { display: flex; align-items: baseline; gap: 14px; padding: 22px 24px 12px; }
+  .sum b { flex: none; font-size: 13.5px; font-weight: 500; }
+  .note { min-width: 0; overflow: hidden; color: var(--ink-faint); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+
+  .grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 70px 150px 78px;
-    gap: 18px;
+    grid-template-columns: minmax(0, 1fr) 90px 52px 92px;
     align-items: center;
-    padding: 0 26px;
+    padding: 0 24px;
   }
-  .cols { flex: none; height: 32px; border-bottom: 1px solid var(--line); color: var(--ink-faint); font-size: 12px; }
-  .cols span:not(:first-child), .line > span:not(:first-child) { text-align: right; }
-  .tree { flex: 1; overflow-y: auto; }
-  .line { min-height: 44px; padding-top: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
-  .line:hover { background: var(--surface-soft); }
-  .name { display: flex; align-items: flex-start; gap: 8px; line-height: 1.4; }
-  .text { overflow-wrap: anywhere; font-weight: 400; user-select: text; }
+  .head { height: 32px; border-bottom: 1px solid var(--line); }
+  .head button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 3px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-faint);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .head button:first-child { justify-content: flex-start; }
+  .head button:hover { color: var(--ink-dim); }
+  .head button.on { color: var(--ink); font-weight: 500; }
+
+  .row { position: relative; height: 36px; font-size: 13px; cursor: default; }
+  .row:hover { background: var(--surface-soft); }
+  .row.sel { background: var(--row-selected); }
+  .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .text { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
   .folder .text { font-weight: 500; }
-  .skip .text { color: var(--ink-faint); }
+  .skip .text, .skip .size { color: var(--ink-faint); }
   .chev {
     display: grid;
     flex: none;
     place-items: center;
-    width: 16px;
+    width: 18px;
     height: 18px;
     padding: 0;
     border: 0;
@@ -178,37 +253,44 @@
     color: var(--ink-faint);
     transition: transform var(--fast);
   }
-  .chev.open { transform: rotate(90deg); color: var(--ink); }
+  .chev.open { transform: rotate(90deg); }
   .box {
     display: grid;
     flex: none;
     place-items: center;
     width: 16px;
     height: 16px;
-    margin-top: 1px;
     padding: 0;
     border: 0;
-    border-radius: 4px;
+    border-radius: 5px;
     box-shadow: inset 0 0 0 1.5px var(--box-line);
     background: none;
     color: var(--on-accent);
   }
   .box.on, .box.some { background: var(--accent); box-shadow: none; }
-  .size { color: var(--ink-faint); font-size: 12.5px; }
-  .prog { display: flex; align-items: center; gap: 8px; }
-  .bar { position: relative; flex: 1; height: 4px; overflow: hidden; border-radius: 2px; background: var(--bar-track); }
-  .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--bar-down); }
-  .bar i.done { background: var(--bar-done); }
-  .pct { width: 32px; color: var(--ink-dim); font-size: 12.5px; text-align: right; }
+  .ficon { display: grid; flex: none; place-items: center; width: 18px; height: 18px; color: var(--ink-faint); object-fit: contain; }
+  .size, .pct { color: var(--ink-faint); font-size: 12.5px; text-align: right; }
+  .going .pct { color: var(--ink); font-weight: 500; }
+  .pri { display: flex; justify-content: flex-end; }
   .pri button {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    padding: 2px 0;
+    height: 24px;
+    margin-right: -6px;
+    padding: 0 6px 0 9px;
     border: 0;
+    border-radius: 12px;
     background: none;
-    color: var(--ink-dim);
+    color: var(--ink-faint);
     font-size: 12.5px;
   }
-  .pri button.high { color: var(--warn); }
+  .pri button :global(svg) { opacity: 0.7; }
+  .pri button:hover { background: var(--field); color: var(--ink); }
+  .pri button.high { color: var(--warn); font-weight: 500; }
+  .line { position: absolute; right: 24px; bottom: 0; height: 2px; background: var(--bar-track); }
+  .line i { position: absolute; inset: 0 auto 0 0; background: var(--bar-paused); }
+  .going .line i { background: var(--bar-down); }
+  .done .line i { background: var(--bar-done); }
+  .empty { margin: 80px 0; color: var(--ink-faint); text-align: center; }
 </style>

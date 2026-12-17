@@ -567,6 +567,7 @@ pub struct DetailDataProps {
     pub all_peers: Slot<i32>,
     pub peers: Slot<ModelRc<PeerItem>>,
     pub file_head: Slot<SharedString>,
+    pub file_note: Slot<SharedString>,
     pub file_sort: Slot<i32>,
     pub file_desc: Slot<bool>,
     pub files: Slot<ModelRc<TreeItem>>,
@@ -626,6 +627,7 @@ impl DetailDataProps {
         self.all_peers.collect("DetailData.all-peers", out);
         self.peers.collect("DetailData.peers", out);
         self.file_head.collect("DetailData.file-head", out);
+        self.file_note.collect("DetailData.file-note", out);
         self.file_sort.collect("DetailData.file-sort", out);
         self.file_desc.collect("DetailData.file-desc", out);
         self.files.collect("DetailData.files", out);
@@ -679,6 +681,7 @@ impl DetailDataProps {
             "DetailData.all-peers" => self.all_peers.apply(value),
             "DetailData.peers" => self.peers.apply(value),
             "DetailData.file-head" => self.file_head.apply(value),
+            "DetailData.file-note" => self.file_note.apply(value),
             "DetailData.file-sort" => self.file_sort.apply(value),
             "DetailData.file-desc" => self.file_desc.apply(value),
             "DetailData.files" => self.files.apply(value),
@@ -3048,6 +3051,9 @@ impl DetailData<'_> {
     }
     pub fn set_file_head(&self, v: SharedString) {
         self.0.props().detail_data.file_head.set(v)
+    }
+    pub fn set_file_note(&self, v: SharedString) {
+        self.0.props().detail_data.file_note.set(v)
     }
     pub fn get_file_head(&self) -> SharedString {
         self.0.props().detail_data.file_head.get()
