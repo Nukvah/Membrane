@@ -12,6 +12,7 @@
     label,
     count,
     accent = false,
+    danger = false,
     round = false,
     disabled = false,
     el = $bindable(),
@@ -22,6 +23,8 @@
     label: string;
     count?: string | number;
     accent?: boolean;
+    /** Red, for a button that deletes. */
+    danger?: boolean;
     round?: boolean;
     disabled?: boolean;
     el?: HTMLButtonElement;
@@ -35,7 +38,7 @@
     {#if icon}<Icon name={icon} size={16} />{/if}
   </button>
 {:else}
-  <button bind:this={el} class="pill" class:accent {disabled} {onclick}>
+  <button bind:this={el} class="pill" class:accent class:danger {disabled} {onclick}>
     {#if icon}<Icon name={icon} size={15} />{/if}
     {#if children}{@render children()}{:else}{label}{/if}
     {#if count !== undefined && count !== ""}<span class="count">{count}</span>{/if}
@@ -67,6 +70,9 @@
   .accent { background: var(--accent); color: var(--on-accent); box-shadow: var(--accent-glow); }
   .accent :global(svg) { color: var(--on-accent); }
   .accent:hover:not(:disabled) { background: var(--accent-hover); }
+  .danger { background: #DC2626; color: #FFFFFF; box-shadow: 0 1px 2px #DC262633, 0 4px 14px #DC262640; }
+  .danger :global(svg) { color: #FFFFFF; }
+  .danger:hover:not(:disabled) { background: #B91C1C; }
   :global([data-theme="dark"]) .accent { color: #0B0B0C; }
   :global([data-theme="dark"]) .accent :global(svg) { color: #0B0B0C; }
 </style>

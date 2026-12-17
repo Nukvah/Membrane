@@ -85,9 +85,12 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   Rows are 36 px: chevron for folders, checkbox, the system icon for the file type (folders
   get the folder icon), name, size, percentage, priority. Progress is a 2 px line along the
   bottom of the row, from the icon to the right edge, in the list bar colours; a skipped file
-  has none. Priority is a quiet button with a chevron that opens High, Normal, Skip: Normal
-  grey, High orange, Skip faint, Mixed for a folder whose files differ. The bottom bar shows
-  for a selected file: its name and size, then Open and Show in folder pills.
+  has none. Priority is a quiet button with a chevron that opens Max, High, Normal, Skip: Max
+  red with a bolt (the file comes before anything else; the other files wait until every Max
+  file is done, and its progress line turns red), High amber, Normal grey, Skip faint, Mixed
+  for a folder whose files differ. Click, Ctrl-click and Shift-click (range) select. The
+  bottom bar shows for a selected file: its name and size, then Open and Show in folder pills.
+  Keys: Enter opens, F2 renames, Ctrl C copies the paths.
 - **Peers page** replaces the main area like Files, with the same 36 px rows and glass top
   bar (round Back pill, "Peers" over the torrent's name). Summary line ("10 peers of 42 seen
   · 6 sending to you · 4 seeds") with country chips on the right to filter. Columns Country
@@ -225,6 +228,23 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   (accent = Membrane's torrents, grey = everything else), orange with a note when unfinished
   torrents won't fit, then the biggest torrents on disk (hover: Show in folder, Remove; click:
   Info). Esc or a click outside closes them.
+- **Right-click menus** are cards like the popovers (icons from `icons.ts` on every item,
+  key hints on the right, arrows and Enter to move, → opens a submenu, Esc closes). On the
+  torrent list: a header with the progress ring and status, four tiles for Files, Peers,
+  Trackers, Info, then the first action by status (Pause, Resume, Start now, Seed again) and
+  Open folder; Torrent settings… (its own limits, stop seeding rule, Pieces in order) and the
+  Pieces in order switch; Move to (favourite folders with hearts, Other folder…) and Rename…
+  (F2); Check files again, Ask trackers for peers; Copy magnet link (Ctrl C), Save .torrent
+  file…; Remove… (Del) in red. With several selected the header is a count tile and the
+  items say how many they touch. On the Files page: Open, Show in folder, a Max / High /
+  Normal / Skip segmented row with a note, Rename… (F2), Copy path (Ctrl C); folders add
+  Expand all / Collapse all; several files keep only the priority row and Copy N paths.
+- **Dialogs** (Remove, Rename, Torrent settings) sit on a scrim: an icon tile, title, text,
+  the body, and a footer with Enter / Esc hints and the buttons. Remove lists the torrents,
+  notes seeding, private trackers and unfinished ones, and has "Also delete the downloaded
+  files": ticked, it turns red, says the files are deleted for good (not to the Recycle
+  Bin), and the button becomes a red Remove and delete files. Del opens it unticked,
+  Shift+Del already ticked.
 
 ## Colours
 
@@ -244,7 +264,9 @@ light and dark side by side ([gallery.webp](gallery.webp)).
 | Accent | `#2459D6` | `#5B8CF0` |
 | Selected row / icon tile | `#EAF0FD` / `#DCE6FB` | `#16203A` / `#1E2C4C` |
 | Upload, seeding, done | `#16A34A` | `#4CC27E` |
-| Stalled, high priority, stars | `#C2570C` | `#F08A4B` |
+| Stalled, stars | `#C2570C` | `#F08A4B` |
+| Max priority, destructive | `#DC2626` | `#F87171` |
+| High priority | `#D97706` | `#FBBF24` |
 | Queued | `#6D28D9` | `#A78BFA` |
 
 List bars (the "Green done" set): downloading `#2563EB` / `#60A5FA`, finished `#22A35A` /

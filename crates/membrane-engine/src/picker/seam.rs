@@ -51,6 +51,9 @@ pub struct PickRequest<'a> {
     pub file_priorities: &'a [usize],
     /// How many of `file_priorities` are files to fetch first, each before the next.
     pub first_files: usize,
+    /// How many of those first files are on Max: while one of them is unfinished, no
+    /// piece of any other file is picked.
+    pub max_files: usize,
     pub file_infos: &'a FileInfos,
     /// Verified bytes per file.
     pub file_have_bytes: &'a [u64],

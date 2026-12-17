@@ -28,10 +28,19 @@
   let {
     t,
     sortKey = 0,
+    menu = false,
     onpress,
     onopen,
-  }: { t: Torrent; sortKey?: number; onpress: (e: MouseEvent) => void; onopen: () => void } =
-    $props();
+    onmenu,
+  }: {
+    t: Torrent;
+    sortKey?: number;
+    /** Its right-click menu is open: a thin accent edge. */
+    menu?: boolean;
+    onpress: (e: MouseEvent) => void;
+    onopen: () => void;
+    onmenu?: (e: MouseEvent) => void;
+  } = $props();
 
   // main.rs row_tone: 0 downloading, 1 seeding, 2 paused, 3 queued or checking,
   // 4 stalled, 5 error, 6 finished and stopped.
@@ -62,11 +71,16 @@
   class="row {kind}"
   class:selected={t.selected}
   class:seeding={t.tone === 1}
+  class:menu
   role="option"
   aria-selected={t.selected}
   tabindex="-1"
   onclick={onpress}
   ondblclick={onopen}
+  oncontextmenu={(e) => {
+    e.preventDefault();
+    onmenu?.(e);
+  }}
 >
   <div class="top">
     <span class="name">{t.name}</span>
@@ -87,6 +101,7 @@
   .row { padding: 12px 24px 13px; border-bottom: 1px solid var(--line-soft); cursor: default; }
   .row:hover { background: var(--row-hover, var(--surface-soft)); }
   .row.selected { background: var(--row-selected); }
+  .row.menu { box-shadow: inset 3px 0 0 var(--accent); }
   .top { display: flex; align-items: baseline; gap: 14px; margin-bottom: 8px; }
   .name {
     flex: 1;

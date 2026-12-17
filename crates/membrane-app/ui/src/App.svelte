@@ -15,6 +15,9 @@
   import InfoPage from "./main/InfoPage.svelte";
   import PieceMapPage from "./main/PieceMapPage.svelte";
   import SettingsPage from "./main/settings/SettingsPage.svelte";
+  import RemoveDialog from "./main/menus/RemoveDialog.svelte";
+  import PromptDialog from "./main/menus/PromptDialog.svelte";
+  import OptionsDialog from "./main/menus/OptionsDialog.svelte";
 
   followTheme();
 
@@ -96,6 +99,11 @@
 </div>
 
 {#if view["notice"]}<p class="notice">{view["notice"]}</p>{/if}
+
+<!-- Dialogs the list and the Files page open: Remove, Rename (torrent or file), Torrent settings. -->
+{#if view["remove-open"]}<RemoveDialog />{/if}
+{#if view["prompt-open"]}<PromptDialog />{/if}
+{#if view["options-open"]}<OptionsDialog />{/if}
 
 {#snippet later(title: string, back: () => void)}
   <header class="bar" use:dragWindow>

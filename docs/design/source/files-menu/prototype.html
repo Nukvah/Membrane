@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Files page right-click menu</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-hover:#EBEBED;--side-on:#E4E4E7;--field:#F1F1F3;--card:#FFFFFF;--tile:#DCE6FB;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--warn:#C2570C;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-stuck:#DC2626;--bar-paused:#B8BAC0;--bar-track:#ECECEF;--shine:#FFFFFF99;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;--accent-glow:0 1px 2px #2459D633,0 4px 14px #2459D640;
+  --glass:#F4F4F5B8;--row-hover:#F7F7F8;--row-sel:#EAF0FD;--row-sel-line:#C7D6F6;--fav:#E11D48;--fav-fill:#FDE2E7;
+  --box:#B4B6BC;--pri-max:#DC2626;--pri-high:#D97706;--danger:#DC2626;--danger-tile:#FDE4E4;--scrim:#18181B52;--switch-off:#D4D4D8;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-hover:#141416;--side-on:#1F1F23;--field:#1E1E21;--card:#1A1A1D;--tile:#1E2C4C;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--warn:#F08A4B;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-stuck:#F87171;--bar-paused:#55555D;--bar-track:#26262A;--shine:#FFFFFF59;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;--accent-glow:0 1px 2px #00000066,0 4px 14px #5B8CF040;
+  --glass:#0B0B0CB3;--row-hover:#161618;--row-sel:#16203A;--row-sel-line:#34508A;--fav:#FB7185;--fav-fill:#4C1D2A;
+  --box:#4A4A52;--pri-max:#F87171;--pri-high:#FBBF24;--danger:#F87171;--danger-tile:#3A1A1C;--scrim:#0000008C;--switch-off:#3A3A40;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+/* scenario picker above the window */
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 12px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:900px;line-height:1.5;text-align:center}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:760px;margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative;user-select:none}
+
+/* sidebar, as built */
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .lb{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav .n{color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.nav .fv svg{color:var(--fav);fill:var(--fav-fill)}
+.side h6{margin:18px 10px 6px;color:var(--ink-faint);font:400 12px "Funnel Sans"}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats>span:nth-of-type(odd){color:var(--ink-dim)}.stats>span:nth-of-type(even){text-align:right;font-weight:400}
+.stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}
+
+/* Files page, as built (FilesPage.svelte) */
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.scroll{position:absolute;inset:0;overflow:auto;padding:52px 0 24px}
+.scroll.picked{padding-bottom:72px}
+.scroll::-webkit-scrollbar{width:10px}.scroll::-webkit-scrollbar-track{background:none;margin:52px 0 0}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.top,.bottom{position:absolute;left:0;right:0;z-index:3;display:flex;align-items:center;gap:12px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4)}
+.top{top:0;height:52px;padding:0 0 0 14px;border-bottom:1px solid var(--line)}
+.bottom{bottom:0;height:56px;padding:0 12px 0 24px;border-top:1px solid var(--line)}
+.title{display:flex;flex-direction:column;min-width:0;line-height:1.3}
+.title h1{margin:0;font:500 15px "Funnel Sans"}
+.title span{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill.round{width:34px;padding:0;justify-content:center}
+.pill.acc{background:var(--accent);color:#fff;box-shadow:var(--accent-glow)}
+.search{display:flex;align-items:center;gap:8px;width:230px;height:34px;padding:0 13px 0 11px;border-radius:17px;background:var(--pill);color:var(--ink-faint);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);flex:none}
+.kbd{font-size:11px;color:var(--ink-faint);padding:1px 6px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap;font-weight:400}
+.captions{display:flex;align-items:center;gap:6px;padding:0 11px 0 4px}
+.captions .dv{width:1px;height:22px;margin-right:4px;background:var(--line)}
+.captions button{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--pill);color:var(--ink-dim);box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #0000000F}
+.who{display:flex;flex:1;gap:8px;min-width:0;font-size:13px}
+.who .nm{overflow:hidden;font-weight:500;text-overflow:ellipsis;white-space:nowrap}.who .sz{color:var(--ink-faint);flex:none}
+.sum{display:flex;align-items:baseline;gap:14px;padding:22px 24px 12px}
+.sum b{font-size:13.5px;font-weight:500}.sum .note{color:var(--ink-faint);font-size:12.5px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 90px 52px 92px;align-items:center;padding:0 24px}
+.head{height:32px;border-bottom:1px solid var(--line);color:var(--ink-faint);font-size:12px}
+.head span{text-align:right}.head span:first-child{text-align:left}
+.frow{position:relative;height:36px;font-size:13px;cursor:default}
+.frow:hover{background:var(--row-hover)}.frow.sel{background:var(--row-sel)}
+.frow.ctx{box-shadow:inset 3px 0 0 var(--accent)}
+.name{display:flex;align-items:center;gap:8px;min-width:0}
+.text{min-width:0;overflow:hidden;font-weight:400;text-overflow:ellipsis;white-space:nowrap}
+.folder .text{font-weight:500}
+.skip .text,.skip .size{color:var(--ink-faint)}
+.chev{width:18px;height:18px;display:grid;place-items:center;color:var(--ink-faint);flex:none}
+.chev.open svg{transform:rotate(90deg)}
+.box{width:16px;height:16px;border-radius:5px;box-shadow:inset 0 0 0 1.5px var(--box);display:grid;place-items:center;color:#fff;flex:none}
+.box.on,.box.some{background:var(--accent);box-shadow:none}
+.ficon{width:18px;height:18px;display:grid;place-items:center;color:var(--ink-faint);flex:none}
+.size,.pct{color:var(--ink-faint);font-size:12.5px;text-align:right}
+.going .pct{color:var(--ink);font-weight:500}
+.pri{display:flex;justify-content:flex-end}
+.pri span{display:inline-flex;align-items:center;gap:3px;height:24px;margin-right:-6px;padding:0 6px 0 9px;border-radius:12px;color:var(--ink-faint);font-size:12.5px}
+.pri span svg{opacity:.7}
+.pri span.high{color:var(--pri-high);font-weight:500}
+.line{position:absolute;right:24px;bottom:0;height:2px;background:var(--bar-track)}
+.line i{position:absolute;inset:0 auto 0 0;background:var(--bar-paused)}
+.going .line i{background:var(--bar-down)}.done .line i{background:var(--bar-done)}
+
+.menu{position:absolute;z-index:8;width:288px;padding:6px;border-radius:12px;background:var(--card);
+  box-shadow:inset 0 0 0 1px var(--pill-line),0 2px 6px #0000001a,0 16px 40px #00000033;animation:pop .12s ease-out}
+[data-theme="dark"] .menu{box-shadow:inset 0 0 0 1px var(--pill-line),0 16px 40px #000000b3}
+@keyframes pop{from{opacity:0;transform:scale(.97)}}
+@media (prefers-reduced-motion:reduce){.menu{animation:none}}
+.menu .hd{display:flex;align-items:center;gap:10px;padding:6px 8px 8px}
+.menu .hd .tl{flex:1;min-width:0}
+.menu .hd .t{font-weight:500;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu .hd .s{color:var(--ink-faint);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu .hd .s.bad{color:var(--bar-stuck)}
+.menu .hd .ring{width:30px;height:30px;flex:none}
+.menu .hd .ring circle{fill:none;stroke-width:3.2}
+.menu .hd .ring .tr{stroke:var(--bar-track)}
+.menu .hd .stack{width:30px;height:30px;border-radius:8px;background:var(--tile);color:var(--accent);display:grid;place-items:center;flex:none;font-weight:600;font-size:13px}
+/* the four pages, as the bottom bar's pills */
+.menu .pages{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:2px 2px 4px}
+.menu .pages button{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0 7px;border-radius:8px;background:var(--field);font-size:12px;font-weight:400;color:var(--ink)}
+.menu .pages button svg{width:16px;height:16px;color:var(--ink-dim)}
+.menu .pages button:hover,.menu .pages button.kb{background:var(--tile)}
+.menu .pages button:hover svg,.menu .pages button.kb svg{color:var(--accent)}
+.menu .pages button .c{color:var(--ink-faint)}
+.menu .pages button.dis{opacity:.4;pointer-events:none}
+.menu hr{border:0;height:1px;background:var(--line);margin:5px 8px}
+.mi{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 8px;border-radius:7px;text-align:left;font-weight:400;position:relative}
+.mi:hover,.mi.kb,.mi.open{background:var(--field)}
+.mi>svg:first-child{width:16px;height:16px;color:var(--ink-dim)}
+.mi .lb{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi .h{color:var(--ink-faint);font-size:12px;white-space:nowrap;font-weight:300}
+.mi .h.set{color:var(--accent);font-weight:400}
+.mi .chev{width:14px;height:14px;color:var(--ink-faint)}
+.mi.dis{color:var(--ink-faint);pointer-events:none}.mi.dis>svg:first-child{opacity:.6}
+.mi.danger{color:var(--danger)}.mi.danger>svg:first-child{color:var(--danger)}
+.mi.danger:hover,.mi.danger.kb{background:var(--danger-tile)}
+.mi.lead>svg:first-child{color:var(--accent)}
+.mi .fvh{color:var(--fav);fill:var(--fav-fill)}
+.mi .ck{width:16px;height:16px;color:var(--accent)}
+.mi.here{pointer-events:none}.mi.here .lb{font-weight:500}
+/* a small switch, as Settings' */
+.sw{width:28px;height:16px;border-radius:8px;background:var(--switch-off);position:relative;flex:none;transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:6px;background:#fff;box-shadow:0 1px 2px #0000003a;transition:left .15s}
+.sw.on{background:var(--accent)}.sw.on::after{left:14px}
+.sw.mixed{background:var(--accent);opacity:.55}.sw.mixed::after{left:8px}
+.menu .note{display:flex;align-items:flex-start;gap:8px;padding:6px 8px 4px;color:var(--ink-faint);font-size:12px;line-height:1.45}
+.menu .note svg{width:14px;height:14px;margin-top:1px}
+.menu.sub{width:296px}
+.mi .fr{color:var(--ink-faint);font-size:12px;font-weight:300}
+
+/* priority, as one segmented row inside the menu (the Sort popover's direction switch) */
+.menu .sub{display:flex;align-items:center;gap:8px;padding:6px 8px 4px;color:var(--ink-faint);font-size:12px}
+.menu .sub svg{width:14px;height:14px}
+.menu .sub small{margin-left:auto;font-size:12px}
+.prio{display:flex;gap:2px;margin:2px 4px 4px;padding:3px;border-radius:9px;background:var(--field)}
+.prio button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:28px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.prio button svg{width:14px;height:14px}
+.prio button.on{background:var(--pill);color:var(--ink);font-weight:500;box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #0000001a}
+.prio button.on.high{color:var(--pri-high)}
+.prio button.on.max{color:var(--pri-max)}
+.pri span.max{color:var(--pri-max);font-weight:500}
+.going.maxing .line i{background:var(--pri-max)}
+.prio button.kb{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.menu .hd .ft{width:30px;height:30px;border-radius:8px;background:var(--field);color:var(--ink-dim);display:grid;place-items:center;flex:none}
+.menu .hd .ft.fo{background:var(--tile);color:var(--accent)}
+.menu .hd .ft svg{width:16px;height:16px}
+
+.toast{position:absolute;z-index:9;left:50%;bottom:72px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;height:36px;padding:0 16px 0 12px;border-radius:18px;background:var(--ink);color:var(--surface);font-weight:400;box-shadow:0 8px 24px #00000033;white-space:nowrap}
+.toast svg{width:16px;height:16px;color:var(--up)}
+
+/* ---- Remove dialog: a card on the scrim, Add torrent's buttons ---- */
+.scrim{position:absolute;inset:0;z-index:10;background:var(--scrim);display:grid;place-items:center;animation:fade .14s ease-out}
+@keyframes fade{from{opacity:0}}
+.dlg{width:520px;border-radius:14px;background:var(--card);box-shadow:inset 0 0 0 1px var(--pill-line),0 24px 60px #00000040;overflow:hidden;animation:pop .14s ease-out}
+[data-theme="dark"] .dlg{box-shadow:inset 0 0 0 1px var(--pill-line),0 24px 60px #000000c0}
+.dlg .bd{padding:22px 22px 6px}
+.dlg .tt{display:flex;gap:14px;align-items:flex-start}
+.dlg .tile{width:40px;height:40px;border-radius:11px;background:var(--danger-tile);color:var(--danger);display:grid;place-items:center;flex:none}
+.dlg .tile svg{width:20px;height:20px}
+.dlg h2{margin:1px 0 4px;font:500 15.5px/1.35 "Funnel Sans";overflow-wrap:anywhere}
+.dlg p{margin:0;color:var(--ink-dim);line-height:1.5}
+.dlg .what{margin:16px 0 0;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);text-align:left}
+.dlg .it{display:flex;align-items:center;gap:10px;min-height:40px;padding:8px 12px;border-top:1px solid var(--line-soft)}
+.dlg .it:first-child{border-top:0}
+.dlg .it>svg{width:16px;height:16px;color:var(--ink-dim)}
+.dlg .it .n{flex:1;min-width:0}
+.dlg .it .n div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400}
+.dlg .it .n small{display:block;color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.dlg .it .z{color:var(--ink-faint);font-size:12.5px;white-space:nowrap}
+.dlg .it.more{color:var(--ink-faint);min-height:34px}
+.dlg .chk{display:flex;align-items:flex-start;gap:11px;margin:14px 0 0;padding:12px;border-radius:10px;background:var(--field);cursor:pointer;text-align:left;width:100%}
+.dlg .chk.on{background:var(--danger-tile)}
+.dlg .box{width:18px;height:18px;border-radius:5px;flex:none;margin-top:1px;box-shadow:inset 0 0 0 1.5px var(--ink-faint);display:grid;place-items:center;background:var(--card)}
+.dlg .chk.on .box{background:var(--danger);box-shadow:none;color:#fff}
+.dlg .box svg{width:13px;height:13px;stroke-width:2.6}
+.dlg .chk b{display:block;font-weight:500}
+.dlg .chk small{display:block;margin-top:3px;color:var(--ink-dim);font-size:12.5px;line-height:1.45}
+.dlg .chk.on small{color:var(--danger)}
+.dlg .chk small svg{display:inline;width:13px;height:13px;vertical-align:-2px;margin-right:3px}
+.dlg .warn{display:flex;gap:8px;align-items:flex-start;margin:12px 0 0;color:var(--ink-faint);font-size:12.5px;line-height:1.45}
+.dlg .warn svg{width:14px;height:14px;margin-top:1px;flex:none}
+.dlg .ft{display:flex;align-items:center;gap:8px;padding:16px 16px 16px 22px;margin-top:16px;border-top:1px solid var(--line);background:var(--glass)}
+.dlg .ft .k{color:var(--ink-faint);font-size:12px;display:flex;gap:6px;align-items:center}
+
+.dlg .tile.ed{background:var(--tile);color:var(--accent)}
+.field{display:flex;align-items:center;gap:0;margin:16px 0 0;height:38px;padding:0 12px;border-radius:9px;background:var(--field);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.field svg{width:16px;height:16px;color:var(--ink-faint);margin-right:8px}
+.field span{font-weight:400;white-space:nowrap}
+.field .s{background:var(--row-sel-line);border-radius:2px}
+.field .ext{color:var(--ink-dim)}
+.field .caret{width:1.5px;height:18px;background:var(--accent)}
+</style></head><body>
+<div class="picker"><div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+ <div class="seg" id="scn"></div></div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+<div class="win" id="win"></div>
+<script>
+// Icons: crates/membrane-app/ui/src/lib/icons.ts, unchanged.
+const P={"bolt": "M13 2.5L4.5 13.5H12l-1 8 8.5-11H12z", "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5", "arrow-left-long": "M19 12H5M10.5 6.5L5 12l5.5 5.5", "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5", "chart": "M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3", "check": "M5.5 12.5l4.5 4.5 8.5-9.5", "chevron-down": "M6 9.5l6 6 6-6", "chevron-right": "M9.5 6l6 6-6 6", "chevron-up": "M6 14.5l6-6 6 6", "close": "M6 6l12 12M18 6L6 18", "copy": "M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9", "dash": "M7 12h10", "edit": "M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4", "file": "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5", "file-plus": "M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6", "folder": "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", "gear": "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "heart": "M12 20.5L4.4 12.8a4.6 4.6 0 0 1 7.6-5.6a4.6 4.6 0 0 1 7.6 5.6z", "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01", "list": "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10", "pause": "M8.5 5.5v13M15.5 5.5v13", "search": "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5", "alert": "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z", "window-max": "M6.5 6.5h11v11h-11z", "window-min": "M6 12h12"};
+const ic=(n,s=17,cls="",w="")=>`<svg class="i ${cls}" viewBox="0 0 24 24" style="width:${s}px;height:${s}px${w?";stroke-width:"+w:""}"><path d="${P[n]}"/></svg>`;
+const esc=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+
+// A made-up torrent. pr: 4 max, 0 high, 1 normal, 2 skip (3 = a mixed folder). Sizes in MB, p = done 0..1.
+const TOR="Harborlight Season 1 (1080p)",ROOT="D:\\Torrents\\Video\\Harborlight Season 1 (1080p)";
+const TREE=[
+ {n:"Episodes",open:true,kids:[
+  {n:"Harborlight S01E01 Low Tide.mkv",sz:2410,p:1,pr:1},
+  {n:"Harborlight S01E02 The Lamp Room.mkv",sz:2380,p:1,pr:1},
+  {n:"Harborlight S01E03 Salt and Iron.mkv",sz:2455,p:.64,pr:0},
+  {n:"Harborlight S01E04 Fog Signal.mkv",sz:2390,p:.21,pr:1},
+  {n:"Harborlight S01E05 Breakwater.mkv",sz:2402,p:0,pr:1},
+  {n:"Harborlight S01E06 Night Ferry.mkv",sz:2366,p:0,pr:1},
+  {n:"Harborlight S01E07 Undertow.mkv",sz:2441,p:0,pr:2},
+  {n:"Harborlight S01E08 High Water.mkv",sz:2512,p:0,pr:2}]},
+ {n:"Extras",open:false,kids:[
+  {n:"Making of Harborlight.mkv",sz:1180,p:.4,pr:1},
+  {n:"Deleted scenes.mkv",sz:620,p:0,pr:2},
+  {n:"Cast interviews.mkv",sz:540,p:0,pr:1}]},
+ {n:"Subtitles",open:true,kids:[
+  {n:"English.srt",sz:.08,p:1,pr:1},
+  {n:"Magyar.srt",sz:.08,p:1,pr:1},
+  {n:"Deutsch.srt",sz:.08,p:0,pr:1}]},
+ {n:"poster.jpg",sz:2.4,p:1,pr:1},
+ {n:"readme.txt",sz:.004,p:1,pr:1},
+];
+// flatten with ids and parents
+const ALL=[];(function walk(list,d,par){for(const x of list){x.id=ALL.length;x.d=d;x.par=par;x.folder=!!x.kids;ALL.push(x);if(x.kids)walk(x.kids,d+1,x)}})(TREE,0,null);
+const files=x=>x.folder?x.kids.flatMap(files):[x];
+const szOf=x=>files(x).reduce((a,f)=>a+(f.pr===2?0:f.sz),0);
+const fullSz=x=>files(x).reduce((a,f)=>a+f.sz,0);
+const doneOf=x=>{const f=files(x).filter(f=>f.pr!==2),t=f.reduce((a,b)=>a+b.sz,0);return t?f.reduce((a,b)=>a+b.sz*b.p,0)/t:1};
+const prOf=x=>{const s=new Set(files(x).map(f=>f.pr));return s.size>1?3:[...s][0]};
+const mb=m=>m<1?Math.max(1,Math.round(m*1000))+" KB":m<1000?Math.round(m)+" MB":(m/1000).toFixed(1)+" GB";
+const pathOf=x=>{const a=[];for(let y=x;y;y=y.par)a.unshift(y.n);return ROOT+"\\"+a.join("\\")};
+const vis=()=>{const o=[];(function w(l){for(const x of l){o.push(x);if(x.folder&&x.open)w(x.kids)}})(TREE);return o};
+const PRI=["High","Normal","Skip","Mixed","Max"];
+
+const S={t:"light",scn:"file",sel:[],menu:null,kb:-1,dlg:null,toast:null};
+
+function rowH(x){
+ const pr=prOf(x),p=doneOf(x),cls=pr===2?"skip":p>=1?"done":p>0?"going":"";
+ const fs=files(x),chk=fs.every(f=>f.pr!==2)?1:fs.every(f=>f.pr===2)?0:2;
+ const on=S.sel.includes(x.id),ctx=S.menu&&S.menu.ids.length===1&&S.menu.ids[0]===x.id;
+ return `<div class="frow grid ${cls} ${x.folder?"folder":""} ${pr===4?"maxing":""} ${on?"sel":""} ${ctx?"ctx":""}" data-id="${x.id}">
+  <span class="name" style="padding-left:${x.d*22}px">${x.folder?`<span class="chev ${x.open?"open":""}" data-tw="${x.id}">${ic("chevron-right",14)}</span>`:`<span class="chev"></span>`}
+  <span class="box ${chk===1?"on":chk===2?"some":""}">${chk===1?ic("check",12,"","2.6"):chk===2?ic("dash",12,"","2.6"):""}</span>
+  <span class="ficon">${ic(x.folder?"folder":"file",16)}</span><span class="text">${esc(x.n)}</span></span>
+  <span class="size">${mb(x.folder?fullSz(x):x.sz)}</span><span class="pct">${pr===2?"–":Math.floor(p*100)+"%"}</span>
+  <span class="pri"><span class="${pr===0?"high":pr===4?"max":""}">${pr===4?ic("bolt",12,"","2"):""}${PRI[pr]}${ic("chevron-down",12)}</span></span>
+  ${pr!==2?`<span class="line" style="left:${24+x.d*22+50}px"><i style="width:${Math.min(1,p)*100}%"></i></span>`:""}</div>`}
+
+// ---- the menu ----
+function menuHTML(){
+ const xs=S.menu.ids.map(i=>ALL[i]),one=xs.length===1?xs[0]:null;
+ const fs=xs.flatMap(files),pr=(()=>{const s=new Set(fs.map(f=>f.pr));return s.size>1?3:[...s][0]})();
+ const onDisk=xs.some(x=>files(x).some(f=>f.p>0));
+ let h=`<div class="menu" id="menu">`;
+ // header: what it is, how big, how far
+ if(one){const p=doneOf(one);
+  const st=one.folder?`${files(one).length} files · ${mb(fullSz(one))} · ${prOf(one)===2?"skipped":Math.floor(p*100)+"% done"}`:`${mb(one.sz)} · ${one.pr===2?"skipped":p>=1?"done":Math.floor(p*100)+"% done"}`;
+  h+=`<div class="hd"><span class="ft ${one.folder?"fo":""}">${ic(one.folder?"folder":"file",16)}</span><div class="tl"><div class="t">${esc(one.n)}</div><div class="s">${st}</div></div></div><hr>`;
+ }else{
+  h+=`<div class="hd"><div class="stack">${xs.length}</div><div class="tl"><div class="t">${xs.length} selected</div><div class="s">${fs.length} files · ${mb(fs.reduce((a,f)=>a+f.sz,0))}</div></div></div><hr>`;
+ }
+ const L=[];
+ // open
+ if(one&&!one.folder){const ok=one.p>=1;
+  L.push(["open","Open",{k:ok?"Enter":"",h:ok?"":one.p>0?"once it's done":"not on disk yet",dis:!ok,lead:ok,act:"toast:Opens "+one.n}])}
+ if(one&&one.folder)L.push(["open","Open folder",{k:"Enter",dis:!onDisk,h:onDisk?"":"nothing on disk yet",act:"toast:Opens the folder"}]);
+ L.push(["folder","Show in folder",{dis:!onDisk,h:onDisk?"":"nothing on disk yet",act:"toast:Shows it in Explorer"}]);
+ let x=0,itemsH=L.map(it=>mi(it,x++)).join("");
+ h+=itemsH;
+ // priority
+ h+=`<hr><div class="sub">${ic("arrow-down-long",14)}Download${pr===3?`<small>mixed now</small>`:one&&one.folder?`<small>everything inside</small>`:xs.length>1?`<small>all ${fs.length} files</small>`:""}</div>
+  <div class="prio">${[[4,"bolt","Max"],[0,"arrow-up-long","High"],[1,"dash","Normal"],[2,"close","Skip"]].map(([v,i,l])=>`<button class="${pr===v?"on":""} ${v===0?"high":v===4?"max":""}" data-pr="${v}">${ic(i,14)}${l}</button>`).join("")}</div>`;
+ if(pr===2||fs.some(f=>f.pr===2&&f.p>0))h+=`<div class="note">${ic("info",14)}<span>Skipped files aren't downloaded. Pieces they share with the files next to them still are, and what is already on disk stays.</span></div>`;
+ else if(pr===4)h+=`<div class="note">${ic("bolt",14)}<span>Max downloads ${fs.length>1?"these files":"this file"} before anything else: the other files wait until ${fs.length>1?"they are":"it is"} done, then carry on.</span></div>`;
+ else if(pr===0)h+=`<div class="note">${ic("info",14)}<span>High comes first: Membrane asks peers for its pieces before the others.</span></div>`;
+ // name and path
+ const L2=[];
+ if(one&&!one.folder)L2.push(["edit","Rename…",{k:"F2",act:"rename"}]);
+ L2.push(["copy",xs.length>1?`Copy ${xs.length} paths`:"Copy path",{k:"Ctrl C",act:`toast:${xs.length>1?xs.length+" paths":"Path"} copied`}]);
+ if(one&&one.folder){L2.push(["chevron-down","Expand all inside",{act:"expand"}]);L2.push(["chevron-up","Collapse all inside",{act:"collapse"}])}
+ h+="<hr>"+L2.map(it=>mi(it,x++)).join("");
+ return h+`</div>`}
+function mi([i,l,o],me){
+ const right=(o.h?`<span class="h">${o.h}</span>`:"")+(o.k?`<span class="kbd">${o.k}</span>`:"");
+ return `<button class="mi ${o.dis?"dis":""} ${o.lead?"lead":""} ${S.kb===me?"kb":""}" data-act="${o.act||""}">${ic(i,16)}<span class="lb">${l}</span>${right}</button>`}
+
+// ---- rename: the app's one small prompt, in the Remove dialog's style ----
+function dlgHTML(){const f=ALL[S.dlg.id],dot=f.n.lastIndexOf("."),base=dot>0?f.n.slice(0,dot):f.n,ext=dot>0?f.n.slice(dot):"";
+ return `<div class="scrim" data-scrim><div class="dlg" role="dialog"><div class="bd">
+  <div class="tt"><div class="tile ed">${ic("edit",20)}</div><div><h2>Rename file</h2><p>The file is renamed on disk, in ${esc(f.par?f.par.n:TOR)}. The torrent pauses for a moment and carries on where it was.</p></div></div>
+  <div class="field">${ic("file",16)}<span class="s">${esc(base)}</span><span class="caret"></span><span class="ext">${esc(ext)}</span></div>
+  <div class="warn">${ic("info",14)}<span>The name without ${esc(ext)} is picked, so typing replaces just that.</span></div>
+  </div><div class="ft"><span class="k"><span class="kbd">Enter</span>rename<span class="kbd">Esc</span>cancel</span><span class="sp"></span>
+  <button class="pill" data-cancel>${ic("close",16)}Cancel</button><button class="pill acc" data-ok>${ic("check",16)}Rename</button></div></div></div>`}
+
+function render(){
+ document.documentElement.dataset.theme=S.t;
+ document.querySelectorAll("#thm button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.t));
+ document.getElementById("scn").innerHTML=SCN.map(([k,l])=>`<button data-s="${k}" class="${S.scn===k?"on":""}">${l}</button>`).join("");
+ document.getElementById("what").innerHTML=WHAT[S.scn]||"";
+ const sel=S.sel.map(i=>ALL[i]),one=sel.length===1?sel[0]:null;
+ const sc=document.getElementById("scroll"),st=sc?sc.scrollTop:0;
+ const VIEWS=[["list","All torrents",16,"on"],["arrow-down-long","Downloading",8],["arrow-up-long","Seeding",4],["pause","Paused",1],["check","Completed",3]];
+ const all=ALL.filter(f=>!f.folder),want=all.filter(f=>f.pr!==2);
+ win.innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+  <div class="nav">${VIEWS.map(([i,l,n,on])=>`<button class="${on||""}">${ic(i)}<span class="lb">${l}</span><span class="n">${n}</span></button>`).join("")}</div>
+  <h6>Folders</h6><div class="nav">${["Video","Music","Books"].map((n,i)=>`<button class="fv">${ic("heart")}<span class="lb">${n}</span><span class="n">${[3,4,2][i]}</span></button>`).join("")}</div>
+  <div class="div"></div><div class="nav"><button>${ic("file-plus")}<span class="lb">Create torrent</span></button><button>${ic("chart")}<span class="lb">Statistics</span></button></div>
+  <div class="grow"></div><div class="stats"><span>Download</span><span class="d">23.7 MB/s</span><span>Upload</span><span class="u">6.7 MB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>412 GB <small style="color:var(--ink-faint)">of 2 TB</small></span></div>
+  <div class="nav" style="margin-top:6px"><button>${ic("gear")}<span class="lb">Settings</span></button></div></aside>
+ <div class="main" id="main"><div class="scroll ${sel.length?"picked":""}" id="scroll">
+   <div class="sum"><b>${all.length} files · ${mb(all.reduce((a,f)=>a+f.sz,0))}</b><span class="note">${all.length-want.length} skipped · ${Math.floor(doneOf({folder:true,kids:TREE})*100)}% done${all.some(f=>f.pr===4)?` · ${all.filter(f=>f.pr===4).length} on Max, the rest wait`:""}</span></div>
+   <div class="head grid"><span>Name</span><span>Size</span><span>Done</span><span>Priority</span></div>
+   ${vis().map(rowH).join("")}</div>
+  <div class="top"><button class="pill round">${ic("arrow-left-long",16)}</button><div class="title"><h1>Files</h1><span>${TOR}</span></div><div class="sp"></div>
+   <div class="search">${ic("search",15)}<span style="flex:1">Search files</span></div>
+   <div class="captions"><span class="dv"></span><button>${ic("window-min",14)}</button><button>${ic("window-max",14)}</button><button>${ic("close",14)}</button></div></div>
+  ${sel.length?`<div class="bottom"><span class="who">${one?`<span class="nm">${esc(one.n)}</span> <span class="sz">${mb(one.folder?fullSz(one):one.sz)}</span>`:`<span class="nm">${sel.length} selected</span>`}</span>
+   ${one&&!one.folder?`<button class="pill">${ic("open",16)}Open</button>`:""}<button class="pill round" title="Show in folder">${ic("folder",16)}</button></div>`:""}
+  ${S.menu?menuHTML():""}
+  ${S.toast?`<div class="toast">${ic("check",16)}${esc(S.toast)}</div>`:""}
+ </div>${S.dlg?dlgHTML():""}`;
+ document.getElementById("scroll").scrollTop=st;
+ place()}
+
+// at the pointer, kept inside the page: flips up near the bottom, left near the right edge
+function place(){const m=document.getElementById("menu");if(!m)return;
+ const main=document.getElementById("main"),W=main.clientWidth,H=main.clientHeight,w=m.offsetWidth,h=m.offsetHeight;
+ let x=S.menu.x,y=S.menu.y;if(x+w>W-8)x=Math.max(8,x-w);if(y+h>H-8)y=Math.max(60,y-h);if(y+h>H-8)y=Math.max(60,H-8-h);
+ m.style.left=x+"px";m.style.top=y+"px"}
+
+const ROWY=id=>{const i=vis().findIndex(x=>x.id===id);return 52+56+32+i*36+18};
+const SCN=[["file","File"],["going","Not done yet"],["max","Max"],["folder","Folder"],["mixed","Mixed folder"],["many","Several"],["skip","Skipped"],["rename","Rename"]];
+const WHAT={
+ file:"<b>Right-click a file.</b> The same card as the torrent menu, at the pointer; the row gets the thin accent edge. On top the file with its size and how far it is. Open (Enter, or double-click) and Show in folder, as the bottom bar has them. Then Download: Max, High, Normal and Skip as one segmented row, the Sort popover's direction switch, so the priority is one click and the menu stays open to show it took. Then Rename… (F2) and Copy path (Ctrl C).",
+ going:"<b>A file still downloading.</b> Open waits until it's done (“once it's done”); Show in folder works, the part on disk is there. It is on High, so the High segment is amber like the Priority column, with a line on what High does.",
+ folder:"<b>A folder.</b> Its icon on the blue tile, how many files it holds, their size and how far. Open folder opens it in Explorer. Download sets everything inside at once (“everything inside”). Expand all inside and Collapse all inside open or close every folder under it. Rename is for files only, as now.",
+ mixed:"<b>A folder whose files differ.</b> No segment is picked and it says “mixed now”, like the Mixed in the Priority column; picking one sets every file inside. There are skipped files in it, so a note says what Skip means.",
+ many:"<b>Several selected</b>: Ctrl click adds or drops a file, Shift click takes the range, Ctrl A all; right-click keeps the selection. “3 selected · 6 files · 4.3 GB” on a count tile, as the torrent menu does. Show in folder, the priority for all of them, Copy 3 paths. Open and Rename are for one file.",
+ skip:"<b>A skipped file.</b> Its box is empty and Skip is picked. Skipped files aren't downloaded, but pieces they share with the files next to them still are, and what is on disk stays; the note says so. Nothing is on disk yet, so Open and Show in folder wait.",
+ max:"<b>Max</b> (new priority). Max downloads this file before anything else: Membrane asks peers only for its pieces, and the other files wait until it is done, then carry on with their own priorities. It is red with a bolt, in the menu and in the Priority column (whose dropdown gets Max too), and its progress line turns red while it runs. High moves from orange to amber (#D97706 / #FBBF24) so the two read as one scale: red Max, amber High, grey Normal, faint Skip. The summary line says “1 on Max, the rest wait”. Several files can be on Max; they share the speed and the rest wait for all of them.",
+ rename:"<b>Rename…</b> opens the app's small prompt in the Remove dialog's style: a blue edit tile, “Rename file”, one line on what happens (renamed on disk, the torrent pauses a moment and carries on), and the field with the name picked but not the extension. Enter renames, Esc cancels. The torrent list's Rename… uses the same prompt, saying the files on disk keep their names.",
+};
+function scenario(k){S.scn=k;ALL[4].pr=1;S.menu=null;S.kb=-1;S.dlg=null;S.toast=null;
+ ALL[9].open=false;
+ const at=(id,x)=>{S.sel=[id];S.menu={ids:[id],x,y:ROWY(id)}};
+ if(k==="file")at(2,420);
+ if(k==="going")at(3,480);
+ if(k==="folder")at(13,300);
+ if(k==="mixed"){ALL[9].open=true;at(9,340)}
+ if(k==="many"){S.sel=[4,5,6];S.menu={ids:[4,5,6],x:520,y:ROWY(5)}}
+ if(k==="skip")at(7,460);
+ if(k==="max"){ALL[4].pr=4;at(4,500)}
+ if(k==="rename"){S.sel=[2];S.dlg={id:2}}
+ render()}
+
+let toastT;
+function toast(t){S.toast=t;S.menu=null;render();clearTimeout(toastT);toastT=setTimeout(()=>{S.toast=null;render()},1800)}
+document.getElementById("thm").onclick=e=>{const b=e.target.closest("button");if(b){S.t=b.dataset.t;render()}};
+document.getElementById("scn").onclick=e=>{const b=e.target.closest("button");if(b)scenario(b.dataset.s)};
+const win=document.getElementById("win");
+win.addEventListener("contextmenu",e=>{e.preventDefault();const r=e.target.closest(".frow");if(!r||S.dlg)return;
+ const id=+r.dataset.id;if(!S.sel.includes(id))S.sel=[id];
+ const m=document.getElementById("main").getBoundingClientRect();
+ S.menu={ids:[...S.sel],x:e.clientX-m.left+2,y:e.clientY-m.top+2};S.kb=-1;render()});
+win.addEventListener("click",e=>{const g=s=>e.target.closest(s);let b;
+ if(S.dlg){if(g("[data-cancel]")||(g("[data-scrim]")&&!g(".dlg"))){S.dlg=null;render()}else if(g("[data-ok]")){S.dlg=null;toast("Renamed")}return}
+ if(b=g("[data-pr]")){const v=+b.dataset.pr;S.menu.ids.forEach(i=>files(ALL[i]).forEach(f=>f.pr=v));render();return}
+ if(b=g(".mi")){const a=b.dataset.act;const id=S.menu.ids[0];
+  if(a==="rename"){S.dlg={id};S.menu=null;render()}
+  else if(a==="expand"||a==="collapse"){(function w(x){if(x.folder){x.open=a==="expand"||x===ALL[id];x.kids.forEach(w)}})(ALL[id]);S.menu=null;render()}
+  else if(a.startsWith("toast:"))toast(a.slice(6));else{S.menu=null;render()}return}
+ if(g(".menu"))return;
+ if(S.menu){S.menu=null;render();return}
+ if(b=g("[data-tw]")){const x=ALL[+b.dataset.tw];x.open=!x.open;render();return}
+ if(b=g(".frow")){const id=+b.dataset.id;
+  if(e.shiftKey&&S.sel.length){const v=vis().map(x=>x.id),a=v.indexOf(S.sel[S.sel.length-1]),b2=v.indexOf(id);S.sel=v.slice(Math.min(a,b2),Math.max(a,b2)+1)}
+  else if(e.ctrlKey||e.metaKey)S.sel=S.sel.includes(id)?S.sel.filter(x=>x!==id):[...S.sel,id];else S.sel=[id];render()}});
+document.addEventListener("keydown",e=>{
+ if(S.dlg){if(e.key==="Escape"){S.dlg=null;render()}if(e.key==="Enter"){S.dlg=null;toast("Renamed")}return}
+ if(!S.menu){if(e.key==="F2"&&S.sel.length===1&&!ALL[S.sel[0]].folder){S.dlg={id:S.sel[0]};render()}return}
+ const ms=[...document.querySelectorAll("#menu .mi")],en=ms.map((m,i)=>[m,i]).filter(([m])=>!m.classList.contains("dis")).map(([,i])=>i);
+ if(e.key==="Escape"){S.menu=null;render()}
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const p=en.indexOf(S.kb);S.kb=en[(p+(e.key==="ArrowDown"?1:en.length-1)+(p<0&&e.key==="ArrowUp"?1:0))%en.length];render()}
+ if(e.key==="Enter"&&ms[S.kb])ms[S.kb].click()});
+scenario("file");
+</script>
+</body></html>

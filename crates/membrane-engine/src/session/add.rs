@@ -132,6 +132,8 @@ pub struct AddTorrentOptions {
     pub membrane_sequential: bool,
     /// Files to fetch before all others, in this order.
     pub membrane_high_priority: Vec<usize>,
+    /// Files to fetch before anything else (Max).
+    pub membrane_max_priority: Vec<usize>,
     /// Files the user renamed (file index → path inside the folder).
     pub membrane_renamed: HashMap<usize, PathBuf>,
 }
@@ -368,6 +370,7 @@ impl Session {
         );
         *membrane_info.high_priority_files.lock() =
             std::mem::take(&mut opts.membrane_high_priority);
+        *membrane_info.max_priority_files.lock() = std::mem::take(&mut opts.membrane_max_priority);
         *membrane_info.renamed.lock() = std::mem::take(&mut opts.membrane_renamed);
 
         let make_peer_rx = || {

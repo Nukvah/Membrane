@@ -107,6 +107,12 @@
   /* Favourite folders: the heart. */
   --fav: #E11D48;
   --fav-fill: #FDE2E7;
+  /* File priorities: Max red, High amber (Normal grey, Skip faint). */
+  --pri-max: #DC2626;
+  --pri-high: #D97706;
+  /* Remove and other actions that delete: the red tile and button. */
+  --destroy: #DC2626;
+  --destroy-tile: #FDE4E4;
 }
 
 
@@ -212,5 +218,9 @@
   --scroll-thumb-hover: #FFFFFF55;
   --fav: #F43F5E;
   --fav-fill: #4C1D2A;
+  --pri-max: #F87171;
+  --pri-high: #FBBF24;
+  --destroy: #F87171;
+  --destroy-tile: #3A1A1C;
 }
 

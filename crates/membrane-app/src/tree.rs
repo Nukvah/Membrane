@@ -499,6 +499,75 @@ impl FileTree {
         }
     }
 
+    /// Open (or fold) every folder under a visible folder line; the line itself stays open.
+    pub fn expand_all(&mut self, line: usize, open: bool) {
+        let Some(&i) = self.lines.get(line) else {
+            return;
+        };
+        if self.nodes[i].file.is_some() {
+            return;
+        }
+        let end = self.nodes[i].end;
+        for n in &mut self.nodes[i + 1..end] {
+            if n.file.is_none() {
+                n.expanded = open;
+            }
+            if !open {
+                n.selected = false;
+            }
+        }
+        self.nodes[i].expanded = true;
+        self.picked = self.nodes.iter().filter(|n| n.selected).count();
+        self.relayout();
+    }
+
+    /// What the right-click menu says of the picked lines: how many files are under them,
+    /// their bytes and bytes done, and their one priority (`None` when they differ).
+    pub fn selected_summary(&self) -> (usize, u64, u64, Option<Priority>) {
+        let mut out = (0, 0, 0, None);
+        let mut first = true;
+        let mut i = 0;
+        while i < self.nodes.len() {
+            if !self.nodes[i].selected {
+                i += 1;
+                continue;
+            }
+            let end = self.nodes[i].end.max(i + 1);
+            for n in self.nodes[i..end].iter().filter(|n| n.file.is_some()) {
+                out.0 += 1;
+                out.1 += n.len;
+                out.2 += n.done;
+                if first {
+                    out.3 = Some(n.priority);
+                    first = false;
+                } else if out.3 != Some(n.priority) {
+                    out.3 = None;
+                }
+            }
+            i = end;
+        }
+        out
+    }
+
+    /// For each picked line: a torrent file at or under it and how many folders up from
+    /// that file the line is (0 when the line is the file).
+    pub fn selected_anchors(&self) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.nodes.len() {
+            if !self.nodes[i].selected {
+                i += 1;
+                continue;
+            }
+            let end = self.nodes[i].end.max(i + 1);
+            if let Some(f) = self.nodes[i..end].iter().find(|n| n.file.is_some()) {
+                out.extend(f.file.map(|file| (file, f.depth - self.nodes[i].depth)));
+            }
+            i = end;
+        }
+        out
+    }
+
     // ---- Selection (Files tab) ----
 
     pub fn clear_selection(&mut self) {
@@ -692,18 +761,26 @@ impl FileTree {
         }
     }
 
-    /// Skip, mixed, Normal, High.
+    /// Skip, mixed, Normal, High, Max.
     fn rank(&self, i: usize) -> u8 {
         match self.priority(i) {
             Some(Priority::Skip) => 0,
             None => 1,
             Some(Priority::Normal) => 2,
             Some(Priority::High) => 3,
+            Some(Priority::Max) => 4,
         }
     }
 
     fn files(&self) -> impl Iterator<Item = &Node> {
         self.nodes.iter().filter(|n| n.file.is_some())
+    }
+
+    /// Files on Max still downloading: while there are any, the others wait.
+    pub fn max_unfinished(&self) -> usize {
+        self.files()
+            .filter(|n| n.priority == Priority::Max && n.done < n.len)
+            .count()
     }
 
     pub fn file_count(&self) -> usize {

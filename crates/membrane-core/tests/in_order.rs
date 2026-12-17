@@ -109,7 +109,11 @@ fn pieces_arrive_in_order() {
     assert_eq!(detail.pieces.len(), detail.total_pieces as usize);
     let mut next = 0;
     for f in &detail.piece_files {
-        assert!(f.first_piece <= next && !f.skipped, "{:?}", detail.piece_files);
+        assert!(
+            f.first_piece <= next && !f.skipped,
+            "{:?}",
+            detail.piece_files
+        );
         next = next.max(f.first_piece + f.pieces);
     }
     assert_eq!(next, detail.total_pieces);

@@ -459,6 +459,18 @@ fn with_app(f: impl FnOnce(&mut App, &AppWindow) + 'static) {
     crate::view::Timer::single_shot(Duration::ZERO, move || with_app(f));
 }
 
+/// Runs `f` on the app now, if it isn't busy: for window actions that answer.
+pub(crate) fn try_with_app(f: &mut dyn FnMut(&mut App, &AppWindow)) {
+    APP.with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut()
+            && let Some((app, ui)) = guard.as_mut()
+            && let Some(ui) = ui.upgrade()
+        {
+            f(app, &ui);
+        }
+    });
+}
+
 /// Same, from any thread.
 fn with_app_later(f: impl FnOnce(&mut App, &AppWindow) + Send + 'static) {
     let _ = crate::view::invoke_from_event_loop(move || with_app(f));
@@ -705,6 +717,7 @@ fn wire(ui: &AppWindow) {
 
     wire_detail(ui);
     menus::wire(ui);
+    menus::wire_context_menus(ui);
     wire_settings(ui);
 }
 
@@ -845,6 +858,7 @@ fn wire_detail(ui: &AppWindow) {
         let p = match p {
             0 => Priority::High,
             2 => Priority::Skip,
+            4 => Priority::Max,
             _ => Priority::Normal,
         };
         with_app(move |app, ui| app.set_priority(ui, line.max(0) as usize, p))

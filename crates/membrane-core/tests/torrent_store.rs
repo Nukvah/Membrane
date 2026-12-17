@@ -120,6 +120,7 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
 
     e.set_priority(id, &[mirelle], Priority::High);
     e.set_priority(id, &[cover], Priority::Skip);
+    e.set_priority(id, &[starfall], Priority::Max);
     e.set_sequential(id, true);
     // Right away: a skip made just before a rename must survive it.
     let (tx, rx) = mpsc::channel();
@@ -135,6 +136,9 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
     );
     assert_eq!(set[mirelle].1, Priority::High, "{set:?}");
     assert_eq!(set[cover].1, Priority::Skip);
+    assert_eq!(set[starfall].1, Priority::Max);
+    let magnet = e.magnet_link(id).unwrap();
+    assert!(magnet.starts_with("magnet:?xt=urn:btih:"), "{magnet}");
     // The saves run on the engine's threads.
     std::thread::sleep(Duration::from_millis(500));
     drop(e);

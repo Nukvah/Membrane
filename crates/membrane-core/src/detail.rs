@@ -221,6 +221,8 @@ pub struct SourceCount {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Priority {
+    /// Before anything else: the other files wait while it is unfinished.
+    Max,
     High,
     #[default]
     Normal,
@@ -283,7 +285,7 @@ pub(crate) fn build(
     t: &Torrent,
     want: Want,
     speeds: &Mutex<PeerSpeeds>,
-    high: &[usize],
+    (max, high): (&[usize], &[usize]),
 ) -> Detail {
     let mut d = Detail {
         id,
@@ -430,7 +432,7 @@ pub(crate) fn build(
         } else {
             HashMap::new()
         };
-        d.files = files(t, high, want.file_paths, &renamed);
+        d.files = files(t, (max, high), want.file_paths, &renamed);
     }
     d
 }
@@ -703,7 +705,7 @@ pub fn tracker_error(e: &str) -> String {
 
 fn files(
     t: &Torrent,
-    high: &[usize],
+    (max, high): (&[usize], &[usize]),
     paths: bool,
     renamed: &HashMap<usize, std::path::PathBuf>,
 ) -> Vec<File> {
@@ -720,6 +722,7 @@ fn files(
     };
     let only = t.only_files().map(|o| mark(&o));
     let high = mark(high);
+    let max = mark(max);
     t.with_metadata(|m| {
         m.info
             .iter_file_details()
@@ -743,6 +746,8 @@ fn files(
                     done: stats.file_progress.get(index).copied().unwrap_or(0),
                     priority: if skipped {
                         Priority::Skip
+                    } else if max.get(index).copied().unwrap_or(false) {
+                        Priority::Max
                     } else if high.get(index).copied().unwrap_or(false) {
                         Priority::High
                     } else {

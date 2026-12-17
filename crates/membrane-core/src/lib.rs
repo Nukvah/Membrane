@@ -805,6 +805,31 @@ impl Engine {
         }
     }
 
+    /// A magnet link for a torrent: its info hash, name and trackers. `None` for unknown
+    /// or pending ids.
+    pub fn magnet_link(&self, id: usize) -> Option<String> {
+        let t = self.torrents(&[id]).pop()?;
+        let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+        let mut link = format!("magnet:?xt=urn:btih:{}", t.info_hash().as_string());
+        if let Some(name) = t.name() {
+            link.push_str("&dn=");
+            link.push_str(&enc(&name));
+        }
+        let mut trackers: Vec<String> = t
+            .shared()
+            .trackers
+            .read()
+            .iter()
+            .map(|u| u.to_string())
+            .collect();
+        trackers.sort();
+        for u in trackers {
+            link.push_str("&tr=");
+            link.push_str(&enc(&u));
+        }
+        Some(link)
+    }
+
     /// Remove torrents from the list, and their downloaded files if `delete_files`.
     /// Pending magnet links are cancelled.
     pub fn remove(&self, ids: &[usize], delete_files: bool) {
@@ -837,13 +862,14 @@ impl Engine {
     pub fn detail(&self, id: usize, want: Want) -> Option<Detail> {
         let t = self.torrents(&[id]).pop()?;
         let high = t.shared().membrane.high_priority_files();
+        let max = t.shared().membrane.max_priority_files();
         Some(detail::build(
             &self.session,
             id,
             &t,
             want,
             &self.peer_speeds,
-            &high,
+            (&max, &high),
         ))
     }
 
@@ -870,17 +896,24 @@ impl Engine {
     }
 
     /// Set the priority of some files of a torrent. Skip stops them downloading;
-    /// High fetches them before the others.
+    /// High fetches them before the others; Max fetches them before anything else, the
+    /// other files waiting until they are done.
     pub fn set_priority(&self, id: usize, files: &[usize], priority: Priority) {
         let Some(t) = self.torrents(&[id]).pop() else {
             return;
         };
-        let mut high = t.shared().membrane.high_priority_files();
         let set: std::collections::HashSet<usize> = files.iter().copied().collect();
+        let mut high = t.shared().membrane.high_priority_files();
         high.retain(|i| !set.contains(i));
         if priority == Priority::High {
             high.extend_from_slice(files);
         }
+        let mut max = t.shared().membrane.max_priority_files();
+        max.retain(|i| !set.contains(i));
+        if priority == Priority::Max {
+            max.extend_from_slice(files);
+        }
+        t.membrane_set_max_priority_files(max);
         t.membrane_set_high_priority_files(high);
 
         let all: Vec<usize> = t

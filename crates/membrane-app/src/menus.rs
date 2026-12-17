@@ -203,6 +203,7 @@ pub fn wire(ui: &AppWindow) {
         let p = match p {
             0 => Priority::High,
             2 => Priority::Skip,
+            4 => Priority::Max,
             _ => Priority::Normal,
         };
         with_app(move |app, _| {
@@ -994,4 +995,405 @@ mod tests {
         assert_eq!(safe_file_name("Moonforge..."), "Moonforge");
         assert_eq!(safe_file_name("  "), "torrent");
     }
+}
+
+// ---- Right-click menus of the list and the Files page ----
+
+/// What the torrent list's right-click menu needs that its rows don't say.
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct TorrentMenu {
+    /// Torrents it acts on.
+    pub count: usize,
+    /// Their size together.
+    pub size: String,
+    /// Pieces in order: -1 when every one is finished, 0 off, 1 on, 2 some.
+    pub in_order: i32,
+    /// What its own settings change ("ratio 3 · ↑ 1 MB/s"), empty for none or several.
+    pub settings: String,
+    /// Trackers of the one torrent.
+    pub trackers: usize,
+    /// Move to: the favourite folders, then where they are now if that is none of them.
+    pub folders: Vec<MenuFolder>,
+    /// Another Membrane's list: only Pause, Resume and Remove work.
+    pub remote: bool,
+}
+
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct MenuFolder {
+    pub path: String,
+    pub label: String,
+    pub detail: String,
+    /// "212 GB free", empty when the drive can't be read.
+    pub free: String,
+    pub favorite: bool,
+    /// Every torrent it acts on is saved here.
+    pub here: bool,
+}
+
+/// What the Files page's right-click menu says of the picked lines.
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct FileMenu {
+    pub lines: usize,
+    pub files: usize,
+    pub size: String,
+    /// Some of it is on disk.
+    pub on_disk: bool,
+    /// All of it is downloaded.
+    pub done: bool,
+    /// 0 High, 1 Normal, 2 Skip, 3 mixed, 4 Max (as the tree lines).
+    pub priority: i32,
+    pub remote: bool,
+}
+
+fn settings_hint(m: &crate::rules::TorrentMeta) -> String {
+    let mut parts = Vec::new();
+    if let Some(s) = &m.seeding {
+        if s.ratio > 0.0 {
+            parts.push(format!("ratio {}", number(s.ratio)));
+        }
+        if s.days > 0.0 {
+            parts.push(format!("{} days", number(s.days)));
+        }
+    }
+    let rate = |r: Rate| {
+        format!(
+            "{} {}",
+            number(r.value),
+            match r.unit {
+                crate::settings::RateUnit::Kb => "KB/s",
+                crate::settings::RateUnit::Mb => "MB/s",
+            }
+        )
+    };
+    if let Some(r) = m.down_limit {
+        parts.push(format!("↓ {}", rate(r)));
+    }
+    if let Some(r) = m.up_limit {
+        parts.push(format!("↑ {}", rate(r)));
+    }
+    parts.join(" · ")
+}
+
+impl App {
+    /// Right-click on a row: it becomes the selection unless it is in it, then what the
+    /// menu needs to know.
+    pub fn torrent_menu(&mut self, ui: &AppWindow, id: usize) -> TorrentMenu {
+        self.list.press_for_menu(id);
+        self.push_list(ui);
+        let rows: Vec<TorrentRow> = self.list.selected_rows().cloned().collect();
+        let remote = self.viewing.is_some();
+        let mut menu = TorrentMenu {
+            count: rows.len(),
+            size: format::size(rows.iter().map(|r| r.total_bytes).sum()),
+            in_order: -1,
+            remote,
+            ..Default::default()
+        };
+        if remote || rows.is_empty() {
+            return menu;
+        }
+        let engine = self.engine().clone();
+        let unfinished: Vec<&TorrentRow> = rows
+            .iter()
+            .filter(|r| !r.pending && (r.total_bytes == 0 || r.done_bytes < r.total_bytes))
+            .collect();
+        if !unfinished.is_empty() {
+            let on = unfinished
+                .iter()
+                .filter(|r| engine.sequential(r.id))
+                .count();
+            menu.in_order = match on {
+                0 => 0,
+                n if n == unfinished.len() => 1,
+                _ => 2,
+            };
+        }
+        if let [one] = rows.as_slice() {
+            menu.trackers = one.trackers.len();
+            if let Some(m) = self.meta.get(&one.info_hash) {
+                menu.settings = settings_hint(m);
+            }
+        }
+        let dirs: Vec<PathBuf> = rows
+            .iter()
+            .filter(|r| !r.pending)
+            .filter_map(|r| save_dir(&engine, r.id))
+            .collect();
+        let here =
+            |p: &Path| !dirs.is_empty() && dirs.iter().all(|d| crate::paths::same_folder(d, p));
+        let free = |p: &Path| {
+            crate::paths::free_space(p)
+                .map(|f| format!("{} free", format::size(f)))
+                .unwrap_or_default()
+        };
+        let labels = crate::paths::favorite_labels(&self.favorites.list);
+        for (p, label) in self.favorites.list.iter().zip(labels) {
+            menu.folders.push(MenuFolder {
+                path: p.display().to_string(),
+                label,
+                detail: p.display().to_string(),
+                free: free(p),
+                favorite: true,
+                here: here(p),
+            });
+        }
+        if let Some(d) = dirs.first()
+            && here(d)
+            && !self.favorites.contains(d)
+        {
+            menu.folders.push(MenuFolder {
+                path: d.display().to_string(),
+                label: d
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| d.display().to_string()),
+                detail: d.display().to_string(),
+                free: free(d),
+                favorite: false,
+                here: true,
+            });
+        }
+        menu
+    }
+
+    /// Move to: a folder from the menu.
+    pub fn move_selected_to(&mut self, ui: &AppWindow, dir: &Path) {
+        if dir.as_os_str().is_empty() || !self.local_only(ui) {
+            return;
+        }
+        let ids: Vec<usize> = self
+            .list
+            .selected_rows()
+            .filter(|r| !r.pending)
+            .map(|r| r.id)
+            .collect();
+        for id in ids {
+            self.move_torrent(ui, id, dir);
+        }
+    }
+
+    /// Pieces in order for every selected unfinished torrent.
+    pub fn sequential_selected(&mut self, ui: &AppWindow, on: bool) {
+        if !self.local_only(ui) {
+            return;
+        }
+        let engine = self.engine().clone();
+        for r in self.list.selected_rows().filter(|r| !r.pending) {
+            engine.set_sequential(r.id, on);
+        }
+    }
+
+    /// Magnet links of the selected torrents, one per line.
+    pub fn magnet_links(&mut self, ui: &AppWindow) -> String {
+        if !self.local_only(ui) {
+            return String::new();
+        }
+        let engine = self.engine().clone();
+        let links: Vec<String> = self
+            .list
+            .selected_rows()
+            .filter(|r| !r.pending)
+            .filter_map(|r| engine.magnet_link(r.id))
+            .collect();
+        match links.len() {
+            0 => {}
+            1 => self.notice(ui, "Magnet link copied.".into()),
+            n => self.notice(ui, format!("{n} magnet links copied.")),
+        }
+        links.join("\n")
+    }
+
+    /// Right-click on a Files page line: it becomes the selection unless it is in it.
+    pub fn file_menu(&mut self, ui: &AppWindow, line: usize) -> FileMenu {
+        let d = ui.global::<DetailData>();
+        self.detail.select_for_menu(line, &d);
+        let (files, bytes, done, priority) = self.detail.selection_summary();
+        FileMenu {
+            lines: d.get_files_picked().max(0) as usize,
+            files,
+            size: format::size(bytes),
+            on_disk: done > 0,
+            done: bytes > 0 && done >= bytes,
+            priority: match priority {
+                Some(Priority::High) => 0,
+                Some(Priority::Normal) => 1,
+                Some(Priority::Skip) => 2,
+                None => 3,
+                Some(Priority::Max) => 4,
+            },
+            remote: self.viewing.is_some(),
+        }
+    }
+
+    /// Where the picked Files page lines are on disk, one per line.
+    pub fn file_paths(&mut self, ui: &AppWindow) -> String {
+        let Some((id, anchors)) = self.detail.selected_anchors() else {
+            return String::new();
+        };
+        let engine = self.engine().clone();
+        let paths: Vec<String> = anchors
+            .into_iter()
+            .filter_map(|(file, hops)| {
+                let p = engine.local_path(id, Some(file))?;
+                Some(p.ancestors().nth(hops)?.display().to_string())
+            })
+            .collect();
+        match paths.len() {
+            0 => {}
+            1 => self.notice(ui, "Path copied.".into()),
+            n => self.notice(ui, format!("{n} paths copied.")),
+        }
+        paths.join("\n")
+    }
+}
+
+/// What the Remove dialog lists: the torrents, where their files are and what is on disk.
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct RemoveInfo {
+    pub rows: Vec<RemoveRow>,
+    /// Bytes on disk, all of them together.
+    pub disk: String,
+    /// "drive D", "drives D and F"; empty when unknown.
+    pub drives: String,
+    pub seeding: usize,
+    pub private: usize,
+    pub unfinished: usize,
+    /// The one torrent's percentage, for "It isn't finished: 62% downloaded".
+    pub percent: String,
+}
+
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct RemoveRow {
+    pub name: String,
+    pub path: String,
+    /// "1.9 GB", "864 MB of 1.6 GB", "nothing yet".
+    pub size: String,
+    pub folder: bool,
+}
+
+impl App {
+    pub fn remove_info(&self) -> RemoveInfo {
+        let rows: Vec<&TorrentRow> = self
+            .list
+            .selected_rows()
+            .filter(|r| self.remove_ids.is_empty() || self.remove_ids.contains(&r.id))
+            .collect();
+        let local = self.viewing.is_none();
+        let engine = local.then(|| self.engine().clone());
+        let path = |r: &TorrentRow| {
+            engine
+                .as_ref()
+                .and_then(|e| e.local_path(r.id, None))
+                .unwrap_or_else(|| r.folder.clone())
+        };
+        let mut drives: Vec<String> = rows
+            .iter()
+            .filter_map(|r| {
+                let p = path(r);
+                let s = p.to_string_lossy();
+                let b = s.as_bytes();
+                (b.len() >= 2 && b[1] == b':').then(|| s[..1].to_uppercase())
+            })
+            .collect();
+        drives.sort();
+        drives.dedup();
+        let done = |r: &TorrentRow| r.total_bytes > 0 && r.done_bytes >= r.total_bytes;
+        RemoveInfo {
+            rows: rows
+                .iter()
+                .map(|r| RemoveRow {
+                    name: r.name.clone(),
+                    path: path(r).display().to_string(),
+                    size: if r.pending || r.total_bytes == 0 {
+                        "nothing yet".into()
+                    } else if done(r) {
+                        format::size(r.total_bytes)
+                    } else {
+                        format!(
+                            "{} of {}",
+                            format::size(r.done_bytes),
+                            format::size(r.total_bytes)
+                        )
+                    },
+                    folder: !matches!(r.shape, membrane_core::Shape::File(_)),
+                })
+                .collect(),
+            disk: format::size(rows.iter().map(|r| r.done_bytes).sum()),
+            drives: match drives.as_slice() {
+                [] => String::new(),
+                [one] => format!("drive {one}"),
+                many => format!("drives {}", many.join(" and ")),
+            },
+            seeding: rows.iter().filter(|r| r.status == Status::Seeding).count(),
+            private: rows.iter().filter(|r| r.private).count(),
+            unfinished: rows.iter().filter(|r| !r.pending && !done(r)).count(),
+            percent: match rows.as_slice() {
+                [one] if one.total_bytes > 0 => format!(
+                    "{}%",
+                    (one.done_bytes as f64 / one.total_bytes as f64 * 100.0).floor()
+                ),
+                _ => String::new(),
+            },
+        }
+    }
+}
+
+/// Actions of the right-click menus that answer with something.
+pub fn wire_context_menus(ui: &AppWindow) {
+    fn answer<T: serde::Serialize + Default>(
+        f: impl FnOnce(&mut App, &AppWindow) -> T,
+    ) -> Result<serde_json::Value, String> {
+        let mut out = None;
+        let mut f = Some(f);
+        crate::try_with_app(&mut |app, ui| {
+            if let Some(f) = f.take() {
+                out = Some(f(app, ui));
+            }
+        });
+        serde_json::to_value(out.unwrap_or_default()).map_err(|e| e.to_string())
+    }
+    fn args<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Result<T, String> {
+        serde_json::from_value(v).map_err(|e| e.to_string())
+    }
+    let cb = &ui.props().callbacks;
+    cb.register("torrent-menu", |v| {
+        let (id,): (i32,) = args(v)?;
+        let Ok(id) = usize::try_from(id) else {
+            return Ok(serde_json::Value::Null);
+        };
+        answer(|app, ui| app.torrent_menu(ui, id))
+    });
+    cb.register("remove-info", |_| answer(|app, _| app.remove_info()));
+    cb.register("move-to", |v| {
+        let (dir,): (String,) = args(v)?;
+        with_app(move |app, ui| app.move_selected_to(ui, Path::new(dir.trim())));
+        Ok(serde_json::Value::Null)
+    });
+    cb.register("sequential-selected", |v| {
+        let (on,): (bool,) = args(v)?;
+        with_app(move |app, ui| app.sequential_selected(ui, on));
+        Ok(serde_json::Value::Null)
+    });
+    cb.register("magnet-links", |_| answer(|app, ui| app.magnet_links(ui)));
+    cb.register("DetailData.file-menu-info", |v| {
+        let (line,): (i32,) = args(v)?;
+        let line = line.max(0) as usize;
+        answer(move |app, ui| app.file_menu(ui, line))
+    });
+    cb.register("DetailData.file-paths", |_| {
+        answer(|app, ui| app.file_paths(ui))
+    });
+    cb.register("DetailData.file-expand-all", |v| {
+        let (line, open): (i32, bool) = args(v)?;
+        with_app(move |app, ui| {
+            app.detail
+                .expand_all(line.max(0) as usize, open, &ui.global::<DetailData>())
+        });
+        Ok(serde_json::Value::Null)
+    });
 }
