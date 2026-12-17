@@ -459,6 +459,14 @@ impl DetailView {
             down_idle,
             up_idle,
             idle: down_idle && up_idle,
+            down_rate: p.down_speed as f32,
+            up_rate: p.up_speed as f32,
+            response_ms: p
+                .response_ms
+                .map_or(-1, |ms| i32::try_from(ms).unwrap_or(i32::MAX)),
+            response: p
+                .response_ms
+                .map_or_else(|| "–".to_owned(), |ms| format!("{ms} ms")),
         }
     }
 

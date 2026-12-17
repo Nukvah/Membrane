@@ -72,6 +72,19 @@ pub(crate) struct PeerCountersAtomic {
     /// It connected while we super-seeded, so it heard nothing of our pieces; cleared once
     /// it is told them all.
     pub hidden: AtomicBool,
+    /// How fast it answers a request, in ms, smoothed; 0 until it has answered one asked
+    /// while nothing else was waiting on it (the download loop keeps this).
+    pub response_ms: AtomicU32,
+}
+
+impl PeerCountersAtomic {
+    /// One timed request came back: blends it into `response_ms`, a quarter at a time.
+    pub fn note_response(&self, took: std::time::Duration) {
+        let ms = u32::try_from(took.as_millis()).unwrap_or(u32::MAX).max(1);
+        let old = self.response_ms.load(Ordering::Relaxed);
+        let new = if old == 0 { ms } else { old - old / 4 + ms / 4 };
+        self.response_ms.store(new.max(1), Ordering::Relaxed);
+    }
 }
 
 impl PeerCountersAtomic {
