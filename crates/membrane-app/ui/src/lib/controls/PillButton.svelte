@@ -66,7 +66,7 @@
     box-shadow: inset 0 0 0 1px var(--pill-line), var(--pill-shadow);
     transition: background var(--fast);
   }
-  .pill :global(svg) { color: var(--ink-dim); }
+  .pill :global(svg) { color: var(--icon); }
   .pill:hover:not(:disabled) { background: var(--pill-hover); }
   .pill:disabled { opacity: 0.5; }
   .count { color: var(--ink-dim); font-size: 12px; font-weight: 400; }

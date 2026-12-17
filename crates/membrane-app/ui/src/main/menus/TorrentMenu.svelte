@@ -237,7 +237,7 @@
     border: 0; border-radius: 8px; outline: none; background: var(--field);
     color: var(--ink); font-size: 12px; font-weight: 400;
   }
-  .pages button :global(svg) { color: var(--ink-dim); }
+  .pages button :global(svg) { color: var(--icon); }
   .pages button:hover, .pages button:focus-visible { background: var(--row-icon-selected); }
   .pages button:hover :global(svg), .pages button:focus-visible :global(svg) { color: var(--accent); }
   .pages button:disabled { opacity: 0.4; }

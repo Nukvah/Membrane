@@ -116,7 +116,7 @@
   .what b { color: var(--ink); font-weight: 500; }
   .what b.up { color: var(--up); font-weight: 400; }
   .ctx { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-weight: 400; vertical-align: bottom; }
-  .ctx :global(svg) { color: var(--ink-dim); }
+  .ctx :global(svg) { color: var(--icon); }
   .pct { width: 38px; color: var(--ink-faint); font-size: 13px; text-align: right; }
   .down .pct, .pct.key { color: var(--ink); font-weight: 500; }
   .stuck .pct, .stuck .line { color: var(--bar-stuck); }
