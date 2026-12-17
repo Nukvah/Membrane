@@ -1,0 +1,113 @@
+<!-- One torrent: name, then on the right what it is doing, its size and percentage; under it
+     a full-width bar, so every bar starts and ends at the same x. Downloading bars shimmer. -->
+<script lang="ts" module>
+  export type Torrent = {
+    id: number;
+    name: string;
+    size: string;
+    progress: number;
+    percent: string;
+    status: number;
+    line: string;
+    ratio: string;
+    tone: number;
+    selected: boolean;
+  };
+</script>
+
+<script lang="ts">
+
+  let {
+    t,
+    onpress,
+    onopen,
+  }: { t: Torrent; onpress: (e: MouseEvent) => void; onopen: () => void } = $props();
+
+  // main.rs row_tone: 0 downloading, 1 seeding, 2 paused, 3 queued or checking,
+  // 4 stalled, 5 error, 6 finished and stopped.
+  const kind = $derived(
+    ["down", "done", "paused", "queued", "stuck", "stuck", "done"][t.tone] ?? "paused",
+  );
+  // "8.4 MB/s · 3m left": the speed leads, in medium weight. Seeding with upload going
+  // ("Seeding · ↑ 1.1 MB/s") shows the upload in green instead of the word.
+  const parts = $derived(t.line.split(" · "));
+  const seedUp = $derived(t.status === 2 && parts[1]?.startsWith("↑") ? parts[1] : "");
+  const lead = $derived(t.tone === 0 ? `↓ ${parts[0]}` : seedUp);
+  const rest = $derived(t.tone === 0 ? parts.slice(1).join(" · ") : seedUp ? "" : t.line);
+  const ratio = $derived(t.status === 2 ? `ratio ${t.ratio}` : "");
+  const bits = $derived([rest, ratio, t.size].filter(Boolean));
+  // Offsets the shimmer per row, so the bars don't pulse together.
+  const delay = $derived(`${((t.id * 0.37) % 2.2).toFixed(2)}s`);
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<div
+  class="row {kind}"
+  class:selected={t.selected}
+  role="option"
+  aria-selected={t.selected}
+  tabindex="-1"
+  onclick={onpress}
+  ondblclick={onopen}
+>
+  <div class="top">
+    <span class="name">{t.name}</span>
+    <span class="what">
+      {#if lead}<b class:up={!!seedUp}>{lead}</b>{/if}
+      {#each bits as x, i}{lead || i ? " · " : ""}<span
+          class:line={x === rest}>{x}</span>{/each}
+    </span>
+    <span class="pct">{t.percent}</span>
+  </div>
+  <div class="bar"><i style:width="{Math.min(1, t.progress) * 100}%" style:--d={delay}></i></div>
+</div>
+
+<style>
+  .row { padding: 12px 24px 13px; border-bottom: 1px solid var(--line-soft); cursor: default; }
+  .row:hover { background: var(--row-hover, var(--surface-soft)); }
+  .row.selected { background: var(--row-selected); }
+  .top { display: flex; align-items: baseline; gap: 14px; margin-bottom: 8px; }
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 13.5px;
+    font-weight: 400;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .what { color: var(--ink-faint); font-size: 12.5px; white-space: nowrap; }
+  .what b { color: var(--ink); font-weight: 500; }
+  .what b.up { color: var(--up); font-weight: 400; }
+  .pct { width: 38px; color: var(--ink-faint); font-size: 13px; text-align: right; }
+  .down .pct { color: var(--ink); font-weight: 500; }
+  .stuck .pct, .stuck .line { color: var(--bar-stuck); }
+  .done .what { color: var(--ink-faint); }
+
+  .bar { position: relative; height: 6px; overflow: hidden; border-radius: 3px; background: var(--bar-track); }
+  .bar i { position: absolute; inset: 0 auto 0 0; overflow: hidden; border-radius: 3px; }
+  .down i { background: var(--bar-down); }
+  .done i { background: var(--bar-done); }
+  .stuck i { background: var(--bar-stuck); }
+  .paused i { background: var(--bar-paused); }
+  .queued .bar {
+    background: repeating-linear-gradient(90deg, var(--bar-paused) 0 6px, transparent 6px 10px);
+    opacity: 0.55;
+  }
+  .queued i { display: none; }
+
+  /* Shimmer: a soft light sweeps along a downloading bar's fill. */
+  .down i::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -200px;
+    width: 200px;
+    background: linear-gradient(90deg, transparent, var(--shine) 50%, transparent);
+    animation: shimmer 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    animation-delay: var(--d);
+  }
+  @keyframes shimmer { to { left: 100%; } }
+  @media (prefers-reduced-motion: reduce) { .down i::before { display: none; } }
+</style>

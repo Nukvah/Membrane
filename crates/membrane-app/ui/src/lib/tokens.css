@@ -85,7 +85,23 @@
   --disk-used: #C9CBD1;
   --hit: #F8E3A0;
   --rare-ink: #8A4313;
+  /* Main window (docs/design: list bars, pills, glass bars). */
+  --bar-down: #2563EB;
+  --bar-done: #22A35A;
+  --bar-stuck: #DC2626;
+  --bar-paused: #B8BAC0;
+  --bar-track: #ECECEF;
+  --shine: #FFFFFF99;
+  --pill: #FFFFFF;
+  --pill-hover: #FAFAFB;
+  --pill-line: #00000012;
+  --pill-shadow: 0 1px 2px #0000000F, 0 4px 14px #00000014;
+  --accent-glow: 0 1px 2px #2459D633, 0 4px 14px #2459D640;
+  --glass: #F4F4F5B8;
+  --scroll-thumb: #0000002E;
+  --scroll-thumb-hover: #00000055;
 }
+
 
 [data-theme="dark"] {
   color-scheme: dark;
@@ -169,4 +185,20 @@
   --disk-used: #3A3A40;
   --hit: #4A3D16;
   --rare-ink: #F5B285;
+  /* Main window (docs/design: list bars, pills, glass bars). */
+  --bar-down: #60A5FA;
+  --bar-done: #2F9E5E;
+  --bar-stuck: #F87171;
+  --bar-paused: #55555D;
+  --bar-track: #26262A;
+  --shine: #FFFFFF59;
+  --pill: #1C1C20;
+  --pill-hover: #26262B;
+  --pill-line: #FFFFFF1F;
+  --pill-shadow: 0 1px 2px #00000066, 0 4px 14px #00000080;
+  --accent-glow: 0 1px 2px #00000066, 0 4px 14px #5B8CF040;
+  --glass: #0B0B0CB3;
+  --scroll-thumb: #FFFFFF2E;
+  --scroll-thumb-hover: #FFFFFF55;
 }
+
