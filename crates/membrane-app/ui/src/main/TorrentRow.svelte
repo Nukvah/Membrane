@@ -1,5 +1,6 @@
 <!-- One torrent: name, then on the right what it is doing, its size and percentage; under it
-     a full-width bar, so every bar starts and ends at the same x. Downloading bars shimmer. -->
+     a full-width bar, so every bar starts and ends at the same x. Downloading bars shimmer;
+     queued ones are faint stripes drifting right. -->
 <script lang="ts" module>
   export type Torrent = {
     id: number;
@@ -90,11 +91,14 @@
   .done i { background: var(--bar-done); }
   .stuck i { background: var(--bar-stuck); }
   .paused i { background: var(--bar-paused); }
+  /* Queued (and checking): an empty track of faint diagonal stripes drifting slowly right. */
   .queued .bar {
-    background: repeating-linear-gradient(90deg, var(--bar-paused) 0 6px, transparent 6px 10px);
-    opacity: 0.55;
+    background: linear-gradient(-45deg, var(--bar-paused) 25%, transparent 25% 50%, var(--bar-paused) 50% 75%, transparent 75%) 0 0 / 8px 8px;
+    opacity: 0.5;
+    animation: drift 1.4s linear infinite;
   }
   .queued i { display: none; }
+  @keyframes drift { to { background-position: 8px 0; } }
 
   /* Shimmer: a soft light sweeps along a downloading bar's fill. */
   .down i::before {
@@ -109,5 +113,8 @@
     animation-delay: var(--d);
   }
   @keyframes shimmer { to { left: 100%; } }
-  @media (prefers-reduced-motion: reduce) { .down i::before { display: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .down i::before { display: none; }
+    .queued .bar { animation: none; }
+  }
 </style>

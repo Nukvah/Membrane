@@ -122,6 +122,9 @@ pub struct TrackerReport {
     trackers: Mutex<Vec<TrackerStatus>>,
     /// Wakes the announce tasks that wait for their next turn ("Force re-announce").
     kick: tokio::sync::Notify,
+    /// Trackers the user removed; their announce tasks end.
+    removed: Mutex<HashSet<String>>,
+    gone: tokio::sync::Notify,
 }
 
 impl TrackerReport {
@@ -140,8 +143,29 @@ impl TrackerReport {
         self.trackers.lock().unwrap().clone()
     }
 
+    /// Takes a tracker off the list and ends its announce task, if one runs.
+    pub fn remove(&self, url: &str) {
+        self.trackers.lock().unwrap().retain(|t| t.url != url);
+        self.removed.lock().unwrap().insert(url.to_owned());
+        self.gone.notify_waiters();
+    }
+
+    /// Returns once [`TrackerReport::remove`] is called for `url`.
+    pub async fn removed(&self, url: &str) {
+        loop {
+            let gone = self.gone.notified();
+            tokio::pin!(gone);
+            gone.as_mut().enable();
+            if self.removed.lock().unwrap().contains(url) {
+                return;
+            }
+            gone.await;
+        }
+    }
+
     /// Adds the tracker if it isn't listed yet.
     pub fn register(&self, url: &str, state: TrackerState) {
+        self.removed.lock().unwrap().remove(url);
         let mut g = self.trackers.lock().unwrap();
         match g.iter_mut().find(|t| t.url == url) {
             Some(t) => {
@@ -212,5 +236,36 @@ pub struct StopOnDrop {
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
         self.report.stop_all(&self.urls);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn removing_a_tracker_ends_its_wait_and_drops_it() {
+        let report = Arc::new(TrackerReport::default());
+        report.register("udp://a.test:1/announce", TrackerState::Updating);
+        report.register("udp://b.test:1/announce", TrackerState::Updating);
+        let r = report.clone();
+        let waiting = tokio::spawn(async move { r.removed("udp://a.test:1/announce").await });
+        tokio::task::yield_now().await;
+        report.remove("udp://a.test:1/announce");
+        tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("the wait ends")
+            .unwrap();
+        let left: Vec<String> = report.snapshot().into_iter().map(|t| t.url).collect();
+        assert_eq!(left, ["udp://b.test:1/announce"]);
+        // Added again: no longer counted as removed.
+        report.register("udp://a.test:1/announce", TrackerState::Updating);
+        assert!(
+            !report
+                .removed
+                .lock()
+                .unwrap()
+                .contains("udp://a.test:1/announce")
+        );
     }
 }
