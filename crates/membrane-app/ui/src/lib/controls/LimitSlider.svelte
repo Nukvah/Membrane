@@ -72,7 +72,9 @@
     height: 18px;
     border-radius: 9px;
     border: 1px solid var(--dialog-line);
-    background: var(--surface);
+    background: #FFFFFF;
     box-shadow: 0 1px 3px #0000001F;
   }
+  /* White in dark too, like the toggle's knob: a dark knob was lost against the page. */
+  :global([data-theme="dark"]) .knob { border-color: transparent; box-shadow: 0 1px 3px #00000080; }
 </style>
