@@ -219,8 +219,14 @@ pub struct SideItem {
 #[serde(rename_all = "kebab-case", default)]
 pub struct SourceCard {
     pub title: SharedString,
-    pub value: SharedString,
+    /// "On", "Stopped", "Off" or "Off for private torrents".
+    pub state: SharedString,
     pub on: bool,
+    /// Peers it found and how many of them are connected; empty when off.
+    pub found: SharedString,
+    pub connected: SharedString,
+    /// "312 nodes" for DHT.
+    pub extra: SharedString,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -273,9 +279,18 @@ pub struct TorrentItem {
 #[serde(rename_all = "kebab-case", default)]
 pub struct TrackerItem {
     pub url: SharedString,
+    /// The address in three parts: "udp://", the host, and the port and path.
+    pub scheme: SharedString,
+    pub host: SharedString,
+    pub rest: SharedString,
+    /// 0 asking, 1 working, 2 timed out, 3 error, 4 stopped.
     pub status: i32,
+    /// "Working", or the reason it failed.
     pub label: SharedString,
-    pub line: SharedString,
+    /// What the tracker last said; empty until it answers.
+    pub seeds: SharedString,
+    pub leeches: SharedString,
+    pub peers: SharedString,
     pub next: SharedString,
 }
 
@@ -611,6 +626,7 @@ pub struct DetailDataProps {
     pub live: Slot<bool>,
     pub fastest: Slot<ModelRc<PeerItem>>,
     pub tracker_head: Slot<SharedString>,
+    pub tracker_note: Slot<SharedString>,
     pub tracker_sort: Slot<i32>,
     pub tracker_desc: Slot<bool>,
     pub trackers: Slot<ModelRc<TrackerItem>>,
@@ -675,6 +691,7 @@ impl DetailDataProps {
         self.live.collect("DetailData.live", out);
         self.fastest.collect("DetailData.fastest", out);
         self.tracker_head.collect("DetailData.tracker-head", out);
+        self.tracker_note.collect("DetailData.tracker-note", out);
         self.tracker_sort.collect("DetailData.tracker-sort", out);
         self.tracker_desc.collect("DetailData.tracker-desc", out);
         self.trackers.collect("DetailData.trackers", out);
@@ -739,6 +756,7 @@ impl DetailDataProps {
             "DetailData.live" => self.live.apply(value),
             "DetailData.fastest" => self.fastest.apply(value),
             "DetailData.tracker-head" => self.tracker_head.apply(value),
+            "DetailData.tracker-note" => self.tracker_note.apply(value),
             "DetailData.tracker-sort" => self.tracker_sort.apply(value),
             "DetailData.tracker-desc" => self.tracker_desc.apply(value),
             "DetailData.trackers" => self.trackers.apply(value),
@@ -3061,6 +3079,9 @@ impl DetailData<'_> {
     pub fn get_fastest(&self) -> ModelRc<PeerItem> {
         self.0.props().detail_data.fastest.get()
     }
+    pub fn set_tracker_note(&self, v: SharedString) {
+        self.0.props().detail_data.tracker_note.set(v)
+    }
     pub fn set_tracker_head(&self, v: SharedString) {
         self.0.props().detail_data.tracker_head.set(v)
     }
@@ -3273,6 +3294,20 @@ impl DetailData<'_> {
             .props()
             .callbacks
             .call_typed("DetailData.tab-changed", (a0,))
+    }
+    pub fn on_remove_tracker(&self, f: impl Fn(SharedString) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("DetailData.remove-tracker", move |v| {
+                let (a0,): (SharedString,) =
+                    serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
     }
     pub fn on_add_tracker(&self, f: impl Fn(SharedString) + 'static) {
         self.0

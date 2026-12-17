@@ -10,6 +10,7 @@ it first (with `source/`) and get it approved.
 |---|---|
 | Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` |
 | Swarm page | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html) |
+| Trackers page | clickable source in [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html) |
 | Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
@@ -101,6 +102,22 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   moves by itself: drag with the mouse to turn the map, scroll to zoom. Hover shows a card
   (address, client, has, speeds, response, found via); click selects, and the bottom bar shows
   the peer with Show in Peers. Under reduced motion nothing flows or twinkles.
+- **Trackers page** (approved Dec 2026,
+  [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html)) replaces the main
+  area like Peers (round Back pill, "Trackers" over the torrent's name, Announce now and Add
+  tracker pills). Summary line ("6 trackers · 3 working · 2 failing · 113 peers handed out"),
+  then 36 px rows with columns Address (scheme and path faint, host in ink), Status, Seeds,
+  Leeches, Peers, Next announce; click a column name to sort, working trackers first by
+  default. Status is a dot and a word: Working green, Asking now blue and pulsing, Timed out
+  orange, a failure red with its reason ("Connection refused"), Stopped grey while paused.
+  Seeds and leeches are what the tracker counts in the swarm, Peers is what it handed out last
+  time; "–" until it answers. Next announce counts down ("in 12 min", "retry in 4 min").
+  Under a quiet "Other sources" label: DHT, Peer exchange and Local network, each with its
+  state, found and connected peers (DHT also its node count); for a private torrent DHT and
+  peer exchange read "Off for private torrents". Add tracker opens an inline field at the top of
+  the list that takes one address or a pasted list. A selected tracker fills the bottom bar:
+  its host and status, then Copy address, Edit and a round remove (Announce now always asks
+  every tracker). A torrent with no trackers shows an empty state with Add tracker, the other sources still under it.
 - **Piece map page** opens from the Info page's Piece map card and replaces the main area like
   Peers (round Back pill, "Piece map" over the torrent's name). Summary line ("1,248 of 2,016
   pieces · 2 MB each · 36 arriving now · 85 rare · 1 file skipped") with the legend on the
