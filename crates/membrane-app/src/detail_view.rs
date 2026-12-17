@@ -32,7 +32,7 @@ const HISTORY: usize = 60;
 /// How long a cell stays "just finished" (bright) before it fades to finished in the UI.
 const NEW_TICKS: u8 = 1;
 /// Country chips on the line above the peers; the rest go behind "+N more".
-const CHIPS: usize = 3;
+const CHIPS: usize = 5;
 /// Peers listed under "Fastest peers".
 const FASTEST: usize = 5;
 
@@ -69,9 +69,19 @@ fn tracker_starts_desc(key: usize) -> bool {
     key != 4
 }
 
-/// Peers: Down, Up, Progress, Client, Country. Numbers start high, names at A.
+/// Peers page columns that sort, as the window numbers them.
+const PEER_DOWN: usize = 0;
+const PEER_UP: usize = 1;
+const PEER_HAS: usize = 2;
+const PEER_CLIENT: usize = 3;
+const PEER_COUNTRY: usize = 4;
+const PEER_ADDRESS: usize = 5;
+const PEER_SOURCE: usize = 6;
+const PEER_TOTALS: usize = 7;
+
+/// Numbers start high, names at A.
 fn peer_starts_desc(key: usize) -> bool {
-    key <= 2
+    matches!(key, PEER_DOWN | PEER_UP | PEER_HAS | PEER_TOTALS)
 }
 
 pub struct DetailView {
@@ -424,11 +434,17 @@ impl DetailView {
 
     fn peer_item(&mut self, p: &membrane_core::Peer, c: Option<Country>) -> PeerItem {
         let seed = p.progress >= 1.0;
+        // Under 1 B/s reads as nothing.
+        let down_idle = p.down_speed < 1.0;
+        let up_idle = p.up_speed < 1.0;
         PeerItem {
             flag: c.map(|c| self.flag(c)).unwrap_or_default(),
             country: c.map(geo::code_str).unwrap_or_default(),
-            address: format!("{} · {}", address(p.addr.ip()), transport(p.utp, p.crypto)),
+            address: address(p.addr.ip()),
+            transport: transport(p.utp, p.crypto),
             client: client_name(&p.client),
+            source: source_name(p.source).to_owned(),
+            incoming: p.source == membrane_core::PeerSource::Incoming,
             progress: p.progress,
             has: if seed {
                 "Seed".to_owned()
@@ -440,9 +456,9 @@ impl DetailView {
             up: format::speed(p.up_speed),
             down_total: format::size(p.fetched),
             up_total: format::size(p.uploaded),
-            // Under 1 B/s reads as nothing.
-            down_idle: p.down_speed < 1.0,
-            up_idle: p.up_speed < 1.0,
+            down_idle,
+            up_idle,
+            idle: down_idle && up_idle,
         }
     }
 
@@ -453,29 +469,38 @@ impl DetailView {
             .map(|p| (p, geo::country(p.addr.ip())))
             .collect();
         let by = self.peer_sort;
+        let idle = |p: &membrane_core::Peer| p.down_speed < 1.0 && p.up_speed < 1.0;
         peers.sort_by(|a, b| {
             let o = match by.key {
-                1 => a.0.up_speed.total_cmp(&b.0.up_speed),
-                2 => a.0.progress.total_cmp(&b.0.progress),
-                3 => client_name(&a.0.client)
+                PEER_UP => a.0.up_speed.total_cmp(&b.0.up_speed),
+                PEER_HAS => a.0.progress.total_cmp(&b.0.progress),
+                PEER_CLIENT => client_name(&a.0.client)
                     .to_lowercase()
                     .cmp(&client_name(&b.0.client).to_lowercase()),
-                4 => a.1.map(geo::code_str).cmp(&b.1.map(geo::code_str)),
+                PEER_COUNTRY => a.1.map(geo::code_str).cmp(&b.1.map(geo::code_str)),
+                PEER_ADDRESS => address_key(a.0.addr.ip()).cmp(&address_key(b.0.addr.ip())),
+                PEER_SOURCE => source_name(a.0.source).cmp(source_name(b.0.source)),
+                PEER_TOTALS => a.0.fetched.cmp(&b.0.fetched).then(a.0.uploaded.cmp(&b.0.uploaded)),
                 _ => a.0.down_speed.total_cmp(&b.0.down_speed),
             };
-            // Ties: fastest first, then by address, so rows don't swap every second.
-            by.apply(o)
+            // Peers moving data first, the idle ones under their own label. Ties: fastest
+            // first, then by address, so rows don't swap every second.
+            idle(a.0)
+                .cmp(&idle(b.0))
+                .then(by.apply(o))
                 .then(b.0.down_speed.total_cmp(&a.0.down_speed))
                 .then(a.0.addr.cmp(&b.0.addr))
         });
-        d.set_peer_head(if detail.live {
-            format!(
-                "Peers · {} of {}",
-                peers.len(),
-                row.peers_seen.max(peers.len() as u32)
+        let n = peers.len();
+        d.set_peer_head(format!("{n} {}", if n == 1 { "peer" } else { "peers" }));
+        d.set_peer_note(if detail.live {
+            peer_note(
+                row.peers_seen.max(n as u32),
+                peers.iter().filter(|(p, _)| p.down_speed >= 1.0).count(),
+                peers.iter().filter(|(p, _)| p.progress >= 1.0).count(),
             )
         } else {
-            "Peers".to_owned()
+            "Not running".to_owned()
         });
 
         let mut by_country: Vec<(Country, usize)> = Vec::new();
@@ -536,7 +561,7 @@ impl DetailView {
     }
 
     pub fn sort_peers(&mut self, key: usize) {
-        self.peer_sort.pick(key.min(4), peer_starts_desc);
+        self.peer_sort.pick(key.min(PEER_TOTALS), peer_starts_desc);
     }
 
     // ---- Files ----
@@ -1038,7 +1063,42 @@ fn address(ip: IpAddr) -> String {
     .to_string()
 }
 
-/// Peer id client strings come as "rqbit 9.1.0" or "-TR4000-": keep them short.
+/// Sorts addresses by number, IPv4 before IPv6.
+fn address_key(ip: IpAddr) -> (u8, u128) {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => (4, u32::from(v4) as u128),
+            None => (6, u128::from(v6)),
+        },
+        IpAddr::V4(v4) => (4, u32::from(v4) as u128),
+    }
+}
+
+/// How we found a peer, as the Found via column says it.
+fn source_name(s: membrane_core::PeerSource) -> &'static str {
+    use membrane_core::PeerSource as S;
+    match s {
+        S::Tracker => "Tracker",
+        S::Dht => "DHT",
+        S::Pex => "PEX",
+        S::Lsd => "Local network",
+        S::Incoming => "Incoming",
+        S::Other => "Other",
+    }
+}
+
+/// The faint half of the Peers page summary: "of 42 seen · 6 sending to you · 4 seeds".
+fn peer_note(seen: u32, sending: usize, seeds: usize) -> String {
+    let mut parts = vec![format!("of {seen} seen")];
+    if sending > 0 {
+        parts.push(format!("{sending} sending to you"));
+    }
+    if seeds > 0 {
+        parts.push(format!("{seeds} {}", if seeds == 1 { "seed" } else { "seeds" }));
+    }
+    parts.join(" · ")
+}
+
 /// "uTP", "TCP · encrypted" (all data) or "uTP · hidden" (only the handshake encrypted,
 /// as the Encryption setting's "Hides connections from traffic filters").
 fn transport(utp: bool, crypto: membrane_core::PeerCrypto) -> String {
@@ -1051,6 +1111,7 @@ fn transport(utp: bool, crypto: membrane_core::PeerCrypto) -> String {
     }
 }
 
+/// Peer id client strings come as "rqbit 9.1.0" or "-TR4000-": keep them short.
 fn client_name(c: &str) -> String {
     let c = c.trim();
     if c.is_empty() {
@@ -1146,6 +1207,30 @@ mod tests {
         assert_eq!(address("81.2.69.160".parse().unwrap()), "81.2.69.160");
         assert_eq!(address("2a01:4f8::1".parse().unwrap()), "2a01:4f8::1");
         assert_eq!(address("::ffff:10.0.0.7".parse().unwrap()), "10.0.0.7");
+    }
+
+    #[test]
+    fn addresses_sort_by_number() {
+        let k = |s: &str| address_key(s.parse().unwrap());
+        assert!(k("9.0.0.1") < k("10.0.0.1"));
+        assert_eq!(k("::ffff:10.0.0.7"), k("10.0.0.7"));
+        assert!(k("203.0.113.9") < k("2001:db8::1"));
+    }
+
+    #[test]
+    fn peer_summary() {
+        assert_eq!(peer_note(42, 6, 4), "of 42 seen · 6 sending to you · 4 seeds");
+        assert_eq!(peer_note(3, 0, 1), "of 3 seen · 1 seed");
+        assert_eq!(peer_note(0, 0, 0), "of 0 seen");
+    }
+
+    #[test]
+    fn peer_columns_start_the_natural_way() {
+        let mut s = SortBy { key: PEER_DOWN, desc: true };
+        s.pick(PEER_ADDRESS, peer_starts_desc);
+        assert!(!s.desc);
+        s.pick(PEER_TOTALS, peer_starts_desc);
+        assert!(s.desc);
     }
 
     #[test]

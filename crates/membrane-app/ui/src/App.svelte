@@ -1,6 +1,6 @@
 <script lang="ts">
   // The main window: the sidebar on the left, and on the right either the torrent list or a
-  // page for the selected torrent (Files for now). Settings, Statistics and the Peers,
+  // page for the selected torrent (Files and Peers for now). Settings, Statistics and the
   // Trackers and Info pages come with the next steps of the move to Tauri.
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "./view.svelte";
@@ -9,6 +9,7 @@
   import Sidebar from "./main/Sidebar.svelte";
   import TorrentsView from "./main/TorrentsView.svelte";
   import FilesPage from "./main/FilesPage.svelte";
+  import PeersPage from "./main/PeersPage.svelte";
 
   followTheme();
 
@@ -55,6 +56,8 @@
     {@render later(other === 1 ? "Settings" : "Statistics", home)}
   {:else if page === "files"}
     <FilesPage title={selected?.name ?? ""} onback={() => open("list")} />
+  {:else if page === "peers"}
+    <PeersPage title={selected?.name ?? ""} onback={() => open("list")} />
   {:else if page !== "list"}
     {@render later(titles[page], () => open("list"))}
   {:else}
