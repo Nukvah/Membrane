@@ -990,7 +990,7 @@ const SPACE_EVERY: Duration = Duration::from_secs(15);
 /// Settings › About › Source code.
 const SOURCE_URL: &str = "https://github.com/Nukvah/membrane";
 /// Settings › About › Support on Ko-fi; the button shows once this is set.
-const KOFI_URL: &str = "";
+const KOFI_URL: &str = "https://ko-fi.com/xzpy1";
 /// How often usage and per-torrent data are written to disk.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 
