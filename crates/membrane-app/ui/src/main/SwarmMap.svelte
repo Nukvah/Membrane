@@ -3,7 +3,8 @@
      It lives in a dock at the bottom of the Peers page and expands over the page into the
      full Swarm view; the chevron folds the dock to its header strip.
 
-     You are the sun in the middle; each connected peer is a star. Distance is how fast the
+     You are the sun in the middle, ringed with your completion (blue while you download, a
+     full green circle and green glow once you have it all); each connected peer is a star. Distance is how fast the
      peer answers a request (log scale, rings at 10, 50, 150 and 500 ms; peers not timed yet
      sit just outside the last ring). Size is how much data it moves; seeds are green, other
      peers white with a green ring for how much they have; idle peers are dimmer. Peers of
@@ -69,8 +70,14 @@
     gone: boolean;
     /** The flare of a new peer, 1 down to 0. */
     flare: number;
-    /** Where along its line each light is, 0 to 1. */
+    /** Where along its line each light starts, 0 to 1. */
     lights: number[];
+    /** Download and upload, eased toward the peer's rates (0 to 1 of a full stream), so a
+     *  stream fades and speeds up or slows down smoothly between the once a second updates. */
+    w: [number, number];
+    /** How far the lights of each stream have travelled: summed frame by frame, so a change
+     *  of speed never makes them jump. */
+    run: [number, number];
     ph: number;
     // Drawn this frame: screen place and size, for hovering and clicking.
     x: number;
@@ -80,6 +87,11 @@
   };
 
   const peers = $derived((view["DetailData.peers"] ?? []) as Peer[]);
+  /** Your own completion, 0 to 1, and whether you have it all (seeding or completed). */
+  const haveTarget = $derived(Math.max(0, Math.min(1, (view["DetailData.head-progress"] ?? 0) as number)));
+  const seeding = $derived(haveTarget >= 1);
+  /** The ring as drawn, eased toward your completion. */
+  let have = 0;
   const live = $derived(!!view["DetailData.live"]);
   const folded = $derived(!full && !!view["DetailData.swarm-folded"]);
 
@@ -142,6 +154,8 @@
         gone: false,
         flare: first ? 0 : 1,
         lights: Array.from({ length: 6 }, (_, i) => hash(p.address, 10 + i)),
+        w: [0, 0],
+        run: [0, 0],
         ph: hash(p.address, 3) * 6.28,
         x: 0,
         y: 0,
@@ -203,14 +217,14 @@
   // The night sky in either theme.
   const C = {
     bg: "#000000", ring: "#FFFFFF", ink: "#ECECEF", faint: "#8C8C95", down: "#60A5FA", up: "#4CC27E",
-    seed: "#4CC27E", sun: "#5B8CF0", sunCore: "#E8EEFF", star: "#F2F2F5", glow: "66",
+    seed: "#4CC27E", sun: "#5B8CF0", sunCore: "#E8EEFF", seedCore: "#E6FFEF", star: "#F2F2F5", glow: "66",
   };
 
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   // ---- Drawing ----
 
-  function draw(cx: CanvasRenderingContext2D, t: number, dt: number) {
+  function draw(cx: CanvasRenderingContext2D, dt: number) {
     const still = reduce.matches || paused;
     const font = getComputedStyle(canvas!).fontFamily;
     cx.fillStyle = C.bg;
@@ -288,30 +302,39 @@
       }
     }
 
-    // Streams: light flows in for download, out for upload.
+    // Streams: light flows in for download, out for upload. Rates come once a second, so
+    // each stream eases toward its rate and its lights move by the distance summed frame by
+    // frame: they speed up, slow down, come and go smoothly instead of jumping.
+    const k = Math.min(1, dt * 1.5);
     for (const s of list) {
       const p = s.peer;
-      const flows: [number, string, boolean][] = [
-        [p["down-idle"] ? 0 : p["down-rate"], C.down, true],
-        [p["up-idle"] ? 0 : p["up-rate"], C.up, false],
-      ];
-      for (const [v, col, inward] of flows) {
-        if (!v) continue;
-        const w = Math.min(1, v / 3_000_000);
+      const want = [p["down-idle"] ? 0 : p["down-rate"], p["up-idle"] ? 0 : p["up-rate"]];
+      for (let d = 0; d < 2; d++) {
+        const target = want[d] ? Math.max(0.02, Math.min(1, want[d] / 3_000_000)) : 0;
+        s.w[d] += (target - s.w[d]) * k;
+        if (s.w[d] < 0.002 && !target) s.w[d] = 0;
+        const w = s.w[d];
+        if (!w) continue;
+        if (!still) s.run[d] += dt * (0.18 + w * 0.5);
+        const col = d ? C.up : C.down;
+        // How strongly the stream shows: fades in from nothing and out to nothing.
+        const on = Math.min(1, w / 0.02);
         cx.strokeStyle = col;
-        cx.globalAlpha = (0.1 + 0.25 * w) * s.a;
+        cx.globalAlpha = (0.1 + 0.25 * w) * s.a * on;
         cx.lineWidth = 0.6 + w * 1.2;
         cx.beginPath();
         cx.moveTo(sun.x, sun.y);
         cx.lineTo(s.x, s.y);
         cx.stroke();
         cx.fillStyle = col;
-        const n = 2 + Math.round(w * 4);
-        for (let i = 0; i < n; i++) {
+        // 2 to 6 lights; the one being added or dropped fades rather than pops.
+        const n = 2 + w * 4;
+        for (let i = 0; i < Math.ceil(n); i++) {
+          const part = Math.min(1, n - i);
           // u runs from the peer (0) to you, the sun (1): download comes in, upload goes out.
-          let u = (s.lights[i] + (still ? 0 : t * (0.18 + w * 0.5))) % 1;
-          if (!inward) u = 1 - u;
-          cx.globalAlpha = s.a * (0.5 + 0.5 * Math.sin(u * Math.PI));
+          let u = (s.lights[i] + s.run[d]) % 1;
+          if (d) u = 1 - u;
+          cx.globalAlpha = s.a * on * part * (0.5 + 0.5 * Math.sin(u * Math.PI));
           cx.beginPath();
           cx.arc(s.x + (sun.x - s.x) * u, s.y + (sun.y - s.y) * u, (1.3 + w * 1.1) * Math.min(1, s.size * 1.3), 0, Math.PI * 2);
           cx.fill();
@@ -321,24 +344,46 @@
     cx.lineWidth = 1;
     cx.globalAlpha = 1;
 
-    // The sun: you.
+    // The sun: you, with your completion in a ring around the core: blue for what you have
+    // while you download, a full green circle and a green glow once you are a seed.
+    have += (haveTarget - have) * Math.min(1, dt * 3);
+    const glow = seeding ? C.seed : C.sun;
     const g = cx.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, 46 * sun.f);
-    g.addColorStop(0, C.sun + "AA");
-    g.addColorStop(0.25, C.sun + "40");
-    g.addColorStop(1, C.sun + "00");
+    g.addColorStop(0, glow + "AA");
+    g.addColorStop(0.25, glow + "40");
+    g.addColorStop(1, glow + "00");
     cx.fillStyle = g;
     cx.beginPath();
     cx.arc(sun.x, sun.y, 46 * sun.f, 0, Math.PI * 2);
     cx.fill();
-    cx.fillStyle = C.sunCore;
+    cx.fillStyle = seeding ? C.seedCore : C.sunCore;
     cx.beginPath();
     cx.arc(sun.x, sun.y, Math.max(3.5, 7 * sun.f), 0, Math.PI * 2);
     cx.fill();
+    const ringR = Math.max(7.5, 13 * sun.f);
+    cx.lineWidth = Math.max(2, 2.5 * sun.f);
+    cx.lineCap = "round";
+    cx.strokeStyle = C.ring;
+    cx.globalAlpha = 0.16;
+    cx.beginPath();
+    cx.arc(sun.x, sun.y, ringR, 0, Math.PI * 2);
+    cx.stroke();
+    cx.globalAlpha = 1;
+    const arc = seeding ? 1 : have;
+    if (arc > 0.001) {
+      cx.strokeStyle = seeding ? C.seed : C.down;
+      cx.beginPath();
+      cx.arc(sun.x, sun.y, ringR, -Math.PI / 2, -Math.PI / 2 + arc * Math.PI * 2);
+      cx.stroke();
+    }
+    cx.lineCap = "butt";
+    cx.lineWidth = 1;
     if (full) {
       cx.fillStyle = C.ink;
       cx.font = `500 12px ${font}`;
       cx.textAlign = "center";
-      cx.fillText("You", sun.x, sun.y + 26 * sun.f);
+      const you = seeding ? "You · seeding" : `You · ${Math.floor(haveTarget * 100)}%`;
+      cx.fillText(you, sun.x, sun.y + Math.max(22, 34 * sun.f));
     }
 
     // Stars, far ones first.
@@ -475,13 +520,11 @@
     ro.observe(canvas!);
     resize();
     let last = performance.now();
-    let clock = 0;
     let raf = 0;
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      if (!paused && !reduce.matches) clock += dt;
-      if (!folded) draw(cx, clock, dt);
+      if (!folded) draw(cx, dt);
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);

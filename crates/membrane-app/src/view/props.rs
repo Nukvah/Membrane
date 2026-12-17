@@ -801,6 +801,12 @@ pub struct DetailDataProps {
     pub kv_peers: Slot<SharedString>,
     pub kv_ratio: Slot<SharedString>,
     pub kv_save: Slot<SharedString>,
+    /// The torrent's completion in the pages' top bar: 0 to 1, the list's tone, the big
+    /// word ("63%", "Seeding", "Completed") and the quiet line under it.
+    pub head_progress: Slot<f32>,
+    pub head_tone: Slot<i32>,
+    pub head_big: Slot<SharedString>,
+    pub head_line: Slot<SharedString>,
     pub dots: Slot<ModelRc<PieceDot>>,
     pub pieces_capacity: Slot<i32>,
     pub pieces_summary: Slot<SharedString>,
@@ -869,6 +875,10 @@ impl DetailDataProps {
         self.kv_peers.collect("DetailData.kv-peers", out);
         self.kv_ratio.collect("DetailData.kv-ratio", out);
         self.kv_save.collect("DetailData.kv-save", out);
+        self.head_progress.collect("DetailData.head-progress", out);
+        self.head_tone.collect("DetailData.head-tone", out);
+        self.head_big.collect("DetailData.head-big", out);
+        self.head_line.collect("DetailData.head-line", out);
         self.dots.collect("DetailData.dots", out);
         self.pieces_capacity
             .collect("DetailData.pieces-capacity", out);
@@ -939,6 +949,10 @@ impl DetailDataProps {
             "DetailData.kv-peers" => self.kv_peers.apply(value),
             "DetailData.kv-ratio" => self.kv_ratio.apply(value),
             "DetailData.kv-save" => self.kv_save.apply(value),
+            "DetailData.head-progress" => self.head_progress.apply(value),
+            "DetailData.head-tone" => self.head_tone.apply(value),
+            "DetailData.head-big" => self.head_big.apply(value),
+            "DetailData.head-line" => self.head_line.apply(value),
             "DetailData.dots" => self.dots.apply(value),
             "DetailData.pieces-capacity" => self.pieces_capacity.apply(value),
             "DetailData.pieces-summary" => self.pieces_summary.apply(value),
@@ -3562,6 +3576,30 @@ impl DetailData<'_> {
     }
     pub fn get_kv_save(&self) -> SharedString {
         self.0.props().detail_data.kv_save.get()
+    }
+    pub fn set_head_progress(&self, v: f32) {
+        self.0.props().detail_data.head_progress.set(v)
+    }
+    pub fn get_head_progress(&self) -> f32 {
+        self.0.props().detail_data.head_progress.get()
+    }
+    pub fn set_head_tone(&self, v: i32) {
+        self.0.props().detail_data.head_tone.set(v)
+    }
+    pub fn get_head_tone(&self) -> i32 {
+        self.0.props().detail_data.head_tone.get()
+    }
+    pub fn set_head_big(&self, v: SharedString) {
+        self.0.props().detail_data.head_big.set(v)
+    }
+    pub fn get_head_big(&self) -> SharedString {
+        self.0.props().detail_data.head_big.get()
+    }
+    pub fn set_head_line(&self, v: SharedString) {
+        self.0.props().detail_data.head_line.set(v)
+    }
+    pub fn get_head_line(&self) -> SharedString {
+        self.0.props().detail_data.head_line.get()
     }
     pub fn set_info(&self, v: InfoCard) {
         self.0.props().detail_data.info.set(v)
