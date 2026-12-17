@@ -71,6 +71,7 @@
   class="row {kind}"
   class:selected={t.selected}
   class:seeding={t.tone === 1}
+  class:complete={t.tone === 6}
   class:menu
   role="option"
   aria-selected={t.selected}
@@ -92,9 +93,13 @@
           ><Icon name={SORTS[sortKey]?.icon ?? "sort"} size={13} weight={2} />{t.context}</span
         >{/if}
     </span>
-    <span class="pct" class:key={sortKey === 4}>{t.percent}</span>
+    {#if t.tone === 6}
+      <span class="pct check" title="Completed"><Icon name="check" size={17} weight={2.4} /></span>
+    {:else}
+      <span class="pct" class:key={sortKey === 4}>{t.percent}</span>
+    {/if}
   </div>
-  <div class="bar"><i style:width="{Math.min(1, t.progress) * 100}%" style:--d={delay}></i></div>
+  {#if t.tone !== 6}<div class="bar"><i style:width="{Math.min(1, t.progress) * 100}%" style:--d={delay}></i></div>{/if}
 </div>
 
 <style>
@@ -121,6 +126,11 @@
   .down .pct, .pct.key { color: var(--ink); font-weight: 500; }
   .stuck .pct, .stuck .line { color: var(--bar-stuck); }
   .done .what { color: var(--ink-faint); }
+  /* Completed (finished, not seeding): no bar, a green check where the percentage was. The
+     row keeps the height of the others, its one line centred. */
+  .complete { padding-top: 19px; padding-bottom: 20px; }
+  .complete .top { margin-bottom: 0; }
+  .pct.check { display: inline-flex; justify-content: flex-end; align-self: center; color: var(--bar-done); }
 
   .bar { position: relative; height: 6px; overflow: hidden; border-radius: 3px; background: var(--bar-track); }
   .bar i { position: absolute; inset: 0 auto 0 0; overflow: hidden; border-radius: 3px; }
