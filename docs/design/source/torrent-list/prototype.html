@@ -147,6 +147,9 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .row .wh b{color:var(--ink);font-weight:500}.row .wh b.up{color:var(--up);font-weight:400}
 .row .wh .bad{color:var(--bar-stuck)}
 .row .wh .key{color:var(--ink);font-weight:400}
+.row .wh .ctx{display:inline-flex;align-items:baseline;gap:5px;color:var(--ink);font-weight:400}
+.row .wh .ctx svg{align-self:center;color:var(--ink-dim);stroke-width:2}
+.row .wh .ctx i{font-style:normal}
 .row .pc{width:38px;color:var(--ink-faint);font-size:13px;text-align:right}
 .row.down .pc,.row .pc.key{color:var(--ink);font-weight:500}
 .row.stuck .pc{color:var(--bar-stuck)}
@@ -197,6 +200,7 @@ const TRACKERS=[
  {k:"harb",h:"tracker.harbor.test"},
  {k:"lum",h:"tracker.lumen-private.example",priv:true},
 ];
+const SEEN={1:42,2:96,3:310,4:12,5:9,6:23,7:4,8:7,9:31,10:5,11:14,12:3,13:8,14:29,15:6,16:4,17:5,18:9,19:2,20:3,21:2,22:11,23:1,24:6};
 const T=[
  {id:1,n:"Moonforge Field Recordings Vol. 2",f:14,sz:4.2,p:.62,st:"down",dn:8.4,up:.3,eta:1440,peers:18,ratio:.05,add:.2,fo:"music",tr:"moon"},
  {id:2,n:"Harborlight Season 1 (1080p)",f:8,sz:19.1,p:.31,st:"down",dn:3.1,up:.1,eta:6000,peers:42,ratio:.02,add:1.3,fo:"video",tr:"harb"},
@@ -231,12 +235,13 @@ const SORTS=[
  {k:"add",l:"Date added",i:"calendar",dir:["Newest first","Oldest first"]},
  {k:"size",l:"Size",i:"expand",dir:["Biggest first","Smallest first"]},
  {k:"prog",l:"Progress",i:"check",dir:["Most done first","Least done first"]},
- {k:"eta",l:"Time left",i:"clock",dir:["Soonest first","Latest first"]},
+ {k:"eta",l:"Time left",i:"clock",h:"then when done",dir:["Soonest first","Latest first"]},
  {k:"dn",l:"Download speed",i:"arrow-down-long",dir:["Fastest first","Slowest first"]},
  {k:"up",l:"Upload speed",i:"arrow-up-long",dir:["Fastest first","Slowest first"]},
  {k:"ratio",l:"Ratio",i:"chart",dir:["Highest first","Lowest first"]},
  {k:"peers",l:"Peers",i:"people",dir:["Most first","Fewest first"]},
 ];
+T.forEach(x=>x.seen=SEEN[x.id]);
 const SK=Object.fromEntries(SORTS.map(s=>[s.k,s]));
 const VIEWS=[
  {k:"all",l:"All torrents",i:"list"},
@@ -287,7 +292,7 @@ function groupOf(t,k){
  if(k==="dn")return t.dn>0?null:["Not downloading","pause"];
  if(k==="up")return t.up>0?null:["Not uploading","pause"];
  if(k==="peers")return t.peers>0?null:["No peers","pause"];
- if(k==="eta")return fin(t)?["Finished","check"]:t.st==="down"?null:["Won't finish on its own: stuck, waiting or paused","pause"];
+ if(k==="eta")return fin(t)?["Done","check"]:t.st==="down"?null:["Not moving: stuck, waiting or paused","pause"];
  return null}
 
 function sorted(list,s){const k=s.k;
@@ -296,10 +301,26 @@ function sorted(list,s){const k=s.k;
  const out=[...list].sort((a,b)=>{const x=f(a),y=f(b);return (x<y?-1:x>y?1:0)*(desc?-1:1)});
  // groups that sit under a label always stay at the bottom, whichever way it is sorted
  const tail=t=>groupOf(t,k)&&!["add"].includes(k)?1:0;
- if(k==="eta"){const g=t=>fin(t)?2:t.st==="down"?0:1;return out.sort((a,b)=>g(a)-g(b))}
+ // Time left: running ones by time left, then the ones not moving, then Done by when they
+ // finished, latest done on top. The direction flips inside each group; the groups stay put.
+ if(k==="eta"){const g=t=>fin(t)?2:t.st==="down"?0:1,v=t=>fin(t)?t.fin:t.st==="down"?t.eta:t.add;
+  return [...list].sort((a,b)=>(g(a)-g(b))||(v(a)-v(b))*(s.rev?-1:1))}
  return out.sort((a,b)=>tail(a)-tail(b))}
 
 // one row, as TorrentRow.svelte draws it; the value the list is sorted by turns ink and moves last
+function context(t,k){
+ const z=v=>v?v:"<i>0</i>";
+ switch(k){
+  case "add":return "added "+dstr(t.add);
+  case "size":return t.sz?gb(t.sz):"size not known yet";
+  case "prog":return t.sz?(t.p>=1?gb(t.sz)+" done":gb(t.sz*t.p).replace(/ GB| MB/,"")+" of "+gb(t.sz)):"–";
+  case "eta":return fin(t)?"done "+dstr(t.fin)+", "+hm(t.fin):t.st==="down"?left(t.eta):"no estimate";
+  case "dn":return t.dn?"↓ "+sp(t.dn):"↓ 0 B/s";
+  case "up":return t.up?"↑ "+sp(t.up):"↑ 0 B/s";
+  case "ratio":return "ratio "+t.ratio.toFixed(2)+" · "+(gb(t.sz*t.ratio)||"0 B")+" sent";
+  case "peers":return `${t.peers} of ${t.seen} peers`;
+ }return null}
+const hm=d=>{const x=day(d);return String(x.getHours()).padStart(2,"0")+":"+String(x.getMinutes()).padStart(2,"0")};
 function row(t,k){
  const kind={down:"down",seed:"done",done:"done",pause:"paused",queue:"queued",fetch:"queued",stall:"stuck",err:"stuck"}[t.st];
  let lead="",bits=[];
@@ -308,16 +329,15 @@ function row(t,k){
  else if(t.st==="stall")bits=[{t:"Stuck · no one is sending",c:"bad"},sz];
  else if(t.st==="err")bits=[{t:t.msg,c:"bad"},sz];
  else if(t.st==="queue")bits=[{t:`Queued · ${["","next","2nd"][t.q]} in line`},sz];
- else if(t.st==="fetch")bits=[{t:`Getting the file list from ${t.peers} peers`}];
+ else if(t.st==="fetch")bits=[{t:k==="peers"?"Getting the file list":`Getting the file list from ${t.peers} peers`}];
  else if(t.st==="pause")bits=[{t:"Paused"},sz];
  else if(t.st==="seed"&&t.up>0){lead=`<b class="up">↑ ${sp(t.up)}</b>`;bits=[{k:"ratio",t:"ratio "+t.ratio.toFixed(2)},sz]}
  else bits=[{t:t.st==="seed"?"Seeding":"Completed"},{k:"ratio",t:"ratio "+t.ratio.toFixed(2)},sz];
- // the sorted value: shown even where the row normally leaves it out
- const extra={add:{k:"add",t:"added "+dstr(t.add)},ratio:{k:"ratio",t:"ratio "+t.ratio.toFixed(2)},peers:{k:"peers",t:t.peers+(t.peers===1?" peer":" peers")},
-  up:t.up>0&&t.st!=="seed"?{k:"up",t:"↑ "+sp(t.up)}:null,eta:fin(t)?{k:"eta",t:"finished "+dstr(t.fin)}:null}[k];
- if(extra&&!bits.some(b=>b.k===k)&&(k!=="peers"||t.peers>0)&&(k!=="ratio"||t.st!=="fetch"))bits.push(extra);
- const ki=bits.findIndex(b=>b.k===k);if(ki>=0){const [b]=bits.splice(ki,1);b.c="key";bits.push(b)}
- const what=[lead,...bits.filter(b=>b.t).map(b=>`<span class="${b.c||""}">${b.t}</span>`)].filter(Boolean).join(" · ");
+ // The sort decides the row's context: the value it sorts by, with the key's icon, in ink at the
+ // end of every row (zeros too), and taken out of where the row would show it otherwise.
+ const ctx=context(t,k);
+ if(ctx){bits=bits.filter(b=>b.k!==k);if(k==="dn"||k==="up")lead=""}
+ const what=[lead,...bits.filter(b=>b.t).map(b=>`<span class="${b.c||""}">${b.t}</span>`),ctx?`<span class="ctx">${ic(SK[k].i,13)}${ctx}</span>`:""].filter(Boolean).join(" · ");
  const q=S.q||(S.chips.find(c=>c.g==="name")||{}).v||"";
  return `<div class="row ${kind} ${S.sel===t.id?"sel":""}" data-id="${t.id}"><div class="l1"><span class="nm">${hl(t.n,q)}${t.f>1?`<span class="fc">${t.f.toLocaleString("en")} files</span>`:""}</span><span class="wh">${what}</span><span class="pc ${k==="prog"?"key":""}">${t.st==="fetch"?"–":Math.floor(t.p*100)+"%"}</span></div><div class="bar"><i style="width:${t.p*100}%;--d:${(t.id*.37%2.2).toFixed(2)}s"></i></div></div>`}
 
@@ -350,7 +370,7 @@ const viewLabel=()=>{const v=VIEWS.find(v=>v.k===S.view);return v?v.l:FOLDERS.fi
 
 function sortPop(){const s=sortOf(S.view),cur=SK[s.k];
  return `<div class="pop" data-at="sort" style="width:300px"><div class="ph">${ic("sort",16)}Sort<small>for ${viewLabel()}</small></div>
-  ${SORTS.map(o=>`<button class="opt ${o.k===s.k?"on":""}" data-sort="${o.k}">${ic(o.i,16)}<span class="lb">${o.l}</span>${o.h&&o.k!==s.k?`<span class="h">${o.h}</span>`:""}${o.k===s.k?ic("check",16).replace('class="i"','class="i ck"'):""}</button>`).join("")}
+  ${SORTS.map(o=>`<button class="opt ${o.k===s.k?"on":""}" data-sort="${o.k}">${ic(o.i,16)}<span class="lb">${o.l}</span>${o.h&&(o.k!==s.k||o.k==="eta")?`<span class="h">${o.h}</span>`:""}${o.k===s.k?ic("check",16).replace('class="i"','class="i ck"'):""}</button>`).join("")}
   <hr>${cur.dir?`<div class="dirseg">${cur.dir.map((d,i)=>`<button class="${(i===1)===s.rev?"on":""}" data-rev="${i}">${ic(i?"arrow-up-long":"arrow-down-long",14)}${d}</button>`).join("")}</div>`
    :`<div class="note">${ic("bolt",14)}<span>Downloading first, soonest done on top; then stuck, queued and paused; then Finished, uploading ones first.</span></div>`}
   <div class="note">${ic("info",14)}<span>Each view keeps its own sort: Seeding starts by upload speed, Downloading by time left.</span></div></div>`}
@@ -408,13 +428,15 @@ function render(){
 }
 
 // scenarios: shortcuts into the same working prototype
-const SCN=[["act","Activity"],["sortmenu","Sort menu"],["space","Biggest first"],["added","Date added"],["upload","Seeding by upload"],["filtermenu","Filter menu"],["typing","Typing"],["filtered","Filtered"],["nomatch","No match"]];
+const SCN=[["act","Activity"],["sortmenu","Sort menu"],["space","Biggest first"],["added","Date added"],["upload","Seeding by upload"],["eta","Time left · Done"],["peers","Peers"],["filtermenu","Filter menu"],["typing","Typing"],["filtered","Filtered"],["nomatch","No match"]];
 const WHAT={
  act:"<b>Activity (the default).</b> What the list does today, now named: downloading first with the soonest done on top, then getting the file list, stuck, errors, queued in queue order and paused; under the quiet Finished label the torrents uploading now come first, then the rest, newest finished first. Sort by shows the key, with an arrow for its direction when it has one.",
  sortmenu:"<b>Sort menu.</b> Sort opens a popover in the style of the Settings popovers: ten keys, each with its icon, a tick on the current one. Under them the direction, in words that fit the key (Biggest first / Smallest first, A to Z / Z to A); Activity has no direction, so it says what its order is instead. Each sidebar view keeps its own sort: Seeding starts by upload speed, Downloading by time left, Paused and Completed by date added.",
- space:"<b>Biggest first, from Free space.</b> “Show all, biggest first” in the Free space popover opens All torrents sorted by size. The value a list is sorted by always shows in the row, in ink and at the end next to the percentage, so here every size stands out. Sorting by size has no labels: one flat list.",
+ space:"<b>Biggest first, from Free space.</b> “Show all, biggest first” in the Free space popover opens All torrents sorted by size. The value a list is sorted by always shows in every row with its icon, in ink at the end next to the percentage, so here the sizes read straight down. Sorting by size has no labels: one flat list.",
  added:"<b>Date added.</b> Sorts that have natural steps get quiet labels with a count: Today, Yesterday, Past 7 days, Earlier in December, then months. Rows show “added 16 Dec” at the end in ink.",
  upload:"<b>Seeding, by upload speed</b> (its default). Like the Peers page, torrents moving data come first and the rest sit under a quiet “Not uploading” label, so the busy ones never mix with the idle ones. Download speed and Peers work the same way (“Not downloading”, “No peers”); Time left puts what won't finish on its own and the finished ones under their own labels.",
+ eta:"<b>Time left, then Done</b> (the old ETA · Done). One timeline: downloading torrents by time left, soonest on top; then under Not moving the stuck, queued and paused ones (no estimate); then under Done every finished torrent by when it finished, latest on top, “done 16 Dec, 14:05”. Latest first flips each group and keeps the groups in place.",
+ peers:"<b>Peers.</b> Each row shows what the list is sorted by: here “18 of 42 peers” (connected of seen) with the Peers icon, in ink at the end, for every torrent, zeros too, so the column you sort by reads straight down. Speeds show ↓ / ↑ on every row, Ratio adds what was sent, Progress shows “2.6 of 4.2 GB”, Date added the day, Size the size. Torrents with no peers sit under a quiet No peers label.",
  filtermenu:"<b>Filter menu.</b> No separate Filter button: the Search field does both. Clicked or Ctrl F, it opens a popover: Save folder (every folder torrents are saved to, with a heart to add it to favourites, which puts it in the sidebar), Tracker (a lock for private ones) and Added (today, this week, this month). Each shows how many torrents in this view it would leave.",
  typing:"<b>Typing.</b> The list narrows by name as you type and the match is marked in each name; the popover offers the same text as a name filter (Enter) and any folders and trackers it matches. The sidebar counts follow, in blue where there are matches, faded where there are none, so you can see where else a search finds something.",
  filtered:"<b>Filtered.</b> Picked filters become chips on a line at the top of the list, “7 of 24 shown”, each with its icon and a × to drop it, and Clear all. Two folders mean either one; a folder and a tracker mean both. The top bar shows “7 of 24”. Filters stay as you switch views (the counts show what each view would show) until you clear them; they are not kept after a restart, sort is.",
@@ -425,6 +447,8 @@ function scenario(k){S.scn=k;S.view="all";S.sorts={};S.menu=null;S.q="";S.chips=
  if(k==="space"){S.sorts.all={k:"size",rev:false};S.from="space"}
  if(k==="added")S.sorts.all={k:"add",rev:false};
  if(k==="upload")S.view="seed";
+ if(k==="eta")S.sorts.all={k:"eta",rev:false};
+ if(k==="peers")S.sorts.all={k:"peers",rev:false};
  if(k==="filtermenu")S.menu="search";
  if(k==="typing"){S.menu="search";S.q="moon"}
  if(k==="filtered"){S.chips=[{g:"fo",v:"music"},{g:"fo",v:"video"},{g:"tr",v:"moon"}];S.sel=1}
