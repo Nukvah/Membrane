@@ -8,7 +8,7 @@ it first (with `source/`) and get it approved.
 
 | Screen | Mockups |
 |---|---|
-| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page` |
+| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page` |
 | Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
@@ -60,6 +60,14 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   has none. Priority is a quiet button with a chevron that opens High, Normal, Skip: Normal
   grey, High orange, Skip faint, Mixed for a folder whose files differ. The bottom bar shows
   for a selected file: its name and size, then Open and Show in folder pills.
+- **Peers page** replaces the main area like Files, with the same 36 px rows and glass top
+  bar (round Back pill, "Peers" over the torrent's name). Summary line ("10 peers of 42 seen
+  · 6 sending to you · 4 seeds") with country chips on the right to filter. Columns Country
+  (flag and code), Address (with transport, "uTP · encrypted", faint), Client, Found via
+  (DHT, Tracker, PEX, Local network, or Incoming with a small arrow), Has, Download, Upload,
+  Got · Sent. Click a column name to sort. Peers moving data come first, idle ones under a
+  quiet "Idle" label. The 2 px line under a row is how much that peer has: green for a seed,
+  grey otherwise. Idle speeds show "–".
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.
