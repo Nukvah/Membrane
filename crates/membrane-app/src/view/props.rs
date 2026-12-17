@@ -112,7 +112,12 @@ pub struct PeerItem {
     pub flag: Image,
     pub country: SharedString,
     pub address: SharedString,
+    /// "uTP · encrypted", "TCP"…
+    pub transport: SharedString,
     pub client: SharedString,
+    /// How we found the peer: "DHT", "Tracker", "PEX", "Local network", "Incoming".
+    pub source: SharedString,
+    pub incoming: bool,
     pub progress: f32,
     pub has: SharedString,
     pub seed: bool,
@@ -122,6 +127,8 @@ pub struct PeerItem {
     pub up_total: SharedString,
     pub down_idle: bool,
     pub up_idle: bool,
+    /// Moving no data either way: listed under "Idle".
+    pub idle: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -550,6 +557,7 @@ pub struct DetailDataProps {
     pub adding_tracker: Slot<bool>,
     pub new_tracker: Slot<SharedString>,
     pub peer_head: Slot<SharedString>,
+    pub peer_note: Slot<SharedString>,
     pub peer_sort: Slot<i32>,
     pub peer_desc: Slot<bool>,
     pub countries: Slot<ModelRc<CountryChip>>,
@@ -606,6 +614,7 @@ impl DetailDataProps {
             .collect("DetailData.adding-tracker", out);
         self.new_tracker.collect("DetailData.new-tracker", out);
         self.peer_head.collect("DetailData.peer-head", out);
+        self.peer_note.collect("DetailData.peer-note", out);
         self.peer_sort.collect("DetailData.peer-sort", out);
         self.peer_desc.collect("DetailData.peer-desc", out);
         self.countries.collect("DetailData.countries", out);
@@ -660,6 +669,7 @@ impl DetailDataProps {
             "DetailData.adding-tracker" => self.adding_tracker.apply(value),
             "DetailData.new-tracker" => self.new_tracker.apply(value),
             "DetailData.peer-head" => self.peer_head.apply(value),
+            "DetailData.peer-note" => self.peer_note.apply(value),
             "DetailData.peer-sort" => self.peer_sort.apply(value),
             "DetailData.peer-desc" => self.peer_desc.apply(value),
             "DetailData.countries" => self.countries.apply(value),
@@ -2984,6 +2994,9 @@ impl DetailData<'_> {
     }
     pub fn get_peer_head(&self) -> SharedString {
         self.0.props().detail_data.peer_head.get()
+    }
+    pub fn set_peer_note(&self, v: SharedString) {
+        self.0.props().detail_data.peer_note.set(v)
     }
     pub fn set_peer_sort(&self, v: i32) {
         self.0.props().detail_data.peer_sort.set(v)
