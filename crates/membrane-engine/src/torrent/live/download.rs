@@ -135,10 +135,7 @@ pub(crate) enum DlEvent {
     /// Which pieces we want changed (files picked): look for work again.
     Refresh,
     /// Files in download order, and how many of them go first.
-    FileOrder {
-        order: Vec<usize>,
-        first: usize,
-    },
+    FileOrder(super::FileOrder),
     /// A peer to dial: new (where we heard of it), or not needed before (`None`).
     Connect {
         addr: SocketAddr,
@@ -434,9 +431,8 @@ pub(crate) struct DownloadLoop {
     reconnects: BinaryHeap<Reverse<(Instant, SocketAddr)>>,
     /// Which piece each peer fetches next, and who fetches what now.
     picker: Box<dyn PiecePicker>,
-    /// Files in download order, and how many of them go first.
-    order: Vec<usize>,
-    first_files: usize,
+    /// Files in download order, how many of them go first and how many are on Max.
+    order: super::FileOrder,
     /// Pieces in flight changed since they were last published.
     inflight_changed: bool,
     inflight_published: Instant,
@@ -451,7 +447,7 @@ impl DownloadLoop {
         state: Arc<LiveTorrent>,
         rx: UnboundedReceiver<DlEvent>,
         picker: Box<dyn PiecePicker>,
-        (order, first_files): (Vec<usize>, usize),
+        order: super::FileOrder,
     ) -> Self {
         Self {
             state: state.clone(),
@@ -467,7 +463,6 @@ impl DownloadLoop {
             reconnects: BinaryHeap::new(),
             picker,
             order,
-            first_files,
             inflight_changed: false,
             inflight_published: Instant::now(),
             rec: None,
@@ -741,9 +736,8 @@ impl DownloadLoop {
                     .push(Reverse((Instant::now() + after, addr)));
             }
             DlEvent::Punch { addr } => self.punch(addr),
-            DlEvent::FileOrder { order, first } => {
+            DlEvent::FileOrder(order) => {
                 self.order = order;
-                self.first_files = first;
                 self.wake_idle();
             }
             DlEvent::Refresh => {
@@ -1834,8 +1828,9 @@ impl DownloadLoop {
                 peer_avg_time,
                 queued: map.queued(),
                 have: map.have(),
-                file_priorities: &self.order,
-                first_files: self.first_files,
+                file_priorities: &self.order.order,
+                first_files: self.order.first,
+                max_files: self.order.max,
                 file_infos: &self.state.metadata.file_infos,
                 file_have_bytes: map.per_file(),
                 peer_has: &|piece| p.has(piece),

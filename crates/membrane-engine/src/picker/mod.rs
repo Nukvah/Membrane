@@ -212,16 +212,24 @@ impl Picker {
     }
 
     /// The queued piece the peer should take: by file group, then rarest, then file order.
+    /// While a file on Max is unfinished, only Max files' pieces are taken.
     fn best_queued(&self, req: &PickRequest<'_>) -> Option<u32> {
         let queued = |p: usize| req.queued.get(p).is_some_and(|b| *b);
         // (group, rarity) of the best so far; the first found wins a tie (file order).
         let mut best: Option<((usize, u16), u32)> = None;
+        let mut max_unfinished = false;
         for (pos, &id) in req.file_priorities.iter().enumerate() {
+            if pos >= req.max_files && max_unfinished {
+                break;
+            }
             let Some(f) = req.file_infos.get(id) else {
                 continue;
             };
             if req.file_have_bytes.get(id) == Some(&f.len) {
                 continue;
+            }
+            if pos < req.max_files {
+                max_unfinished = true;
             }
             // Each file to fetch first is a group of its own; the rest are one.
             let group = pos.min(req.first_files);
@@ -398,6 +406,7 @@ mod tests {
         files: FileInfos,
         order: Vec<usize>,
         first_files: usize,
+        max_files: usize,
         queued: BitBox<u8, Msb0>,
         have: BitBox<u8, Msb0>,
         file_have: Vec<u64>,
@@ -427,6 +436,7 @@ mod tests {
             Self {
                 order: (0..files.len()).collect(),
                 first_files: 0,
+                max_files: 0,
                 file_have: vec![0; files.len()],
                 files,
                 queued: BitBox::from_bitslice(&bitvec::bitvec![u8, Msb0; 1; total]),
@@ -449,6 +459,7 @@ mod tests {
                 have: &self.have,
                 file_priorities: &self.order,
                 first_files: self.first_files,
+                max_files: self.max_files,
                 file_infos: &self.files,
                 file_have_bytes: &self.file_have,
                 peer_has: has,
@@ -533,6 +544,31 @@ mod tests {
         let got: Vec<u32> = (0..6).map(|_| t.reserved(peer(1), false)).collect();
         // File 2 (5 rarer than 4), file 1 (2, 3 equally common), then file 0 (0 rarer).
         assert_eq!(got, [5, 4, 2, 3, 0, 1]);
+    }
+
+    #[test]
+    fn max_files_hold_back_every_other_file() {
+        let mut t = Torrent::new(&[2, 2, 2]);
+        // File 1 on Max, file 2 High, file 0 the rest.
+        t.order = vec![1, 2, 0];
+        t.first_files = 2;
+        t.max_files = 1;
+        t.peers_have(&[&[0, 1, 2, 3, 4, 5]]);
+        // A peer without the Max file's pieces gets nothing, though it has the others.
+        let lacks_max = |p: u32| !(2..4).contains(&p);
+        assert_eq!(t.pick_with(peer(2), None, false, &lacks_max), Pick::None);
+        // One that has them gets only those, until the Max file is all asked for.
+        assert_eq!(t.reserved(peer(1), false), 2);
+        assert_eq!(t.reserved(peer(1), false), 3);
+        // Both its pieces are in flight but not had: the rest still wait, and another
+        // peer only helps with the Max file.
+        assert!(matches!(
+            t.pick_with(peer(2), None, false, &|_| true),
+            Pick::Help(2 | 3) | Pick::None
+        ));
+        // Once it is done, High and then the rest carry on.
+        t.file_have[1] = 2 * PIECE;
+        assert_eq!(t.reserved(peer(1), false), 4);
     }
 
     #[test]

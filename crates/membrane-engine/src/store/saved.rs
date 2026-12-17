@@ -32,6 +32,8 @@ pub struct SavedTorrent {
     pub sequential: bool,
     /// Files fetched before all others, in this order.
     pub high_priority: Vec<usize>,
+    /// Files fetched before anything else: the rest wait while one is unfinished.
+    pub max_priority: Vec<usize>,
     /// Files the user renamed: file index → path inside `output_folder`.
     pub renamed: HashMap<usize, PathBuf>,
 }
@@ -64,6 +66,7 @@ impl SavedTorrent {
             paused: torrent.is_paused(),
             sequential: torrent.membrane_sequential(),
             high_priority: torrent.shared().membrane.high_priority_files(),
+            max_priority: torrent.shared().membrane.max_priority_files(),
             renamed: torrent.shared().membrane_renamed_files(),
         }
     }
@@ -90,6 +93,7 @@ impl SavedTorrent {
             preferred_id: Some(self.id),
             membrane_sequential: self.sequential,
             membrane_high_priority: self.high_priority,
+            membrane_max_priority: self.max_priority,
             membrane_renamed: self.renamed,
             ..Default::default()
         };

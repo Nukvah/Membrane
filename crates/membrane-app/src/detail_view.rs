@@ -803,6 +803,7 @@ impl DetailView {
                 files - t.checked_count(),
                 t.checked_done(),
                 t.checked_bytes(),
+                t.max_unfinished(),
             ));
         }
         self.push_matches(d);
@@ -917,6 +918,29 @@ impl DetailView {
         self.models.files.tree.borrow_mut().expand(line);
         self.models.files.reset();
         self.push_matches(d);
+    }
+
+    /// Open or fold every folder under a folder line ("Expand all inside").
+    pub fn expand_all(&mut self, line: usize, open: bool, d: &DetailData) {
+        self.models.files.tree.borrow_mut().expand_all(line, open);
+        self.models.files.reset();
+        self.push_matches(d);
+        self.push_selection(d);
+    }
+
+    /// The picked lines for the right-click menu: files under them, bytes, bytes done and
+    /// their one priority.
+    pub fn selection_summary(&self) -> (usize, u64, u64, Option<Priority>) {
+        self.models.files.tree.borrow().selected_summary()
+    }
+
+    /// The torrent, and for each picked line a file at or under it with how many folders
+    /// up the line is.
+    pub fn selected_anchors(&self) -> Option<(usize, Vec<(usize, usize)>)> {
+        Some((
+            self.tree_id?,
+            self.models.files.tree.borrow().selected_anchors(),
+        ))
     }
 
     /// Files a click on a line acts on, and the torrent they belong to.
@@ -1089,6 +1113,7 @@ fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
             Some(Priority::Normal) => 1,
             Some(Priority::Skip) => 2,
             None => 3,
+            Some(Priority::Max) => 4,
         },
         complete: l.done >= l.len,
         tail: if skip > 0 {
@@ -1404,8 +1429,9 @@ fn source_name(s: membrane_core::PeerSource) -> &'static str {
     }
 }
 
-/// The faint half of the Files page summary: "10.4 GB · 1 skipped · 48% done".
-fn file_note(total: u64, skipped: usize, done: u64, wanted: u64) -> String {
+/// The faint half of the Files page summary: "10.4 GB · 1 skipped · 48% done", and
+/// "1 on Max, the rest wait" while a Max file downloads.
+fn file_note(total: u64, skipped: usize, done: u64, wanted: u64, max: usize) -> String {
     let mut parts = vec![format::size(total)];
     if skipped > 0 {
         parts.push(format!("{} skipped", thousands(skipped as u32)));
@@ -1416,6 +1442,9 @@ fn file_note(total: u64, skipped: usize, done: u64, wanted: u64) -> String {
         (done as u128 * 100 / wanted as u128) as u64
     };
     parts.push(format!("{pct}% done"));
+    if max > 0 {
+        parts.push(format!("{max} on Max, the rest wait"));
+    }
     parts.join(" · ")
 }
 
@@ -1603,8 +1632,11 @@ mod tests {
 
     #[test]
     fn file_summary() {
-        assert_eq!(file_note(0, 0, 0, 0), "0 B · 100% done");
-        assert!(file_note(10_000, 1, 480, 1000).ends_with(" · 1 skipped · 48% done"));
+        assert_eq!(file_note(0, 0, 0, 0, 0), "0 B · 100% done");
+        assert!(file_note(10_000, 1, 480, 1000, 0).ends_with(" · 1 skipped · 48% done"));
+        assert!(
+            file_note(10_000, 0, 480, 1000, 1).ends_with(" · 48% done · 1 on Max, the rest wait")
+        );
     }
 
     #[test]

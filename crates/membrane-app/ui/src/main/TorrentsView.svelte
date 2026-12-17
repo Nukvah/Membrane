@@ -9,6 +9,7 @@
   import SortPopover, { SORTS } from "./SortPopover.svelte";
   import FilterPopover, { type FilterItem } from "./FilterPopover.svelte";
   import type { IconName } from "../lib/icons";
+  import TorrentMenu, { type TorrentMenuInfo } from "./menus/TorrentMenu.svelte";
 
   let { onpage }: { onpage: (page: "files" | "peers" | "trackers" | "info") => void } = $props();
 
@@ -69,6 +70,48 @@
   function press(t: Torrent, e: MouseEvent) {
     call("row-pressed", t.id, e.ctrlKey || e.metaKey, e.shiftKey);
   }
+
+  // The right-click menu: the row joins the selection (or becomes it), then the menu opens
+  // at the pointer with what the app says of the selection.
+  let menu: { at: { x: number; y: number }; info: TorrentMenuInfo; id: number } | undefined = $state();
+  async function openMenu(t: Torrent, e: MouseEvent) {
+    const at = { x: e.clientX + 2, y: e.clientY + 2 };
+    const info = (await call("torrent-menu", t.id)) as TorrentMenuInfo | null;
+    if (info && info.count) menu = { at, info, id: t.id };
+  }
+  /** The keyboard's way in: the menu key or Shift+F10, at the first selected row. */
+  function menuFromKeys() {
+    const t = selected[0];
+    const row = document.querySelector(".list .row.selected") as HTMLElement | null;
+    if (!t || !row) return;
+    const r = row.getBoundingClientRect();
+    openMenu(t, { clientX: r.left + 120, clientY: r.top + r.height / 2 } as MouseEvent);
+  }
+  async function copyMagnets() {
+    const text = (await call("magnet-links")) as string;
+    if (text) await navigator.clipboard?.writeText(text);
+  }
+  // Del removes (asking first), Shift+Del with the delete-files box ticked; F2 renames,
+  // Ctrl+C copies magnet links. Not while typing.
+  function listKeys(e: KeyboardEvent) {
+    if (!selected.length || menu || e.altKey) return;
+    if ((e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+    if (view["remove-open"] || view["prompt-open"] || view["options-open"]) return;
+    const k = e.key;
+    if (k === "Delete") {
+      e.preventDefault();
+      call(e.shiftKey ? "remove-selected-with-files" : "remove-selected");
+    } else if (k === "F2" && one) {
+      e.preventDefault();
+      call("rename-selected");
+    } else if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "c" && !window.getSelection()?.toString()) {
+      e.preventDefault();
+      copyMagnets();
+    } else if (k === "ContextMenu" || (k === "F10" && e.shiftKey)) {
+      e.preventDefault();
+      menuFromKeys();
+    }
+  }
   // Space pauses the selected torrents, or resumes them when none is running. Not while typing
   // or on a focused button, where Space is that control's own key.
   function spaceKey(e: KeyboardEvent) {
@@ -112,6 +155,8 @@
     }
   }
   function onWindowKey(e: KeyboardEvent) {
+    if (view["remove-open"] || view["prompt-open"] || view["options-open"]) return;
+    listKeys(e);
     spaceKey(e);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
       e.preventDefault();
@@ -181,7 +226,8 @@
       {#if t.group && t.group !== torrents[i - 1]?.group}
         <div class="label"><Icon name={groupIcon(t.group)} size={13} />{t.group}<small>{groupCounts[t.group]}</small></div>
       {/if}
-      <TorrentRow {t} {sortKey} onpress={(e) => press(t, e)} onopen={() => call("row-opened", t.id)} />
+      <TorrentRow {t} {sortKey} menu={!!menu && menu.info.count === 1 && menu.id === t.id}
+        onpress={(e) => press(t, e)} onopen={() => call("row-opened", t.id)} onmenu={(e) => openMenu(t, e)} />
     {/each}
     {#if !torrents.length}
       {#if narrowed}
@@ -226,6 +272,10 @@
     </footer>
   {/if}
 </section>
+
+{#if menu}
+  <TorrentMenu at={menu.at} info={menu.info} {onpage} onclose={() => (menu = undefined)} />
+{/if}
 
 {#if sortOpen && sortButton}
   <SortPopover

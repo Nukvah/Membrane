@@ -52,6 +52,9 @@ pub struct MembraneTorrentInfo {
     next_source: AtomicU8,
     /// Files to fetch before all others, in the order given.
     pub(crate) high_priority_files: parking_lot::Mutex<Vec<usize>>,
+    /// Files to fetch before anything else: while one is unfinished, no other file's
+    /// pieces are asked for.
+    pub(crate) max_priority_files: parking_lot::Mutex<Vec<usize>>,
     /// This torrent's own speed caps and byte counts, on top of the session's. Kept here
     /// so they survive pauses (a new live state is made on every resume).
     pub(crate) traffic: Arc<dyn crate::traffic::Traffic>,
@@ -84,6 +87,7 @@ impl MembraneTorrentInfo {
             tracker_report: Default::default(),
             next_source: Default::default(),
             high_priority_files: Default::default(),
+            max_priority_files: Default::default(),
             traffic,
             picker,
             choker,
@@ -105,6 +109,10 @@ impl MembraneTorrentInfo {
 
     pub fn high_priority_files(&self) -> Vec<usize> {
         self.high_priority_files.lock().clone()
+    }
+
+    pub fn max_priority_files(&self) -> Vec<usize> {
+        self.max_priority_files.lock().clone()
     }
 
     pub fn sequential(&self) -> bool {

@@ -153,10 +153,8 @@ impl LiveTorrent {
     }
 
     /// Download the given files before all others.
-    pub(crate) fn membrane_set_file_order(&self, high: &[usize]) {
-        let (order, first) = super::membrane_file_order(&self.metadata.file_infos, high);
-        let _ = self
-            .dl_tx
-            .send(super::download::DlEvent::FileOrder { order, first });
+    pub(crate) fn membrane_set_file_order(&self, max: &[usize], high: &[usize]) {
+        let order = super::membrane_file_order(&self.metadata.file_infos, max, high);
+        let _ = self.dl_tx.send(super::download::DlEvent::FileOrder(order));
     }
 }

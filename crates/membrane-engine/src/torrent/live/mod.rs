@@ -54,16 +54,38 @@ use self::{
 };
 use super::{TorrentMetadata, TorrentShared, paused::PausedTorrent};
 
-/// The order files are downloaded in: the files marked high priority first (in the order
-/// given), then the rest by name, since many torrents list their files in random order.
-/// Returns the order and how many go first.
-pub(crate) fn membrane_file_order(files: &FileInfos, high: &[usize]) -> (Vec<usize>, usize) {
-    let mut order: Vec<usize> = high.iter().copied().filter(|&i| i < files.len()).collect();
+/// The order files are downloaded in (see [`membrane_file_order`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FileOrder {
+    /// Every file index: the Max files, the High files, then the rest.
+    pub order: Vec<usize>,
+    /// How many of `order` go first, each before the next (Max and High).
+    pub first: usize,
+    /// How many of those are Max: while one is unfinished, nothing else is fetched.
+    pub max: usize,
+}
+
+/// The order files are downloaded in: the files on Max first, then those marked high
+/// priority (each in the order given), then the rest by name, since many torrents list
+/// their files in random order.
+pub(crate) fn membrane_file_order(files: &FileInfos, max: &[usize], high: &[usize]) -> FileOrder {
+    let mut order: Vec<usize> = Vec::new();
+    for &i in max {
+        if i < files.len() && !order.contains(&i) {
+            order.push(i);
+        }
+    }
+    let max = order.len();
+    for &i in high {
+        if i < files.len() && !order.contains(&i) {
+            order.push(i);
+        }
+    }
     let first = order.len();
     let mut rest: Vec<usize> = (0..files.len()).filter(|i| !order.contains(i)).collect();
     rest.sort_unstable_by_key(|&i| files[i].relative_filename.as_path());
     order.extend(rest);
-    (order, first)
+    FileOrder { order, first, max }
 }
 
 /// An empty bitfield the size of the torrent's.
@@ -142,6 +164,7 @@ impl LiveTorrent {
         let all_had = paused.pieces.published().totals().have_bytes == lengths.total_length();
         let order = membrane_file_order(
             &paused.metadata.file_infos,
+            &paused.shared.membrane.max_priority_files(),
             &paused.shared.membrane.high_priority_files(),
         );
         let picker = paused.shared.membrane.picker.create(lengths.total_pieces());

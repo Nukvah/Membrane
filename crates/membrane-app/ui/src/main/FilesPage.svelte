@@ -10,6 +10,7 @@
   import { onMount } from "svelte";
   import { view, call } from "../view.svelte";
   import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
+  import FileMenu, { type FileMenuInfo } from "./menus/FileMenu.svelte";
 
   let { title, onback }: { title: string; onback: () => void } = $props();
 
@@ -29,8 +30,15 @@
     "has-icon": boolean;
   };
 
-  // detail_view.rs tree_item: 0 high, 1 normal, 2 skip, 3 mixed (a folder).
-  const priorities = ["High", "Normal", "Skip", "Mixed"];
+  // detail_view.rs tree_item: 0 high, 1 normal, 2 skip, 3 mixed (a folder), 4 max.
+  const priorities = ["High", "Normal", "Skip", "Mixed", "Max"];
+  // The Priority dropdown, strongest first, with what each sends.
+  const dropdown = [
+    { label: "Max", icon: "bolt", p: 4 },
+    { label: "High", icon: "arrow-up-long", p: 0 },
+    { label: "Normal", icon: "dash", p: 1 },
+    { label: "Skip", icon: "close", p: 2 },
+  ] as const;
   // Sort keys as tree.rs FileSort numbers them.
   const columns: { label: string; key: number }[] = [
     { label: "Name", key: 0 },
@@ -84,6 +92,38 @@
   }
   let menu: { line: number; anchor: HTMLElement } | undefined = $state();
 
+  // The right-click menu: the line joins the selection (or becomes it), then the menu
+  // opens at the pointer with what the app says of the picked lines.
+  let ctx: { at: { x: number; y: number }; line: number; info: FileMenuInfo } | undefined = $state();
+  async function openCtx(i: number, e: MouseEvent) {
+    e.preventDefault();
+    const at = { x: e.clientX + 2, y: e.clientY + 2 };
+    const info = (await call("DetailData.file-menu-info", i)) as FileMenuInfo | null;
+    if (info && info.lines) ctx = { at, line: i, info };
+  }
+  const ctxLine = $derived(ctx ? lines[ctx.line - from] : undefined);
+  async function copyPaths() {
+    const text = (await call("DetailData.file-paths")) as string;
+    if (text) await navigator.clipboard?.writeText(text);
+  }
+  // Enter opens the one picked file, F2 renames it, Ctrl+C copies the paths. Not while typing.
+  function keys(e: KeyboardEvent) {
+    if (!picked || ctx || menu || e.altKey) return;
+    if ((e.target as Element | null)?.closest?.("input, textarea, select, button, [contenteditable]")) return;
+    if (view["prompt-open"]) return;
+    const single = !!view["DetailData.file-single"];
+    if (e.key === "Enter" && single) {
+      e.preventDefault();
+      call("DetailData.files-open");
+    } else if (e.key === "F2" && single) {
+      e.preventDefault();
+      call("DetailData.files-rename");
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !window.getSelection()?.toString()) {
+      e.preventDefault();
+      copyPaths();
+    }
+  }
+
   function sortBy(key: number) {
     if (key === sortKey) call("DetailData.file-sort-order", !desc);
     else call("DetailData.file-sort-pick", key);
@@ -124,10 +164,13 @@
         class="row grid {cls}"
         class:folder={l.folder}
         class:sel={l.selected}
+        class:ctx={ctx?.line === i && ctx.info.lines === 1}
+        class:maxing={l.priority === 4}
         role="row"
         tabindex="-1"
         onclick={(e) => call("DetailData.file-pressed", i, e.ctrlKey || e.metaKey, e.shiftKey)}
         ondblclick={() => (l.folder ? call("DetailData.file-expand", i) : call("DetailData.file-open", i))}
+        oncontextmenu={(e) => openCtx(i, e)}
       >
         <span class="name" style:padding-left="{l.depth * 22}px">
           {#if l.folder}
@@ -147,9 +190,9 @@
         <span class="size">{l.size}</span>
         <span class="pct">{l.priority === 2 ? "–" : l.percent}</span>
         <span class="pri">
-          <button class:high={l.priority === 0}
+          <button class:high={l.priority === 0} class:max={l.priority === 4}
             onclick={(e) => { e.stopPropagation(); menu = { line: i, anchor: e.currentTarget as HTMLElement }; }}>
-            {priorities[l.priority] ?? ""}<Icon name="chevron-down" size={12} />
+            {#if l.priority === 4}<Icon name="bolt" size={12} weight={2} />{/if}{priorities[l.priority] ?? ""}<Icon name="chevron-down" size={12} />
           </button>
         </span>
         {#if cls !== "skip"}
@@ -190,12 +233,20 @@
   {/if}
 </section>
 
+{#if ctx}
+  <FileMenu at={ctx.at} info={ctx.info} line={ctx.line}
+    one={ctx.info.lines === 1 && ctxLine ? ctxLine : undefined}
+    onclose={() => (ctx = undefined)} />
+{/if}
+
+<svelte:window onkeydown={keys} />
+
 {#if menu}
   <Menu
     anchor={menu.anchor}
-    items={priorities.slice(0, 3).map((label, p) => ({ label, strong: lines[menu!.line - from]?.priority === p }))}
-    onpick={(p) => {
-      call("DetailData.file-priority", menu!.line, p);
+    items={dropdown.map((d) => ({ label: d.label, icon: d.icon, strong: lines[menu!.line - from]?.priority === d.p }))}
+    onpick={(k) => {
+      call("DetailData.file-priority", menu!.line, dropdown[k].p);
       menu = undefined;
     }}
     onclose={() => (menu = undefined)}
@@ -286,6 +337,7 @@
   .row { position: relative; height: 36px; font-size: 13px; cursor: default; }
   .row:hover { background: var(--surface-soft); }
   .row.sel { background: var(--row-selected); }
+  .row.ctx { box-shadow: inset 3px 0 0 var(--accent); }
   .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .text { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
   .folder .text { font-weight: 500; }
@@ -336,10 +388,13 @@
   }
   .pri button :global(svg) { opacity: 0.7; }
   .pri button:hover { background: var(--field); color: var(--ink); }
-  .pri button.high { color: var(--warn); font-weight: 500; }
+  .pri button.high { color: var(--pri-high); font-weight: 500; }
+  .pri button.max { color: var(--pri-max); font-weight: 500; }
+  .pri button.max :global(svg:first-child) { opacity: 1; }
   .line { position: absolute; right: 24px; bottom: 0; height: 2px; background: var(--bar-track); }
   .line i { position: absolute; inset: 0 auto 0 0; background: var(--bar-paused); }
   .going .line i { background: var(--bar-down); }
+  .going.maxing .line i { background: var(--pri-max); }
   .done .line i { background: var(--bar-done); }
   .empty { margin: 80px 0; color: var(--ink-faint); text-align: center; }
 </style>

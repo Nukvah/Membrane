@@ -77,6 +77,7 @@ pub(super) fn read_old(folder: &Path) -> Option<Vec<Entry>> {
                 trackers,
                 sequential: sequential.contains(&hash),
                 high_priority: priorities.get(&hash).cloned().unwrap_or_default(),
+                max_priority: Vec::new(),
                 renamed: renames.get(&hash).cloned().unwrap_or_default(),
                 info_hash: hash,
             })

@@ -62,6 +62,9 @@ struct Entry {
     /// Files fetched before all others, in this order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     high_priority: Vec<usize>,
+    /// Files fetched before anything else (Max).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    max_priority: Vec<usize>,
     /// Renamed files: file index → path inside `folder`, `/` between folders on every
     /// system.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -83,6 +86,7 @@ impl Entry {
             trackers: t.trackers.clone(),
             sequential: t.sequential,
             high_priority: t.high_priority.clone(),
+            max_priority: t.max_priority.clone(),
             renamed: t.renamed.iter().map(|(&i, p)| (i, slash_path(p))).collect(),
         }
     }
@@ -98,6 +102,7 @@ impl Entry {
             paused: self.paused,
             sequential: self.sequential,
             high_priority: self.high_priority,
+            max_priority: self.max_priority,
             renamed: self
                 .renamed
                 .into_iter()

@@ -280,9 +280,21 @@ impl Torrent {
 
     /// Download these files before all others, in this order. Saved with the torrent.
     pub fn membrane_set_high_priority_files(&self, files: Vec<usize>) {
-        *self.shared.membrane.high_priority_files.lock() = files.clone();
+        *self.shared.membrane.high_priority_files.lock() = files;
+        self.membrane_push_file_order();
+    }
+
+    /// Download these files before anything else: while one of them is unfinished, no
+    /// other file's pieces are asked for. Saved with the torrent.
+    pub fn membrane_set_max_priority_files(&self, files: Vec<usize>) {
+        *self.shared.membrane.max_priority_files.lock() = files;
+        self.membrane_push_file_order();
+    }
+
+    fn membrane_push_file_order(&self) {
         if let Some(live) = self.live() {
-            live.membrane_set_file_order(&files);
+            let m = &self.shared.membrane;
+            live.membrane_set_file_order(&m.max_priority_files(), &m.high_priority_files());
         }
     }
 

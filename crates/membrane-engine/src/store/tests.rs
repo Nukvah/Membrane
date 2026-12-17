@@ -35,6 +35,7 @@ fn saved(id: usize, n: u8) -> SavedTorrent {
         paused: true,
         sequential: true,
         high_priority: vec![2, 0],
+        max_priority: vec![1],
         renamed: HashMap::from([(2, PathBuf::from("extras").join("Mirelle.txt"))]),
     }
 }
@@ -178,6 +179,7 @@ fn an_older_session_is_moved_over() {
                     paused: true,
                     sequential: false,
                     high_priority: vec![1, 0],
+                    max_priority: vec![],
                     renamed: HashMap::from([(1, PathBuf::from("disc 2").join("Moonforge.flac"))]),
                 },
                 SavedTorrent {
@@ -191,6 +193,7 @@ fn an_older_session_is_moved_over() {
                     paused: false,
                     sequential: true,
                     high_priority: vec![],
+                    max_priority: vec![],
                     renamed: HashMap::new(),
                 },
             ]
