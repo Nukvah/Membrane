@@ -46,7 +46,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
 .side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
 .stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
-.stats>span:nth-child(even){color:var(--ink-dim)}.stats>span:nth-child(odd){text-align:right;font-weight:400}
+.stats>span:nth-child(odd){color:var(--ink-dim)}.stats>span:nth-child(even){text-align:right;font-weight:400}
 .stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}.stats .w{color:var(--warn)}
 
 /* main area with the glass top bar */
@@ -309,10 +309,34 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .pop .pf{display:flex;align-items:center;gap:8px;padding-top:10px}
 .pop .pf .lnk{font-size:12.5px}
 .pop .pf .tbtn{margin-left:auto;height:30px;font-size:12.5px}
+
+/* Free space popover */
+.stats .hit1{grid-column:1/3;display:grid;grid-template-columns:1fr auto;margin:-3px -8px;padding:3px 8px;border-radius:7px;cursor:pointer}
+.stats .hit1:hover,.stats .hit1.open{background:var(--side-on)}
+.stats .hit1>span:first-child{color:var(--ink-dim)}.stats .hit1>span:last-child{text-align:right;font-weight:400}
+.pop.space{width:420px;bottom:74px}
+.drv{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:10px;row-gap:6px;padding:9px 0;border-bottom:1px solid var(--line-soft)}
+.drv .dn{font-weight:500}.drv .dn small{font-weight:300;color:var(--ink-faint);font-size:12px;margin-left:6px}
+.drv .fr{font-size:12.5px;color:var(--ink-dim)}.drv .fr b{font-weight:500;color:var(--ink)}
+.drv .db{grid-column:1/3;display:flex;height:6px;border-radius:3px;background:var(--bar-track);overflow:hidden}
+.drv .db i{height:100%}.drv .db .ot{background:var(--bar-paused)}.drv .db .mb{background:var(--accent)}
+.drv.low .fr b{color:var(--warn)}.drv.low .db .mb{background:var(--warn)}
+.pop .key{display:flex;gap:14px;color:var(--ink-faint);font-size:12px;padding:8px 0 2px}.pop .key i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.pop .sub{display:flex;align-items:center;gap:8px;font-weight:500;margin:14px 0 4px}.pop .sub svg{color:var(--ink-faint);width:15px;height:15px}.pop .sub small{margin-left:auto;color:var(--ink-faint);font-weight:400;font-size:12px}
+.big{position:relative;display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:10px;height:40px;margin:0 -8px;padding:0 8px;border-radius:7px}
+.big:hover{background:var(--row-hover)}
+.big .nm{min-width:0;display:flex;flex-direction:column}.big .nm b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.big .nm small{color:var(--ink-faint);font-size:11.5px}
+.big .sz{font-weight:500;font-size:12.5px;text-align:right;min-width:56px}
+.big .acts{display:none;gap:2px}.big:hover .acts{display:flex}.big:hover .sz{display:none}
+.big .acts button{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--ink-dim)}.big .acts button:hover{background:var(--field);color:var(--ink)}.big .acts button.del:hover{color:#DC2626}
+.big .acts svg{width:15px;height:15px}
+.big .ln{position:absolute;left:38px;right:8px;bottom:2px;height:2px;border-radius:1px;background:var(--line-soft)}.big .ln i{display:block;height:100%;border-radius:1px;background:var(--accent);opacity:.55}
+.big.hov{background:var(--row-hover)}.big.hov .acts{display:flex}.big.hov .sz{display:none}
+.lowbar{display:flex;align-items:center;gap:8px;margin:8px 0 2px;padding:8px 10px;border-radius:8px;background:var(--warn-bg);font-size:12.5px}.lowbar svg{color:var(--warn);width:15px;height:15px}
 </style></head><body>
 <div class="picker">
   <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
-  <div class="seg" id="pg"><button data-pg="speed" class="on">Speed &amp; data</button><button data-pg="general">General</button><button data-pg="remote">Remote</button><button data-pg="import">Import</button><button data-pg="about">About</button><button data-pg="quick">Quick speed limits</button></div>
+  <div class="seg" id="pg"><button data-pg="speed" class="on">Speed &amp; data</button><button data-pg="general">General</button><button data-pg="remote">Remote</button><button data-pg="import">Import</button><button data-pg="about">About</button><button data-pg="quick">Quick speed limits</button><button data-pg="space">Free space</button></div>
   <div class="seg" id="st"></div>
   <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
 </div>
@@ -350,7 +374,7 @@ const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;heigh
 const FAV=[{n:"Downloads",p:"D:\\Downloads",free:212,disk:931,def:1},{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212,disk:931},{n:"OS images",p:"D:\\Downloads\\OS images",free:212,disk:931},{n:"Audio",p:"E:\\Media\\Audio",free:18,disk:465},{n:"Video",p:"F:\\Video",free:1210,disk:3726}];
 const FOLDER=`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`;
 const tb=g=>g>=1000?(g/1000).toFixed(2)+" TB":g+" GB";
-const S={t:"light",s:"on",g:"ok",q:"dl",qd:true,qu:true,qdV:25,quV:5,ab:"fresh",upCheck:true,upWhen:0,im:"found",prog:0,kPaused:true,kTags:true,kFav:false,kLim:true,kSkip:true,kMiss:false,r:"linked",allow:true,localOnly:true,fav:FAV.map(f=>({...f})),sep:false,startNow:true,prealloc:false,upnp:true,disc:true,enc:1,then:0,login:false,tray:true,notify:true,theme:2,size:0,h:760,page:"speed",
+const S={t:"light",s:"on",g:"ok",sp:"ok",q:"dl",qd:true,qu:true,qdV:25,quV:5,ab:"fresh",upCheck:true,upWhen:0,im:"found",prog:0,kPaused:true,kTags:true,kFav:false,kLim:true,kSkip:true,kMiss:false,r:"linked",allow:true,localOnly:true,fav:FAV.map(f=>({...f})),sep:false,startNow:true,prealloc:false,upnp:true,disc:true,enc:1,then:0,login:false,tray:true,notify:true,theme:2,size:0,h:760,page:"speed",
  cap:true,capV:"2",capU:"TB",act:0,countUp:true,
  dOn:true,dV:25,uOn:true,uV:5,
  sch:true,days:[1,1,1,1,1,0,0],
@@ -359,8 +383,10 @@ const WHAT={
  on:"<b>Speed &amp; data, data cap on.</b> The first Settings page. The cap's use this month sits at the top in the same colours as Statistics (striped = where the month is heading); the full charts stay on Statistics, one click away. Every action has an icon from the app's set.",
  hit:"<b>Cap reached.</b> The month has used the whole cap, so Membrane paused everything. A banner says so here, with Resume anyway (for the rest of the month), and the Cap row right under it to raise the cap; the sidebar's This month turns orange.",
  off:"<b>No data cap.</b> The switch in the heading turns the cap off: the summary and its rows fold away, leaving one line that says nothing is counted against a cap."};
-const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],quick:[["dl","Limits on"],["sch","During scheduled hours"],["none","No limits yet"]],about:[["fresh","Up to date"],["ready","Update ready"]],import:[["found","Ready to import"],["tr","Second app, a warning"],["done","Imported"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
+const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],space:[["ok","Plenty of space"],["low","A drive almost full"]],quick:[["dl","Limits on"],["sch","During scheduled hours"],["none","No limits yet"]],about:[["fresh","Up to date"],["ready","Update ready"]],import:[["found","Ready to import"],["tr","Second app, a warning"],["done","Imported"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
 Object.assign(WHAT,{
+ ok:"<b>Free space.</b> Clicking Free space in the sidebar opens a popover like the speed one: each drive Membrane saves to, with free space and a bar (blue = Membrane's torrents, grey = everything else), then the biggest torrents by size on disk. Hover a torrent for Show in folder and Remove; click it to open its Info. Show all sorts the list by size.",
+ low:"<b>A drive almost full.</b> When a drive with downloads still to come runs low, the sidebar's Free space turns orange, the drive's bar and number turn orange, and a note says how much the unfinished torrents still need.",
  dl:"<b>Quick speed limits.</b> Clicking Download or Upload at the foot of the sidebar no longer opens Settings: a small popover opens beside it, over the list. Download and Upload are one block in the sidebar, highlighted together while it is open. Both limits, each with its switch, a slider and the amount; the speed now in the row's colour. All speed settings opens Settings › Speed & data. Esc or a click outside closes it; changes apply at once.",
  sch:"<b>During scheduled hours.</b> While scheduled limits are on, the popover says so and shows those limits; Use normal limits until 18:00 sets them aside for today.",
  none:"<b>No limits yet.</b> Both switches off; turning one on starts at the last limit used. The sidebar shows no limit tag.",
@@ -582,7 +608,20 @@ function quickPop(){const none=S.q==="none",sch=S.q==="sch";
   ${row("d")}${row("u")}
   <div class="pf"><button class="lnk">${ic("gear",14)}All speed settings</button></div></div>`}
 
+function spacePop(){const low=S.sp==="low";
+ const D=[["D:","Data",931,low?9:212,412],["E:","Media",465,18,96],["F:","Archive",3726,1210,640]];
+ const B=[["Northwind mirror, weekly","F:\\Mirrors",48],["Mirelle Open Dataset v3","D:\\Downloads\\Datasets",22.6],["Cobalt Ridge 3D scans","D:\\Downloads\\Datasets",14.4],["Ember Valley lecture videos","F:\\Video",11],["Lumen Archive 2019–2024","D:\\Archive",9.3],["Glasshouse photo set 2025","E:\\Media\\Photos",6.3]];
+ const tb=g=>g>=1000?(g/1000).toFixed(2)+" TB":g>=10?Math.round(g)+" GB":g+" GB";
+ return `<div class="pop space"><div class="ph">${ic("folder",16)}Disk space<small>where your torrents are saved</small></div>
+  ${D.map(([d,l,tot,free,mb])=>{const lw=low&&d==="D:";return `<div class="drv ${lw?"low":""}"><span class="dn">${d}<small>${l} · ${tb(tot)}</small></span><span class="fr"><b>${tb(free)}</b> free</span><span class="db"><i class="mb" style="width:${mb/tot*100}%"></i><i class="ot" style="width:${(tot-free-mb)/tot*100}%"></i></span></div>`}).join("")}
+  ${low?`<div class="lowbar">${ic("alert",15)}<span>D: is almost full: 3 unfinished torrents still need 18 GB there</span></div>`:""}
+  <div class="key"><span><i style="background:var(--accent)"></i>Membrane's torrents</span><span><i style="background:var(--bar-paused)"></i>Everything else</span></div>
+  <div class="sub">${ic("sort",15)}Biggest torrents<small>size on disk</small></div>
+  ${B.map(([n,f,g],i)=>`<div class="big ${i===1?"hov":""}">${FOLDER}<span class="nm"><b>${n}</b><small>${f}</small></span><span class="sz">${tb(g)}</span><span class="acts"><button title="Show in folder">${ic("folder",15)}</button><button class="del" title="Remove">${ic("trash",15)}</button></span><span class="ln"><i style="width:${g/48*100}%"></i></span></div>`).join("")}
+  <div class="pf"><button class="lnk">${ic("sort",14)}Show all, biggest first</button></div></div>`}
+
 function body(){
+ if(S.page==="space")return quickMain();
  if(S.page==="quick")return quickMain();
  if(S.page==="about")return aboutBody();
  if(S.page==="import")return importBody();
@@ -592,7 +631,7 @@ function body(){
  return `<div class="page">${capSec()}${speedSec()}${schedSec()}${connSec()}<div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
 
 function render(){document.documentElement.dataset.theme=S.t;
- const key={general:"g",remote:"r",import:"im",about:"ab",quick:"q"}[S.page]||"s";const sts=STATES[S.page]||STATES.speed;
+ const key={general:"g",remote:"r",import:"im",about:"ab",quick:"q",space:"sp"}[S.page]||"s";const sts=STATES[S.page]||STATES.speed;
  document.getElementById("st").innerHTML=sts.map(([k,l])=>`<button data-s="${k}" class="${S[key]===k?"on":""}">${l}</button>`).join("");
  document.querySelectorAll("#pg button").forEach(b=>b.classList.toggle("on",b.dataset.pg===S.page));
  for(const [id,k,a] of [["thm","t","t"],["wh","h","h"]])document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("on",String(S[k])===b.dataset[a]));
@@ -600,25 +639,26 @@ function render(){document.documentElement.dataset.theme=S.t;
  document.getElementById("what").innerHTML=WHAT[S[key]];
  const hit=S.page==="speed"&&S.s==="hit",off=S.s==="off";
  document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
-  <div class="nav"><button class="${S.page==="quick"?"on":""}">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dnl")}Downloading<span class="n">${hit?0:7}</span></button><button>${ic("upl")}Seeding<span class="n">${hit?0:5}</span></button><button>${ic("pause")}Paused<span class="n">${hit?14:2}</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
+  <div class="nav"><button class="${S.page==="quick"||S.page==="space"?"on":""}">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dnl")}Downloading<span class="n">${hit?0:7}</span></button><button>${ic("upl")}Seeding<span class="n">${hit?0:5}</span></button><button>${ic("pause")}Paused<span class="n">${hit?14:2}</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
   <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
   <div class="grow"></div><div class="stats">${(()=>{const qk=S.page==="quick",lim=qk&&S.q!=="none",sch=qk&&S.q==="sch";const tag=(on,v)=>on?`<span class="lim" title="Limited to ${v}">${ic("bolt",11)}</span>`:"";
-   return `<div class="hits ${qk?"open":""}" data-hit="dl" title="Speed limits"><div class="hit"><span>Download${tag(lim&&S.qd,sch?"2 MB/s":S.qdV+" MB/s")}</span><span><span class="d">${hit?"0 B/s":sch?"1.9 MB/s":"32.4 MB/s"}</span></span></div><div class="hit"><span>Upload${tag(lim&&S.qu,sch?"256 KB/s":S.quV+" MB/s")}</span><span><span class="u">${hit?"0 B/s":sch?"250 KB/s":"4.4 MB/s"}</span></span></div></div>`})()}<span>Free space</span><span>212 GB</span><span>This month</span><span class="${hit?"w":""}">${hit?"2 TB":"412 GB"}${off?"":` <small style="color:var(--ink-faint)">of 2 TB</small>`}</span></div>
-  <div class="nav" style="margin-top:6px"><button class="${S.page==="quick"?"":"on"}">${ic("gear")}Settings</button></div>${S.page==="quick"?quickPop():""}</aside>
+   return `<div class="hits ${qk?"open":""}" data-hit="dl" title="Speed limits"><div class="hit"><span>Download${tag(lim&&S.qd,sch?"2 MB/s":S.qdV+" MB/s")}</span><span><span class="d">${hit?"0 B/s":sch?"1.9 MB/s":"32.4 MB/s"}</span></span></div><div class="hit"><span>Upload${tag(lim&&S.qu,sch?"256 KB/s":S.quV+" MB/s")}</span><span><span class="u">${hit?"0 B/s":sch?"250 KB/s":"4.4 MB/s"}</span></span></div></div>`})()}<div class="hit1 ${S.page==="space"?"open":""}" data-free title="Disk space"><span>Free space</span><span style="${S.page==="space"&&S.sp==="low"?"color:var(--warn)":""}">${S.page==="space"&&S.sp==="low"?"9 GB":"212 GB"}</span></div><span>This month</span><span class="${hit?"w":""}">${hit?"2 TB":"412 GB"}${off?"":` <small style="color:var(--ink-faint)">of 2 TB</small>`}</span></div>
+  <div class="nav" style="margin-top:6px"><button class="${S.page==="quick"||S.page==="space"?"":"on"}">${ic("gear")}Settings</button></div>${S.page==="quick"?quickPop():S.page==="space"?spacePop():""}</aside>
  <div class="main"><div class="scroll" id="scroll">${body()}</div>${importBar()}
- ${S.page==="quick"?`<div class="top"><h1>All torrents <span style="color:var(--ink-faint);font-weight:400">15</span></h1><div class="sp"></div><button class="pill">${ic("sort",16)}Sort</button><button class="pill">${ic("search",16)}Search</button><button class="pill acc">${ic("plus",16)}Add</button><div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div>`:`<div class="top"><h1>Settings</h1>
+ ${S.page==="quick"||S.page==="space"?`<div class="top"><h1>All torrents <span style="color:var(--ink-faint);font-weight:400">15</span></h1><div class="sp"></div><button class="pill">${ic("sort",16)}Sort</button><button class="pill">${ic("search",16)}Search</button><button class="pill acc">${ic("plus",16)}Add</button><div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div>`:`<div class="top"><h1>Settings</h1>
   <div class="pages">${PAGES.map(([k,icn,l])=>`<button data-page="${k}" class="${S.page===k?"on":""}">${ic(icn,15)}${l}</button>`).join("")}</div>
   <div class="sp"></div><button class="pill">${ic("search",16)}Search</button>
   <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div>`}</div>`}
 
 document.addEventListener("click",e=>{let x;const sc=document.getElementById("scroll")?.scrollTop||0;let keep=true;
  if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;
- else if(x=e.target.closest("[data-s]")){if(S.page==="quick")S.q=x.dataset.s;else if(S.page==="about")S.ab=x.dataset.s;else if(S.page==="import")S.im=x.dataset.s;else if(S.page==="remote")S.r=x.dataset.s;else if(S.page==="general"){S.g=x.dataset.s;S.size=0}else{S.s=x.dataset.s;S.page="speed"}}
+ else if(x=e.target.closest("[data-s]")){if(S.page==="space")S.sp=x.dataset.s;else if(S.page==="quick")S.q=x.dataset.s;else if(S.page==="about")S.ab=x.dataset.s;else if(S.page==="import")S.im=x.dataset.s;else if(S.page==="remote")S.r=x.dataset.s;else if(S.page==="general"){S.g=x.dataset.s;S.size=0}else{S.s=x.dataset.s;S.page="speed"}}
  else if(x=e.target.closest("[data-pg]")){S.page=x.dataset.pg;keep=false}
  else if(x=e.target.closest("[data-unfav]")){const i=+x.dataset.unfav,was=S.fav[i].def;S.fav.splice(i,1);if(was&&S.fav[0])S.fav[0].def=1}
  else if(x=e.target.closest("[data-def]")){S.fav.forEach((f,i)=>f.def=i===+x.dataset.def?1:0)}
  else if(x=e.target.closest("[data-qsw]")){const k="q"+x.dataset.qsw;if(S.q==="none"){S.q="dl";S.qd=S.qu=false}S[k]=!S[k]}
   else if(x=e.target.closest("[data-hit]"))S.page="quick";
+ else if(x=e.target.closest("[data-free]"))S.page="space";
  else if(x=e.target.closest("[data-im]"))S.im=x.dataset.im;
  else if(x=e.target.closest("[data-mode]"))S.r=["solo","linked","web"][+x.dataset.mode];
  else if(x=e.target.closest("[data-theme-i]"))S.theme=+x.dataset.themeI;
@@ -632,7 +672,7 @@ document.addEventListener("click",e=>{let x;const sc=document.getElementById("sc
  else if(x=e.target.closest("[data-sl]")){const r=x.getBoundingClientRect(),p=Math.max(0,Math.min(1,(e.clientX-r.left-9)/(r.width-18))),dn=x.dataset.sl==="d";S[x.dataset.sl+"V"]=Math.max(1,Math.round(p*(dn?40:10)))}
  else return;
  render();const s=document.getElementById("scroll");if(s)s.scrollTop=keep?sc:0});
-const q=new URLSearchParams(location.search);for(const k of ["t","s","g","r","im","ab","q","page"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
+const q=new URLSearchParams(location.search);for(const k of ["t","s","g","r","im","ab","q","sp","page"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
 if(q.get("scroll"))requestAnimationFrame(()=>{document.getElementById("scroll").scrollTop=+q.get("scroll")});
 render();
 </script></body></html>
