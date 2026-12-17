@@ -25,6 +25,11 @@
     set("view", v);
     call("view-changed", v);
   }
+  // Settings' About page (SettingsPage numbers it 4).
+  function about() {
+    set("SettingsData.page", 4);
+    show(1);
+  }
   import type { IconName } from "../lib/icons";
 
   type Side = { label: string; count: number; key: number };
@@ -55,9 +60,12 @@
 
 <aside class="side">
   <div class="brand" use:dragWindow>
-    <img class="logo on-light" src={logoDark} alt="" />
-    <img class="logo on-dark" src={logoLight} alt="" />
-    Membrane
+    <!-- The logo and name open Settings › About. -->
+    <button class="home" title="About Membrane" onclick={about}>
+      <img class="logo on-light" src={logoDark} alt="" />
+      <img class="logo on-dark" src={logoLight} alt="" />
+      Membrane
+    </button>
   </div>
 
   <nav class:counted>
@@ -146,6 +154,17 @@
     padding: 4px 10px 18px;
     font-size: 15px;
     font-weight: 600;
+  }
+  .home {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: default;
   }
   .logo { flex: none; width: 23px; height: 20px; }
   :global([data-theme="dark"]) .on-light, :global([data-theme="light"]) .on-dark { display: none; }
