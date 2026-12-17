@@ -139,23 +139,9 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .prio.hi{color:var(--high);font-weight:500}
 .prio.skip{opacity:.6}
 
-/* favourite folders: tiles */
-.tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
-.tile2{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:11px 11px 10px;border-radius:10px;text-align:left;background:var(--pill);box-shadow:inset 0 0 0 1px var(--line),0 1px 2px #0000000a;min-width:0}
-.tile2:hover{box-shadow:inset 0 0 0 1px var(--box),0 1px 2px #0000000a}
-.tile2.on{background:var(--row-sel);box-shadow:inset 0 0 0 1.5px var(--accent)}
-.tile2.other:not(.on){box-shadow:inset 0 0 0 1.2px var(--line);background:none;border:1.2px dashed var(--box)}
-.tile2 .t1{display:flex;align-items:center;justify-content:space-between;height:22px;margin-bottom:3px}
-.tile2 .fi{width:22px;height:22px}
-.oi{width:22px;height:22px;display:grid;place-items:center;color:var(--ink-dim)}
-.tick{width:18px;height:18px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center}.tick svg{stroke-width:2.8}
-.tile2 .st{color:var(--high);opacity:.85}.tile2 .st svg{fill:currentColor}.tile2 .st:hover{opacity:1}
-.tn{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tile2.on .tn{color:var(--accent)}
-.tp{color:var(--ink-faint);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tf{display:flex;flex-direction:column;gap:4px;margin-top:6px;font-size:11.5px;color:var(--ink-faint);min-height:21px}
-.fb{display:block;height:3px;border-radius:2px;background:var(--bar-track);overflow:hidden;flex:none}.fb i{display:block;height:100%;background:var(--bar-paused)}
 /* favourite folders: list */
+.fb{display:block;height:3px;border-radius:2px;background:var(--bar-track);overflow:hidden;flex:none}.fb i{display:block;height:100%;background:var(--bar-paused)}
+.oi{width:20px;height:20px;display:grid;place-items:center;color:var(--ink-dim)}
 .flist{padding:4px}
 .frow2{display:flex;align-items:center;gap:10px;width:100%;height:40px;padding:0 12px;border-radius:7px;text-align:left}
 .frow2:hover{background:var(--row-hover)}.frow2.on{background:var(--row-sel)}
@@ -165,7 +151,11 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .fp{flex:1;min-width:0;color:var(--ink-faint);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ff{width:86px;text-align:right;color:var(--ink-faint);font-size:12.5px}
 .st2{width:26px;height:26px;display:grid;place-items:center;border-radius:13px;color:var(--ink-faint)}.st2:hover{background:var(--field)}
-.st2.on{color:var(--high)}.st2.on svg{fill:currentColor}
+.st2.on{color:var(--fav)}.st2.on svg{fill:var(--fav)}
+.st2:not(.on):not(.none):hover{color:var(--fav)}
+.st2 svg{transition:transform .15s}.st2:hover svg{transform:scale(1.12)}
+.sh .fav svg{color:var(--fav);fill:var(--fav-fill)}
+.frow2 .fi{width:20px;height:20px}
 /* option pills and the torrent settings popover */
 .pill.tog.on{background:var(--row-sel);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .pill.open{background:var(--field)}
@@ -209,13 +199,13 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 <div class="picker">
  <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
  <div class="seg" id="scn"><button data-s="handoff" class="on">Opened a .torrent</button><button data-s="magnet">Opened a magnet</button><button data-s="empty">From Add, empty</button><button data-s="ready">From Add, picked</button><button data-s="space">Not enough space</button><button data-s="dupe">Already added</button></div>
- <div class="seg" id="fv"><button data-fv="tiles" class="on">Folders: tiles</button><button data-fv="list">Folders: list</button></div>
 </div>
 <div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
 <div class="desk" id="desk"></div>
+<style>:root,[data-theme="light"]{--fav:#E11D48;--fav-fill:#FDE2E7}[data-theme="dark"]{--fav:#FB7185;--fav-fill:#4C1D2A}</style>
 <script>
 // Icons: copied unchanged from crates/membrane-app/ui/src/lib/icons.ts.
-const P={"alert": "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z", "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5", "arrow-right-long": "M5 12h14M13.5 6.5L19 12l-5.5 5.5", "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5", "chart": "M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3", "check": "M5.5 12.5l4.5 4.5 8.5-9.5", "chevron-down": "M6 9.5l6 6 6-6", "chevron-right": "M9.5 6l6 6-6 6", "close": "M6 6l12 12M18 6L6 18", "dash": "M7 12h10", "download": "M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3", "file": "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5", "file-plus": "M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6", "folder": "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", "gear": "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01", "link": "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", "list": "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10", "pause": "M8.5 5.5v13M15.5 5.5v13", "people": "M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8", "play": "M8 5.5v13l10.5-6.5z", "plus": "M12 5v14M5 12h14", "refresh": "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4", "search": "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5", "sort": "M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3", "star": "M12 4.5l2.35 4.75 5.25.77-3.8 3.7.9 5.23L12 16.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.77z", "window-max": "M6.5 6.5h11v11h-11z", "window-min": "M6 12h12"};
+const P={"alert": "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z", "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5", "arrow-right-long": "M5 12h14M13.5 6.5L19 12l-5.5 5.5", "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5", "chart": "M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3", "check": "M5.5 12.5l4.5 4.5 8.5-9.5", "chevron-down": "M6 9.5l6 6 6-6", "chevron-right": "M9.5 6l6 6-6 6", "close": "M6 6l12 12M18 6L6 18", "dash": "M7 12h10", "download": "M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3", "file": "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5", "file-plus": "M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6", "folder": "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", "gear": "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "heart": "M12 19.5s-7.5-4.4-7.5-10a4.2 4.2 0 0 1 7.5-2.6a4.2 4.2 0 0 1 7.5 2.6c0 5.6-7.5 10-7.5 10z", "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01", "link": "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", "list": "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10", "pause": "M8.5 5.5v13M15.5 5.5v13", "people": "M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8", "play": "M8 5.5v13l10.5-6.5z", "plus": "M12 5v14M5 12h14", "refresh": "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4", "search": "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5", "sort": "M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3", "star": "M12 4.5l2.35 4.75 5.25.77-3.8 3.7.9 5.23L12 16.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.77z", "window-max": "M6.5 6.5h11v11h-11z", "window-min": "M6 12h12"};
 const ic=(n,s=17,x="")=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px" ${x}><path d="${P[n]}"/></svg>`;
 const FI={
  folder:`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`,
@@ -238,7 +228,7 @@ const mk=()=>[
  {d:1,n:"README.md",b:12e3,par:"root"},
  {d:1,n:"LICENSE.txt",b:4e3,par:"root"}];
 const FOLDERS=[{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212e9,disk:465e9},{n:"OS images",p:"D:\\Downloads\\OS images",free:212e9,disk:465e9},{n:"Audio",p:"E:\\Media\\Audio",free:18.4e9,disk:931e9},{n:"Video",p:"F:\\Video",free:1.21e12,disk:3.6e12},{n:"Other folder",p:"C:\\Users\\Public\\Downloads",free:96e9,disk:476e9,other:1}];
-const S={t:"light",scn:"handoff",fv:"tiles",order:false,pop:false,ts:{ratio:"",time:"",dl:"",ul:"",peers:""},tree:mk(),folder:0,starred:true,start:true,q:"",src:"",focus:false,hot:false,toast:null};
+const S={t:"light",scn:"handoff",order:false,pop:false,ts:{ratio:"",time:"",dl:"",ul:"",peers:""},tree:mk(),folder:0,starred:true,start:true,q:"",src:"",focus:false,hot:false,toast:null};
 const gb=b=>b>=1e9?(b/1e9).toFixed(1)+" GB":b>=1e6?Math.round(b/1e6)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
 const kids=id=>S.tree.filter(x=>x.par===id);
 const leaves=id=>kids(id).flatMap(x=>x.f?leaves(x.id):[x]);
@@ -261,14 +251,13 @@ const WHAT={
  empty:"<b>Opened from the Add button.</b> A floating window of its own, 760 × 640 (min 640 × 520, resizable, size remembered), centred on the main window. It is a real window, so it can sit beside the main window and two can be open at once. Paste a magnet link (it is read from the clipboard if one is there) or pick a .torrent file; dropping a .torrent anywhere on the window works too. Type “magnet” in the field or press Browse to go on.",
  magnet:"<b>Opened a magnet link</b> from a browser: no link row either. The name comes from the link. Save to works straight away. While peers send the file list, the files card waits with a quiet bar; Add torrent is already on, and files can be skipped later on the Files page.",
  ready:"<b>From the Add button, file picked.</b> Only here (and when empty) the link row shows, so the file can still be swapped. Same 36 px tree, checkboxes and priority button as the Files page, inside a hairline card. Favourite folders are one click away, each with its free space; the disk bar shows what this torrent takes of the free space. Start right away and the buttons live in the glass bottom bar. Try the checkboxes, folders, priority and search.",
- handoff:"<b>Opened a .torrent file</b> (double-click, browser, or the system handing it over). The torrent is already known, so there is no “Magnet link or .torrent file” row: the window opens straight on Save to. <b>Pieces in order</b> is a toggle pill in the top bar; <b>Torrent settings</b> opens quick settings for this torrent only (seed ratio, seed time, speed limits, peers), its badge counts what differs from Settings. Folders: pick <b>tiles</b> or <b>list</b> above to compare.",
+ handoff:"<b>Opened a .torrent file</b> (double-click, browser, or the system handing it over). The torrent is already known, so there is no “Magnet link or .torrent file” row: the window opens straight on Save to. <b>Pieces in order</b> is a toggle pill in the top bar; <b>Torrent settings</b> opens quick settings for this torrent only (seed ratio, seed time, speed limits, peers), its badge counts what differs from Settings. <b>Favourite folders</b> are a list: radio, folder, path, free space, and a heart (click it to remove the folder from favourites; the Other folder row gets an empty heart to add it).",
  space:"<b>Not enough space.</b> The part this torrent takes turns orange and a line says by how much it is over. Add torrent still works (space may be freed before it fills), but the button says so.",
  dupe:"<b>Already in the list.</b> The same torrent was added before, so there is nothing to choose: a banner offers Show in list and Add trackers (only the ones it doesn't have yet). Add torrent is off."};
 
 function render(){document.documentElement.dataset.theme=S.t;
  document.querySelectorAll("#thm button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.t));
  document.querySelectorAll("#scn button").forEach(b=>b.classList.toggle("on",b.dataset.s===S.scn));
- document.querySelectorAll("#fv button").forEach(b=>b.classList.toggle("on",b.dataset.fv===S.fv));
  document.getElementById("what").innerHTML=WHAT[S.scn];
  const sc=S.scn,fromAdd=sc==="empty"||sc==="ready",has=sc!=="empty"&&sc!=="dupe",files=sc==="ready"||sc==="handoff"||sc==="space";
  const F=FOLDERS[S.folder],sel=selBytes(),tot=allFiles().reduce((a,x)=>a+x.b,0),nOn=allFiles().filter(x=>!x.off).length;
@@ -282,11 +271,9 @@ function render(){document.documentElement.dataset.theme=S.t;
 
  const tb=b=>b>=1e12?(b/1e12).toFixed(2).replace(/0$/,"")+" TB":Math.round(b/1e9)+" GB";
  const fbar=(f,w)=>`<span class="fb" style="width:${w}"><i style="width:${(1-f.free/f.disk)*100}%"></i></span>`;
- const tiles=`<div class="tiles">${FOLDERS.map((f,i)=>f.other?`<button class="tile2 other ${S.folder===i?"on":""}" data-folder="${i}"><span class="t1"><span class="oi">${ic("open",16)}</span>${S.folder===i?`<span class="tick">${ic("check",11)}</span>`:""}</span><span class="tn">${S.folder===i?"Other folder":"Other folder…"}</span><span class="tp">${S.folder===i?f.p:"Pick any folder"}</span>${S.folder===i?`<span class="tf">${fbar(f,"100%")}<span>${tb(f.free)} free</span></span>`:`<span class="tf"></span>`}</button>`
-  :`<button class="tile2 ${S.folder===i?"on":""}" data-folder="${i}"><span class="t1">${FI.folder}${S.folder===i?`<span class="tick">${ic("check",11)}</span>`:`<span class="st" data-unstar="${i}" title="Remove from favourites">${ic("star",12)}</span>`}</span><span class="tn">${f.n}</span><span class="tp">${f.p}</span><span class="tf">${fbar(f,"100%")}<span>${tb(f.free)} free</span></span></button>`).join("")}</div>`;
- const flist=`<div class="card flist">${FOLDERS.map((f,i)=>`<button class="frow2 ${S.folder===i?"on":""}" data-folder="${i}"><span class="radio"></span>${f.other?`<span class="oi">${ic("open",16)}</span>`:FI.folder}<span class="fn">${f.other&&S.folder!==i?"Other folder…":f.n}</span><span class="fp">${f.other&&S.folder!==i?"Pick any folder":f.p}</span>${f.other&&S.folder!==i?"":`${fbar(f,"64px")}<span class="ff">${tb(f.free)} free</span>`}${f.other?(S.folder===i?`<span class="st2" data-act="star" title="Add to favourites">${ic("star",14)}</span>`:`<span class="st2 none"></span>`):`<span class="st2 on" data-unstar="${i}" title="Remove from favourites">${ic("star",14)}</span>`}</button>`).join("")}</div>`;
- const saveSec=has?`<div class="sec"><div class="sh">${ic("star",16)}Save to<span class="f">your favourite folders</span>${F.other&&S.fv==="tiles"?`<span class="sp"></span><button class="pill sm" data-act="star">${ic("star",14)}Add to favourites</button>`:""}</div>
-  ${S.fv==="tiles"?tiles:flist}
+ const flist=`<div class="card flist">${FOLDERS.map((f,i)=>`<button class="frow2 ${S.folder===i?"on":""}" data-folder="${i}"><span class="radio"></span>${f.other?`<span class="oi">${ic("open",16)}</span>`:FI.folder}<span class="fn">${f.other&&S.folder!==i?"Other folder…":f.n}</span><span class="fp">${f.other&&S.folder!==i?"Pick any folder":f.p}</span>${f.other&&S.folder!==i?"":`${fbar(f,"64px")}<span class="ff">${tb(f.free)} free</span>`}${f.other?(S.folder===i?`<span class="st2" data-act="star" title="Add to favourites">${ic("heart",16)}</span>`:`<span class="st2 none"></span>`):`<span class="st2 on" data-unstar="${i}" title="Remove from favourites">${ic("heart",16)}</span>`}</button>`).join("")}</div>`;
+ const saveSec=has?`<div class="sec"><div class="sh"><span class="fav">${ic("heart",16)}</span>Save to<span class="f">your favourite folders</span></div>
+  ${flist}
   ${sc==="magnet"?"":`<div class="disk"><div class="dbar ${over?"over":""}"><i class="used" style="width:${(1-free/F.disk)*100}%"></i><i class="this" style="width:${Math.min(free,sel)/F.disk*100}%"></i></div>
   <div class="dline">${over?`<span class="w">${ic("alert",14)}${gb(sel-free)} more than is free on ${drv} Skip files or pick another folder.</span>`:`<span><b>${gb(sel)}</b> for this torrent</span>`}<span><b>${gb(free)}</b> free on ${drv}</span></div></div>`}</div>`:"";
 
@@ -341,7 +328,6 @@ document.addEventListener("click",e=>{const g=s=>e.target.closest(s);let x;
  if(S.pop&&!g(".pop")&&!g('[data-act="pop"]'))S.pop=false;
  if(g(".pop")&&!g("[data-act]"))return;
  if(x=g("[data-t]"))S.t=x.dataset.t;
- else if(x=g("[data-fv]"))S.fv=x.dataset.fv;
  else if(x=g("[data-s]")){S.scn=x.dataset.s;S.tree=mk();S.q="";S.src="";S.folder=S.scn==="space"?2:0;S.pop=false}
  else if(x=g("[data-tog]")){const f=S.tree.find(y=>y.id===x.dataset.tog);f.open=!f.open}
  else if(x=g("[data-chk]")){const it=S.tree[+x.dataset.chk];if(it.f)setAll(it.id,fstate(it.id)!=="off");else it.off=!it.off}
@@ -350,7 +336,7 @@ document.addEventListener("click",e=>{const g=s=>e.target.closest(s);let x;
  else if(x=g("[data-act]")){const a=x.dataset.act;
   if(a==="browse"&&S.scn==="empty"){S.scn="ready"}
   else if(a==="browse"||a==="change"){toast("Opens the system file picker");return}
-  else if(a==="star"){toast("Added to favourites");return}
+  else if(a==="star"){toast("Added to favourites ♥");return}
   else if(a==="order")S.order=!S.order;
   else if(a==="pop")S.pop=!S.pop;
   else if(a==="tsreset")S.ts={ratio:"",time:"",dl:"",ul:"",peers:""};
