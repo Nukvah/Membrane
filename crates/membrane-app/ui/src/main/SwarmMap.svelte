@@ -69,8 +69,14 @@
     gone: boolean;
     /** The flare of a new peer, 1 down to 0. */
     flare: number;
-    /** Where along its line each light is, 0 to 1. */
+    /** Where along its line each light starts, 0 to 1. */
     lights: number[];
+    /** Download and upload, eased toward the peer's rates (0 to 1 of a full stream), so a
+     *  stream fades and speeds up or slows down smoothly between the once a second updates. */
+    w: [number, number];
+    /** How far the lights of each stream have travelled: summed frame by frame, so a change
+     *  of speed never makes them jump. */
+    run: [number, number];
     ph: number;
     // Drawn this frame: screen place and size, for hovering and clicking.
     x: number;
@@ -142,6 +148,8 @@
         gone: false,
         flare: first ? 0 : 1,
         lights: Array.from({ length: 6 }, (_, i) => hash(p.address, 10 + i)),
+        w: [0, 0],
+        run: [0, 0],
         ph: hash(p.address, 3) * 6.28,
         x: 0,
         y: 0,
@@ -210,7 +218,7 @@
 
   // ---- Drawing ----
 
-  function draw(cx: CanvasRenderingContext2D, t: number, dt: number) {
+  function draw(cx: CanvasRenderingContext2D, dt: number) {
     const still = reduce.matches || paused;
     const font = getComputedStyle(canvas!).fontFamily;
     cx.fillStyle = C.bg;
@@ -288,30 +296,39 @@
       }
     }
 
-    // Streams: light flows in for download, out for upload.
+    // Streams: light flows in for download, out for upload. Rates come once a second, so
+    // each stream eases toward its rate and its lights move by the distance summed frame by
+    // frame: they speed up, slow down, come and go smoothly instead of jumping.
+    const k = Math.min(1, dt * 1.5);
     for (const s of list) {
       const p = s.peer;
-      const flows: [number, string, boolean][] = [
-        [p["down-idle"] ? 0 : p["down-rate"], C.down, true],
-        [p["up-idle"] ? 0 : p["up-rate"], C.up, false],
-      ];
-      for (const [v, col, inward] of flows) {
-        if (!v) continue;
-        const w = Math.min(1, v / 3_000_000);
+      const want = [p["down-idle"] ? 0 : p["down-rate"], p["up-idle"] ? 0 : p["up-rate"]];
+      for (let d = 0; d < 2; d++) {
+        const target = want[d] ? Math.max(0.02, Math.min(1, want[d] / 3_000_000)) : 0;
+        s.w[d] += (target - s.w[d]) * k;
+        if (s.w[d] < 0.002 && !target) s.w[d] = 0;
+        const w = s.w[d];
+        if (!w) continue;
+        if (!still) s.run[d] += dt * (0.18 + w * 0.5);
+        const col = d ? C.up : C.down;
+        // How strongly the stream shows: fades in from nothing and out to nothing.
+        const on = Math.min(1, w / 0.02);
         cx.strokeStyle = col;
-        cx.globalAlpha = (0.1 + 0.25 * w) * s.a;
+        cx.globalAlpha = (0.1 + 0.25 * w) * s.a * on;
         cx.lineWidth = 0.6 + w * 1.2;
         cx.beginPath();
         cx.moveTo(sun.x, sun.y);
         cx.lineTo(s.x, s.y);
         cx.stroke();
         cx.fillStyle = col;
-        const n = 2 + Math.round(w * 4);
-        for (let i = 0; i < n; i++) {
+        // 2 to 6 lights; the one being added or dropped fades rather than pops.
+        const n = 2 + w * 4;
+        for (let i = 0; i < Math.ceil(n); i++) {
+          const part = Math.min(1, n - i);
           // u runs from the peer (0) to you, the sun (1): download comes in, upload goes out.
-          let u = (s.lights[i] + (still ? 0 : t * (0.18 + w * 0.5))) % 1;
-          if (!inward) u = 1 - u;
-          cx.globalAlpha = s.a * (0.5 + 0.5 * Math.sin(u * Math.PI));
+          let u = (s.lights[i] + s.run[d]) % 1;
+          if (d) u = 1 - u;
+          cx.globalAlpha = s.a * on * part * (0.5 + 0.5 * Math.sin(u * Math.PI));
           cx.beginPath();
           cx.arc(s.x + (sun.x - s.x) * u, s.y + (sun.y - s.y) * u, (1.3 + w * 1.1) * Math.min(1, s.size * 1.3), 0, Math.PI * 2);
           cx.fill();
@@ -475,13 +492,11 @@
     ro.observe(canvas!);
     resize();
     let last = performance.now();
-    let clock = 0;
     let raf = 0;
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      if (!paused && !reduce.matches) clock += dt;
-      if (!folded) draw(cx, clock, dt);
+      if (!folded) draw(cx, dt);
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
