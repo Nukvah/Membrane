@@ -87,6 +87,8 @@ impl App {
             "this computer"
         };
         w.set_client(if client == Client::Qbit { 0 } else { 1 });
+        // Bringing them over is picked unless the user says Not now.
+        w.set_bring(1);
         w.set_found_title(format!(
             "{name} has {} on {place}",
             crate::import_view::plural(n, "torrent")
