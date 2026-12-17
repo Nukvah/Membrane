@@ -72,6 +72,11 @@ pub fn added_on(
     }
 }
 
+/// A moment in full: "14 Dec 2026, 21:40".
+pub fn stamp(at: chrono::DateTime<chrono::Local>) -> String {
+    at.format("%-d %b %Y, %H:%M").to_string()
+}
+
 /// "Dec 1".
 pub fn day(d: chrono::NaiveDate) -> String {
     use chrono::Datelike;

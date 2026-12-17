@@ -30,6 +30,7 @@ export const icons = {
   "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5",
   "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5",
   "arrow-left-long": "M19 12H5M10.5 6.5L5 12l5.5 5.5",
+  "arrow-right-long": "M5 12h14M13.5 6.5L19 12l-5.5 5.5",
   "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10",
   "arrow-in": "M7.5 7.5l9 9M16.5 9.5v7h-7",
   "moon": "M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z",

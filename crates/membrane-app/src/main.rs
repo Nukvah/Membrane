@@ -305,6 +305,9 @@ fn main() -> anyhow::Result<()> {
     ui.set_inspector_width(app.settings.settings.app.inspector_width.max(400.0));
     app.push_settings(&ui);
     update_view::push_settings(&app, &ui);
+    app.detail.span = detail_view::speed_span(app.settings.settings.app.speed_span as i32);
+    ui.global::<DetailData>()
+        .set_speed_span(app.detail.span as i32);
     app.detail.attach(&ui);
     app.import.attach(&ui);
     ui.global::<SettingsData>()
@@ -649,7 +652,7 @@ fn wire_detail(ui: &AppWindow) {
     let d = ui.global::<DetailData>();
     d.on_tab_changed(|tab| {
         with_app(move |app, ui| {
-            app.detail.tab = tab.clamp(0, 3) as usize;
+            app.detail.tab = tab.clamp(0, 4) as usize;
             app.push_detail(ui);
         })
     });
@@ -676,6 +679,16 @@ fn wire_detail(ui: &AppWindow) {
     });
     d.on_file_sort_order(|desc| {
         with_app(move |app, ui| resort(ui, app, |v| v.sort_files(None, Some(desc))))
+    });
+    d.on_speed_span_picked(|secs| {
+        with_app(move |app, ui| {
+            let secs = detail_view::speed_span(secs);
+            app.settings.settings.app.speed_span = secs as u32;
+            app.settings.save();
+            app.detail.span = secs;
+            ui.global::<DetailData>().set_speed_span(secs as i32);
+            app.push_detail(ui);
+        })
     });
     d.on_short_names_changed(|on| {
         with_app(move |app, _ui| {

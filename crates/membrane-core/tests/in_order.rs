@@ -78,6 +78,8 @@ fn pieces_arrive_in_order() {
                 r.id,
                 Want {
                     cells: 64,
+                    pieces: true,
+                    piece_files: true,
                     ..Default::default()
                 },
             )
@@ -102,6 +104,25 @@ fn pieces_arrive_in_order() {
     let done = have.iter().filter(|h| **h).count();
     let first_gap = have.iter().position(|h| !h).unwrap();
     assert!(first_gap + 8 >= done, "pieces out of order: {have:?}");
+
+    // The piece map: every piece, in files that cover them all, each one the seeder has.
+    assert_eq!(detail.pieces.len(), detail.total_pieces as usize);
+    let mut next = 0;
+    for f in &detail.piece_files {
+        assert!(f.first_piece <= next && !f.skipped, "{:?}", detail.piece_files);
+        next = next.max(f.first_piece + f.pieces);
+    }
+    assert_eq!(next, detail.total_pieces);
+    // Every piece we have came from the one seeder, so it has them (it may still be
+    // checking the rest of its own).
+    let have: Vec<_> = detail
+        .pieces
+        .iter()
+        .filter(|p| p.state == membrane_core::PieceMark::Have)
+        .collect();
+    assert!(!have.is_empty());
+    assert!(have.iter().all(|p| p.peers == 1), "{:?}", detail.pieces);
+    assert!(detail.pieces.iter().all(|p| p.peers <= 1));
 
     drop(leecher);
     drop(seeder);

@@ -8,7 +8,7 @@ it first (with `source/`) and get it approved.
 
 | Screen | Mockups |
 |---|---|
-| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page` |
+| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` |
 | Swarm page | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html) |
 | Trackers page | clickable source in [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html) |
 | Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
@@ -76,13 +76,20 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   bar: one 8 px rounded bar where every piece you have is a green stripe at its place in the
   torrent and pieces arriving now are blue; neighbouring pieces merge into solid runs. A
   legend (Have, Downloading now, Missing) and "1,248 of 2,016 pieces". Then a row split in
-  two: the speed of the last 10 minutes (download line with a faint fill, upload line in
-  green) and the Swarm map, a placeholder for now. Then Details, two columns of label and
+  two: the speed chart (download line with a faint fill, upload line in green) with a quiet
+  1 min / 5 min / 15 min switch in its heading (1 min by default, remembered between runs),
+  and the Piece map card: the whole torrent scaled to a fixed 42 × 16 grid in a hairline
+  card, so it looks the same for any torrent ("1 square = 3 pieces" beside the heading). A
+  square fills green in proportion to how many of its pieces you have; a square with a piece
+  arriving now is blue and breathes (still under reduced motion). It updates live. Hover lifts
+  the card and shows an "All pieces →" pill; click opens the Piece map page. The speed chart is
+  as tall as the card. The Swarm map opens from the Peers page only.
+  Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
 - **Swarm page** (approved Dec 2026,
   [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html)): opens from the Swarm
-  map pill on the Peers page (later also the Info page's Swarm map) and replaces the main area
+  map pill on the Peers page and replaces the main area
   like Peers (round Back pill, "Swarm" over the torrent's name, Orbit / From above, and a Live
   pill that pauses the motion). The live swarm as a 3D star map drawn on a canvas over the plain
   window background: you are the sun in the middle, each connected peer a star. Distance is
@@ -110,8 +117,15 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   peer exchange read "Off for private torrents". Add tracker opens an inline field at the top of
   the list that takes one address or a pasted list. A selected tracker fills the bottom bar:
   its host and status, then Copy address, Edit and a round remove (Announce now always asks
-  every tracker). A torrent with no
-  trackers shows an empty state with Add tracker, the other sources still under it.
+  every tracker). A torrent with no trackers shows an empty state with Add tracker, the other sources still under it.
+- **Piece map page** opens from the Info page's Piece map card and replaces the main area like
+  Peers (round Back pill, "Piece map" over the torrent's name). Summary line ("1,248 of 2,016
+  pieces · 2 MB each · 36 arriving now · 85 rare · 1 file skipped") with the legend on the
+  right. Then every piece as a 10 px square (2 px gap), in
+  order, under a heading for its file (name, size, piece count, percentage); a piece that spans
+  two files shows under both. Have green, arriving now blue (breathing), rare orange (missing,
+  and only one connected peer has it), missing grey, skipped hatched. Hover a square: piece number, state (and from
+  how many peers it is arriving), file, how many peers have it.
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.
