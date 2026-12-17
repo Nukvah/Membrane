@@ -8,7 +8,7 @@ it first (with `source/`) and get it approved.
 
 | Screen | Mockups |
 |---|---|
-| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` (+ `-availability`) |
+| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` |
 | Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
@@ -85,13 +85,12 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
 - **Piece map page** opens from the Info page's Piece map card and replaces the main area like
-  Peers (round Back pill, "Piece map" over the torrent's name, a State / Availability group on
-  the right). Summary line ("1,248 of 2,016 pieces · 2 MB each · 36 arriving now · 1 file
-  skipped") with the legend on the right. Then every piece as a 10 px square (2 px gap), in
+  Peers (round Back pill, "Piece map" over the torrent's name). Summary line ("1,248 of 2,016
+  pieces · 2 MB each · 36 arriving now · 85 rare · 1 file skipped") with the legend on the
+  right. Then every piece as a 10 px square (2 px gap), in
   order, under a heading for its file (name, size, piece count, percentage); a piece that spans
-  two files shows under both. State: have green, arriving now blue (breathing), missing grey,
-  skipped hatched. Availability colours the missing pieces by how many connected peers have
-  them: 1 peer orange, 2–4 mid grey, 5+ light. Hover a square: piece number, state (and from
+  two files shows under both. Have green, arriving now blue (breathing), rare orange (missing,
+  and only one connected peer has it), missing grey, skipped hatched. Hover a square: piece number, state (and from
   how many peers it is arriving), file, how many peers have it.
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs

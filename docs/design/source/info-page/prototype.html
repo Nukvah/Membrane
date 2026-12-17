@@ -152,7 +152,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .grid i{width:10px;height:10px;border-radius:2px;background:var(--bar-track)}
 .grid i.h{background:var(--bar-done)}.grid i.f{background:var(--bar-down);animation:arr 1.6s ease-in-out infinite;animation-delay:var(--dl,0s)}
 .grid i.s{background:repeating-linear-gradient(135deg,var(--bar-track) 0 2px,transparent 2px 4px)}
-.grid i.a1{background:var(--warn)}.grid i.a2{background:color-mix(in srgb,var(--ink-faint) 55%,var(--bar-track))}
+.grid i.r{background:var(--warn)}
 .grid i.hov{outline:1.5px solid var(--ink);outline-offset:1px;position:relative;z-index:1}
 .ptip{position:absolute;z-index:3;padding:8px 11px;border-radius:9px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-size:12px;white-space:nowrap;pointer-events:none}
 .ptip b{font-weight:500}.ptip div{color:var(--ink-faint);margin-top:2px}
@@ -190,7 +190,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 const P={search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",check:"M5.5 12.5l4.5 4.5 8.5-9.5",larr:"M19 12H5M10.5 6.5L5 12l5.5 5.5",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upa:"M12 19V5M6.5 10.5L12 5l5.5 5.5",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8",chevd:"M6 9.5l6 6 6-6"};
 const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
 
-const H=location.hash;const S={t:"light",o:"a",p:"s2",hov:H.includes("hover"),v:H.includes("map")?"pmap":"info",av:H.includes("avail")};
+const H=location.hash;const S={t:"light",o:"a",p:"s2",hov:H.includes("hover"),v:H.includes("map")?"pmap":"info"};
 function chart(){let d="",u="",pts=[],up=[];for(let i=0;i<=120;i++){const x=i/120*800;const y=120-(60+38*Math.sin(i/9)+14*Math.sin(i/3.3)+18/(1+Math.exp(-(i-90)/4)))*0.95;pts.push([x,Math.max(8,y)]);up.push([x,120-(12+6*Math.sin(i/5))])}
  d=pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join("");u=up.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join("");
  return `<svg class="chart" viewBox="0 0 800 120" preserveAspectRatio="none" style="height:132px"><path d="${d}L800 120L0 120Z" fill="var(--bar-down)" opacity=".10"/><path d="${d}" fill="none" stroke="var(--bar-down)" stroke-width="1.8" vector-effect="non-scaling-stroke"/><path d="${u}" fill="none" stroke="var(--up)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`}
@@ -215,21 +215,19 @@ const FILES=[["Lecture 01.mkv",190],["Lecture 02.mkv",210],["Lecture 03.mkv",205
 const avail=k=>{const v=Math.abs(Math.sin(k*7.13)*1e4)%1;return v<.12?1:v<.5?2:3};
 function pmPage(){const st=pieceStates();let k0=0,out="",hov=S.hov?1013:-1;
  FILES.forEach(([nm,n,skip])=>{let g="",have=0;for(let k=k0;k<k0+n;k++){const v=st[k];if(v===1)have++;
-   let c=skip?"s":v===1?"h":v===2?"f":"";if(S.av&&!skip&&v===0)c="a"+avail(k);
+   let c=skip?"s":v===1?"h":v===2?"f":"";if(!skip&&v===0&&avail(k)===1)c="r";
    g+=`<i class="${c}${k===hov?" hov":""}"${v===2?` style="--dl:${(k%7)*.23}s"`:""}></i>`}
   let tip="";if(hov>=k0&&hov<k0+n){const i=hov-k0,c=i%85,r=Math.floor(i/85);tip=`<div class="ptip" style="left:${c*12-20}px;top:${r*12+18}px"><b>Piece 1,014</b> · arriving now from 2 peers<div>${nm} · 7 of 10 peers have it · 2 MB</div></div>`}
   const mb=n*2,pct=skip?"Skipped":Math.round(have/n*100)+"%";
   out+=`<div class="file${skip?" skip":""}"><div class="fh"><span class="nm">${nm}</span><span class="m">${mb>=1000?(mb/1000).toFixed(1)+" GB":mb+" MB"} · ${n} pieces</span><span class="pc">${pct}</span></div><div class="grid">${g}${tip}</div></div>`;k0+=n});
- const leg=S.av?`<span><i style="background:var(--bar-done)"></i>Have</span><span><i style="background:var(--bar-down)"></i>Arriving</span><span>Missing, on:</span><span><i style="background:var(--warn)"></i>1 peer</span><span><i style="background:color-mix(in srgb,var(--ink-faint) 55%,var(--bar-track))"></i>2–4</span><span><i style="background:var(--bar-track)"></i>5+</span>`
-  :`<span><i style="background:var(--bar-done)"></i>Have</span><span><i style="background:var(--bar-down)"></i>Arriving now</span><span><i style="background:var(--bar-track)"></i>Missing</span><span><i style="background:repeating-linear-gradient(135deg,var(--bar-track) 0 2px,transparent 2px 4px)"></i>Skipped</span>`;
- return `<div class="main pm"><div class="scroll"><div class="page"><div class="sum"><b>1,248 of 2,016 pieces</b><span class="f">2 MB each · 36 arriving now · 1 file skipped</span><span class="legend2">${leg}</span></div>${out}</div></div>
+ const leg=`<span><i style="background:var(--bar-done)"></i>Have</span><span><i style="background:var(--bar-down)"></i>Arriving now</span><span><i style="background:var(--warn)"></i>Rare, on 1 peer</span><span><i style="background:var(--bar-track)"></i>Missing</span><span><i style="background:repeating-linear-gradient(135deg,var(--bar-track) 0 2px,transparent 2px 4px)"></i>Skipped</span>`;
+ return `<div class="main pm"><div class="scroll"><div class="page"><div class="sum"><b>1,248 of 2,016 pieces</b><span class="f">2 MB each · 36 arriving now · 85 rare · 1 file skipped</span><span class="legend2">${leg}</span></div>${out}</div></div>
  <div class="top"><button class="pill round" title="Back" data-v="info">${ic("larr")}</button><div class="ttl"><h1>Piece map</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div>
-  <div class="group"><button data-av="0" class="${S.av?"":"on"}">State</button><button data-av="1" class="${S.av?"on":""}">Availability</button></div>
   <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div></div>`}
 function pieces(){let h="";for(let i=0;i<300;i++){const r=Math.sin(i*12.9898)*43758.5453%1;const v=Math.abs(r);h+=`<i class="${i<170||v<.25?"h":v<.33?"f":v<.45?"p":""}"></i>`}return `<div class="pcs">${h}</div>`}
 const KV=[["Size","4.2 GB · 11 files, 1 skipped"],["Uploaded","310 MB"],["Ratio","0.12"],["Peers","10 connected of 42"],["Availability","3.4 copies"],["Pieces","1,248 of 2,016 · 2 MB each"],["Added","14 Dec 2026, 21:40"],["Completed","–"],["Save to",'D:\\Downloads<button class="lnk">Open</button>'],["Private","No"],["Info hash",'<span class="mono">8f3a…c41e</span><button class="lnk">Copy</button>']];
 function render(){document.documentElement.dataset.theme=S.t;document.querySelectorAll("#thm button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.t));document.querySelectorAll("#opt button").forEach(b=>b.classList.toggle("on",b.dataset.o===S.o));document.querySelectorAll("#pst button").forEach(b=>b.classList.toggle("on",b.dataset.p===S.p));
- document.getElementById("what").innerHTML=S.v==="info"?"<b>Info.</b> The Piece map card is the whole torrent scaled to a fixed grid, filling live. Click it for every piece.":"<b>Piece map.</b> Every piece, one square each, under its file. Availability colours the missing pieces by how many connected peers have them.";
+ document.getElementById("what").innerHTML=S.v==="info"?"<b>Info.</b> The Piece map card is the whole torrent scaled to a fixed grid, filling live. Click it for every piece.":"<b>Piece map.</b> Every piece, one square each, under its file. Missing pieces only one connected peer has are orange.";
  document.querySelectorAll("#vw button").forEach(b=>b.classList.toggle("on",b.dataset.v===S.v));
  const kv=`<div class="sec"><h3>Details</h3><dl class="kv" style="margin:0">${KV.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>`;
  document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
@@ -246,6 +244,6 @@ ${S.v==="pmap"?pmPage():`<div class="main info"><div class="scroll" style="paddi
  </div></div>
  <div class="top"><button class="pill round" title="Back">${ic("larr")}</button><div class="ttl"><h1>Info</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div>
   <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div></div>`}`}
-document.addEventListener("click",e=>{let x;if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;else if(x=e.target.closest("[data-o]"))S.o=x.dataset.o;else if(x=e.target.closest("[data-p]"))S.p=x.dataset.p;else if(x=e.target.closest("[data-v]"))S.v=x.dataset.v;else if(x=e.target.closest("[data-av]"))S.av=x.dataset.av==="1";else return;render()});
+document.addEventListener("click",e=>{let x;if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;else if(x=e.target.closest("[data-o]"))S.o=x.dataset.o;else if(x=e.target.closest("[data-p]"))S.p=x.dataset.p;else if(x=e.target.closest("[data-v]"))S.v=x.dataset.v;else return;render()});
 render();
 </script></body></html>
