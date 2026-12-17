@@ -97,8 +97,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 - **Statistics page** (proposed,
   [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html)): opens from
   the sidebar and replaces the main area, content in Info's centred 880 px column. Glass top bar:
-  "Statistics" with "since 1 June 2026" faint, then a This month pill (only while another month
-  shows) and a month switcher pill (‹ December 2026 ›). Top, like Info's hero: the month's total
+  "Statistics" with "since 1 June 2026" faint, then a This month pill with a return icon (only
+  while another month shows) and a month switcher pill (‹ calendar icon December 2026 ›). Every
+  section heading has a small faint icon, and the settings links a gear. Top, like Info's hero: the month's total
   at 40 px light, "of 2 TB data cap", and on the right ↓ downloaded, ↑ uploaded and the ratio.
   Under it the cap bar, 8 px: downloaded blue, uploaded green, and for the current month a
   striped stretch to where today's pace ends; legend, "Resets in 15 days" and Data cap settings.
