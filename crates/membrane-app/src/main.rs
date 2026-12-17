@@ -1725,7 +1725,7 @@ impl App {
             return;
         };
         for url in &p.new_trackers {
-            self.engine().add_tracker(id, url);
+            self.engine().add_tracker(id, url, false);
         }
         let n = p.new_trackers.len();
         self.close_add(ui);
