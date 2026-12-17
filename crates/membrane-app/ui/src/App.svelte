@@ -1,8 +1,12 @@
 <script lang="ts">
-  // Step 1 shell: proves the window and the app talk to each other. The real screens come
-  // with steps 2 and 3 of the move to Tauri, each designed first.
+  // Still the step 1 placeholder page, now in the Quiet native look. The real screens come
+  // with the next steps of the move to Tauri, each designed first.
   import { onMount, tick } from "svelte";
   import { view, frame, start } from "./view.svelte";
+  import { followTheme } from "./lib/theme.svelte";
+  import { CaptionButtons, dragWindow } from "./lib/controls";
+
+  followTheme();
 
   onMount(async () => {
     await start();
@@ -10,34 +14,69 @@
     // Made hidden, shown once the first state is drawn: no blank flash.
     await frame("shown");
   });
-
-  function drag(e: MouseEvent) {
-    if (e.button === 0 && e.detail === 1) frame("drag");
-  }
 </script>
 
-<!-- The title bar: drag to move, double-click to maximize (mouse only, like any title bar). -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="titlebar" onmousedown={drag} ondblclick={() => frame("toggle-maximize")}>
-  <span class="title">Membrane</span>
-  <span class="speeds">↓ {view["total-down"] ?? ""} · ↑ {view["total-up"] ?? ""}</span>
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="buttons" onmousedown={(e) => e.stopPropagation()}>
-    <button onclick={() => frame("minimize")} aria-label="Minimize">–</button>
-    <button onclick={() => frame("toggle-maximize")} aria-label="Maximize">□</button>
-    <button onclick={() => frame("close")} aria-label="Close">✕</button>
-  </div>
-</div>
+<header class="bar" use:dragWindow>
+  <span class="title">{view["list-title"] ?? ""}</span>
+  <span class="count">{view["torrent-count"] ?? 0}</span>
+  <span class="speeds">
+    <span class="down">↓ {view["total-down"] ?? ""}</span>
+    <span class="up">↑ {view["total-up"] ?? ""}</span>
+  </span>
+  <div class="captions"><CaptionButtons /></div>
+</header>
 
 <main>
-  <h1>{view["list-title"] ?? ""} <small>{view["torrent-count"] ?? 0}</small></h1>
-  <ul>
-    {#each view["torrents"] ?? [] as t (t.id)}
-      <li>
-        <span class="name">{t.name}</span>
-        <span class="line">{t.percent} · {t.line}</span>
-      </li>
-    {/each}
-  </ul>
+  {#each view["torrents"] ?? [] as t (t.id)}
+    <div class="row">
+      <span class="name">{t.name}</span>
+      <span class="line">{t.percent} · {t.line}</span>
+    </div>
+  {/each}
   {#if view["notice"]}<p class="notice">{view["notice"]}</p>{/if}
 </main>
+
+<style>
+  :global(#app) { display: flex; flex-direction: column; }
+  .bar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    height: var(--bar-height);
+    padding: 0 calc(var(--caption-width) + 8px) 0 18px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .title { font-size: 15px; font-weight: 600; }
+  .count { color: var(--ink-faint); }
+  .speeds { flex: 1; display: flex; justify-content: flex-end; gap: 14px; color: var(--ink-dim); }
+  .down { color: var(--down); }
+  .up { color: var(--up); }
+  .captions { position: absolute; top: 0; right: 0; }
+  main { flex: 1; overflow: auto; }
+  .row {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    height: 58px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .name { font-weight: 500; }
+  .line { color: var(--ink-dim); font-size: 12px; }
+  .notice {
+    position: fixed;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--raised);
+    color: var(--notice-ink);
+    box-shadow: 0 4px 14px var(--shadow);
+  }
+</style>

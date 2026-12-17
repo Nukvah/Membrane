@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "gallery": "vite --open /gallery.html",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
