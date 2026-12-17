@@ -1076,8 +1076,23 @@ impl Engine {
         PreviewTask(task.abort_handle())
     }
 
-    /// Add a tracker to a torrent. Errors end up in [`Engine::take_notices`].
-    pub fn add_tracker(&self, id: usize, url: &str) {
+    /// Remove a tracker from a torrent; it is no longer asked for peers.
+    pub fn remove_tracker(&self, id: usize, url: &str) {
+        let Some(t) = self.torrents(&[id]).pop() else {
+            return;
+        };
+        let Ok(url) = url::Url::parse(url) else {
+            return;
+        };
+        let session = self.session.clone();
+        self.rt.spawn(async move {
+            session.remove_tracker(&t, &url).await;
+        });
+    }
+
+    /// Add a tracker to a torrent. Errors end up in [`Engine::take_notices`]; one already
+    /// there is only mentioned when `say_duplicate` (a pasted list skips them quietly).
+    pub fn add_tracker(&self, id: usize, url: &str, say_duplicate: bool) {
         let Some(t) = self.torrents(&[id]).pop() else {
             return;
         };
@@ -1096,10 +1111,11 @@ impl Engine {
         self.rt.spawn(async move {
             match session.add_tracker(&t, parsed).await {
                 Ok(true) => {}
-                Ok(false) => notices
+                Ok(false) if say_duplicate => notices
                     .lock()
                     .unwrap()
                     .push("That tracker is already in the list.".into()),
+                Ok(false) => {}
                 Err(e) => notices.lock().unwrap().push(format!(
                     "Could not add the tracker: {}",
                     friendly_error(&format!("{e:#}"))
