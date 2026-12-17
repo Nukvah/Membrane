@@ -77,6 +77,8 @@ pub struct Peer {
     pub fetched: u64,
     pub uploaded: u64,
     pub source: Source,
+    /// How fast it answers a request, in ms; `None` until it has answered one.
+    pub response_ms: Option<u32>,
 }
 
 /// How a peer connection is encrypted.
@@ -309,6 +311,7 @@ pub(crate) fn build(
                     fetched: p.fetched_bytes,
                     uploaded: p.uploaded_bytes,
                     source: p.source.into(),
+                    response_ms: p.response_ms,
                 }
             })
             .collect();

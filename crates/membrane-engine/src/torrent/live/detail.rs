@@ -50,6 +50,10 @@ impl LiveTorrent {
                     fetched_bytes: c.fetched_bytes.load(Ordering::Relaxed),
                     uploaded_bytes: c.uploaded_bytes.load(Ordering::Relaxed),
                     have_pieces: have,
+                    response_ms: match c.response_ms.load(Ordering::Relaxed) {
+                        0 => None,
+                        ms => Some(ms),
+                    },
                 });
             }
         }

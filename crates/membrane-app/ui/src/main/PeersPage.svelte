@@ -7,7 +7,7 @@
   import { view, call } from "../view.svelte";
   import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
 
-  let { title, onback }: { title: string; onback: () => void } = $props();
+  let { title, onback, onswarm }: { title: string; onback: () => void; onswarm: () => void } = $props();
 
   type Peer = {
     flag: string;
@@ -111,6 +111,8 @@
       <h1>Peers</h1>
       <span>{title}</span>
     </div>
+    <span class="grow"></span>
+    <PillButton icon="globe" label="Swarm map" onclick={onswarm} />
     <div class="captions"><CaptionButtons /></div>
   </header>
 </section>
