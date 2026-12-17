@@ -66,7 +66,7 @@ use std::{
 };
 
 use detail_view::DetailView;
-use list::{Column, FILTERS, Filter, ListState};
+use list::{Added, Chip, FILTERS, Filter, ListState, SortKey};
 use membrane_core::{
     AddRequest, Engine, EngineOptions, Preview, PreviewTask, Priority, Source, Status, TorrentRow,
 };
@@ -229,6 +229,7 @@ fn main() -> anyhow::Result<()> {
     view::install(&ui);
     ui.set_app_icon(app_icon());
     let icons: file_icons::SharedIcons = Default::default();
+    let saved_sorts = store.settings.app.list_sorts.clone();
     let mut app = App {
         engine: Some(engine.clone()),
         settings: store,
@@ -243,7 +244,11 @@ fn main() -> anyhow::Result<()> {
         restart_at: None,
         last_save: Instant::now(),
         port_note: String::new(),
-        list: ListState::default(),
+        list: {
+            let mut l = ListState::default();
+            l.load_sorts(&saved_sorts);
+            l
+        },
         rows_model: Rc::new(VecModel::default()),
         file_icons: icons.clone(),
         statuses_model: Rc::new(VecModel::default()),
@@ -485,15 +490,50 @@ fn wire(ui: &AppWindow) {
             app.push_list(ui);
         })
     });
-    ui.on_sort_pick(|col| {
+    ui.on_sort_pick(|key| {
         with_app(move |app, ui| {
-            app.list.pick_sort(Column::from_index(col));
+            if let Some(key) = SortKey::from_index(key) {
+                app.list.pick_sort(key);
+                app.save_sorts();
+                app.push_list(ui);
+            }
+        })
+    });
+    // "desc" is the other way round from the key's own order (Smallest first, Z to A).
+    ui.on_sort_order(|rev| {
+        with_app(move |app, ui| {
+            app.list.set_sort_rev(rev);
+            app.save_sorts();
             app.push_list(ui);
         })
     });
-    ui.on_sort_order(|desc| {
+    ui.on_list_filter(|what, value| {
         with_app(move |app, ui| {
-            app.list.set_sort_desc(desc);
+            match what.as_str() {
+                "chip" => {
+                    let (kind, v) = value.split_once(':').unwrap_or((value.as_str(), ""));
+                    let chip = match kind {
+                        "folder" => Some(Chip::Folder(PathBuf::from(v))),
+                        "tracker" => Some(Chip::Tracker(v.to_owned())),
+                        "added" => [Added::Today, Added::Week, Added::Month]
+                            .get(v.parse::<usize>().unwrap_or(9))
+                            .map(|a| Chip::Added(*a)),
+                        "name" => Some(Chip::Name(v.trim().to_lowercase())),
+                        _ => None,
+                    };
+                    if let Some(chip) = chip {
+                        app.list.toggle_chip(chip);
+                    }
+                }
+                "remove" => app.list.remove_chip(value.parse().unwrap_or(usize::MAX)),
+                "clear" => app.list.clear_chips(),
+                "favorite" => {
+                    if !value.trim().is_empty() {
+                        app.favorites.toggle(Path::new(value.trim()));
+                    }
+                }
+                _ => return,
+            }
             app.push_list(ui);
         })
     });
@@ -1148,8 +1188,8 @@ impl App {
         {
             self.list.set_filter(Filter::default());
         }
-        let rows = self.list.all();
-        let count = |f: &Filter| rows.iter().filter(|r| list::matches_filter(r, f)).count() as i32;
+        // The counts follow the filters and the search, so they show where else they match.
+        let count = |f: &Filter| self.list.count(f) as i32;
         let statuses: Vec<SideItem> = FILTERS
             .iter()
             .enumerate()
@@ -1206,22 +1246,123 @@ impl App {
         let px = (16.0 * ui.scale_factor()).ceil() as u32;
         let mut icons = self.file_icons.borrow_mut();
         icons.px = px;
+        let sort = self.list.sort().key;
+        let now = chrono::Local::now();
         let items: Vec<TorrentItem> = self
             .list
             .visible()
-            .map(|r| to_item(r, self.list.is_selected(r.id), icons.get(&r.shape, px)))
+            .map(|r| {
+                let mut it = to_item(r, self.list.is_selected(r.id), icons.get(&r.shape, px));
+                it.context = context(r, sort, now);
+                it.group = self.list.group(r).unwrap_or_default();
+                it
+            })
             .collect();
         drop(icons);
+        let shown = items.len();
         sync_model(&self.rows_model, items);
-        ui.set_torrent_count(self.list.all().len() as i32);
+        ui.set_torrent_count(shown as i32);
+        ui.set_list_filters(self.list_filters());
         ui.set_can_resume(self.list.can_resume());
         ui.set_can_pause(self.list.can_pause());
         ui.set_can_remove(self.list.can_remove());
         self.push_menu_state(ui);
-        let (col, desc) = self.list.sort.map_or((-1, false), |(c, d)| (c.index(), d));
-        ui.set_sort_column(col);
-        ui.set_sort_desc(desc);
+        let sort = self.list.sort();
+        ui.set_sort_column(sort.key.index());
+        ui.set_sort_desc(sort.rev);
         self.push_detail(ui);
+    }
+
+    /// Keeps the views' sorts between runs (only the local list's).
+    fn save_sorts(&mut self) {
+        if self.viewing.is_some() {
+            return;
+        }
+        let sorts = self.list.saved_sorts();
+        if self.settings.settings.app.list_sorts != sorts {
+            self.settings.settings.app.list_sorts = sorts;
+            self.settings.save();
+        }
+    }
+
+    /// The chips over the list and what the filter menu offers.
+    fn list_filters(&self) -> ListFilters {
+        let (folders, trackers) = self.list.folders_and_trackers();
+        let chips = self.list.chips();
+        let on = |c: &Chip| chips.contains(c);
+        let folder_label = |f: &Path| {
+            f.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| f.display().to_string())
+        };
+        ListFilters {
+            chips: chips
+                .iter()
+                .map(|c| match c {
+                    Chip::Folder(f) => ChipItem {
+                        kind: "folder".into(),
+                        label: folder_label(f),
+                        private: false,
+                    },
+                    Chip::Tracker(h) => ChipItem {
+                        kind: "tracker".into(),
+                        label: h.clone(),
+                        private: trackers.iter().any(|(x, p)| x == h && *p),
+                    },
+                    Chip::Added(a) => ChipItem {
+                        kind: "added".into(),
+                        label: match a {
+                            Added::Today => "Added today",
+                            Added::Week => "Added this week",
+                            Added::Month => "Added this month",
+                        }
+                        .into(),
+                        private: false,
+                    },
+                    Chip::Name(n) => ChipItem {
+                        kind: "name".into(),
+                        label: format!("Name has “{n}”"),
+                        private: false,
+                    },
+                })
+                .collect(),
+            folders: folders
+                .iter()
+                .map(|f| {
+                    let chip = Chip::Folder(f.clone());
+                    FilterOption {
+                        value: f.display().to_string(),
+                        label: folder_label(f),
+                        detail: f.display().to_string(),
+                        count: self.list.chip_count(&chip) as i32,
+                        on: on(&chip),
+                        flag: self.favorites.contains(f),
+                    }
+                })
+                .collect(),
+            trackers: trackers
+                .iter()
+                .map(|(h, private)| {
+                    let chip = Chip::Tracker(h.clone());
+                    FilterOption {
+                        value: h.clone(),
+                        label: h.clone(),
+                        detail: String::new(),
+                        count: self.list.chip_count(&chip) as i32,
+                        on: on(&chip),
+                        flag: *private,
+                    }
+                })
+                .collect(),
+            added: chips
+                .iter()
+                .find_map(|c| match c {
+                    Chip::Added(a) => Some(*a as i32),
+                    _ => None,
+                })
+                .unwrap_or(-1),
+            view_count: self.list.view_count() as i32,
+        }
     }
 
     fn ask_remove(&mut self, ui: &AppWindow) {
@@ -1749,6 +1890,66 @@ fn finished(r: &TorrentRow) -> bool {
     r.total_bytes > 0 && r.done_bytes >= r.total_bytes
 }
 
+/// The value the list is sorted by, as each row shows it: "18 of 42 peers", "↓ 0 B/s",
+/// "2.6 GB of 4.2 GB", "done Dec 16, 14:05". Nothing for Activity and Name.
+fn context(r: &TorrentRow, key: SortKey, now: chrono::DateTime<chrono::Local>) -> String {
+    let local =
+        |t: i64| chrono::DateTime::from_timestamp(t, 0).map(|t| t.with_timezone(&chrono::Local));
+    match key {
+        SortKey::Activity | SortKey::Name => String::new(),
+        SortKey::Added => match r.added_at.and_then(local) {
+            Some(at) => format!("added {}", format::added_on(at, now)),
+            None => "date not known".into(),
+        },
+        SortKey::Size if r.total_bytes == 0 => "size not known yet".into(),
+        SortKey::Size => format::size(r.total_bytes),
+        SortKey::Progress if r.total_bytes == 0 => "–".into(),
+        SortKey::Progress if finished(r) => format!("{} done", format::size(r.total_bytes)),
+        SortKey::Progress => format!(
+            "{} of {}",
+            format::size(r.done_bytes),
+            format::size(r.total_bytes)
+        ),
+        SortKey::TimeLeft if finished(r) => match r.completed_at.and_then(local) {
+            Some(at) => {
+                use chrono::Datelike;
+                let days = (now.date_naive() - at.date_naive()).num_days();
+                let time = at.format("%H:%M");
+                match days {
+                    ..=0 => format!("done today, {time}"),
+                    1 => format!("done yesterday, {time}"),
+                    _ if at.year() == now.year() => {
+                        format!("done {}, {time}", format::day(at.date_naive()))
+                    }
+                    _ => format!("done {}, {}", format::day(at.date_naive()), at.year()),
+                }
+            }
+            None => "done".into(),
+        },
+        SortKey::TimeLeft => match (r.status, r.eta) {
+            (Status::Downloading, Some(d)) => format!("{} left", format::eta(d)),
+            _ => "no estimate".into(),
+        },
+        SortKey::Down => format!("↓ {}", format::speed(r.down_speed)),
+        SortKey::Up => format!("↑ {}", format::speed(r.up_speed)),
+        SortKey::Ratio => format!(
+            "ratio {:.2} · {} sent",
+            r.ratio(),
+            format::size(r.uploaded_bytes)
+        ),
+        SortKey::Peers => format!(
+            "{} of {} {}",
+            r.peers_live,
+            r.peers_seen.max(r.peers_live),
+            if r.peers_seen.max(r.peers_live) == 1 {
+                "peer"
+            } else {
+                "peers"
+            }
+        ),
+    }
+}
+
 /// The list row's second line, after the percentage: "8.4 MB/s · 3 min left",
 /// "Seeding · ↑ 1.1 MB/s", "Paused", "Completed"...
 fn row_line(r: &TorrentRow) -> String {
@@ -1830,6 +2031,8 @@ fn to_item(r: &TorrentRow, selected: bool, icon: Option<crate::view::Image>) -> 
             "".into()
         },
         line: row_line(r),
+        context: String::new(),
+        group: String::new(),
         tone: row_tone(r),
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
@@ -2593,6 +2796,9 @@ impl App {
                     }
                 }
                 _ => self.list = ListState::default(),
+            }
+            if which.is_some() {
+                self.list.load_sorts(&self.settings.settings.app.list_sorts);
             }
             self.viewing = which;
             self.remote_view = None;

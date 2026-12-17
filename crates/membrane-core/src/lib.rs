@@ -179,6 +179,10 @@ pub struct TorrentRow {
     pub folder: PathBuf,
     /// What the list's file-type icon shows.
     pub shape: Shape,
+    /// Its trackers' host names, A to Z, without repeats (the list filters by them).
+    pub trackers: Vec<String>,
+    /// A private torrent: only its trackers hand out peers.
+    pub private: bool,
 }
 
 /// Single file or a folder of files; unknown until a magnet link has its file list.
@@ -1178,6 +1182,8 @@ impl Engine {
                 added_at: None,
                 folder: PathBuf::new(),
                 shape: Shape::Unknown,
+                trackers: Vec::new(),
+                private: false,
             });
         }
         rows
@@ -1386,7 +1392,19 @@ fn row(id: usize, t: &Torrent) -> TorrentRow {
                 ),
             })
             .unwrap_or_default(),
+        trackers: tracker_hosts(t.shared().trackers.read().iter()),
+        private: t.with_metadata(|m| m.info.private()).unwrap_or(false),
     }
+}
+
+/// Host names of tracker addresses, A to Z, each once.
+fn tracker_hosts<'a>(urls: impl Iterator<Item = &'a url::Url>) -> Vec<String> {
+    let mut hosts: Vec<String> = urls
+        .filter_map(|u| u.host_str().map(str::to_ascii_lowercase))
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
 }
 
 /// Turns an engine error chain into a few words for the list row.
