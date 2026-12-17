@@ -51,8 +51,15 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 - **Glass bars**: the list scrolls under the top and bottom bars, which are translucent with a
   20 px backdrop blur. The scroll handle stops at their edges.
 - **Scrollbars**: no track and no arrows, a thin rounded handle.
-- **Files page** replaces the main area: Back, "Files" over the torrent's name, search, Short
-  names, then the tree with checkbox, name (wraps, never cut), size, bar, percentage, priority.
+- **Files page** replaces the main area, a dense tree under the same glass bars. Top bar: a
+  round arrow-only Back pill, "Files" over the torrent's name, the Search files pill. A summary
+  line ("11 files · 10.4 GB · 1 skipped · 48% done"), then columns Name, Size, Done, Priority.
+  Rows are 36 px: chevron for folders, checkbox, the system icon for the file type (folders
+  get the folder icon), name, size, percentage, priority. Progress is a 2 px line along the
+  bottom of the row, from the icon to the right edge, in the list bar colours; a skipped file
+  has none. Priority is a quiet button with a chevron that opens High, Normal, Skip: Normal
+  grey, High orange, Skip faint, Mixed for a folder whose files differ. The bottom bar shows
+  for a selected file: its name and size, then Open and Show in folder pills.
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.
