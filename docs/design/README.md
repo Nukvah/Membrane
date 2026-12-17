@@ -121,7 +121,7 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   the window starts at Save to. With nothing picked yet, a drop zone takes .torrent files.
   Save to: the favourite folders as a list in a hairline card, one 40 px row each: radio,
   folder icon, name, path, a thin free-space bar and "212 GB free", and a filled heart (the
-  favourite mark, rose `#E11D48` / `#FB7185`; click to remove). The last row, "Other folder…",
+  favourite mark, rose `#E11D48` / `#F43F5E`; click to remove). The last row, "Other folder…",
   opens the picker and then shows an empty heart to add it to the favourites. Under them a disk bar (used, this torrent in accent,
   free) turns orange with "12.5 GB more than is free" when it doesn't fit (the button becomes
   Add anyway). Files: the Files page's 36 px tree (checkbox, file icon, size, Normal/High
