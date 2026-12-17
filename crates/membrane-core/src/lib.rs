@@ -28,8 +28,8 @@ mod memory;
 pub mod port;
 mod source;
 pub use detail::{
-    Cell, Crypto as PeerCrypto, Detail, File, Peer, Priority, Source as PeerSource, SourceCount,
-    Sources, Tracker, TrackerStatus, Want, tracker_error,
+    Cell, Crypto as PeerCrypto, Detail, File, Peer, Piece, PieceFile, PieceMark, Priority,
+    Source as PeerSource, SourceCount, Sources, Tracker, TrackerStatus, Want, tracker_error,
 };
 pub use memory::{Memory, give_back_free_memory, process_memory};
 pub use source::Source;

@@ -12,11 +12,13 @@ use std::{
 };
 
 use crate::view::{Color, Image, ModelRc, SharedString, StyledText, VecModel};
-use membrane_core::{Detail, Engine, Priority, Status, TorrentRow, Tracker, TrackerStatus, Want};
+use membrane_core::{
+    Detail, Engine, PieceMark, Priority, Status, TorrentRow, Tracker, TrackerStatus, Want,
+};
 
 use crate::{
-    AppWindow, CountryChip, DetailData, PeerItem, PieceDot, SourceCard, Tokens, TrackerItem,
-    TreeItem,
+    AppWindow, CountryChip, DetailData, InfoCard, PeerItem, PieceDot, PieceFileItem, SourceCard,
+    Tokens, TrackerItem, TreeItem,
     file_icons::SharedIcons,
     format,
     geo::{self, Country},
@@ -27,8 +29,20 @@ use crate::{
 
 /// Most cells the pieces grid shows, however big the window.
 const MAX_DOTS: usize = 4000;
-/// Seconds of speed history in the chart.
-const HISTORY: usize = 60;
+/// Spans the speed chart can show, in seconds: 1, 5 and 15 minutes.
+pub const SPEED_SPANS: [usize; 3] = [60, 300, 900];
+/// Seconds of speed history kept per torrent: the longest span.
+const HISTORY: usize = 900;
+/// Points across the chart, whatever the span: longer spans average more seconds into one.
+const CHART_POINTS: usize = 60;
+
+/// A span the chart offers, the nearest to `secs`.
+pub fn speed_span(secs: i32) -> usize {
+    SPEED_SPANS
+        .into_iter()
+        .min_by_key(|&s| (s as i64 - i64::from(secs)).abs())
+        .unwrap_or(60)
+}
 /// How long a cell stays "just finished" (bright) before it fades to finished in the UI.
 const NEW_TICKS: u8 = 1;
 /// Country chips on the line above the peers; the rest go behind "+N more".
@@ -40,6 +54,8 @@ pub const OVERVIEW: usize = 0;
 pub const TRACKERS: usize = 1;
 pub const PEERS: usize = 2;
 pub const FILES: usize = 3;
+/// The Piece map page: every piece, under its file.
+pub const PIECES: usize = 4;
 
 /// A tab's sort button: which key and which way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,10 +102,12 @@ fn peer_starts_desc(key: usize) -> bool {
 
 pub struct DetailView {
     pub tab: usize,
+    /// Seconds the speed chart covers, one of [`SPEED_SPANS`].
+    pub span: usize,
     id: Option<usize>,
     /// Down/up speed per torrent, newest last. Kept for every torrent so the chart is
     /// full as soon as one is selected.
-    history: HashMap<usize, VecDeque<(f64, f64)>>,
+    history: HashMap<usize, VecDeque<(f32, f32)>>,
     /// Pieces we had per cell last time, and how long each cell stays "new".
     prev_have: Vec<u32>,
     /// Down and up limits of the shown torrent in bytes per second (its own or the
@@ -100,6 +118,8 @@ pub struct DetailView {
     new_ticks: Vec<u8>,
     /// The torrent whose files `models.files` shows.
     tree_id: Option<usize>,
+    /// The torrent and its skipped-file count that `models.piece_files` was made for.
+    piece_files_of: Option<(usize, usize)>,
     /// What the Files tab search box holds.
     file_query: String,
     flags: HashMap<Country, Option<Image>>,
@@ -116,6 +136,7 @@ impl DetailView {
     pub fn new(icons: SharedIcons) -> Self {
         Self {
             tab: OVERVIEW,
+            span: SPEED_SPANS[0],
             id: None,
             history: HashMap::new(),
             prev_have: Vec::new(),
@@ -123,6 +144,7 @@ impl DetailView {
             total_pieces: None,
             new_ticks: Vec::new(),
             tree_id: None,
+            piece_files_of: None,
             file_query: String::new(),
             flags: HashMap::new(),
             country_filter: None,
@@ -144,6 +166,7 @@ struct Models {
     more_countries: Rc<VecModel<CountryChip>>,
     peers: Rc<VecModel<PeerItem>>,
     files: Rc<TreeModel<TreeItem>>,
+    piece_files: Rc<VecModel<PieceFileItem>>,
     /// Colour of search matches in file names (the theme's dark orange), read each refresh.
     hit_ink: Rc<Cell<Color>>,
 }
@@ -159,6 +182,7 @@ impl Models {
             countries: Rc::default(),
             more_countries: Rc::default(),
             peers: Rc::default(),
+            piece_files: Rc::default(),
             files: Rc::new(TreeModel::new({
                 let hit_ink = hit_ink.clone();
                 move |l| tree_item(l, &icons, hit_ink.get())
@@ -180,6 +204,7 @@ impl DetailView {
         d.set_more_countries(ModelRc::from(m.more_countries.clone()));
         d.set_peers(ModelRc::from(m.peers.clone()));
         d.set_files(ModelRc::from(m.files.clone()));
+        d.set_piece_files(ModelRc::from(m.piece_files.clone()));
         self.push_sorts(&d);
     }
 
@@ -198,7 +223,7 @@ impl DetailView {
             .retain(|id, _| rows.iter().any(|r| r.id == *id));
         for r in rows {
             let h = self.history.entry(r.id).or_default();
-            h.push_back((r.down_speed, r.up_speed));
+            h.push_back((r.down_speed as f32, r.up_speed as f32));
             while h.len() > HISTORY {
                 h.pop_front();
             }
@@ -240,6 +265,10 @@ impl DetailView {
             files: self.tab == FILES,
             // Paths only to build the tree; after that progress and priorities are enough.
             file_paths: self.tab == FILES && self.tree_id != Some(row.id),
+            pieces: self.tab == PIECES,
+            // The file list again only when another torrent or other files are picked.
+            piece_files: self.tab == PIECES
+                && self.piece_files_of.is_none_or(|(id, _)| id != row.id),
         };
         let Some(detail) = engine.detail(row.id, want) else {
             d.set_has_selection(false);
@@ -256,8 +285,12 @@ impl DetailView {
         self.speed(row, &d);
         self.key_values(row, &detail, &d);
 
+        if self.tab == OVERVIEW || self.tab == PIECES {
+            self.info_card(row, &detail, &d);
+        }
         match self.tab {
             OVERVIEW => self.overview(&detail, &d),
+            PIECES => self.piece_map(row, &detail, &d),
             TRACKERS => self.trackers(&detail, &d),
             PEERS => self.peers(row, &detail, &d),
             FILES => self.files(row, &detail, &d),
@@ -277,6 +310,8 @@ impl DetailView {
         m.countries.clear();
         m.more_countries.clear();
         m.peers.clear();
+        m.piece_files.clear();
+        self.piece_files_of = None;
         self.tree_id = None;
         *m.files.tree.borrow_mut() = FileTree::default();
         m.files.reset();
@@ -296,10 +331,10 @@ impl DetailView {
         let empty = VecDeque::new();
         let h = self.history.get(&row.id).unwrap_or(&empty);
         let (down, up) = h.back().copied().unwrap_or_default();
-        d.set_down_now(format::speed(down));
-        d.set_up_now(format!("↑ {}", format::speed(up)));
+        d.set_down_now(format::speed(f64::from(down)));
+        d.set_up_now(format!("↑ {}", format::speed(f64::from(up))));
         let size = (d.get_chart_width() as f64, d.get_chart_height() as f64);
-        let c = chart(h, self.limits, size);
+        let c = chart(&chart_points(h, self.span), self.limits, size);
         d.set_down_line(c.down);
         d.set_down_area(c.down_area);
         d.set_up_line(c.up);
@@ -315,18 +350,132 @@ impl DetailView {
             "–".to_owned()
         });
         d.set_kv_ratio(format!("{:.2}", row.ratio()));
-        // The save folder, not the torrent's own folder inside it (multi-file torrents
-        // get one; the name can't tell, as the list name may have been renamed).
-        let own_folder = detail.file_count > 1
-            || detail
-                .save_path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy() == row.name);
-        let save = match detail.save_path.parent() {
-            Some(parent) if own_folder => parent,
-            _ => &detail.save_path,
+        d.set_kv_save(save_text(row, detail));
+    }
+
+    // ---- Info page ----
+
+    fn info_card(&self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
+        let files = detail.file_count;
+        let size = match (files, detail.skipped_files) {
+            (0 | 1, _) => format::size(row.total_bytes),
+            (n, 0) => format!("{} · {n} files", format::size(row.total_bytes)),
+            (n, k) => format!("{} · {n} files, {k} skipped", format::size(row.total_bytes)),
         };
-        d.set_kv_save(short_path(save));
+        let when = |t: Option<i64>| {
+            t.and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+                .map_or_else(
+                    || "–".to_owned(),
+                    |t| format::stamp(t.with_timezone(&chrono::Local)),
+                )
+        };
+        let cells = detail.cells.len();
+        let total = detail.total_pieces as usize;
+        let map_note = if cells == 0 || cells >= total {
+            format!("{} pieces", thousands(detail.total_pieces))
+        } else {
+            let per = total as f64 / cells as f64;
+            if (per - per.round()).abs() < 0.05 {
+                format!("1 square = {} pieces", per.round())
+            } else {
+                format!("1 square ≈ {} pieces", per.round().max(1.0))
+            }
+        };
+        let pieces = if detail.piece_len > 0 {
+            format!(
+                "{} of {} · {} each",
+                thousands(detail.have_pieces),
+                thousands(detail.total_pieces),
+                format::size(detail.piece_len)
+            )
+        } else {
+            "–".to_owned()
+        };
+        d.set_info(InfoCard {
+            percent: format!("{:.0}%", (row.progress() * 100.0).floor()),
+            done: format!(
+                "{} of {}",
+                format::size(row.done_bytes),
+                format::size(row.total_bytes)
+            ),
+            down: format::speed(row.down_speed),
+            up: format::speed(row.up_speed),
+            down_idle: row.down_speed < 1.0,
+            up_idle: row.up_speed < 1.0,
+            left: match (row.status, row.eta) {
+                (Status::Downloading, Some(eta)) => format::left(eta),
+                _ => state_word(row),
+            },
+            size,
+            uploaded: format::size(row.uploaded_bytes),
+            ratio: format!("{:.2}", row.ratio()),
+            peers: d.get_kv_peers(),
+            peers_live: if detail.live {
+                row.peers_live as i32
+            } else {
+                0
+            },
+            availability: detail
+                .availability
+                .map_or_else(|| "–".to_owned(), |a| format!("{a:.1} copies")),
+            pieces,
+            added: when(row.added_at),
+            completed: when(row.completed_at),
+            save: save_text(row, detail),
+            private: if detail.private { "Yes" } else { "No" }.to_owned(),
+            hash: detail.info_hash.clone(),
+            map_note,
+        });
+    }
+
+    /// The Piece map page: every piece as one character ('1' have, '2' arriving, '3' rare,
+    /// '0' missing, '4' skipped), how many connected peers have each, and the files.
+    fn piece_map(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
+        let (states, peers, c) = piece_strings(&detail.pieces, detail.live);
+        d.set_piece_states(states);
+        d.set_piece_peers(peers);
+        d.set_piece_head(format!(
+            "{} of {} pieces",
+            thousands(c.have),
+            thousands(c.wanted)
+        ));
+        let mut note = Vec::new();
+        if detail.piece_len > 0 {
+            note.push(format!("{} each", format::size(detail.piece_len)));
+        }
+        if c.arriving > 0 {
+            note.push(format!("{} arriving now", thousands(c.arriving)));
+        }
+        if c.rare > 0 {
+            note.push(format!("{} rare", thousands(c.rare)));
+        }
+        match detail.skipped_files {
+            0 => {}
+            1 => note.push("1 file skipped".to_owned()),
+            k => note.push(format!("{k} files skipped")),
+        }
+        d.set_piece_note(note.join(" · "));
+
+        let key = (row.id, detail.skipped_files);
+        if self.piece_files_of.is_some_and(|k| k != key) {
+            // Other files picked: the next refresh asks for the file list again.
+            self.piece_files_of = None;
+        }
+        if !detail.piece_files.is_empty() {
+            let items = detail
+                .piece_files
+                .iter()
+                .map(|f| PieceFileItem {
+                    name: f.path.clone(),
+                    size: format::size(f.len),
+                    first: f.first_piece as i32,
+                    count: f.pieces as i32,
+                    skipped: f.skipped,
+                })
+                .collect();
+            sync_model(&self.models.piece_files, items);
+            self.piece_files_of = Some(key);
+        }
     }
 
     // ---- Overview ----
@@ -381,7 +530,12 @@ impl DetailView {
                     _ if c.have > 0 => 4,
                     _ => 0,
                 };
-                PieceDot { state }
+                let fill = if c.pieces == 0 {
+                    0.0
+                } else {
+                    c.have as f32 / c.pieces as f32
+                };
+                PieceDot { state, fill }
             })
             .collect();
         sync_model(&self.models.dots, dots);
@@ -488,7 +642,11 @@ impl DetailView {
                 PEER_COUNTRY => a.1.map(geo::code_str).cmp(&b.1.map(geo::code_str)),
                 PEER_ADDRESS => address_key(a.0.addr.ip()).cmp(&address_key(b.0.addr.ip())),
                 PEER_SOURCE => source_name(a.0.source).cmp(source_name(b.0.source)),
-                PEER_TOTALS => a.0.fetched.cmp(&b.0.fetched).then(a.0.uploaded.cmp(&b.0.uploaded)),
+                PEER_TOTALS => {
+                    a.0.fetched
+                        .cmp(&b.0.fetched)
+                        .then(a.0.uploaded.cmp(&b.0.uploaded))
+                }
                 _ => a.0.down_speed.total_cmp(&b.0.down_speed),
             };
             // Peers moving data first, the idle ones under their own label. Ties: fastest
@@ -953,7 +1111,12 @@ fn breakable(s: &str) -> String {
 /// "63% · 3 min left", "100% · seeding", "41% · paused".
 fn progress_text(r: &TorrentRow) -> String {
     let pct = (r.progress() * 100.0).floor();
-    let what = match (r.status, r.eta) {
+    format!("{pct:.0}% · {}", state_word(r))
+}
+
+/// "24 min left", "seeding", "paused"…
+fn state_word(r: &TorrentRow) -> String {
+    match (r.status, r.eta) {
         (Status::Downloading, Some(eta)) => format!("{} left", format::eta(eta)),
         (Status::Downloading, None) => "downloading".to_owned(),
         (Status::Seeding, _) => "seeding".to_owned(),
@@ -966,8 +1129,84 @@ fn progress_text(r: &TorrentRow) -> String {
         (Status::Checking, _) => "checking".to_owned(),
         (Status::Fetching, _) => "fetching file list".to_owned(),
         (Status::Error, _) => "error".to_owned(),
+    }
+}
+
+/// The save folder, not the torrent's own folder inside it (multi-file torrents get one;
+/// the name can't tell, as the list name may have been renamed).
+fn save_text(row: &TorrentRow, detail: &Detail) -> String {
+    let own_folder = detail.file_count > 1
+        || detail
+            .save_path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy() == row.name);
+    let save = match detail.save_path.parent() {
+        Some(parent) if own_folder => parent,
+        _ => &detail.save_path,
     };
-    format!("{pct:.0}% · {what}")
+    short_path(save)
+}
+
+/// Piece counts for the Piece map page's summary.
+#[derive(Debug, Default, PartialEq)]
+struct PieceCounts {
+    have: u32,
+    wanted: u32,
+    arriving: u32,
+    rare: u32,
+}
+
+/// Every piece as one character, and how many connected peers have it as another
+/// ('0' + the count, at most 74, so 'z' means 74 or more). A missing piece only one
+/// connected peer has is rare.
+fn piece_strings(pieces: &[membrane_core::Piece], live: bool) -> (String, String, PieceCounts) {
+    let mut states = String::with_capacity(pieces.len());
+    let mut peers = String::with_capacity(pieces.len());
+    let mut c = PieceCounts::default();
+    for p in pieces {
+        let ch = match p.state {
+            PieceMark::Have => {
+                c.have += 1;
+                '1'
+            }
+            PieceMark::Arriving => {
+                c.arriving += 1;
+                '2'
+            }
+            PieceMark::Missing if live && p.peers == 1 => {
+                c.rare += 1;
+                '3'
+            }
+            PieceMark::Missing => '0',
+            PieceMark::Skipped => '4',
+        };
+        if p.state != PieceMark::Skipped {
+            c.wanted += 1;
+        }
+        states.push(ch);
+        peers.push(char::from(b'0' + p.peers.min(74) as u8));
+    }
+    (states, peers, c)
+}
+
+/// The last `span` seconds as [`CHART_POINTS`] chart points, each the mean of its share of
+/// seconds; the newest point holds the newest seconds.
+fn chart_points(h: &VecDeque<(f32, f32)>, span: usize) -> VecDeque<(f64, f64)> {
+    let step = (span / CHART_POINTS).max(1);
+    let skip = h.len().saturating_sub(span);
+    let v: Vec<(f32, f32)> = h.iter().skip(skip).copied().collect();
+    let mut out: VecDeque<(f64, f64)> = v
+        .rchunks(step)
+        .map(|c| {
+            let n = c.len() as f64;
+            let (d, u) = c.iter().fold((0.0, 0.0), |a, x| {
+                (a.0 + f64::from(x.0), a.1 + f64::from(x.1))
+            });
+            (d / n, u / n)
+        })
+        .collect();
+    out.make_contiguous().reverse();
+    out
 }
 
 /// "4.2 GB · added today 18:02". Torrents added before Membrane kept the time show the
@@ -1004,9 +1243,9 @@ fn chart(h: &VecDeque<(f64, f64)>, limits: (Option<f64>, Option<f64>), size: (f6
     let max = peak.max(near(limits.0)).max(near(limits.1)).max(20_000.0) * 1.15;
 
     // Pad on the left so the newest sample is always at the right edge.
-    let pad = HISTORY - h.len().min(HISTORY);
+    let pad = CHART_POINTS - h.len().min(CHART_POINTS);
     let y_of = |v: f64| ht - (v / max * ht).clamp(0.0, ht);
-    let point = |i: usize, v: f64| ((pad + i) as f64 * w / (HISTORY - 1) as f64, y_of(v));
+    let point = |i: usize, v: f64| ((pad + i) as f64 * w / (CHART_POINTS - 1) as f64, y_of(v));
     let line = |pick: fn(&(f64, f64)) -> f64| {
         let mut s = String::with_capacity(h.len() * 14);
         for (i, v) in h.iter().enumerate() {
@@ -1107,7 +1346,11 @@ fn file_note(total: u64, skipped: usize, done: u64, wanted: u64) -> String {
     if skipped > 0 {
         parts.push(format!("{} skipped", thousands(skipped as u32)));
     }
-    let pct = if wanted == 0 { 100 } else { (done as u128 * 100 / wanted as u128) as u64 };
+    let pct = if wanted == 0 {
+        100
+    } else {
+        (done as u128 * 100 / wanted as u128) as u64
+    };
     parts.push(format!("{pct}% done"));
     parts.join(" · ")
 }
@@ -1119,7 +1362,10 @@ fn peer_note(seen: u32, sending: usize, seeds: usize) -> String {
         parts.push(format!("{sending} sending to you"));
     }
     if seeds > 0 {
-        parts.push(format!("{seeds} {}", if seeds == 1 { "seed" } else { "seeds" }));
+        parts.push(format!(
+            "{seeds} {}",
+            if seeds == 1 { "seed" } else { "seeds" }
+        ));
     }
     parts.join(" · ")
 }
@@ -1207,7 +1453,56 @@ mod tests {
         // Top at 230 KB/s, so 200 KB/s sits 15 px under it.
         assert!(c.down.trim_end().ends_with("590.0,15.0"), "{}", c.down);
         assert!(c.down_area.ends_with("Z"));
-        assert!(c.up.starts_with("M580.0,"));
+        assert!(c.up.starts_with("M580.0,"), "{}", c.up);
+    }
+
+    #[test]
+    fn chart_points_average_from_the_newest() {
+        let h: VecDeque<(f32, f32)> = (0..12).map(|i| (i as f32, 0.0)).collect();
+        // One minute: a point a second.
+        assert_eq!(chart_points(&h, 60).len(), 12);
+        // Five minutes: 0–1, then 2–6 and 7–11; the newest five seconds make the last point.
+        let p = chart_points(&h, 300);
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0].0, 0.5);
+        assert_eq!(p[2].0, 9.0);
+        // Only the span's seconds count.
+        let h: VecDeque<(f32, f32)> = (0..900).map(|i| (i as f32, 0.0)).collect();
+        let p = chart_points(&h, 60);
+        assert_eq!((p.len(), p[0].0), (60, 840.0));
+        assert_eq!(chart_points(&h, 900).len(), 60);
+        assert_eq!(speed_span(250), 300);
+        assert_eq!(speed_span(0), 60);
+    }
+
+    #[test]
+    fn piece_letters_and_counts() {
+        use membrane_core::Piece;
+        let p = |state, peers| Piece { state, peers };
+        let pieces = [
+            p(PieceMark::Have, 4),
+            p(PieceMark::Arriving, 2),
+            p(PieceMark::Missing, 1),
+            p(PieceMark::Missing, 3),
+            p(PieceMark::Skipped, 1),
+            p(PieceMark::Missing, 200),
+        ];
+        let (states, peers, c) = piece_strings(&pieces, true);
+        assert_eq!(states, "123040");
+        assert_eq!(peers, "42131z");
+        assert_eq!(
+            c,
+            PieceCounts {
+                have: 1,
+                wanted: 5,
+                arriving: 1,
+                rare: 1
+            }
+        );
+        // Not running: nothing is rare, nobody is counted.
+        let (states, _, c) = piece_strings(&pieces, false);
+        assert_eq!(states, "120040");
+        assert_eq!(c.rare, 0);
     }
 
     #[test]
@@ -1250,14 +1545,20 @@ mod tests {
 
     #[test]
     fn peer_summary() {
-        assert_eq!(peer_note(42, 6, 4), "of 42 seen · 6 sending to you · 4 seeds");
+        assert_eq!(
+            peer_note(42, 6, 4),
+            "of 42 seen · 6 sending to you · 4 seeds"
+        );
         assert_eq!(peer_note(3, 0, 1), "of 3 seen · 1 seed");
         assert_eq!(peer_note(0, 0, 0), "of 0 seen");
     }
 
     #[test]
     fn peer_columns_start_the_natural_way() {
-        let mut s = SortBy { key: PEER_DOWN, desc: true };
+        let mut s = SortBy {
+            key: PEER_DOWN,
+            desc: true,
+        };
         s.pick(PEER_ADDRESS, peer_starts_desc);
         assert!(!s.desc);
         s.pick(PEER_TOTALS, peer_starts_desc);

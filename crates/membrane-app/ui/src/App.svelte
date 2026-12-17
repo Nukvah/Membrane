@@ -1,7 +1,7 @@
 <script lang="ts">
   // The main window: the sidebar on the left, and on the right either the torrent list or a
-  // page for the selected torrent (Files, Peers and Swarm for now), or Statistics. Settings and
-  // the Trackers and Info pages come with the next steps of the move to Tauri.
+  // page for the selected torrent (Files, Peers, Swarm, Info and its Piece map for now), or
+  // Statistics. Settings and the Trackers page come with the next steps of the move to Tauri.
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "./view.svelte";
   import { followTheme } from "./lib/theme.svelte";
@@ -12,16 +12,21 @@
   import PeersPage from "./main/PeersPage.svelte";
   import SwarmPage from "./main/SwarmPage.svelte";
   import StatisticsPage from "./main/StatisticsPage.svelte";
+  import InfoPage from "./main/InfoPage.svelte";
+  import PieceMapPage from "./main/PieceMapPage.svelte";
 
   followTheme();
 
-  type Page = "list" | "files" | "peers" | "swarm" | "trackers" | "info";
+  type Page = "list" | "files" | "peers" | "swarm" | "trackers" | "info" | "pieces";
   const titles: Record<Page, string> = {
     list: "", files: "Files", peers: "Peers", swarm: "Swarm", trackers: "Trackers", info: "Info",
+    pieces: "Piece map",
   };
-  // Detail tabs on the Rust side (detail_view.rs): files are only worked out on tab 3.
-  // The Swarm page draws the peers, so it asks for the peers tab.
-  const tabs: Record<Page, number> = { list: 0, info: 0, trackers: 1, peers: 2, swarm: 2, files: 3 };
+  // Detail tabs on the Rust side (detail_view.rs): files are only worked out on tab 3, every
+  // piece only on tab 4. The Swarm page draws the peers, so it asks for the peers tab.
+  const tabs: Record<Page, number> = {
+    list: 0, info: 0, trackers: 1, peers: 2, swarm: 2, files: 3, pieces: 4,
+  };
 
   let page: Page = $state("list");
 
@@ -39,16 +44,22 @@
     call("DetailData.tab-changed", tabs[p]);
   }
 
+  // Set while Statistics waits for the torrent it opened to show up as selected.
+  let waiting = $state(false);
+
   /** From Statistics: select that torrent alone and show its Info. */
-  async function openInfo(id: number) {
-    await call("row-pressed", id, false, false);
+  function openInfo(id: number) {
+    waiting = true;
+    setTimeout(() => (waiting = false), 1500);
+    call("row-pressed", id, false, false);
     home();
     open("info");
   }
 
   // A page belongs to one torrent: back to the list once nothing is selected.
   $effect(() => {
-    if (page !== "list" && !selected) page = "list";
+    if (selected) waiting = false;
+    else if (page !== "list" && !waiting) page = "list";
   });
 
   onMount(async () => {
@@ -72,6 +83,10 @@
     <PeersPage title={selected?.name ?? ""} onback={() => open("list")} onswarm={() => open("swarm")} />
   {:else if page === "swarm"}
     <SwarmPage title={selected?.name ?? ""} onback={() => open("peers")} onpeers={() => open("peers")} />
+  {:else if page === "info"}
+    <InfoPage title={selected?.name ?? ""} onback={() => open("list")} onpieces={() => open("pieces")} />
+  {:else if page === "pieces"}
+    <PieceMapPage title={selected?.name ?? ""} onback={() => open("info")} />
   {:else if page !== "list"}
     {@render later(titles[page], () => open("list"))}
   {:else}
