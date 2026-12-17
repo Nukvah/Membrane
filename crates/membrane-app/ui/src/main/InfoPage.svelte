@@ -8,6 +8,7 @@
   import { onMount } from "svelte";
   import { view, call, set } from "../view.svelte";
   import { CaptionButtons, Icon, PillButton, dragWindow } from "../lib/controls";
+  import PieceGrid from "./PieceGrid.svelte";
 
   let { title, onback, onpieces }: { title: string; onback: () => void; onpieces: () => void } =
     $props();
@@ -143,14 +144,8 @@
         </div>
         <div>
           <h3>Piece map<span>{info["map-note"] ?? ""}</span></h3>
-          <button class="map" style:--cols={COLS} onclick={onpieces} aria-label="Open the piece map">
-            {#each dots as d, i (i)}
-              {#if d.state === 3}
-                <i class="arriving" style:--delay="{(i % 7) * 0.23}s"></i>
-              {:else}
-                <i style:--fill="{Math.round((have(d) ? 1 : d.fill) * 100)}%"></i>
-              {/if}
-            {/each}
+          <button class="map" onclick={onpieces} aria-label="Open the piece map">
+            <PieceGrid {dots} cols={COLS} />
             <span class="go">All pieces <Icon name="arrow-right-long" size={13} /></span>
           </button>
         </div>
@@ -270,10 +265,7 @@
 
   .map {
     position: relative;
-    display: grid;
-    grid-template-columns: repeat(var(--cols), 1fr);
-    align-content: start;
-    gap: 1px;
+    display: block;
     width: 100%;
     padding: 8px;
     border: 0;
@@ -283,9 +275,6 @@
     cursor: pointer;
   }
   .map:hover, .map:focus-visible { box-shadow: inset 0 0 0 1px var(--pill-line), var(--pill-shadow); outline: none; }
-  .map i { aspect-ratio: 1; border-radius: 1.5px; background: color-mix(in srgb, var(--bar-done) var(--fill, 0%), var(--bar-track)); }
-  .map i.arriving { background: var(--bar-down); animation: breathe 1.6s ease-in-out infinite; animation-delay: var(--delay); }
-  @keyframes breathe { 50% { opacity: 0.45; } }
   .go {
     position: absolute;
     right: 8px;
@@ -316,5 +305,4 @@
   .lnk { flex: none; margin-left: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
   .lnk:hover { text-decoration: underline; }
 
-  @media (prefers-reduced-motion: reduce) { .map i.arriving { animation: none; } }
 </style>

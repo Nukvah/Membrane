@@ -752,6 +752,10 @@ pub struct DetailDataProps {
     pub file_matches: Slot<SharedString>,
     pub short_names: Slot<bool>,
     pub files_picked: Slot<i32>,
+    /// The Files page shows lines from this one on (`DetailView::files_window`).
+    pub files_from: Slot<i32>,
+    /// Every line of the Files page, also those off screen.
+    pub files_total: Slot<i32>,
     pub file_single: Slot<bool>,
 }
 
@@ -820,6 +824,8 @@ impl DetailDataProps {
         self.file_matches.collect("DetailData.file-matches", out);
         self.short_names.collect("DetailData.short-names", out);
         self.files_picked.collect("DetailData.files-picked", out);
+        self.files_from.collect("DetailData.files-from", out);
+        self.files_total.collect("DetailData.files-total", out);
         self.file_single.collect("DetailData.file-single", out);
     }
     /// The window changed a two-way property (a text field, a toggle).
@@ -3551,6 +3557,12 @@ impl DetailData<'_> {
     pub fn get_short_names(&self) -> bool {
         self.0.props().detail_data.short_names.get()
     }
+    pub fn set_files_from(&self, v: i32) {
+        self.0.props().detail_data.files_from.set(v)
+    }
+    pub fn set_files_total(&self, v: i32) {
+        self.0.props().detail_data.files_total.set(v)
+    }
     pub fn set_files_picked(&self, v: i32) {
         self.0.props().detail_data.files_picked.set(v)
     }
@@ -3844,6 +3856,19 @@ impl DetailData<'_> {
             .props()
             .callbacks
             .call_typed("DetailData.file-priority", (a0, a1))
+    }
+    pub fn on_files_window(&self, f: impl Fn(i32 /* from */, i32 /* span */) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("DetailData.files-window", move |v| {
+                let (a0, a1): (i32, i32) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0, a1);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
     }
     pub fn on_file_search(&self, f: impl Fn(SharedString) + 'static) {
         self.0

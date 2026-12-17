@@ -1,6 +1,6 @@
 <!-- One torrent: name, then on the right what it is doing, its size and percentage; under it
-     a full-width bar, so every bar starts and ends at the same x. Downloading bars shimmer;
-     queued ones are faint stripes drifting right. -->
+     a full-width bar, so every bar starts and ends at the same x. Downloading and seeding bars
+     shimmer; queued ones are faint stripes drifting right. -->
 <script lang="ts" module>
   export type Torrent = {
     id: number;
@@ -45,6 +45,7 @@
 <div
   class="row {kind}"
   class:selected={t.selected}
+  class:seeding={t.tone === 1}
   role="option"
   aria-selected={t.selected}
   tabindex="-1"
@@ -100,8 +101,9 @@
   .queued i { display: none; }
   @keyframes drift { to { background-position: 8px 0; } }
 
-  /* Shimmer: a soft light sweeps along a downloading bar's fill. */
-  .down i::before {
+  /* Shimmer: a soft light sweeps along the fill of a bar that is downloading or seeding; a
+     finished torrent that no longer seeds (Completed) stays still. */
+  .down i::before, .seeding i::before {
     content: "";
     position: absolute;
     top: 0;
@@ -114,7 +116,7 @@
   }
   @keyframes shimmer { to { left: 100%; } }
   @media (prefers-reduced-motion: reduce) {
-    .down i::before { display: none; }
+    .down i::before, .seeding i::before { display: none; }
     .queued .bar { animation: none; }
   }
 </style>

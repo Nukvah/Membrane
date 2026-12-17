@@ -2,8 +2,12 @@
      bars as the list. A summary line, then columns Name, Size, Done, Priority; 36 px rows
      with chevron, checkbox, the system icon for the file type, name, size, percentage and
      priority. Progress is a 2 px line along the bottom of a row; a skipped file has none.
-     The bottom bar shows for a selection: its name and size, Open and Show in folder. -->
+     The bottom bar shows for a selection: its name and size, Open and Show in folder.
+
+     A torrent can hold tens of thousands of files, so only the rows on screen (and a few
+     around them) are asked for and drawn; the list keeps its full height. -->
 <script lang="ts">
+  import { onMount } from "svelte";
   import { view, call } from "../view.svelte";
   import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
 
@@ -36,11 +40,48 @@
   ];
 
   const lines = $derived((view["DetailData.files"] ?? []) as Line[]);
+  // Where `lines` start among all of them, and how many there are (detail_view.rs files_window).
+  const from = $derived((view["DetailData.files-from"] ?? 0) as number);
+  const total = $derived((view["DetailData.files-total"] ?? lines.length) as number);
   const picked = $derived((view["DetailData.files-picked"] ?? 0) as number);
   const chosen = $derived(picked === 1 ? lines.find((l) => l.selected) : undefined);
   const sortKey = $derived((view["DetailData.file-sort"] ?? 0) as number);
   const desc = $derived(!!view["DetailData.file-desc"]);
-  let query = $state("");
+  let query = $state(view["DetailData.file-query"] ?? "");
+
+  /** Rows are 36 px; this many more above and below the screen are kept ready. */
+  const ROW = 36;
+  const MORE = 40;
+  let scroller: HTMLDivElement | undefined = $state();
+  let rows: HTMLDivElement | undefined = $state();
+  let scrollTop = $state(0);
+  let viewH = $state(0);
+  let asked = "";
+  $effect(() => {
+    void total;
+    const top = rows?.offsetTop ?? 0;
+    const first = Math.max(0, Math.floor((scrollTop - top) / ROW) - MORE);
+    const span = Math.ceil(viewH / ROW) + 2 * MORE;
+    const key = `${first} ${span}`;
+    if (key !== asked) {
+      asked = key;
+      call("DetailData.files-window", first, span);
+    }
+  });
+  onMount(() => () => {
+    // The next visit starts from the top again.
+    call("DetailData.files-window", 0, 100);
+  });
+
+  // A search per key would redo a big tree on every letter: wait for a pause in typing.
+  let typing = 0;
+  function searchSoon() {
+    clearTimeout(typing);
+    typing = setTimeout(() => {
+      if (scroller) scroller.scrollTop = 0;
+      call("DetailData.file-search", query);
+    }, 140);
+  }
   let menu: { line: number; anchor: HTMLElement } | undefined = $state();
 
   function sortBy(key: number) {
@@ -57,7 +98,8 @@
 </script>
 
 <section class="page">
-  <div class="scroll" class:picked={picked > 0}>
+  <div class="scroll" class:picked={picked > 0} bind:this={scroller} bind:clientHeight={viewH}
+    onscroll={() => (scrollTop = scroller!.scrollTop)}>
     <div class="sum">
       <b>{view["DetailData.file-head"] ?? ""}</b>
       <span class="note">{view["DetailData.file-matches"] || view["DetailData.file-note"] || ""}</span>
@@ -72,7 +114,10 @@
       {/each}
     </div>
 
-    {#each lines as l, i (i)}
+    <div class="rows" bind:this={rows} style:height="{total * ROW}px">
+    <div class="shown" style:top="{from * ROW}px">
+    {#each lines as l, k (from + k)}
+      {@const i = from + k}
       {@const cls = lineClass(l)}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
@@ -112,7 +157,9 @@
         {/if}
       </div>
     {/each}
-    {#if !lines.length}<p class="empty">{query ? "No file names match" : "The file list comes with the torrent's details"}</p>{/if}
+    </div>
+    </div>
+    {#if !total}<p class="empty">{query ? "No file names match" : "The file list comes with the torrent's details"}</p>{/if}
   </div>
 
   <header class="glass top" use:dragWindow>
@@ -124,7 +171,7 @@
     <span class="grow"></span>
     <label class="search">
       <Icon name="search" size={15} />
-      <input placeholder="Search files" bind:value={query} oninput={() => call("DetailData.file-search", query)} />
+      <input placeholder="Search files" bind:value={query} oninput={searchSoon} />
     </label>
     <div class="captions"><CaptionButtons /></div>
   </header>
@@ -146,7 +193,7 @@
 {#if menu}
   <Menu
     anchor={menu.anchor}
-    items={priorities.slice(0, 3).map((label, p) => ({ label, strong: lines[menu!.line]?.priority === p }))}
+    items={priorities.slice(0, 3).map((label, p) => ({ label, strong: lines[menu!.line - from]?.priority === p }))}
     onpick={(p) => {
       call("DetailData.file-priority", menu!.line, p);
       menu = undefined;
@@ -234,6 +281,8 @@
   .head button:hover { color: var(--ink-dim); }
   .head button.on { color: var(--ink); font-weight: 500; }
 
+  .rows { position: relative; }
+  .shown { position: absolute; left: 0; right: 0; }
   .row { position: relative; height: 36px; font-size: 13px; cursor: default; }
   .row:hover { background: var(--surface-soft); }
   .row.sel { background: var(--row-selected); }

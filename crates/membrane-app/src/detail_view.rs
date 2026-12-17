@@ -186,14 +186,22 @@ impl Models {
             more_countries: Rc::default(),
             peers: Rc::default(),
             piece_files: Rc::default(),
-            files: Rc::new(TreeModel::new({
-                let hit_ink = hit_ink.clone();
-                move |l| tree_item(l, &icons, hit_ink.get())
-            })),
+            files: {
+                let files = TreeModel::new({
+                    let hit_ink = hit_ink.clone();
+                    move |l| tree_item(l, &icons, hit_ink.get())
+                });
+                // A screenful until the Files page says what it shows: never every line.
+                files.set_window(0, FIRST_FILES);
+                Rc::new(files)
+            },
             hit_ink,
         }
     }
 }
+
+/// Lines of the Files page sent before it asks for its own (`files_window`).
+const FIRST_FILES: usize = 100;
 
 impl DetailView {
     pub fn attach(&self, ui: &AppWindow) {
@@ -867,6 +875,12 @@ impl DetailView {
         Some((self.tree_id?, file, hops))
     }
 
+    /// The Files page scrolled or resized: send it only these lines.
+    pub fn files_window(&mut self, from: usize, span: usize, d: &DetailData) {
+        self.models.files.set_window(from, span);
+        self.push_matches(d);
+    }
+
     pub fn search_files(&mut self, query: &str, d: &DetailData) {
         self.file_query = query.to_owned();
         self.models.files.tree.borrow_mut().search(query);
@@ -882,8 +896,12 @@ impl DetailView {
         ))
     }
 
+    /// The search's count, and where the lines the Files page gets sit among all of them.
     fn push_matches(&self, d: &DetailData) {
-        let tree = self.models.files.tree.borrow();
+        let model = &self.models.files;
+        d.set_files_total(i32::try_from(model.total()).unwrap_or(i32::MAX));
+        d.set_files_from(i32::try_from(model.first()).unwrap_or(i32::MAX));
+        let tree = model.tree.borrow();
         d.set_file_matches(if !tree.searching() {
             SharedString::new()
         } else {
@@ -895,9 +913,10 @@ impl DetailView {
         });
     }
 
-    pub fn expand(&mut self, line: usize, _d: &DetailData) {
+    pub fn expand(&mut self, line: usize, d: &DetailData) {
         self.models.files.tree.borrow_mut().expand(line);
         self.models.files.reset();
+        self.push_matches(d);
     }
 
     /// Files a click on a line acts on, and the torrent they belong to.

@@ -756,6 +756,15 @@ fn wire_detail(ui: &AppWindow) {
                 .expand(line.max(0) as usize, &ui.global::<DetailData>())
         })
     });
+    d.on_files_window(|from, span| {
+        with_app(move |app, ui| {
+            app.detail.files_window(
+                from.max(0) as usize,
+                span.max(0) as usize,
+                &ui.global::<DetailData>(),
+            )
+        })
+    });
     d.on_file_search(|q| {
         with_app(move |app, ui| {
             app.detail

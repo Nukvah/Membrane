@@ -5,8 +5,11 @@
   import { Icon, dragWindow } from "../lib/controls";
   import SpeedPopover from "./SpeedPopover.svelte";
   import SpacePopover from "./SpacePopover.svelte";
+  // The app's logo, dark on the light theme and light on the dark one.
+  import logoDark from "../assets/logo-dark-ink.png";
+  import logoLight from "../assets/logo-light-ink.png";
 
-  let { onopen }: { onopen: (id: number) => void } = $props();
+  let { onopen, onlist }: { onopen: (id: number) => void; onlist: () => void } = $props();
 
   // The quick popovers at the foot: speed limits (Download and Upload) and disk space.
   let pop: "speed" | "space" | null = $state(null);
@@ -34,24 +37,28 @@
   );
   const folders = $derived((view["side-folders"] ?? []) as Side[]);
   const filter = $derived(view["filter"] ?? 0);
+  const current = $derived((view["view"] ?? 0) as number);
+  const list = $derived(current === 0);
 
+  // A status or folder always shows the list, also from Settings, Statistics or a torrent's page.
   function pick(key: number) {
     view["filter"] = key;
     call("filter-changed", key);
+    if ((view["view"] ?? 0) !== 0) show(0);
+    onlist();
   }
 </script>
 
 <aside class="side">
   <div class="brand" use:dragWindow>
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M3 19V6.5l5 6 4-6 4 6 5-6V19" />
-    </svg>
+    <img class="logo on-light" src={logoDark} alt="" />
+    <img class="logo on-dark" src={logoLight} alt="" />
     Membrane
   </div>
 
   <nav>
     {#each statuses as s (s.key)}
-      <button class:on={filter === s.key} onclick={() => pick(s.key)}>
+      <button class:on={list && filter === s.key} onclick={() => pick(s.key)}>
         <Icon name={statusIcons[s.key] ?? "list"} />
         <span class="label">{s.label}</span>
         <span class="n">{s.count}</span>
@@ -63,7 +70,7 @@
     <h6>Folders</h6>
     <nav>
       {#each folders as f (f.key)}
-        <button class:on={filter === f.key} onclick={() => pick(f.key)}>
+        <button class:on={list && filter === f.key} onclick={() => pick(f.key)}>
           <Icon name="folder" />
           <span class="label">{f.label}</span>
           <span class="n">{f.count}</span>
@@ -75,7 +82,7 @@
   <div class="rule"></div>
   <nav>
     <button onclick={() => call("create-torrent")}><Icon name="file-plus" /><span class="label">Create torrent</span></button>
-    <button onclick={() => show(3)}><Icon name="chart" /><span class="label">Statistics</span></button>
+    <button class:on={current === 3} onclick={() => show(3)}><Icon name="chart" /><span class="label">Statistics</span></button>
   </nav>
 
   <div class="grow"></div>
@@ -98,7 +105,7 @@
     <dd>{view["month-used"] ?? ""}{#if view["month-cap"]}{" "}<small>of {view["month-cap"]}</small>{/if}</dd>
   </dl>
   <nav>
-    <button onclick={() => show(1)}><Icon name="gear" /><span class="label">Settings</span></button>
+    <button class:on={current === 1} onclick={() => show(1)}><Icon name="gear" /><span class="label">Settings</span></button>
   </nav>
 </aside>
 
@@ -136,15 +143,8 @@
     font-size: 15px;
     font-weight: 600;
   }
-  .brand svg {
-    width: 22px;
-    height: 22px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.6;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
+  .logo { flex: none; width: 23px; height: 20px; }
+  :global([data-theme="dark"]) .on-light, :global([data-theme="light"]) .on-dark { display: none; }
   nav button {
     display: flex;
     align-items: center;
