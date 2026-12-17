@@ -15,7 +15,7 @@
   --bar-down:#2563EB;--bar-done:#22A35A;--bar-stuck:#DC2626;--bar-paused:#B8BAC0;--bar-track:#ECECEF;--shine:#FFFFFF99;
   --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;--accent-glow:0 1px 2px #2459D633,0 4px 14px #2459D640;
   --glass:#F4F4F5B8;--row-hover:#F7F7F8;--row-sel:#EAF0FD;--row-sel-line:#C7D6F6;--fav:#E11D48;--fav-fill:#FDE2E7;
-  --box:#B4B6BC;--danger:#DC2626;--danger-tile:#FDE4E4;--scrim:#18181B52;--switch-off:#D4D4D8;
+  --box:#B4B6BC;--pri-max:#DC2626;--pri-high:#D97706;--danger:#DC2626;--danger-tile:#FDE4E4;--scrim:#18181B52;--switch-off:#D4D4D8;
 }
 [data-theme="dark"]{
   --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-hover:#141416;--side-on:#1F1F23;--field:#1E1E21;--card:#1A1A1D;--tile:#1E2C4C;
@@ -23,7 +23,7 @@
   --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-stuck:#F87171;--bar-paused:#55555D;--bar-track:#26262A;--shine:#FFFFFF59;
   --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;--accent-glow:0 1px 2px #00000066,0 4px 14px #5B8CF040;
   --glass:#0B0B0CB3;--row-hover:#161618;--row-sel:#16203A;--row-sel-line:#34508A;--fav:#FB7185;--fav-fill:#4C1D2A;
-  --box:#4A4A52;--danger:#F87171;--danger-tile:#3A1A1C;--scrim:#0000008C;--switch-off:#3A3A40;
+  --box:#4A4A52;--pri-max:#F87171;--pri-high:#FBBF24;--danger:#F87171;--danger-tile:#3A1A1C;--scrim:#0000008C;--switch-off:#3A3A40;
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
@@ -97,7 +97,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .pri{display:flex;justify-content:flex-end}
 .pri span{display:inline-flex;align-items:center;gap:3px;height:24px;margin-right:-6px;padding:0 6px 0 9px;border-radius:12px;color:var(--ink-faint);font-size:12.5px}
 .pri span svg{opacity:.7}
-.pri span.high{color:var(--warn);font-weight:500}
+.pri span.high{color:var(--pri-high);font-weight:500}
 .line{position:absolute;right:24px;bottom:0;height:2px;background:var(--bar-track)}
 .line i{position:absolute;inset:0 auto 0 0;background:var(--bar-paused)}
 .going .line i{background:var(--bar-down)}.done .line i{background:var(--bar-done)}
@@ -157,10 +157,10 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .prio button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:28px;border-radius:7px;color:var(--ink-dim);font-weight:400}
 .prio button svg{width:14px;height:14px}
 .prio button.on{background:var(--pill);color:var(--ink);font-weight:500;box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #0000001a}
-.prio button.on.high{color:var(--warn)}
-.prio button.on.max{color:var(--accent)}
-.pri span.max{color:var(--accent);font-weight:500}
-.going.maxing .line i{background:var(--accent)}
+.prio button.on.high{color:var(--pri-high)}
+.prio button.on.max{color:var(--pri-max)}
+.pri span.max{color:var(--pri-max);font-weight:500}
+.going.maxing .line i{background:var(--pri-max)}
 .prio button.kb{box-shadow:inset 0 0 0 1.5px var(--accent)}
 .menu .hd .ft{width:30px;height:30px;border-radius:8px;background:var(--field);color:var(--ink-dim);display:grid;place-items:center;flex:none}
 .menu .hd .ft.fo{background:var(--tile);color:var(--accent)}
@@ -357,12 +357,12 @@ const ROWY=id=>{const i=vis().findIndex(x=>x.id===id);return 52+56+32+i*36+18};
 const SCN=[["file","File"],["going","Not done yet"],["max","Max"],["folder","Folder"],["mixed","Mixed folder"],["many","Several"],["skip","Skipped"],["rename","Rename"]];
 const WHAT={
  file:"<b>Right-click a file.</b> The same card as the torrent menu, at the pointer; the row gets the thin accent edge. On top the file with its size and how far it is. Open (Enter, or double-click) and Show in folder, as the bottom bar has them. Then Download: Max, High, Normal and Skip as one segmented row, the Sort popover's direction switch, so the priority is one click and the menu stays open to show it took. Then Rename… (F2) and Copy path (Ctrl C).",
- going:"<b>A file still downloading.</b> Open waits until it's done (“once it's done”); Show in folder works, the part on disk is there. It is on High, so the High segment is orange like the Priority column, with a line on what High does.",
+ going:"<b>A file still downloading.</b> Open waits until it's done (“once it's done”); Show in folder works, the part on disk is there. It is on High, so the High segment is amber like the Priority column, with a line on what High does.",
  folder:"<b>A folder.</b> Its icon on the blue tile, how many files it holds, their size and how far. Open folder opens it in Explorer. Download sets everything inside at once (“everything inside”). Expand all inside and Collapse all inside open or close every folder under it. Rename is for files only, as now.",
  mixed:"<b>A folder whose files differ.</b> No segment is picked and it says “mixed now”, like the Mixed in the Priority column; picking one sets every file inside. There are skipped files in it, so a note says what Skip means.",
  many:"<b>Several selected</b>: Ctrl click adds or drops a file, Shift click takes the range, Ctrl A all; right-click keeps the selection. “3 selected · 6 files · 4.3 GB” on a count tile, as the torrent menu does. Show in folder, the priority for all of them, Copy 3 paths. Open and Rename are for one file.",
  skip:"<b>A skipped file.</b> Its box is empty and Skip is picked. Skipped files aren't downloaded, but pieces they share with the files next to them still are, and what is on disk stays; the note says so. Nothing is on disk yet, so Open and Show in folder wait.",
- max:"<b>Max</b> (new priority). Max downloads this file before anything else: Membrane asks peers only for its pieces, and the other files wait until it is done, then carry on with their own priorities. It is the accent blue with a bolt, in the menu and in the Priority column (whose dropdown gets Max too), and its progress line turns blue-accent while it runs. The summary line says “1 on Max, the rest wait”. Several files can be on Max; they share the speed and the rest wait for all of them.",
+ max:"<b>Max</b> (new priority). Max downloads this file before anything else: Membrane asks peers only for its pieces, and the other files wait until it is done, then carry on with their own priorities. It is red with a bolt, in the menu and in the Priority column (whose dropdown gets Max too), and its progress line turns red while it runs. High moves from orange to amber (#D97706 / #FBBF24) so the two read as one scale: red Max, amber High, grey Normal, faint Skip. The summary line says “1 on Max, the rest wait”. Several files can be on Max; they share the speed and the rest wait for all of them.",
  rename:"<b>Rename…</b> opens the app's small prompt in the Remove dialog's style: a blue edit tile, “Rename file”, one line on what happens (renamed on disk, the torrent pauses a moment and carries on), and the field with the name picked but not the extension. Enter renames, Esc cancels. The torrent list's Rename… uses the same prompt, saying the files on disk keep their names.",
 };
 function scenario(k){S.scn=k;ALL[4].pr=1;S.menu=null;S.kb=-1;S.dlg=null;S.toast=null;
