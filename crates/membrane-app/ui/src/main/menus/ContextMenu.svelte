@@ -122,13 +122,14 @@
     padding: 6px;
     border-radius: 12px;
     outline: none;
-    background: var(--raised);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
     box-shadow: inset 0 0 0 1px var(--pill-line), 0 2px 6px #0000001a, 0 16px 40px #00000033;
     animation: pop 0.12s ease-out;
     user-select: none;
   }
   :global([data-theme="dark"]) .ctx-menu {
-    background: #1A1A1D;
     box-shadow: inset 0 0 0 1px var(--pill-line), 0 16px 40px #000000b3;
   }
   @keyframes pop { from { opacity: 0; transform: scale(0.97); } }

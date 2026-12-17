@@ -51,11 +51,12 @@
     overflow-y: auto;
     padding: 12px 8px 8px;
     border-radius: 12px;
-    background: var(--raised);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
     box-shadow: inset 0 0 0 1px var(--pill-line), 0 2px 6px #0000001a, 0 16px 40px #00000033;
   }
   :global([data-theme="dark"]) .pop {
-    background: #1A1A1D;
     box-shadow: inset 0 0 0 1px var(--pill-line), 0 16px 40px #000000b3;
   }
   /* Shared parts of the list's popovers. */

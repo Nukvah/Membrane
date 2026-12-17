@@ -157,7 +157,9 @@
     margin: 0;
     padding: 8px 14px;
     border-radius: 8px;
-    background: var(--raised);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
     color: var(--notice-ink);
     box-shadow: 0 4px 14px var(--shadow);
   }

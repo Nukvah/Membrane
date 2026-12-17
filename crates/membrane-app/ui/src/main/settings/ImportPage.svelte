@@ -345,7 +345,7 @@
   .pill.acc:hover:not(:disabled) { background: var(--accent-hover); }
   .pill:disabled { opacity: 0.5; }
   .scrim { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 40%, transparent); }
-  .busy { width: 440px; padding: 20px 22px 18px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--pill-line), 0 16px 40px #00000033; }
+  .busy { width: 440px; padding: 20px 22px 18px; border-radius: 12px; background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5); box-shadow: inset 0 0 0 1px var(--pill-line), 0 16px 40px #00000033; }
   .bh { display: flex; align-items: center; gap: 12px; }
   .bh div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .bh b { font-size: 15px; font-weight: 500; }

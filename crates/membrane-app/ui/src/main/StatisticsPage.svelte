@@ -450,7 +450,9 @@
     min-width: 170px;
     padding: 9px 12px 10px;
     border-radius: 10px;
-    background: var(--raised);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
     box-shadow: inset 0 0 0 1px var(--pill-line), var(--pill-shadow);
     font-size: 12.5px;
     white-space: nowrap;

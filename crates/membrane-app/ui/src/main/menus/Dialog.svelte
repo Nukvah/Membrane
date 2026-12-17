@@ -91,12 +91,13 @@
     overflow: auto;
     border-radius: 14px;
     outline: none;
-    background: var(--raised);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
     box-shadow: inset 0 0 0 1px var(--pill-line), 0 24px 60px #00000040;
     animation: pop 0.14s ease-out;
   }
   :global([data-theme="dark"]) .dlg {
-    background: #1A1A1D;
     box-shadow: inset 0 0 0 1px var(--pill-line), 0 24px 60px #000000c0;
   }
   @keyframes pop { from { opacity: 0; transform: scale(0.97); } }
