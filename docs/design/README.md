@@ -9,7 +9,7 @@ it first (with `source/`) and get it approved.
 | Screen | Mockups |
 |---|---|
 | Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` |
-| Swarm page | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html); proposed Dec 2026: map docked under the Peers list, black sky, slow orbit, in [`source/peers-swarm/prototype.html`](source/peers-swarm/prototype.html) |
+| Swarm page | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html); since Dec 2026 docked under the Peers list with a black sky and slow orbit: [`source/peers-swarm/prototype.html`](source/peers-swarm/prototype.html) (approved and built) |
 | Trackers page | clickable source in [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html) |
 | Add torrent | floating window in [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html) (approved and built Dec 2026; the `add-torrent*` mockups are the old dialog) |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
@@ -83,25 +83,32 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   square fills green in proportion to how many of its pieces you have; a square with a piece
   arriving now is blue and breathes (still under reduced motion). It updates live. Hover lifts
   the card and shows an "All pieces →" pill; click opens the Piece map page. The speed chart is
-  as tall as the card. The Swarm map opens from the Peers page only.
+  as tall as the card. The Swarm map lives on the Peers page only.
   Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
-- **Swarm page** (approved Dec 2026,
-  [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html)): opens from the Swarm
-  map pill on the Peers page and replaces the main area
-  like Peers (round Back pill, "Swarm" over the torrent's name, Orbit / From above, and a Live
-  pill that pauses the motion). The live swarm as a 3D star map drawn on a canvas over the plain
-  window background: you are the sun in the middle, each connected peer a star. Distance is
+- **Swarm map** (approved Dec 2026,
+  [`source/peers-swarm/prototype.html`](source/peers-swarm/prototype.html); first drawn as a page
+  of its own in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html)): a dock
+  232 px tall at the bottom of the Peers page, under the list. Its header, over a fade, has a
+  globe icon, "Swarm map", peers and seeds, the total ↓ and ↑ speeds, a chevron that folds the
+  dock to a 40 px strip (remembered in settings) and an Expand pill; a double-click on empty
+  sky expands too. Expand grows the dock over the page into the full view: round Back pill,
+  "Swarm" over the torrent's name, Orbit / From above, and a Live pill that pauses the motion;
+  Back or Esc folds it down again. The sky is pitch black (#000, so OLED pixels stay off) in
+  both themes, and everything on it uses the dark tokens. The live swarm is a 3D star map:
+  you are the sun in the middle, each connected peer a star. Distance is
   response time, the time a request asked while nothing else waits on the peer takes to come
-  back (log scale, faint rings at 10, 50, 150 and 500 ms; peers not timed yet sit just outside
-  the last ring); size is how much data it moves; seeds are green, other peers white with a
-  green ring for how much they have; idle peers are dimmer. Peers of one country sit in one
-  sector, joined by faint constellation lines. Blue light flows in along a line for download,
-  green flows out for upload. New peers arrive with a flare, leaving ones fade. The camera never
-  moves by itself: drag with the mouse to turn the map, scroll to zoom. Hover shows a card
-  (address, client, has, speeds, response, found via); click selects, and the bottom bar shows
-  the peer with Show in Peers. Under reduced motion nothing flows or twinkles.
+  back (log scale, faint rings at 10, 50, 150 and 500 ms, labelled in the full view; peers not
+  timed yet sit just outside the last ring); size is how much data it moves; seeds are green,
+  other peers white with a green ring for how much they have; idle peers are dimmer. Peers of
+  one country sit in one sector, joined by faint constellation lines. Blue light flows in along
+  a line for download, green flows out for upload. New peers arrive with a flare, leaving ones
+  fade. The camera orbits slowly, one turn in about 150 s; dragging turns the map by hand and
+  the orbit carries on from there; the wheel zooms in the full view. Hover shows a card
+  (address, client, has, speeds, response, found via). Map and table are linked: hovering a
+  row lights its star and the other way round, and a click on either picks the peer (the full
+  view's bottom bar shows it with Show in Peers). Under reduced motion nothing moves by itself.
 - **Statistics page** (approved Dec 2026,
   [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html)): opens from
   the sidebar and replaces the main area, content in Info's centred 880 px column. Glass top bar:

@@ -317,6 +317,8 @@ pub struct AppOptions {
     pub inspector_width: f32,
     /// How far back the Info page's speed chart goes, in seconds (60, 300 or 900).
     pub speed_span: u32,
+    /// Peers page: the swarm map dock folded down to its header strip.
+    pub swarm_folded: bool,
 }
 
 impl Default for AppOptions {
@@ -330,6 +332,7 @@ impl Default for AppOptions {
             short_file_names: true,
             inspector_width: 400.0,
             speed_span: 60,
+            swarm_folded: false,
         }
     }
 }
