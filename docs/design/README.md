@@ -16,7 +16,7 @@ it first (with `source/`) and get it approved.
 | Create torrent | `create-torrent`, `create-torrent-empty` |
 | Settings | `settings-speed` (+ `-full`, `-1280x720`), `settings-general` (+ `-full`), `settings-about` |
 | Settings › Import | `settings-import` (+ `-full`, `-1280x720`), `settings-import-transmission`, `settings-import-done` (light only for now) |
-| Statistics | `statistics`, `statistics-scrolled`, `statistics-new`, `statistics-1280x720` |
+| Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (approved Dec 2026; the old `statistics*` mockups predate the main window style) |
 | Updater | [`updater/`](updater/README.md): sidebar card, What's new, updating, Settings › About › Updates (light only for now) |
 | Welcome | [`welcome/`](welcome/README.md): first start, quick settings, import offer, Skip; empty list |
 
@@ -44,7 +44,8 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   seeding and done ones. No column headers.
 - **Bars** are flat colours, no gradients. Downloading bars shimmer: a soft light sweeps along
   the fill every ~2 s, each row offset so they don't pulse together; off under reduced motion.
-  Queued is a dashed empty track.
+  Queued is an empty track of faint diagonal stripes (like the Statistics pace) that drift
+  slowly to the right; still under reduced motion.
 - **Bottom bar** 56 px, shown while a torrent is selected: its name and percentage, then pill
   buttons Files, Peers, Trackers and Info (each with its count; each opens its own page), then
   round pause, open folder and remove.
@@ -102,6 +103,24 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   moves by itself: drag with the mouse to turn the map, scroll to zoom. Hover shows a card
   (address, client, has, speeds, response, found via); click selects, and the bottom bar shows
   the peer with Show in Peers. Under reduced motion nothing flows or twinkles.
+- **Statistics page** (approved Dec 2026,
+  [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html)): opens from
+  the sidebar and replaces the main area, content in Info's centred 880 px column. Glass top bar:
+  "Statistics" with "since 1 June 2026" faint, then a This month pill with a return icon (only
+  while another month shows) and a month switcher pill (‹ calendar icon December 2026 ›). Every
+  section heading has a small faint icon, and the settings links a gear. Top, like Info's hero: the month's total
+  at 40 px light, "of 2 TB data cap", and on the right ↓ downloaded, ↑ uploaded and the ratio.
+  Under it the cap bar, 8 px: downloaded blue, uploaded green, and for the current month a
+  striped stretch to where today's pace ends; legend, "Resets in 15 days" and Data cap settings.
+  Without a cap: "moved this month", the pace as a line, and Set one in Settings. Then Day by
+  day: one stacked bar a day (download under upload, the way the cap counts), faint gridlines
+  with sizes on the left, a dot for days still to come, today's bar shimmering; hover shows the
+  day's numbers. Then By month (12 months / All): the same stacked bars, the cap as a dashed
+  line, months before counting began hatched "Not counted yet"; the shown month's name is
+  underlined and clicking a bar shows that month. Before a month has ended it is an empty note.
+  Then All time (label and value, like Info's Details) and Shared the most: 36 px rows with Name,
+  Size, Uploaded, Ratio (click a column to sort), a green 2 px line for the share of the top one;
+  a click opens that torrent's Info.
 - **Trackers page** (approved Dec 2026,
   [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html)) replaces the main
   area like Peers (round Back pill, "Trackers" over the torrent's name, Announce now and Add

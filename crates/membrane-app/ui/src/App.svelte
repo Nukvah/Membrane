@@ -1,7 +1,7 @@
 <script lang="ts">
   // The main window: the sidebar on the left, and on the right either the torrent list or a
-  // page for the selected torrent (Files, Peers, Swarm, Trackers, Info and its Piece map for now).
-  // Settings and Statistics come with the next steps of the move to Tauri.
+  // page for the selected torrent (Files, Peers, Swarm, Trackers, Info and its Piece map), or
+  // Statistics. Settings comes with the next step of the move to Tauri.
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "./view.svelte";
   import { followTheme } from "./lib/theme.svelte";
@@ -11,6 +11,7 @@
   import FilesPage from "./main/FilesPage.svelte";
   import PeersPage from "./main/PeersPage.svelte";
   import SwarmPage from "./main/SwarmPage.svelte";
+  import StatisticsPage from "./main/StatisticsPage.svelte";
   import TrackersPage from "./main/TrackersPage.svelte";
   import InfoPage from "./main/InfoPage.svelte";
   import PieceMapPage from "./main/PieceMapPage.svelte";
@@ -44,9 +45,22 @@
     call("DetailData.tab-changed", tabs[p]);
   }
 
+  // Set while Statistics waits for the torrent it opened to show up as selected.
+  let waiting = $state(false);
+
+  /** From Statistics: select that torrent alone and show its Info. */
+  function openInfo(id: number) {
+    waiting = true;
+    setTimeout(() => (waiting = false), 1500);
+    call("row-pressed", id, false, false);
+    home();
+    open("info");
+  }
+
   // A page belongs to one torrent: back to the list once nothing is selected.
   $effect(() => {
-    if (page !== "list" && !selected) page = "list";
+    if (selected) waiting = false;
+    else if (page !== "list" && !waiting) page = "list";
   });
 
   onMount(async () => {
@@ -60,8 +74,10 @@
 <Sidebar />
 
 <div class="main">
-  {#if other !== 0}
-    {@render later(other === 1 ? "Settings" : "Statistics", home)}
+  {#if other === 3}
+    <StatisticsPage onopen={openInfo} />
+  {:else if other !== 0}
+    {@render later("Settings", home)}
   {:else if page === "files"}
     <FilesPage title={selected?.name ?? ""} onback={() => open("list")} />
   {:else if page === "peers"}
