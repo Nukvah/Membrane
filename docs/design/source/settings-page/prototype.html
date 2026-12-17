@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Settings</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Roboto Mono";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/RobotoMono-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-on:#E4E4E7;--field:#F1F1F3;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--warn:#C2570C;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-track:#ECECEF;--toggle-off:#D4D4D8;--tile:#DCE6FB;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;
+  --glass:#F4F4F5B8;--card:#FFFFFF;--warn-bg:#FFF4EC;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-on:#1F1F23;--field:#1E1E21;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--warn:#F08A4B;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-track:#26262A;--toggle-off:#3A3A40;--tile:#1E2C4C;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;
+  --glass:#0B0B0CB3;--card:#1A1A1D;--warn-bg:#2A1A10;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit;background:none;border:0;padding:0}
+button{cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+/* prototype controls (not part of the app) */
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:680px;text-align:center;line-height:1.5}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:var(--wh,760px);margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative}
+
+/* sidebar, as built */
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats>span:nth-child(odd){color:var(--ink-dim)}.stats>span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}.stats .w{color:var(--warn)}
+
+/* main area with the glass top bar */
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.scroll{position:absolute;inset:0;overflow:auto;padding-top:52px}
+.scroll::-webkit-scrollbar{width:10px}.scroll::-webkit-scrollbar-track{background:none;margin-top:52px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.top{position:absolute;left:0;right:0;top:0;height:52px;z-index:3;display:flex;align-items:center;gap:10px;padding:0 0 0 22px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4);border-bottom:1px solid var(--line)}
+.top h1{margin:0 8px 0 0;font:500 15px "Funnel Sans"}
+.sp{flex:1}
+.caps{display:flex;align-self:flex-start}.caps button{width:46px;height:36px;display:grid;place-items:center;color:var(--ink-dim)}.caps svg{width:14px;height:14px;stroke-width:1.5}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill svg{width:16px;height:16px}
+
+/* the settings pages: one pill, like the month switcher on Statistics */
+.pages{display:flex;align-items:center;height:34px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);padding:0 3px;gap:1px}
+.pages button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px 0 9px;border-radius:14px;color:var(--ink-dim);font-weight:400;white-space:nowrap}
+.pages button svg{width:15px;height:15px}
+.pages button:hover{color:var(--ink);background:var(--field)}
+.pages button.on{background:var(--tile);color:var(--accent);font-weight:500}
+
+/* page column: 720 px, groups like Statistics' sections */
+.page{max-width:784px;margin:0 auto;padding:22px 32px 40px}
+.sec{margin-top:34px}.sec:first-child{margin-top:4px}
+.sec h3{display:flex;align-items:center;gap:10px;margin:0;padding-bottom:10px;border-bottom:1px solid var(--line);font:500 14px "Funnel Sans"}
+.sec h3>svg{color:var(--ink-faint);width:16px;height:16px;margin-right:-2px}
+.sec h3 span.h{color:var(--ink-faint);font-weight:400;font-size:12.5px}
+.sec h3 .r{margin-left:auto;display:flex;gap:12px;align-items:center}
+.sec.off .row{opacity:.45;pointer-events:none}
+
+.row{display:flex;align-items:center;gap:16px;min-height:56px;padding:10px 0;border-bottom:1px solid var(--line-soft)}
+.row:last-child{border-bottom:0}
+.row .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row .t b{font-weight:500;font-size:13.5px}
+.row .t small{color:var(--ink-dim);font-size:12.5px}
+.row .c{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.row .t b .tag{display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-weight:400;font-size:12px;vertical-align:-4px}
+.d2{color:var(--bar-down)}.u2{color:var(--up)}
+.lead{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:none;background:var(--field)}
+.lead svg{width:16px;height:16px}
+
+/* controls, as in the gallery */
+.sw{position:relative;flex:none;width:36px;height:20px;border-radius:10px;background:var(--toggle-off);transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 0 2px #00000030;transition:transform .15s}
+.sw.on{background:var(--accent)}.sw.on::after{transform:translateX(16px)}
+.amt{display:inline-flex;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--surface);overflow:hidden;flex:none}
+.amt input{width:var(--w,52px);padding:0 10px;font-weight:400;outline:0}
+.amt .u{display:flex;align-items:center;gap:3px;padding:0 9px 0 10px;border-left:1px solid var(--line);color:var(--ink-dim)}
+.amt .u svg{width:12px;height:12px}
+.amt:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.choice{display:inline-flex;height:32px;padding:2px;border-radius:8px;background:var(--field)}
+.choice button{display:inline-flex;align-items:center;gap:6px;padding:0 11px 0 9px;border-radius:6px;color:var(--ink-dim);font-weight:400;border:1px solid transparent}
+.choice button svg{width:14px;height:14px}
+.choice button.on{background:var(--surface);color:var(--ink);font-weight:500;border-color:var(--line);box-shadow:0 1px 2px #0000000d}
+.slider{position:relative;width:220px;height:18px;flex:none;cursor:pointer}
+.slider::before{content:"";position:absolute;left:0;right:0;top:8px;height:2px;border-radius:1px;background:var(--bar-track)}
+.slider i{position:absolute;left:0;top:8px;height:2px;border-radius:1px;background:var(--tint)}
+.slider em{position:absolute;top:0;width:18px;height:18px;margin-left:-9px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px #0000001f,0 1px 3px #00000026}
+.days{display:flex;gap:5px}
+.days button{width:30px;height:30px;border-radius:8px;background:var(--field);color:var(--ink-dim);font-weight:400}
+.days button.on{background:var(--accent);color:#fff;font-weight:500}
+.to{color:var(--ink-faint)}
+.reset{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px 0 8px;border-radius:14px;color:var(--ink-faint);font-size:12.5px;font-weight:400}
+.reset:hover{background:var(--field);color:var(--ink)}
+.reset svg{width:14px;height:14px}
+.lnk{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-weight:400;font-size:12.5px}
+.lnk:hover{text-decoration:underline}
+.lnk svg{width:14px;height:14px}
+
+/* data cap summary, a small copy of the Statistics hero */
+.capsum{padding:14px 0 4px}
+.capsum .l1{display:flex;align-items:baseline;gap:10px}
+.capsum .big{font:300 26px/1 "Funnel Sans";letter-spacing:-.3px}
+.capsum .of{color:var(--ink-dim)}
+.capsum .r{margin-left:auto;color:var(--ink-faint);font-size:12.5px;display:flex;gap:10px;align-items:center}
+.capbar{display:flex;height:6px;border-radius:3px;background:var(--bar-track);overflow:hidden;margin-top:11px}
+.capbar i{height:100%}
+.capbar .dn{background:var(--bar-down)}.capbar .upp{background:var(--bar-done)}
+.capbar .pace{background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--ink-faint) 38%,transparent) 0 2px,transparent 2px 5px)}
+.capsum .note{display:flex;gap:16px;margin-top:8px;color:var(--ink-faint);font-size:12px;align-items:center}
+.capsum .note i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.banner{display:flex;align-items:center;gap:12px;margin:14px 0 6px;padding:11px 12px 11px 14px;border-radius:10px;background:var(--warn-bg);color:var(--ink)}
+.banner>svg{color:var(--warn)}
+.banner .t{flex:1}.banner .t b{font-weight:500;display:block}.banner .t small{color:var(--ink-dim);font-size:12.5px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 13px 0 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-weight:400;white-space:nowrap}
+.btn svg{width:15px;height:15px}
+.btn:hover{background:var(--field)}
+
+.foot{display:flex;align-items:center;gap:7px;justify-content:center;margin-top:30px;color:var(--ink-faint);font-size:12.5px}
+.foot svg{width:14px;height:14px;color:var(--up)}
+
+.later{height:100%;display:grid;place-items:center;text-align:center;color:var(--ink-dim)}
+.later svg{width:28px;height:28px;margin:0 auto 10px;color:var(--ink-faint)}
+.later small{display:block;color:var(--ink-faint);margin-top:4px}
+
+/* General: favourite folders, a list like Add torrent's */
+:root,[data-theme="light"]{--fav:#E11D48;--fav-fill:#FDE2E7;--bar-paused:#B8BAC0;--ok-bg:#E8F6EE;--row-hover:#F7F7F8}
+[data-theme="dark"]{--fav:#FB7185;--fav-fill:#4C1D2A;--bar-paused:#55555D;--ok-bg:#12261A;--row-hover:#161618}
+.sec h3 .fav{color:var(--fav)}.sec h3 .fav svg{fill:var(--fav-fill);color:var(--fav)}
+.folderbox{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border-radius:8px;background:var(--field);font-weight:400;max-width:300px}
+.folderbox span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fi{width:18px;height:18px;flex:none}
+.flist{margin:2px 0 8px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);overflow:hidden;padding:4px}
+.frow{display:flex;align-items:center;gap:10px;height:40px;padding:0 6px 0 12px;border-radius:7px}
+.frow:hover{background:var(--row-hover)}
+.frow .fn{width:120px;flex:none;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frow .fp{flex:1;min-width:0;color:var(--ink-faint);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frow .fb{display:block;width:64px;height:3px;border-radius:2px;background:var(--bar-track);overflow:hidden;flex:none}.frow .fb i{display:block;height:100%;background:var(--bar-paused)}
+.frow .ff{width:84px;text-align:right;color:var(--ink-faint);font-size:12.5px}
+.frow .def{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:11px;background:var(--tile);color:var(--accent);font-size:11.5px;font-weight:500;flex:none}
+.frow .def svg{width:12px;height:12px}
+.frow .slot{width:112px;display:flex;justify-content:flex-end;flex:none}
+.frow .mk{opacity:0;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px 0 7px;border-radius:13px;color:var(--ink-faint);font-size:12px;font-weight:400;flex:none}
+.frow:hover .mk{opacity:1}.frow .mk:hover{background:var(--field);color:var(--ink)}
+.frow .mk svg{width:13px;height:13px}
+.hrt{width:28px;height:28px;display:grid;place-items:center;border-radius:14px;color:var(--fav);flex:none}
+.hrt svg{fill:var(--fav);width:16px;height:16px;transition:transform .15s}.hrt:hover{background:var(--field)}.hrt:hover svg{transform:scale(1.12)}
+.frow.add{color:var(--accent);font-weight:400}.frow.add .pi{width:18px;display:grid;place-items:center}
+.frow.add small{color:var(--ink-faint);font-size:12.5px;margin-left:auto;padding-right:8px}
+.chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px 0 8px;border-radius:12px;font-size:12px;font-weight:500;white-space:nowrap}
+.chip svg{width:13px;height:13px}
+.chip.ok{background:var(--ok-bg);color:var(--up)}.chip.bad{background:var(--warn-bg);color:var(--warn)}
+.btn.acc{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}.btn.acc:hover{filter:brightness(1.08);background:var(--accent)}
+.themes{display:flex;gap:12px}
+.th{display:flex;flex-direction:column;align-items:center;gap:7px;font-weight:400;color:var(--ink-dim)}
+.th .pv{width:92px;height:58px;border-radius:8px;overflow:hidden;display:flex;border:1px solid var(--line);position:relative}
+.th.on{color:var(--ink);font-weight:500}.th.on .pv{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.pv .s{width:26px;padding:7px 4px;display:flex;flex-direction:column;gap:4px}.pv .s i{height:3px;border-radius:2px}
+.pv .m{flex:1;padding:8px 7px;display:flex;flex-direction:column;gap:6px}.pv .m i{height:3px;border-radius:2px;display:block}
+.pv .m i.b{height:4px}
+.th .lb{display:flex;align-items:center;gap:6px}.th .lb .radio{width:14px;height:14px;border-radius:7px;box-shadow:inset 0 0 0 1.5px var(--ink-faint)}
+.th.on .lb .radio{box-shadow:inset 0 0 0 4.5px var(--accent)}
+.restart{display:flex;align-items:center;gap:10px;margin:2px 0 6px;padding:9px 10px 9px 14px;border-radius:10px;background:var(--tile)}
+.restart>svg{color:var(--accent)}.restart .t{flex:1;font-weight:400}
+
+/* Remote */
+.modes{border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);padding:4px;margin:12px 0 4px}
+.mode{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border-radius:7px;text-align:left}
+.mode:hover{background:var(--row-hover)}.mode.on{background:color-mix(in srgb,var(--tile) 60%,transparent)}
+.mode .radio{width:16px;height:16px;border-radius:8px;box-shadow:inset 0 0 0 1.5px var(--ink-faint);flex:none}
+.mode.on .radio{box-shadow:inset 0 0 0 5px var(--accent)}
+.mode .tile{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--field);color:var(--ink-dim);flex:none}
+.mode.on .tile{background:var(--tile);color:var(--accent)}
+.mode .t{flex:1;display:flex;flex-direction:column;gap:2px}.mode .t b{font-weight:500;font-size:13.5px}.mode.on .t b{color:var(--accent)}
+.mode .t small{color:var(--ink-dim);font-size:12.5px}
+.mode .badge{font-size:11.5px;color:var(--ink-faint);background:var(--field);padding:3px 8px;border-radius:10px}
+.addr{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border-radius:8px;background:var(--field);font-weight:400;user-select:all}
+.addr svg{width:15px;height:15px;color:var(--accent)}
+.ibtn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ink-dim);border:1px solid var(--line)}
+.ibtn:hover{background:var(--field);color:var(--ink)}.ibtn svg{width:15px;height:15px}
+.chip.idle{background:var(--field);color:var(--ink-dim)}
+.code{display:inline-flex;align-items:center;height:40px;padding:0 16px;border-radius:9px;background:var(--tile);font:400 21px "Roboto Mono",monospace;letter-spacing:3px;color:var(--ink)}
+.peer{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--line-soft)}
+.peer:last-child{border-bottom:0}
+.peer .tile{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--field);color:var(--ink-dim);flex:none}
+.peer .tile svg{width:16px;height:16px}
+.peer .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.peer .t b{font-weight:500}.peer .t small{color:var(--ink-dim);font-size:12.5px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:4px;margin-right:6px;vertical-align:1px}
+.field{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);width:var(--w,160px)}
+.field svg{width:15px;height:15px;color:var(--ink-faint)}.field input{flex:1;min-width:0;outline:0;font-weight:400}.field input::placeholder{color:var(--ink-faint);font-weight:300}
+.gnote{display:flex;gap:8px;align-items:flex-start;margin-top:10px;color:var(--ink-faint);font-size:12.5px;line-height:1.45}.gnote svg{width:15px;height:15px;flex:none;margin-top:1px}
+.btn.del:hover{color:#DC2626;border-color:color-mix(in srgb,#DC2626 40%,var(--line))}
+
+/* Import: 860 px column, Files-page rows, glass bottom bar */
+.page.wide{max-width:924px;padding-bottom:90px}
+.intro{color:var(--ink-dim);line-height:1.5;margin:4px 0 14px}
+.srcs{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.src{display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);text-align:left;position:relative}
+.src:hover{background:var(--row-hover)}
+.src.on{box-shadow:inset 0 0 0 1.5px var(--accent);background:color-mix(in srgb,var(--tile) 45%,transparent)}
+.src .lt{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:var(--field);font-weight:500;color:var(--ink-dim);flex:none}
+.src.on .lt{background:var(--tile);color:var(--accent)}
+.src .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}.src .t b{font-weight:500;font-size:13.5px}
+.src .t small{color:var(--ink-dim);font-size:12.5px}.src .t small.p{display:flex;align-items:center;gap:6px;color:var(--ink-faint)}.src .t small.p svg{width:13px;height:13px}
+.src .radio{width:16px;height:16px;border-radius:8px;box-shadow:inset 0 0 0 1.5px var(--ink-faint);flex:none;margin-top:2px}
+.src.on .radio{box-shadow:inset 0 0 0 5px var(--accent)}
+.other{display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--ink-faint);font-size:12.5px}.other>svg{width:14px;height:14px}
+.warnbar{display:flex;align-items:center;gap:10px;margin-top:16px;padding:10px 10px 10px 14px;border-radius:10px;background:var(--warn-bg)}
+.warnbar>svg{color:var(--warn)}.warnbar .t{flex:1;font-weight:400}.warnbar b{font-weight:500;color:var(--warn)}
+.warnbar code{font:400 12px "Roboto Mono",monospace;padding:3px 7px;border-radius:5px;background:var(--surface);border:1px solid var(--line);margin-left:4px}
+.filt{display:flex;align-items:center;gap:6px;margin:12px 0 6px}
+.filt .tabs{display:flex;gap:2px}
+.filt .tabs button{height:28px;padding:0 11px;border-radius:14px;color:var(--ink-faint);font-size:12.5px;font-weight:400;display:inline-flex;align-items:center;gap:6px}
+.filt .tabs button b{font-weight:500;color:var(--ink-dim)}
+.filt .tabs button.on{background:var(--field);color:var(--ink);font-weight:500}.filt .tabs button.on b{color:var(--ink)}
+.filt .search{margin-left:auto;display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:15px;background:var(--field);color:var(--ink-faint);width:220px;font-size:12.5px}
+.filt .search svg{width:14px;height:14px}
+.ihead,.irow{display:grid;grid-template-columns:22px 22px minmax(0,1fr) 76px 150px;align-items:center;gap:10px}
+.ihead{height:30px;color:var(--ink-faint);font-size:12px;border-bottom:1px solid var(--line)}
+.ihead span:nth-child(4){text-align:right}
+.irow{position:relative;height:44px;padding:0 0 2px}
+.irow:hover{background:var(--row-hover)}
+.irow.skip{opacity:.5}
+.irow .nm{min-width:0;display:flex;flex-direction:column;gap:1px}
+.irow .nm b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.irow .nm small{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.irow .sz{text-align:right;color:var(--ink-faint);font-size:12.5px}
+.irow .stt{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-dim)}.irow .stt em{font-style:normal;margin-left:auto;color:var(--ink-faint)}
+.irow .stt svg{width:13px;height:13px}
+.irow .ln{position:absolute;left:54px;right:0;bottom:0;height:2px;background:var(--line-soft)}.irow .ln i{position:absolute;inset:0 auto 0 0}
+.cb{width:16px;height:16px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--ink-faint);display:grid;place-items:center;color:#fff}
+.cb.on{background:var(--accent);box-shadow:none}.cb svg{width:12px;height:12px;stroke-width:2.6}
+.more{display:flex;justify-content:center;padding:10px 0 0}
+.collapse{display:flex;align-items:center;gap:10px;width:100%;padding:12px 0;border-top:1px solid var(--line);margin-top:34px;font-weight:500;font-size:13.5px}
+.collapse>svg:first-child{color:var(--ink-faint);width:16px;height:16px}.collapse .h{color:var(--ink-faint);font-weight:400;font-size:12.5px}.collapse>svg:last-child{margin-left:auto;color:var(--ink-faint);width:16px;height:16px}
+.bbar{position:absolute;left:0;right:0;bottom:0;height:56px;z-index:3;display:flex;align-items:center;gap:10px;padding:0 22px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.4);border-top:1px solid var(--line)}
+.bbar .sum{flex:1;color:var(--ink-dim)}.bbar .sum b{color:var(--ink);font-weight:500}
+.tbtn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px 0 11px;border-radius:17px;font-weight:400;color:var(--ink-dim)}.tbtn:hover{background:var(--field);color:var(--ink)}.tbtn svg{width:16px;height:16px}
+.pill.acc{background:var(--accent);color:#fff;box-shadow:0 1px 2px #0000001a,0 4px 16px color-mix(in srgb,var(--accent) 35%,transparent)}
+.donehead{display:flex;align-items:center;gap:14px;margin-top:22px;padding:16px;border-radius:10px;background:var(--ok-bg)}
+.donehead .ok{width:38px;height:38px;border-radius:19px;display:grid;place-items:center;background:var(--up);color:#fff;flex:none}.donehead .ok svg{stroke-width:2.4}
+.donehead .t{flex:1}.donehead .t b{font-weight:500;font-size:14px;display:block}.donehead .t small{color:var(--ink-dim);font-size:12.5px}
+.nums{display:grid;grid-template-columns:repeat(4,1fr);margin-top:14px;border-bottom:1px solid var(--line-soft)}
+.nums div{padding:10px 0 14px}.nums b{display:block;font:300 28px/1.1 "Funnel Sans"}.nums small{color:var(--ink-dim);font-size:12.5px}
+
+/* About */
+.abouthero{display:flex;align-items:center;gap:18px;padding:6px 0 4px}
+.abouthero img{width:72px;height:72px;border-radius:16px;flex:none;box-shadow:0 2px 10px #0000001f}
+.abouthero .t{flex:1;display:flex;flex-direction:column;gap:3px}
+.abouthero .t b{font:400 26px/1.15 "Funnel Sans";letter-spacing:-.3px}
+.abouthero .t span{color:var(--ink-dim)}.abouthero .t small{color:var(--ink-faint);font-size:12.5px}
+.abouthero .r{display:flex;flex-direction:column;align-items:stretch;gap:8px}
+.btn.kofi svg{color:var(--fav);fill:var(--fav)}.btn.kofi:hover{border-color:color-mix(in srgb,var(--fav) 45%,var(--line))}
+.upd{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 14px;margin:12px 0 4px;border-radius:10px;background:var(--field)}
+.upd.ready{background:var(--tile)}
+.upd .ok{width:32px;height:32px;border-radius:16px;display:grid;place-items:center;background:var(--up);color:#fff;flex:none}.upd .ok svg{stroke-width:2.4;width:16px;height:16px}
+.upd .ok.new{background:var(--accent)}
+.upd .t{flex:1;display:flex;flex-direction:column;gap:2px}.upd .t b{font-weight:500;font-size:13.5px}.upd .t small{color:var(--ink-dim);font-size:12.5px}
+.upd .lnk{font-size:12.5px}
+.lic{color:var(--ink-faint);font-size:12px;padding:2px 8px;border-radius:9px;background:var(--field);margin-left:8px;font-weight:400}
+
+/* Quick speed limits: a popover from the sidebar's Download / Upload */
+.stats .sbtn{display:contents}
+.stats .hits{grid-column:1/3;display:flex;flex-direction:column;gap:7px;margin:-5px -8px;padding:5px 8px;border-radius:7px;cursor:pointer}
+.stats .hits:hover,.stats .hits.open{background:var(--side-on)}
+.stats .hit{display:grid;grid-template-columns:1fr auto;align-items:center}
+.stats .hit>span:first-child{color:var(--ink-dim);display:flex;align-items:center;gap:5px}
+.stats .hit>span:last-child{text-align:right;font-weight:400;white-space:nowrap;display:flex;align-items:baseline;justify-content:flex-end}
+.stats .hit span.d{color:var(--bar-down)}.stats .hit span.u{color:var(--up)}
+.stats .hit .lim{color:var(--ink-faint);margin-left:2px;display:inline-flex;align-items:center;gap:2px}
+.stats .hit .lim svg{width:11px;height:11px}
+.list{padding:0 0 20px}
+.lrow{padding:10px 24px 12px;border-bottom:1px solid var(--line-soft)}
+.lrow .l1{display:flex;gap:10px;font-size:13px}.lrow .l1 b{font-weight:400;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lrow .l1 span{color:var(--ink-faint)}.lrow .l1 em{font-style:normal;width:36px;text-align:right}
+.lrow .bar{height:6px;border-radius:3px;background:var(--bar-track);margin-top:8px;overflow:hidden}.lrow .bar i{display:block;height:100%}
+.lhead{padding:16px 24px 6px;color:var(--ink-faint);font-size:12px}
+.pop{position:absolute;z-index:6;left:216px;bottom:96px;width:372px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 1px var(--pill-line),0 2px 6px #0000001a,0 16px 40px #00000033;padding:14px 16px 10px}
+[data-theme="dark"] .pop{box-shadow:inset 0 0 0 1px var(--pill-line),0 16px 40px #000000b3}
+.pop .ph{display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px;margin-bottom:4px}
+.pop .ph svg{color:var(--ink-faint);width:16px;height:16px}
+.pop .ph small{margin-left:auto;color:var(--ink-faint);font-weight:400;font-size:12px}
+.qrow{padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.qrow .l{display:flex;align-items:center;gap:10px}
+.qrow .l b{font-weight:500;flex:1}.qrow .l b small{display:block;font-weight:300;color:var(--ink-faint);font-size:12px;margin-top:1px}
+.qrow .ctl{display:flex;align-items:center;gap:10px;margin-top:10px;padding-left:38px}
+.qrow .ctl .slider{width:auto;flex:1}
+.qrow.off .ctl{opacity:.4;pointer-events:none}
+.sched{display:flex;align-items:center;gap:8px;margin:10px 0 2px;padding:8px 10px;border-radius:8px;background:var(--tile);font-size:12.5px}
+.sched svg{color:var(--accent);width:15px;height:15px}.sched span{flex:1}
+.pop .pf{display:flex;align-items:center;gap:8px;padding-top:10px}
+.pop .pf .lnk{font-size:12.5px}
+.pop .pf .tbtn{margin-left:auto;height:30px;font-size:12.5px}
+
+/* Free space popover */
+.stats .hit1{grid-column:1/3;display:grid;grid-template-columns:1fr auto;margin:-3px -8px;padding:3px 8px;border-radius:7px;cursor:pointer}
+.stats .hit1:hover,.stats .hit1.open{background:var(--side-on)}
+.stats .hit1>span:first-child{color:var(--ink-dim)}.stats .hit1>span:last-child{text-align:right;font-weight:400}
+.pop.space{width:420px;bottom:74px}
+.drv{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:10px;row-gap:6px;padding:9px 0;border-bottom:1px solid var(--line-soft)}
+.drv .dn{font-weight:500}.drv .dn small{font-weight:300;color:var(--ink-faint);font-size:12px;margin-left:6px}
+.drv .fr{font-size:12.5px;color:var(--ink-dim)}.drv .fr b{font-weight:500;color:var(--ink)}
+.drv .db{grid-column:1/3;display:flex;height:6px;border-radius:3px;background:var(--bar-track);overflow:hidden}
+.drv .db i{height:100%}.drv .db .ot{background:var(--bar-paused)}.drv .db .mb{background:var(--accent)}
+.drv.low .fr b{color:var(--warn)}.drv.low .db .mb{background:var(--warn)}
+.pop .key{display:flex;gap:14px;color:var(--ink-faint);font-size:12px;padding:8px 0 2px}.pop .key i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.pop .sub{display:flex;align-items:center;gap:8px;font-weight:500;margin:14px 0 4px}.pop .sub svg{color:var(--ink-faint);width:15px;height:15px}.pop .sub small{margin-left:auto;color:var(--ink-faint);font-weight:400;font-size:12px}
+.big{position:relative;display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:10px;height:40px;margin:0 -8px;padding:0 8px;border-radius:7px}
+.big:hover{background:var(--row-hover)}
+.big .nm{min-width:0;display:flex;flex-direction:column}.big .nm b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.big .nm small{color:var(--ink-faint);font-size:11.5px}
+.big .sz{font-weight:500;font-size:12.5px;text-align:right;min-width:56px}
+.big .acts{display:none;gap:2px}.big:hover .acts{display:flex}.big:hover .sz{display:none}
+.big .acts button{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--ink-dim)}.big .acts button:hover{background:var(--field);color:var(--ink)}.big .acts button.del:hover{color:#DC2626}
+.big .acts svg{width:15px;height:15px}
+.big .ln{position:absolute;left:38px;right:8px;bottom:2px;height:2px;border-radius:1px;background:var(--line-soft)}.big .ln i{display:block;height:100%;border-radius:1px;background:var(--accent);opacity:.55}
+.big.hov{background:var(--row-hover)}.big.hov .acts{display:flex}.big.hov .sz{display:none}
+.lowbar{display:flex;align-items:center;gap:8px;margin:8px 0 2px;padding:8px 10px;border-radius:8px;background:var(--warn-bg);font-size:12.5px}.lowbar svg{color:var(--warn);width:15px;height:15px}
+</style></head><body>
+<div class="picker">
+  <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+  <div class="seg" id="pg"><button data-pg="speed" class="on">Speed &amp; data</button><button data-pg="general">General</button><button data-pg="remote">Remote</button><button data-pg="import">Import</button><button data-pg="about">About</button><button data-pg="quick">Quick speed limits</button><button data-pg="space">Free space</button></div>
+  <div class="seg" id="st"></div>
+  <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+<div class="win" id="win"></div>
+<script>
+// Paths from crates/membrane-app/ui/src/lib/icons.ts (clock and undo come with the Statistics page, PR 155; edit with Trackers, PR 154; heart with Add torrent, PR 156).
+const P={
+ check:"M5.5 12.5l4.5 4.5 8.5-9.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",
+ list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+ dnl:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upl:"M12 19V5M6.5 10.5L12 5l5.5 5.5",
+ pause:"M8.5 5.5v13M15.5 5.5v13",play:"M8 5.5v13l10.5-6.5z",
+ chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",
+ gear:"M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+ bolt:"M13 2.5L4.5 13.5H12l-1 8 8.5-11H12z",
+ monitor:"M3.5 5h17v11.5h-17zM8.5 20h7M12 16.5V20",
+ download:"M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3",
+ info:"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01",
+ search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",
+ alert:"M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z",
+ people:"M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2c2.1.7 3.5 2.9 3.5 5.8",
+ clock:"M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4.5l3 2",
+ undo:"M9 7.5L4.5 12 9 16.5M4.5 12H15a4.5 4.5 0 0 0 0-9h-2",
+ folder:"M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
+ heart:"M12 19.5s-7.5-4.4-7.5-10a4.2 4.2 0 0 1 7.5-2.6a4.2 4.2 0 0 1 7.5 2.6c0 5.6-7.5 10-7.5 10z",
+ plus:"M12 5v14M5 12h14",open:"M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10",globe:"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9",
+ upload:"M12 15V4.5M7.5 9L12 4.5 16.5 9M4.5 14.5v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4",trash:"M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7",
+ lock:"M6.5 11h11v9h-11zM9 11V8a3 3 0 0 1 6 0v3",shield:"M12 3.5l7 2.8v5.2c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6.3z",moon:"M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z",
+ refresh:"M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4",link:"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",dash:"M7 12h10",
+ copy:"M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9",file:"M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5",edit:"M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4",arrr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5",
+ sort:"M4 7h11M4 12h8M4 17h5M17.5 5v14M14.5 16l3 3 3-3",
+ chd:"M6 9.5l6 6 6-6",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5"};
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+
+const FAV=[{n:"Downloads",p:"D:\\Downloads",free:212,disk:931,def:1},{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212,disk:931},{n:"OS images",p:"D:\\Downloads\\OS images",free:212,disk:931},{n:"Audio",p:"E:\\Media\\Audio",free:18,disk:465},{n:"Video",p:"F:\\Video",free:1210,disk:3726}];
+const FOLDER=`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`;
+const tb=g=>g>=1000?(g/1000).toFixed(2)+" TB":g+" GB";
+const S={t:"light",s:"on",g:"ok",sp:"ok",q:"dl",qd:true,qu:true,qdV:25,quV:5,ab:"fresh",upCheck:true,upWhen:0,im:"found",prog:0,kPaused:true,kTags:true,kFav:false,kLim:true,kSkip:true,kMiss:false,r:"linked",allow:true,localOnly:true,fav:FAV.map(f=>({...f})),sep:false,startNow:true,prealloc:false,upnp:true,disc:true,enc:1,then:0,login:false,tray:true,notify:true,theme:2,size:0,h:760,page:"speed",
+ cap:true,capV:"2",capU:"TB",act:0,countUp:true,
+ dOn:true,dV:25,uOn:true,uV:5,
+ sch:true,days:[1,1,1,1,1,0,0],
+ peers:100,total:500,active:5};
+const WHAT={
+ on:"<b>Speed &amp; data, data cap on.</b> The first Settings page. The cap's use this month sits at the top in the same colours as Statistics (striped = where the month is heading); the full charts stay on Statistics, one click away. Every action has an icon from the app's set.",
+ hit:"<b>Cap reached.</b> The month has used the whole cap, so Membrane paused everything. A banner says so here, with Resume anyway (for the rest of the month), and the Cap row right under it to raise the cap; the sidebar's This month turns orange.",
+ off:"<b>No data cap.</b> The switch in the heading turns the cap off: the summary and its rows fold away, leaving one line that says nothing is counted against a cap."};
+const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],space:[["ok","Plenty of space"],["low","A drive almost full"]],quick:[["dl","Limits on"],["sch","During scheduled hours"],["none","No limits yet"]],about:[["fresh","Up to date"],["ready","Update ready"]],import:[["found","Ready to import"],["tr","Second app, a warning"],["done","Imported"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
+Object.assign(WHAT,{
+ ok:"<b>Free space.</b> Clicking Free space in the sidebar opens a popover like the speed one: each drive Membrane saves to, with free space and a bar (blue = Membrane's torrents, grey = everything else), then the biggest torrents by size on disk. Hover a torrent for Show in folder and Remove; click it to open its Info. Show all sorts the list by size.",
+ low:"<b>A drive almost full.</b> When a drive with downloads still to come runs low, the sidebar's Free space turns orange, the drive's bar and number turn orange, and a note says how much the unfinished torrents still need.",
+ dl:"<b>Quick speed limits.</b> Clicking Download or Upload at the foot of the sidebar no longer opens Settings: a small popover opens beside it, over the list. Download and Upload are one block in the sidebar, highlighted together while it is open. Both limits, each with its switch, a slider and the amount; the speed now in the row's colour. All speed settings opens Settings › Speed & data. Esc or a click outside closes it; changes apply at once.",
+ sch:"<b>During scheduled hours.</b> While scheduled limits are on, the popover says so and shows those limits; Use normal limits until 18:00 sets them aside for today.",
+ none:"<b>No limits yet.</b> Both switches off; turning one on starts at the last limit used. The sidebar shows no limit tag.",
+ fresh:"<b>About, up to date.</b> The app icon, name and version at the top with Source code and, under it, Support on Ko-fi (with the heart); Updates says when Membrane last checked, with Check now; then what Membrane is built with and where its files are.",
+ ready:"<b>Update ready.</b> The same as the sidebar card: the new version is downloaded and checked, What's new opens the dialog, Restart to update installs it in a few seconds.",
+ found:"<b>Import, ready.</b> Bring torrents over from another app. Pick the app (or Choose a folder for a portable install), look through what was found in Files-page rows (the line under a row is its progress there), choose how to bring them over, then Import in the glass bar under the page. Import's column is wider than the other pages, as before.",
+ tr:"<b>The second app, with a warning.</b> Transmission found in two places, each with a checkbox. Its service is running, so a warning gives the command to stop it with Copy and Check again; Import waits until it is stopped.",
+ done:"<b>Imported.</b> What happened, in four numbers, with Go to torrents. Rechecking shows the ones whose sizes didn't match; Skipped lists the rest with Import these too. The bottom bar goes away.",
+ solo:"<b>Remote, standalone.</b> How Membrane runs, as three choices with an icon each. Standalone is the default: nothing listens, nothing else shows.",
+ linked:"<b>Linked.</b> Pair with Membrane on another computer. This computer: its name, and whether paired Membranes may control it (address with an On chip and Copy, port, Show pairing code, the ones paired to it with Remove). Membranes you control: each with a dot for whether it answers, Open (shows its torrents) and Remove, then Pair with an address and a code.",
+ code:"<b>Linked, pairing.</b> Show pairing code turned into the code, big and spaced, with how long it lasts and Cancel. It is typed into Pair on the other computer and approved here once.",
+ web:"<b>Web interface.</b> A page any browser on your network can open. Address with an On chip, Copy and Open in browser; port; password (Change once set); only from this network. The note says the page is not encrypted.",
+ ok:"<b>General.</b> Downloads, favourite folders, network, seeding, the app and its look. Favourite folders are the same list as in Add torrent, with the same filled hearts: click a heart to drop a folder, hover a row to make it the default. Theme is three small previews instead of words.",
+ attn:"<b>Needs a look.</b> What it looks like when something wants you: the port is closed (orange chip, with Test again), another app opens magnet links (Use Membrane), and the interface size changed, which needs a restart (Restart now)."});
+const PAGES=[["speed","bolt","Speed & data"],["general","gear","General"],["remote","monitor","Remote"],["import","download","Import"],["about","info","About"]];
+
+const sw=(k)=>`<button class="sw ${S[k]?"on":""}" data-sw="${k}" role="switch" aria-checked="${!!S[k]}"></button>`;
+const amt=(v,u,w=52)=>`<span class="amt" style="--w:${w}px"><input value="${v}"><button class="u">${u}${u?ic("chd",12):""}</button></span>`;
+const num=(v,w=64)=>`<span class="amt" style="--w:${w}px"><input value="${v}"></span>`;
+const choice=(k,opts)=>`<span class="choice">${opts.map(([icn,l],i)=>`<button data-ch="${k}" data-i="${i}" class="${S[k]===i?"on":""}">${icn?ic(icn,14):""}${l}</button>`).join("")}</span>`;
+const fixed=(ph,u,w)=>`<span class="amt" style="--w:${w}px"><input placeholder="${ph}"><span class="u">${u}</span></span>`;
+const reset=(k,def)=>S[k]!==def?`<button class="reset" data-reset="${k}" data-def="${def}" title="Back to the default, ${def}">${ic("undo",14)}Reset to ${def}</button>`:"";
+
+function capSec(){
+ const on=S.s!=="off";
+ if(!on)return `<div class="sec"><h3>${ic("chart",16)}Monthly data cap<span class="h">for internet plans with a monthly limit</span><span class="r">${`<button class="sw" data-cap></button>`}</span></h3>
+  <div class="row"><div class="t"><b>No cap</b><small>Membrane still counts what moves; Statistics shows it month by month</small></div><div class="c"><button class="lnk">${ic("chart",14)}Statistics</button></div></div></div>`;
+ const hit=S.s==="hit";const used=hit?2000:412,d=hit?1450:298,u=hit?550:114,pace=hit?0:760;
+ const w=x=>(Math.min(100,x/2000*100)).toFixed(2)+"%";
+ return `<div class="sec"><h3>${ic("chart",16)}Monthly data cap<span class="h">for internet plans with a monthly limit</span><span class="r"><button class="sw on" data-cap></button></span></h3>
+  ${hit?`<div class="banner">${ic("alert",18)}<div class="t"><b>The cap is reached, so every torrent is paused</b><small>2 TB used on 28 December · resets in 4 days, on 1 January</small></div><button class="btn">${ic("play",14)}Resume anyway</button></div>`:""}
+  <div class="capsum"><div class="l1"><span class="big">${used>=1000?(used/1000)+" TB":used+" GB"}</span><span class="of">of 2 TB this month</span>
+   <span class="r">${hit?"Resets in 4 days":"Resets in 15 days"} · <button class="lnk">${ic("chart",14)}Statistics</button></span></div>
+   <div class="capbar"><i class="dn" style="width:${w(d)}"></i><i class="upp" style="width:${w(u)}"></i>${pace?`<i class="pace" style="width:${w(pace-used)}"></i>`:""}</div>
+   <div class="note"><span><i style="background:var(--bar-down)"></i>Downloaded ${hit?"1.45 TB":"298 GB"}</span><span><i style="background:var(--bar-done)"></i>Uploaded ${hit?"550 GB":"114 GB"}</span>${pace?`<span><i style="background:repeating-linear-gradient(-45deg,var(--ink-faint) 0 1.5px,transparent 1.5px 3.5px)"></i>On pace for 760 GB</span>`:""}</div></div>
+  <div class="row"><div class="t"><b>Cap</b><small>Counted from the 1st of each month</small></div><div class="c">${amt(S.capV,S.capU,44)}</div></div>
+  <div class="row"><div class="t"><b>When the cap is reached</b><small>${["Every torrent pauses until the 1st","Everything goes on at 1 MB/s in total","Membrane tells you and carries on"][S.act]}</small></div><div class="c">${choice("act",[["pause","Pause all"],["dnl","Slow to 1 MB/s"],["alert","Only tell me"]])}</div></div>
+  <div class="row"><div class="t"><b>Count uploads</b><small>Most plans count both directions</small></div><div class="c">${sw("countUp")}</div></div>
+ </div>`}
+
+function limitRow(dir){const dn=dir==="d",on=S[dir+"On"],v=S[dir+"V"],max=dn?40:10;
+ return `<div class="row"><span class="lead" style="color:${dn?"var(--bar-down)":"var(--up)"}">${ic(dn?"dnl":"upl",16)}</span>
+  <div class="t"><b>${dn?"Download":"Upload"} limit</b><small>now <span class="${dn?"d2":"u2"}" style="font-weight:400">${dn?"8.4 MB/s":"320 KB/s"}</span>${on?"":" · no limit"}</small></div>
+  <div class="c" style="${on?"":"opacity:.45"}"><div class="slider" data-sl="${dir}" style="--tint:${dn?"var(--bar-down)":"var(--bar-done)"}"><i style="width:${v/max*100}%"></i><em style="left:calc(9px + (100% - 18px) * ${v/max})"></em></div>${amt(v,"MB/s",46)}</div>
+  ${sw(dir+"On")}</div>`}
+
+function speedSec(){return `<div class="sec"><h3>${ic("bolt",16)}Speed limits<span class="h">for all torrents together; one torrent can have its own in Torrent settings</span></h3>
+  ${limitRow("d")}${limitRow("u")}</div>`}
+
+function schedSec(){const off=!S.sch;
+ return `<div class="sec ${off?"off":""}"><h3>${ic("clock",16)}Scheduled limits<span class="h">other limits during these hours, for example while you work</span><span class="r">${sw("sch")}</span></h3>
+  <div class="row"><div class="t"><b>Hours</b><small>Outside them the limits above apply</small></div><div class="c">${num("08:00",60)}<span class="to">to</span>${num("18:00",60)}</div></div>
+  <div class="row"><div class="t"><b>Days</b></div><div class="c"><div class="days">${"MTWTFSS".split("").map((l,i)=>`<button data-day="${i}" class="${S.days[i]?"on":""}" title="${["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][i]}">${l}</button>`).join("")}</div></div></div>
+  <div class="row"><div class="t"><b>Limits during these hours</b><small>Download and upload</small></div><div class="c"><span class="d2">${ic("dnl",15)}</span>${amt(2,"MB/s",40)}<span class="u2" style="margin-left:6px">${ic("upl",15)}</span>${amt(256,"KB/s",48)}</div></div>
+ </div>`}
+
+function connSec(){return `<div class="sec"><h3>${ic("people",16)}Connections<span class="h">how many peers Membrane talks to</span></h3>
+  <div class="row"><div class="t"><b>Peers per torrent</b><small>Default 100</small></div><div class="c">${reset("peers",100)}${num(S.peers)}</div></div>
+  <div class="row"><div class="t"><b>Total connections</b><small>Shared by all torrents · default 500</small></div><div class="c">${reset("total",500)}${num(S.total)}</div></div>
+  <div class="row"><div class="t"><b>Active downloads</b><small>Others wait in the queue · 0 runs all · default 3</small></div><div class="c">${reset("active",3)}${num(S.active)}</div></div>
+ </div>`}
+
+
+function generalBody(){const attn=S.g==="attn";S.size=attn?(S.size||3):S.size;const def=S.fav.find(f=>f.def)||{p:"D:\\Downloads"};
+ const fav=`<div class="flist">${S.fav.map((f,i)=>`<div class="frow">${FOLDER}<span class="fn">${f.n}</span><span class="fp">${f.p}</span><span class="fb"><i style="width:${(1-f.free/f.disk)*100}%"></i></span><span class="ff">${tb(f.free)} free</span><span class="slot">${f.def?`<span class="def">${ic("check",12)}Default</span>`:`<button class="mk" data-def="${i}">${ic("check",13)}Make default</button>`}</span><button class="hrt" data-unfav="${i}" title="Remove from favourites">${ic("heart",16)}</button></div>`).join("")}
+  <button class="frow add" style="width:100%">${`<span class="pi">${ic("plus",16)}</span>`}Add a folder<small>${S.fav.length} of 8</small></button></div>`;
+ return `<div class="page">
+ <div class="sec"><h3><span class="fav">${ic("heart",16)}</span>Favourite folders<span class="h">show in the sidebar and in Add torrent; new torrents go to the default one</span></h3>
+  ${fav}</div>
+ <div class="sec"><h3>${ic("folder",16)}Downloads<span class="h">for torrents added from now on</span></h3>
+  <div class="row"><div class="t"><b>Save new torrents to</b><small>The default favourite; Add torrent can pick another</small></div><div class="c"><span class="folderbox">${FOLDER}<span>${def.p}</span></span><button class="btn">${ic("open",15)}Change…</button></div></div>
+  <div class="row"><div class="t"><b>Keep unfinished files in a separate folder</b><small>${S.sep?`Kept in ${def.p}\\Unfinished until complete, then moved`:"Off: files grow where they end up"}</small></div><div class="c">${sw("sep")}</div></div>
+  <div class="row"><div class="t"><b>Start torrents right away</b><small>Otherwise they are added paused</small></div><div class="c">${sw("startNow")}</div></div>
+  <div class="row"><div class="t"><b>Pre-allocate disk space</b><small>Reserves the full size up front</small></div><div class="c">${sw("prealloc")}</div></div>
+ </div>
+ <div class="sec"><h3>${ic("globe",16)}Network<span class="h">how peers find and reach you</span></h3>
+  <div class="row"><div class="t"><b>Listening port</b><small>${attn?"Peers can't connect in: forward the port on your router, or turn on UPnP":"TCP and uTP · open once a peer connects in"}</small></div><div class="c">${attn?`<span class="chip bad">${ic("alert",13)}Closed</span><button class="reset" style="color:var(--ink-dim)">${ic("refresh",14)}Test again</button>`:`<span class="chip ok">${ic("check",13)}Open</span>`}${num(41256,64)}</div></div>
+  <div class="row"><div class="t"><b>Map the port with UPnP</b><small>Lets peers reach you behind a router</small></div><div class="c">${sw("upnp")}</div></div>
+  <div class="row"><div class="t"><b>DHT, peer exchange, local discovery</b><small>Find peers without trackers</small></div><div class="c">${sw("disc")}</div></div>
+  <div class="row"><div class="t"><b>Encryption</b><small>${["Plain connections only; encrypted peers are turned away","Encrypt whenever the peer can","Only peers that encrypt; fewer peers"][S.enc]}</small></div><div class="c">${choice("enc",[["close","Off"],["shield","When possible"],["lock","Always"]])}</div></div>
+ </div>
+ <div class="sec"><h3>${ic("upload",16)}Seeding<span class="h">when a finished torrent stops sharing; one torrent can differ in Torrent settings</span></h3>
+  <div class="row"><div class="t"><b>Stop at ratio</b><small>Empty: no limit</small></div><div class="c">${fixed("–","ratio",56)}</div></div>
+  <div class="row"><div class="t"><b>Or after</b><small>Counted from when it finished</small></div><div class="c">${fixed("–","days",56)}</div></div>
+  <div class="row"><div class="t"><b>Then</b><small>${S.then?"Removing keeps the downloaded files":"It stays in the list, paused"}</small></div><div class="c">${choice("then",[["pause","Pause"],["trash","Remove from list"]])}</div></div>
+ </div>
+ <div class="sec"><h3>${ic("monitor",16)}App<span class="h">start, tray and notifications</span></h3>
+  <div class="row"><div class="t"><b>Open at login</b><small>Starts in the tray</small></div><div class="c">${sw("login")}</div></div>
+  <div class="row"><div class="t"><b>Close to tray</b><small>Downloads go on with the window closed</small></div><div class="c">${sw("tray")}</div></div>
+  <div class="row"><div class="t"><b>Notify when a download finishes</b></div><div class="c">${sw("notify")}</div></div>
+  <div class="row"><div class="t"><b>Open magnet links and .torrent files</b><small>${attn?"Another app opens them now":"Membrane opens them"}</small></div><div class="c">${attn?`<button class="btn acc">${ic("link",15)}Use Membrane</button>`:`<span class="chip ok">${ic("check",13)}Membrane</span>`}</div></div>
+ </div>
+ <div class="sec"><h3>${ic("moon",16)}Look</h3>
+  <div class="row"><div class="t"><b>Theme</b><small>Follow system switches with Windows or GNOME</small></div><div class="c"><div class="themes">${[["Light","l"],["Dark","d"],["Follow system","s"]].map(([l,k],i)=>`<button class="th ${S.theme===i?"on":""}" data-theme-i="${i}">${preview(k)}<span class="lb"><span class="radio"></span>${l}</span></button>`).join("")}</div></div></div>
+  <div class="row"><div class="t"><b>Interface size</b><small>Auto follows the system scale · applies after a restart</small></div><div class="c">${choice("size",[["monitor","Auto"],["","100%"],["","125%"],["","150%"],["","200%"],["","300%"]])}</div></div>
+  ${attn?`<div class="restart">${ic("refresh",16)}<span class="t">The new interface size shows after a restart</span><button class="btn acc">${ic("refresh",15)}Restart now</button></div>`:""}
+ </div>
+ <div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
+
+function preview(k){const L={bg:"#FFFFFF",sd:"#F4F4F5",ln:"#E4E4E7",b:"#2563EB",g:"#22A35A"},D={bg:"#111113",sd:"#0B0B0C",ln:"#2A2A2E",b:"#60A5FA",g:"#2F9E5E"};
+ const half=(c)=>`<div class="s" style="background:${c.sd}"><i style="background:${c.ln}"></i><i style="background:${c.ln}"></i><i style="background:${c.ln}"></i></div><div class="m" style="background:${c.bg}"><i style="background:${c.ln};width:70%"></i><i class="b" style="background:${c.b};width:60%"></i><i style="background:${c.ln};width:55%"></i><i class="b" style="background:${c.g}"></i></div>`;
+ if(k==="s")return `<span class="pv"><span style="display:flex;width:100%;clip-path:polygon(0 0,100% 0,0 100%);position:absolute;inset:0">${half(L)}</span><span style="display:flex;width:100%;clip-path:polygon(100% 0,100% 100%,0 100%);position:absolute;inset:0">${half(D)}</span></span>`;
+ return `<span class="pv">${half(k==="l"?L:D)}</span>`}
+
+function remoteBody(){const m=S.r==="web"?2:S.r==="solo"?0:1;
+ const MODES=[["monitor","Standalone","Membrane runs only on this computer","Default"],["link","Linked","Pair with Membrane on another computer: control it from here, or let it control this one",""],["globe","Web interface","Serve a page any browser on your network can open, for a phone or a computer without Membrane",""]];
+ const how=`<div class="sec"><h3>${ic("link",16)}How Membrane runs<span class="h">use Membrane on another computer from here, or from a browser</span></h3>
+  <div class="modes">${MODES.map(([icn,t,h,b],i)=>`<button class="mode ${m===i?"on":""}" data-mode="${i}"><span class="radio"></span><span class="tile">${ic(icn,17)}</span><span class="t"><b>${t}</b><small>${h}</small></span>${b?`<span class="badge">${b}</span>`:""}</button>`).join("")}</div></div>`;
+ if(m===0)return `<div class="page">${how}<div class="foot">${ic("check",14)}Changes apply right away</div></div>`;
+ if(m===2)return `<div class="page">${how}
+  <div class="sec"><h3>${ic("globe",16)}Web interface<span class="h">Membrane keeps running here; the page shows the list and controls it</span></h3>
+   <div class="row"><div class="t"><b>Address</b><small>Open it on a phone or another computer on this network</small></div><div class="c"><span class="chip ok">${ic("check",13)}On</span><span class="addr">${ic("globe",15)}http://192.168.1.14:8080</span><button class="ibtn" title="Copy">${ic("copy",15)}</button><button class="ibtn" title="Open in browser">${ic("open",15)}</button></div></div>
+   <div class="row"><div class="t"><b>Port</b><small>1024 to 65535</small></div><div class="c">${num(8080,64)}</div></div>
+   <div class="row"><div class="t"><b>Password</b><small>Asked when the page opens</small></div><div class="c"><span class="field" style="--w:170px">${ic("lock",15)}<input type="password" value="xxxxxxxxxxxx" disabled></span><button class="btn">${ic("edit",15)}Change</button></div></div>
+   <div class="row"><div class="t"><b>Only from this network</b><small>Refuse browsers from the internet</small></div><div class="c">${sw("localOnly")}</div></div>
+   <div class="gnote">${ic("info",15)}The page travels unencrypted, like most home devices' pages: use it on a network you trust.</div>
+  </div><div class="foot">${ic("check",14)}Changes apply right away</div></div>`;
+ const code=S.r==="code";
+ return `<div class="page">${how}
+  <div class="sec"><h3>${ic("monitor",16)}This computer<span class="h">each pairing is approved once, here</span></h3>
+   <div class="row"><div class="t"><b>Name of this computer</b><small>How other Membranes see it</small></div><div class="c"><span class="field" style="--w:200px">${ic("monitor",15)}<input placeholder="DESKTOP-7Q2K" value="Study PC"></span></div></div>
+   <div class="row"><div class="t"><b>Let other Membranes control this one</b><small>Only the ones paired with a code shown here</small></div><div class="c">${sw("allow")}</div></div>
+   ${S.allow?`<div class="row"><div class="t"><b>Address</b><small>Type it into Pair on the other computer</small></div><div class="c"><span class="chip ok">${ic("check",13)}On</span><span class="addr">${ic("link",15)}192.168.1.14:8081</span><button class="ibtn" title="Copy">${ic("copy",15)}</button></div></div>
+   <div class="row"><div class="t"><b>Port</b><small>1024 to 65535</small></div><div class="c">${num(8081,64)}</div></div>
+   <div class="row"><div class="t"><b>${code?"Pairing code":"Pair another Membrane"}</b><small>${code?"Type it on the other computer · works for 4:52 more":"Shows a code to type on the other computer"}</small></div><div class="c">${code?`<span class="code">482 913</span><button class="btn">${ic("close",15)}Cancel</button>`:`<button class="btn">${ic("shield",15)}Show pairing code</button>`}</div></div>
+   <div class="peer" style="padding-top:14px"><div class="t"><b style="font-size:13px;color:var(--ink-dim);font-weight:400">Paired to control this one</b></div></div>
+   <div class="peer"><span class="tile">${ic("monitor",16)}</span><div class="t"><b>Laptop</b><small>Paired 3 December · last here 2 hours ago</small></div><button class="btn del">${ic("trash",15)}Remove</button></div>`:""}
+  </div>
+  <div class="sec"><h3>${ic("people",16)}Membranes you control<span class="h">pick one in the sidebar to see its torrents and pause, resume, remove or add</span></h3>
+   <div class="peer"><span class="tile">${ic("monitor",16)}</span><div class="t"><b>Living room server</b><small><span class="dot" style="background:var(--up)"></span>Answers · 192.168.1.20:8081 · 23 torrents</small></div><button class="btn">${ic("arrr",15)}Open</button><button class="btn del">${ic("trash",15)}Remove</button></div>
+   <div class="peer"><span class="tile">${ic("monitor",16)}</span><div class="t"><b>Office NAS</b><small><span class="dot" style="background:var(--ink-faint)"></span>Not answering · last seen yesterday · 10.0.0.8:8081</small></div><button class="btn">${ic("arrr",15)}Open</button><button class="btn del">${ic("trash",15)}Remove</button></div>
+   <div class="row"><div class="t"><b>Pair with another Membrane</b><small>On the other computer, turn on Let other Membranes control this one and show a code</small></div><div class="c"><span class="field" style="--w:170px">${ic("link",15)}<input placeholder="192.168.1.20:8081"></span><span class="field" style="--w:96px">${ic("shield",15)}<input placeholder="Code"></span><button class="btn acc">${ic("link",15)}Pair</button></div></div>
+  </div><div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
+
+const IMP=[
+ {n:"Moonforge OS 25.04 desktop amd64.iso",f:"D:\\Downloads\\Linux",sz:"4.2 GB",st:"Seeding",pc:100,c:"var(--bar-done)",file:1},
+ {n:"Mirelle Open Dataset v3",f:"E:\\Datasets · 2 renamed files",sz:"22.6 GB",st:"Downloading",pc:64,c:"var(--bar-down)"},
+ {n:"Starfall Field Recordings",f:"D:\\Music\\Field",sz:"1.8 GB",st:"Paused",pc:100,c:"var(--bar-paused)"},
+ {n:"Cobalt Ridge 3D scans",f:"E:\\Scans · 12 files skipped",sz:"14.4 GB",st:"Downloading",pc:52,c:"var(--bar-down)"},
+ {n:"Lumen Archive 2019–2024",f:"D:\\Archive",sz:"9.3 GB",st:"Already in Membrane",skip:1,icon:"check"},
+ {n:"Harbor Night timelapse 8K.mkv",f:"D:\\Video",sz:"3.1 GB",st:"Files missing",skip:1,warn:1,file:1,icon:"alert"},
+ {n:"Saltmarsh birdsong archive",f:"D:\\Downloads · added as a magnet link",sz:"–",st:"No metadata yet",icon:"link",pc:0},
+ {n:"Glasshouse photo set 2025",f:"D:\\Photos\\Shared",sz:"6.3 GB",st:"Queued",pc:0,c:"#6D28D9"}];
+const FILEI=`<svg viewBox="0 0 20 20" class="fi"><path d="M4 1.5h8l4 4V18.5H4z" fill="#FFFFFF" stroke="#B9BCC4"/><path d="M12 1.5v4h4" fill="#E9EAEE" stroke="#B9BCC4"/><path d="M6.5 9h7M6.5 11.5h7M6.5 14h5" stroke="#9A9DA6"/></svg>`;
+function irow(r){return `<div class="irow ${r.skip?"skip":""}"><span class="cb ${r.skip?"":"on"}">${r.skip?"":ic("check",12)}</span>${r.file?FILEI:FOLDER}<span class="nm"><b>${r.n}</b><small>${r.f}</small></span><span class="sz">${r.sz}</span><span class="stt" style="${r.warn?"color:var(--warn)":""}">${r.icon?ic(r.icon,13):""}${r.st}${r.pc!=null&&!r.icon?`<em>${r.pc}%</em>`:""}</span>${r.c?`<span class="ln"><i style="width:${r.pc}%;background:${r.c}"></i></span>`:""}</div>`}
+function importBody(){const tr=S.im==="tr",done=S.im==="done";
+ const src=`<p class="intro">Bring your torrents over from another app. Membrane picks up the same files in the same folders, so finished data is reused, not downloaded again.</p>
+  <div class="srcs"><button class="src ${tr?"":"on"}" data-im="found"><span class="lt">qB</span><span class="t"><b>qBittorrent</b><small>214 torrents · version 5.1.2</small><small class="p">${ic("folder",13)}%LOCALAPPDATA%\\qBittorrent\\BT_backup</small></span><span class="radio"></span></button>
+  <button class="src ${tr?"on":""}" data-im="tr"><span class="lt">Tr</span><span class="t"><b>Transmission</b><small>38 torrents · version 4.0.6</small><small class="p">${ic("folder",13)}${tr?"2 places: app and service":"%LOCALAPPDATA%\\transmission"}</small></span><span class="radio"></span></button></div>
+  <div class="other">${ic("info",14)}Portable install, a backup or another drive?<button class="lnk">${ic("folder",14)}Choose a folder…</button></div>`;
+ if(done)return `<div class="page wide">${src}
+  <div class="donehead"><span class="ok">${ic("check",18)}</span><div class="t"><b>205 torrents imported from qBittorrent</b><small>They are in your list now, in the same folders as before · took 14 s</small></div><button class="pill acc">${ic("list",16)}Go to torrents</button></div>
+  <div class="nums"><div><b>198</b><small>Started from saved progress</small></div><div><b>4</b><small>Rechecking, sizes changed</small></div><div><b>3</b><small>Kept paused</small></div><div><b>9</b><small>Skipped</small></div></div>
+  <div class="sec"><h3>${ic("refresh",16)}Rechecking<span class="h">their file sizes didn't match qBittorrent's record; they start once checked</span></h3>
+   <div class="irow" style="grid-template-columns:22px minmax(0,1fr) 76px 150px">${FOLDER}<span class="nm"><b>Mirelle Open Dataset v3</b><small>E:\\Datasets</small></span><span class="sz">22.6 GB</span><span class="stt">Checking<em>38%</em></span><span class="ln" style="left:32px"><i style="width:38%;background:var(--bar-down)"></i></span></div>
+   <div class="irow" style="grid-template-columns:22px minmax(0,1fr) 76px 150px">${FOLDER}<span class="nm"><b>Cobalt Ridge 3D scans</b><small>E:\\Scans</small></span><span class="sz">14.4 GB</span><span class="stt">Waiting to check<em>0%</em></span><span class="ln" style="left:32px"></span></div></div>
+  <div class="sec"><h3>${ic("dash",16)}Skipped<span class="h">not imported; you can bring them later from here</span><span class="r"><button class="btn">${ic("download",15)}Import these too…</button></span></h3>
+   <div class="irow skip" style="grid-template-columns:22px minmax(0,1fr) 76px 150px;opacity:.7">${FOLDER}<span class="nm"><b>Lumen Archive 2019–2024</b><small>D:\\Archive</small></span><span class="sz">9.3 GB</span><span class="stt">${ic("check",13)}Already in Membrane</span></div>
+   <div class="irow skip" style="grid-template-columns:22px minmax(0,1fr) 76px 150px;opacity:.7">${FILEI}<span class="nm"><b>Harbor Night timelapse 8K.mkv</b><small>D:\\Video</small></span><span class="sz">3.1 GB</span><span class="stt" style="color:var(--warn)">${ic("alert",13)}Files missing</span></div>
+   <div class="more"><button class="lnk">${ic("chd",14)}Show all 9</button></div></div>
+  <div class="gnote" style="justify-content:center;margin-top:26px">${ic("info",15)}qBittorrent was not changed. Remove the torrents there once you are happy, so they are not seeded twice.</div></div>`;
+ const rows=tr?IMP.slice(0,4).map(r=>({...r,f:r.f.replace(/^[A-Z]:\\/, "/srv/media/").replace(/\\/g,"/")})):IMP;
+ return `<div class="page wide">${src}
+  ${tr?`<div class="sec"><h3>${ic("folder",16)}Found in 2 places<span class="h">pick which Transmission to bring over</span></h3>
+   <div class="row"><span class="cb on">${ic("check",12)}</span><div class="t"><b>Transmission app</b><small>~/.config/transmission</small></div><div class="c" style="color:var(--ink-faint)">24 torrents</div></div>
+   <div class="row"><span class="cb on">${ic("check",12)}</span><div class="t"><b>Transmission service</b><small>/var/lib/transmission-daemon/.config/transmission-daemon</small></div><div class="c" style="color:var(--ink-faint)">14 torrents</div></div></div>
+   <div class="warnbar">${ic("alert",17)}<span class="t"><b>The service is running.</b> Stop it first:<code>sudo systemctl stop transmission-daemon</code></span><button class="btn">${ic("copy",15)}Copy</button><button class="btn">${ic("refresh",15)}Check again</button></div>`:""}
+  <div class="sec"><h3>${ic("list",16)}Torrents found<span class="h">each keeps its save folder, file names and progress</span></h3>
+   <div class="filt"><div class="tabs"><button class="on">All <b>${tr?38:214}</b></button><button>${ic("check",13)}Ready <b>${tr?37:205}</b></button><button>${ic("dash",13)}Already in Membrane <b>${tr?1:6}</b></button><button>${ic("alert",13)}Need a look <b>${tr?0:3}</b></button></div><span class="search">${ic("search",14)}Filter by name or folder</span></div>
+   <div class="ihead"><span class="cb on" style="font-size:0">${ic("dash",12)}</span><span></span><span>Name · save folder</span><span>Size</span><span>State in ${tr?"Transmission":"qBittorrent"}</span></div>
+   ${rows.map(irow).join("")}
+   <div class="more"><button class="lnk">${ic("chd",14)}Show all ${tr?38:214}</button></div></div>
+  <div class="sec"><h3>${ic("download",16)}How to bring them over<span class="h">files stay where they are; nothing is moved, copied or downloaded again</span></h3>
+   <div class="row"><div class="t"><b>Saved progress</b><small>Trust starts at once from the other app's record. Recheck reads all ${tr?"96 GB":"1.84 TB"} first, about ${tr?"10 min":"3 h"} on these disks.</small></div><div class="c">${choice("prog",[["check","Trust it"],["refresh","Recheck every file"]])}</div></div>
+   <div class="row"><div class="t"><b>Keep paused torrents paused</b><small>Otherwise everything starts, like after a fresh add</small></div><div class="c">${sw("kPaused")}</div></div>
+   <div class="row"><div class="t"><b>Keep ${tr?"labels":"categories and tags"}</b><small>Saved with each torrent, used by list filters</small></div><div class="c">${sw("kTags")}</div></div>
+   <div class="row"><div class="t"><b>Add the folders they use to favourites <span class="tag" style="color:var(--fav)">${ic("heart",13).replace('class="i"','class="i" style="fill:var(--fav)"')}</span></b><small>D:\\Downloads\\Linux, E:\\Datasets and 4 more · favourites hold 8</small></div><div class="c">${sw("kFav")}</div></div>
+   <div class="row"><div class="t"><b>Keep per-torrent limits</b><small>Speed limits, ratio and seeding time goals</small></div><div class="c">${sw("kLim")}</div></div>
+   <div class="row"><div class="t"><b>Skip torrents Membrane already has</b><small>Matched by info hash · ${tr?1:6} found</small></div><div class="c">${sw("kSkip")}</div></div>
+   <div class="row"><div class="t"><b>Include torrents whose files are missing</b><small>They download again into their old folder</small></div><div class="c">${sw("kMiss")}</div></div></div>
+  <button class="collapse">${ic("info",16)}Where Membrane looks<span class="h">the folders it reads for each app; it never changes them</span>${ic("chd",16)}</button>
+ </div>`}
+function importBar(){if(S.page!=="import"||S.im==="done")return "";const tr=S.im==="tr";
+ return `<div class="bbar"><span class="sum"><b>${tr?"37 of 38":"205 of 214"}</b> selected · ${tr?"96 GB":"1.84 TB"} · nothing to download again${tr?` · <span style="color:var(--warn)">stop the service first</span>`:""}</span><button class="tbtn">${ic("close",16)}Cancel</button><button class="pill acc" style="${tr?"opacity:.5":""}">${ic("download",16)}Import ${tr?37:205} torrents</button></div>`}
+
+function aboutBody(){const ready=S.ab==="ready";
+ const built=[["Membrane engine 0.2","Torrent engine, grown out of librqbit","Apache-2.0"],["Tauri 2.13","Window and system integration","MIT or Apache-2.0"],["Svelte 5.61","User interface","MIT"],["Funnel Sans","Font for everything","SIL OFL"],["Roboto Mono","Font for codes and the info hash","SIL OFL"]];
+ return `<div class="page">
+ <div class="abouthero"><img src="../../../../crates/membrane-app/data/icon/app-256.png" alt=""><div class="t"><b>Membrane</b><span>Version 0.2.0</span><small>A light BitTorrent client for Windows and Debian · MIT or Apache-2.0</small></div>
+  <div class="r"><button class="btn">${ic("open",15)}Source code</button><button class="btn kofi" title="Opens Membrane's Ko-fi page">${ic("heart",15)}Support on Ko-fi</button></div></div>
+ <div class="sec"><h3>${ic("refresh",16)}Updates<span class="h">nothing about you or your torrents is sent</span></h3>
+  ${ready?`<div class="upd ready"><span class="ok new">${ic("download",16)}</span><div class="t"><b>Membrane 0.2.1 is ready</b><small>You have 0.2.0 · downloaded and checked · <button class="lnk">${ic("info",13)}What's new</button></small></div><button class="pill acc">${ic("refresh",16)}Restart to update</button></div>`
+  :`<div class="upd"><span class="ok">${ic("check",16)}</span><div class="t"><b>Membrane is up to date</b><small>0.2.0 is the newest · checked today at 11:42</small></div><button class="btn">${ic("refresh",15)}Check now</button></div>`}
+  <div class="row"><div class="t"><b>Check for updates</b><small>Once a day Membrane asks GitHub which version is newest</small></div><div class="c">${sw("upCheck")}</div></div>
+  <div class="row"><div class="t"><b>When an update is ready</b><small>${["Downloads about 8 MB, checks Membrane's signature, then asks","Installs quietly the next time Membrane quits","Only says a new version is out; downloads when you ask"][S.upWhen]}</small></div><div class="c">${choice("upWhen",[["download","Download, then ask"],["close","Install when I quit"],["alert","Only tell me"]])}</div></div>
+  <div class="row"><div class="t"><b>Release notes and older versions</b><small>github.com/Nukvah/membrane/releases</small></div><div class="c"><button class="btn">${ic("open",15)}Open</button></div></div>
+ </div>
+ <div class="sec"><h3>${ic("bolt",16)}Built with<span class="h">free software, with thanks</span></h3>
+  ${built.map(([n,h,l])=>`<div class="row"><div class="t"><b>${n}<span class="lic">${l}</span></b><small>${h}</small></div></div>`).join("")}
+  <div class="row"><div class="t"><b>All third-party licences</b><small>Every library and font that ships with Membrane</small></div><div class="c"><button class="btn">${ic("file",15)}View licences</button></div></div>
+ </div>
+ <div class="sec"><h3>${ic("folder",16)}Your files<span class="h">where Membrane keeps its settings and list</span></h3>
+  <div class="row"><div class="t"><b>Settings</b><small>%APPDATA%\\Membrane\\settings.toml</small></div><div class="c"><button class="btn">${ic("folder",15)}Open folder</button></div></div>
+  <div class="row"><div class="t"><b>Torrent list and data usage</b><small>%APPDATA%\\Membrane</small></div><div class="c"><button class="btn">${ic("folder",15)}Open folder</button></div></div>
+ </div></div>`}
+
+function quickMain(){const R=[["Moonforge OS 25.04 desktop amd64.iso","↓ 8.4 MB/s · 3 min left · 4.2 GB",63,"var(--bar-down)"],["Mirelle Open Dataset v3","↓ 12.1 MB/s · 26 min left · 22.6 GB",18,"var(--bar-down)"],["Cobalt Ridge 3D scans","↓ 4.2 MB/s · 41 min left · 14.4 GB",52,"var(--bar-down)"],["Glasshouse photo set 2025","Waiting in queue · 6.3 GB",0,"var(--bar-track)"],["Kestrel Engine sample assets","Paused · 640 MB",41,"var(--bar-paused)"]];
+ const F=[["Starfall Field Recordings","Seeding · 1.1 MB/s",100],["Lumen Archive 2019–2024","Seeding · 240 KB/s",100],["Quillmere public-domain audiobooks","Done",100]];
+ return `<div class="list">${R.map(([n,t,p,c])=>`<div class="lrow"><div class="l1"><b>${n}</b><span>${t}</span><em>${p}%</em></div><div class="bar"><i style="width:${p}%;background:${c}"></i></div></div>`).join("")}<div class="lhead">Finished</div>${F.map(([n,t,p])=>`<div class="lrow"><div class="l1"><b>${n}</b><span>${t}</span><em>${p}%</em></div><div class="bar"><i style="width:${p}%;background:var(--bar-done)"></i></div></div>`).join("")}</div>`}
+function quickPop(){const none=S.q==="none",sch=S.q==="sch";
+ const on={d:!none&&S.qd,u:!none&&S.qu};
+ const row=(dir)=>{const dn=dir==="d",v=sch?(dn?2:0.25):S["q"+dir+"V"],max=dn?40:10,o=on[dir];
+
+  return `<div class="qrow ${o?"":"off"}" style="${dir==="u"?"border-bottom:0":""}"><div class="l"><span class="lead" style="color:${dn?"var(--bar-down)":"var(--up)"}">${ic(dn?"dnl":"upl",16)}</span><b>${dn?"Download":"Upload"} limit<small>now <span class="${dn?"d2":"u2"}" style="font-weight:400">${sch?(dn?"1.9 MB/s":"250 KB/s"):(dn?"32.4 MB/s":"4.4 MB/s")}</span>${o?"":" · no limit"}</small></b><button class="sw ${o?"on":""}" data-qsw="${dir}"></button></div>
+   <div class="ctl"><div class="slider" style="--tint:${dn?"var(--bar-down)":"var(--bar-done)"}"><i style="width:${Math.min(1,v/max)*100}%"></i><em style="left:calc(9px + (100% - 18px) * ${Math.min(1,v/max)})"></em></div>${sch&&!dn?amt(256,"KB/s",44):amt(v,"MB/s",40)}</div>
+</div>`};
+ return `<div class="pop"><div class="ph">${ic("bolt",16)}Speed limits<small>for all torrents</small></div>
+  ${sch?`<div class="sched">${ic("clock",15)}<span>Scheduled limits until 18:00</span><button class="lnk">${ic("undo",13)}Use normal limits</button></div>`:""}
+  ${row("d")}${row("u")}
+  <div class="pf"><button class="lnk">${ic("gear",14)}All speed settings</button></div></div>`}
+
+function spacePop(){const low=S.sp==="low";
+ const D=[["D:","Data",931,low?9:212,412],["E:","Media",465,18,96],["F:","Archive",3726,1210,640]];
+ const B=[["Northwind mirror, weekly","F:\\Mirrors",48],["Mirelle Open Dataset v3","D:\\Downloads\\Datasets",22.6],["Cobalt Ridge 3D scans","D:\\Downloads\\Datasets",14.4],["Ember Valley lecture videos","F:\\Video",11],["Lumen Archive 2019–2024","D:\\Archive",9.3],["Glasshouse photo set 2025","E:\\Media\\Photos",6.3]];
+ const tb=g=>g>=1000?(g/1000).toFixed(2)+" TB":g>=10?Math.round(g)+" GB":g+" GB";
+ return `<div class="pop space"><div class="ph">${ic("folder",16)}Disk space<small>where your torrents are saved</small></div>
+  ${D.map(([d,l,tot,free,mb])=>{const lw=low&&d==="D:";return `<div class="drv ${lw?"low":""}"><span class="dn">${d}<small>${l} · ${tb(tot)}</small></span><span class="fr"><b>${tb(free)}</b> free</span><span class="db"><i class="mb" style="width:${mb/tot*100}%"></i><i class="ot" style="width:${(tot-free-mb)/tot*100}%"></i></span></div>`}).join("")}
+  ${low?`<div class="lowbar">${ic("alert",15)}<span>D: is almost full: 3 unfinished torrents still need 18 GB there</span></div>`:""}
+  <div class="key"><span><i style="background:var(--accent)"></i>Membrane's torrents</span><span><i style="background:var(--bar-paused)"></i>Everything else</span></div>
+  <div class="sub">${ic("sort",15)}Biggest torrents<small>size on disk</small></div>
+  ${B.map(([n,f,g],i)=>`<div class="big ${i===1?"hov":""}">${FOLDER}<span class="nm"><b>${n}</b><small>${f}</small></span><span class="sz">${tb(g)}</span><span class="acts"><button title="Show in folder">${ic("folder",15)}</button><button class="del" title="Remove">${ic("trash",15)}</button></span><span class="ln"><i style="width:${g/48*100}%"></i></span></div>`).join("")}
+  <div class="pf"><button class="lnk">${ic("sort",14)}Show all, biggest first</button></div></div>`}
+
+function body(){
+ if(S.page==="space")return quickMain();
+ if(S.page==="quick")return quickMain();
+ if(S.page==="about")return aboutBody();
+ if(S.page==="import")return importBody();
+ if(S.page==="remote")return remoteBody();
+ if(S.page==="general")return generalBody();
+ if(S.page!=="speed"){const p=PAGES.find(x=>x[0]===S.page);return `<div class="later"><div>${ic(p[1],28)}${p[2]}<small>Designed next, once Import is approved.</small></div></div>`}
+ return `<div class="page">${capSec()}${speedSec()}${schedSec()}${connSec()}<div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
+
+function render(){document.documentElement.dataset.theme=S.t;
+ const key={general:"g",remote:"r",import:"im",about:"ab",quick:"q",space:"sp"}[S.page]||"s";const sts=STATES[S.page]||STATES.speed;
+ document.getElementById("st").innerHTML=sts.map(([k,l])=>`<button data-s="${k}" class="${S[key]===k?"on":""}">${l}</button>`).join("");
+ document.querySelectorAll("#pg button").forEach(b=>b.classList.toggle("on",b.dataset.pg===S.page));
+ for(const [id,k,a] of [["thm","t","t"],["wh","h","h"]])document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("on",String(S[k])===b.dataset[a]));
+ document.getElementById("win").style.setProperty("--wh",S.h+"px");
+ document.getElementById("what").innerHTML=WHAT[S[key]];
+ const hit=S.page==="speed"&&S.s==="hit",off=S.s==="off";
+ document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+  <div class="nav"><button class="${S.page==="quick"||S.page==="space"?"on":""}">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dnl")}Downloading<span class="n">${hit?0:7}</span></button><button>${ic("upl")}Seeding<span class="n">${hit?0:5}</span></button><button>${ic("pause")}Paused<span class="n">${hit?14:2}</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
+  <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
+  <div class="grow"></div><div class="stats">${(()=>{const qk=S.page==="quick",lim=qk&&S.q!=="none",sch=qk&&S.q==="sch";const tag=(on,v)=>on?`<span class="lim" title="Limited to ${v}">${ic("bolt",11)}</span>`:"";
+   return `<div class="hits ${qk?"open":""}" data-hit="dl" title="Speed limits"><div class="hit"><span>Download${tag(lim&&S.qd,sch?"2 MB/s":S.qdV+" MB/s")}</span><span><span class="d">${hit?"0 B/s":sch?"1.9 MB/s":"32.4 MB/s"}</span></span></div><div class="hit"><span>Upload${tag(lim&&S.qu,sch?"256 KB/s":S.quV+" MB/s")}</span><span><span class="u">${hit?"0 B/s":sch?"250 KB/s":"4.4 MB/s"}</span></span></div></div>`})()}<div class="hit1 ${S.page==="space"?"open":""}" data-free title="Disk space"><span>Free space</span><span style="${S.page==="space"&&S.sp==="low"?"color:var(--warn)":""}">${S.page==="space"&&S.sp==="low"?"9 GB":"212 GB"}</span></div><span>This month</span><span class="${hit?"w":""}">${hit?"2 TB":"412 GB"}${off?"":` <small style="color:var(--ink-faint)">of 2 TB</small>`}</span></div>
+  <div class="nav" style="margin-top:6px"><button class="${S.page==="quick"||S.page==="space"?"":"on"}">${ic("gear")}Settings</button></div>${S.page==="quick"?quickPop():S.page==="space"?spacePop():""}</aside>
+ <div class="main"><div class="scroll" id="scroll">${body()}</div>${importBar()}
+ ${S.page==="quick"||S.page==="space"?`<div class="top"><h1>All torrents <span style="color:var(--ink-faint);font-weight:400">15</span></h1><div class="sp"></div><button class="pill">${ic("sort",16)}Sort</button><button class="pill">${ic("search",16)}Search</button><button class="pill acc">${ic("plus",16)}Add</button><div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div>`:`<div class="top"><h1>Settings</h1>
+  <div class="pages">${PAGES.map(([k,icn,l])=>`<button data-page="${k}" class="${S.page===k?"on":""}">${ic(icn,15)}${l}</button>`).join("")}</div>
+  <div class="sp"></div><button class="pill">${ic("search",16)}Search</button>
+  <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div>`}</div>`}
+
+document.addEventListener("click",e=>{let x;const sc=document.getElementById("scroll")?.scrollTop||0;let keep=true;
+ if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;
+ else if(x=e.target.closest("[data-s]")){if(S.page==="space")S.sp=x.dataset.s;else if(S.page==="quick")S.q=x.dataset.s;else if(S.page==="about")S.ab=x.dataset.s;else if(S.page==="import")S.im=x.dataset.s;else if(S.page==="remote")S.r=x.dataset.s;else if(S.page==="general"){S.g=x.dataset.s;S.size=0}else{S.s=x.dataset.s;S.page="speed"}}
+ else if(x=e.target.closest("[data-pg]")){S.page=x.dataset.pg;keep=false}
+ else if(x=e.target.closest("[data-unfav]")){const i=+x.dataset.unfav,was=S.fav[i].def;S.fav.splice(i,1);if(was&&S.fav[0])S.fav[0].def=1}
+ else if(x=e.target.closest("[data-def]")){S.fav.forEach((f,i)=>f.def=i===+x.dataset.def?1:0)}
+ else if(x=e.target.closest("[data-qsw]")){const k="q"+x.dataset.qsw;if(S.q==="none"){S.q="dl";S.qd=S.qu=false}S[k]=!S[k]}
+  else if(x=e.target.closest("[data-hit]"))S.page="quick";
+ else if(x=e.target.closest("[data-free]"))S.page="space";
+ else if(x=e.target.closest("[data-im]"))S.im=x.dataset.im;
+ else if(x=e.target.closest("[data-mode]"))S.r=["solo","linked","web"][+x.dataset.mode];
+ else if(x=e.target.closest("[data-theme-i]"))S.theme=+x.dataset.themeI;
+ else if(x=e.target.closest("[data-h]"))S.h=+x.dataset.h;
+ else if(x=e.target.closest("[data-page]")){S.page=x.dataset.page;keep=false}
+ else if(x=e.target.closest("[data-cap]"))S.s=S.s==="off"?"on":"off";
+ else if(x=e.target.closest("[data-sw]"))S[x.dataset.sw]=!S[x.dataset.sw];
+ else if(x=e.target.closest("[data-ch]"))S[x.dataset.ch]=+x.dataset.i;
+ else if(x=e.target.closest("[data-day]"))S.days[+x.dataset.day]^=1;
+ else if(x=e.target.closest("[data-reset]"))S[x.dataset.reset]=+x.dataset.def;
+ else if(x=e.target.closest("[data-sl]")){const r=x.getBoundingClientRect(),p=Math.max(0,Math.min(1,(e.clientX-r.left-9)/(r.width-18))),dn=x.dataset.sl==="d";S[x.dataset.sl+"V"]=Math.max(1,Math.round(p*(dn?40:10)))}
+ else return;
+ render();const s=document.getElementById("scroll");if(s)s.scrollTop=keep?sc:0});
+const q=new URLSearchParams(location.search);for(const k of ["t","s","g","r","im","ab","q","sp","page"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
+if(q.get("scroll"))requestAnimationFrame(()=>{document.getElementById("scroll").scrollTop=+q.get("scroll")});
+render();
+</script></body></html>

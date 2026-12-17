@@ -22,10 +22,17 @@ pub fn size_value(index: i32) -> u32 {
 }
 
 static FACTOR: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+static STARTED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+/// The Interface size setting this run started with: another one shows after a restart.
+pub fn started_with() -> u32 {
+    STARTED.get().copied().unwrap_or(0)
+}
 
 /// Picks this run's interface scale: the setting when it asks for a size, else the desktop's
 /// scale where the web view would miss it. `None` follows the system.
 pub fn apply(setting: u32) {
+    let _ = STARTED.set(setting);
     let factor = if (50..=400).contains(&setting) {
         Some(setting as f32 / 100.0)
     } else {

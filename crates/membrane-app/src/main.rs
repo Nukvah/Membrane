@@ -46,6 +46,7 @@ mod rules;
 mod scale;
 mod settings;
 mod settings_view;
+mod space;
 mod stats;
 mod tray;
 mod tree;
@@ -302,6 +303,9 @@ fn main() -> anyhow::Result<()> {
         updater: update_view::Updater::new(state.clone()),
         welcome: None,
         relaunch: None,
+        sched_skip: false,
+        space_open: false,
+        space_at: None,
     };
     drop(engine);
     step("app state loaded");
@@ -1021,6 +1025,12 @@ const PROBE_EVERY: Duration = Duration::from_secs(30);
 
 /// How long after the last change to a network setting the engine restarts.
 const RESTART_DELAY: Duration = Duration::from_millis(1200);
+/// How often the sidebar looks at the drives for its Free space warning.
+const SPACE_EVERY: Duration = Duration::from_secs(15);
+/// Settings › About › Source code.
+const SOURCE_URL: &str = "https://github.com/Nukvah/membrane";
+/// Settings › About › Support on Ko-fi; the button shows once this is set.
+const KOFI_URL: &str = "https://ko-fi.com/xzpy1";
 /// How often usage and per-torrent data are written to disk.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 
@@ -1119,6 +1129,12 @@ struct App {
     welcome: Option<welcome::Opened>,
     /// Start Membrane again once this one has quit (a new Interface size on the welcome page).
     relaunch: Option<Vec<String>>,
+    /// "Use normal limits" was pressed during the scheduled hours shown now.
+    sched_skip: bool,
+    /// The Free space popover is open: its drives are read every second.
+    space_open: bool,
+    /// When the drives were last read for the sidebar's Free space warning.
+    space_at: Option<Instant>,
 }
 
 impl App {
@@ -1191,6 +1207,11 @@ impl App {
             String::new()
         });
         ui.set_free_space(free.map(format::size).unwrap_or_default());
+        if self.viewing.is_some() {
+            ui.set_space_low(false);
+        } else if self.space_open || self.space_at.is_none_or(|t| t.elapsed() >= SPACE_EVERY) {
+            self.push_space(ui);
+        }
         if ui.get_view() == 1 {
             self.push_live(ui, down, up);
         }
@@ -2481,7 +2502,12 @@ impl App {
         }
 
         // Speed limits for this minute.
-        let scheduled = rules::schedule_active(&s.schedule, now.naive_local());
+        let mut scheduled = rules::schedule_active(&s.schedule, now.naive_local());
+        if !scheduled {
+            self.sched_skip = false;
+        } else if self.sched_skip {
+            scheduled = false;
+        }
         let slow = over && s.cap.action == CapAction::Slow;
         let (d, u) = rules::limits(&s, scheduled, slow);
         self.global_limits = (self.base.env_limits.0.or(d), self.base.env_limits.1.or(u));
@@ -3354,6 +3380,7 @@ impl App {
         );
         self.push_remote(ui);
         self.push_skip_note(ui);
+        self.push_favorites(ui);
     }
 
     /// The parts of the settings pages that change by themselves.
@@ -3365,7 +3392,10 @@ impl App {
         let d = ui.global::<SettingsData>();
         d.set_down_now(format::speed(down));
         d.set_up_now(format::speed(up));
-        d.set_sched_active(rules::schedule_active(&s.schedule, now.naive_local()));
+        d.set_sched_active(
+            rules::schedule_active(&s.schedule, now.naive_local()) && !self.sched_skip,
+        );
+        d.set_sched_until(settings::clock(s.schedule.to));
         let st = self.engine().port_status();
         let (state, label, note) = if st.port == 0 {
             (
@@ -3459,6 +3489,132 @@ impl App {
     fn settings_commit(&mut self, ui: &AppWindow) {
         self.settings_changed(ui);
         self.push_settings(ui);
+    }
+
+    /// Favourite folders as Settings › General lists them, the default one marked.
+    fn push_favorites(&self, ui: &AppWindow) {
+        let default = self.base.folder(&self.settings.settings);
+        let labels = paths::favorite_labels(&self.favorites.list);
+        let rows: Vec<FavFolder> = self
+            .favorites
+            .list
+            .iter()
+            .zip(labels)
+            .map(|(p, name)| {
+                let (free, used) = match paths::disk_space(p) {
+                    Some((free, total)) if total > 0 => (
+                        format!("{} free", format::size(free)),
+                        1.0 - free as f32 / total as f32,
+                    ),
+                    _ => (String::new(), 0.0),
+                };
+                FavFolder {
+                    name,
+                    path: p.display().to_string(),
+                    free,
+                    used,
+                    default: paths::same_folder(p, &default),
+                }
+            })
+            .collect();
+        let d = ui.global::<SettingsData>();
+        d.set_favorites(rows.into());
+        d.set_has_kofi(!KOFI_URL.is_empty());
+        d.set_needs_restart(self.settings.settings.app.interface_size != scale::started_with());
+    }
+
+    /// New torrents go to `path` from now on.
+    fn set_default_folder(&mut self, ui: &AppWindow, path: PathBuf) {
+        self.settings.settings.downloads.folder = path.clone();
+        self.settings.save();
+        self.last_folder.save(&path);
+        self.push_settings(ui);
+        if self.base.cli_dir.is_none() {
+            self.restart_at = Some(Instant::now() + RESTART_DELAY);
+        }
+    }
+
+    /// Settings › General › Add a folder: pick one, star it.
+    fn add_favorite(&mut self) {
+        if self.native_dialog_open {
+            return;
+        }
+        self.native_dialog_open = true;
+        let start = self.base.folder(&self.settings.settings);
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("Add a favourite folder")
+                .set_directory(start)
+                .pick_folder();
+            with_app_later(move |app, ui| {
+                app.native_dialog_open = false;
+                if let Some(path) = picked
+                    && !app.favorites.contains(&path)
+                {
+                    app.favorites.toggle(&path);
+                    app.push_sidebar(ui);
+                    app.push_favorites(ui);
+                }
+            });
+        });
+    }
+
+    /// The Free space popover: drives, the sidebar's warning, the biggest torrents.
+    fn push_space(&mut self, ui: &AppWindow) {
+        self.space_at = Some(Instant::now());
+        let save_dir = self.engine().download_dir().to_owned();
+        let rows = self.local().all();
+        let drives = space::drives(&save_dir, rows);
+        let low: Vec<&space::Drive> = drives.iter().filter(|d| d.low()).collect();
+        ui.set_space_low(!low.is_empty());
+        ui.set_space_note(match low.first() {
+            Some(d) => format!(
+                "{} is almost full: {} unfinished {} still {} {} there",
+                d.name(),
+                d.unfinished,
+                if d.unfinished == 1 {
+                    "torrent"
+                } else {
+                    "torrents"
+                },
+                if d.unfinished == 1 { "needs" } else { "need" },
+                format::size(d.needed),
+            ),
+            None => SharedString::new(),
+        });
+        if !self.space_open {
+            return;
+        }
+        let drive_rows: Vec<DriveRow> = drives
+            .iter()
+            .map(|d| {
+                let total = d.total.max(1) as f32;
+                let used = d.total.saturating_sub(d.free);
+                let membrane = d.membrane.min(used);
+                DriveRow {
+                    name: d.name(),
+                    size: format::size(d.total),
+                    free: format::size(d.free),
+                    membrane: membrane as f32 / total,
+                    other: (used - membrane) as f32 / total,
+                    low: d.low(),
+                }
+            })
+            .collect();
+        let big = space::biggest(rows, 5);
+        let top = big.first().map_or(1, |r| r.done_bytes.max(1)) as f32;
+        let big_rows: Vec<BigTorrent> = big
+            .iter()
+            .map(|r| BigTorrent {
+                id: r.id as i32,
+                name: r.name.clone(),
+                folder: r.folder.parent().unwrap_or(&r.folder).display().to_string(),
+                size: format::size(r.done_bytes),
+                share: r.done_bytes as f32 / top,
+            })
+            .collect();
+        ui.set_space_drives(drive_rows.into());
+        ui.set_space_big(big_rows.into());
     }
 
     fn change_folder(&mut self, _ui: &AppWindow) {
@@ -4045,6 +4201,77 @@ fn wire_settings(ui: &AppWindow) {
         })
     });
     d.on_search_edited(|text| with_app(move |app, ui| app.settings_view.search(ui, &text)));
+    d.on_fav_default(|i| {
+        with_app(move |app, ui| {
+            if let Some(p) = usize::try_from(i)
+                .ok()
+                .and_then(|i| app.favorites.list.get(i).cloned())
+            {
+                app.set_default_folder(ui, p);
+            }
+        })
+    });
+    d.on_fav_remove(|i| {
+        with_app(move |app, ui| {
+            if let Some(p) = usize::try_from(i)
+                .ok()
+                .and_then(|i| app.favorites.list.get(i).cloned())
+            {
+                app.favorites.toggle(&p);
+                app.push_sidebar(ui);
+                app.push_favorites(ui);
+            }
+        })
+    });
+    d.on_fav_add(|| with_app(|app, _| app.add_favorite()));
+    d.on_restart_now(|| {
+        with_app(|app, ui| {
+            app.updater.relaunch_on_quit();
+            app.quit(ui);
+        })
+    });
+    d.on_open_source(|| open::url(SOURCE_URL));
+    d.on_open_kofi(|| {
+        if !KOFI_URL.is_empty() {
+            open::url(KOFI_URL);
+        }
+    });
+    d.on_skip_schedule(|| {
+        with_app(|app, ui| {
+            // The limits follow within a second, at the next tick.
+            app.sched_skip = true;
+            ui.global::<SettingsData>().set_sched_active(false);
+        })
+    });
+    ui.on_space_opened(|open| {
+        with_app(move |app, ui| {
+            app.space_open = open;
+            if open {
+                app.push_space(ui);
+            }
+        })
+    });
+    ui.on_space_folder(|id| {
+        with_app(move |app, _| {
+            if app.viewing.is_some() {
+                return;
+            }
+            if let Some(path) = usize::try_from(id)
+                .ok()
+                .and_then(|id| app.engine().local_path(id, None))
+            {
+                open::reveal(&path);
+            }
+        })
+    });
+    ui.on_space_remove(|id| {
+        let Ok(id) = usize::try_from(id) else { return };
+        with_app(move |app, ui| {
+            app.list.press_for_menu(id);
+            app.push_list(ui);
+            app.ask_remove(ui);
+        })
+    });
     wire_import(ui);
     let st = ui.global::<StatsData>();
     st.on_step(|by| {

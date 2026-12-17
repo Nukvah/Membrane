@@ -356,6 +356,11 @@ impl Updater {
         });
     }
 
+    /// Start Membrane again once it has quit (a setting that needs a restart).
+    pub fn relaunch_on_quit(&mut self) {
+        self.exit = Some(OnExit::Relaunch);
+    }
+
     /// Called by `main` after the event loop: what to do on the way out.
     pub fn on_exit(&mut self, when: UpdateWhen) -> OnExit {
         if let Some(e) = self.exit.take() {

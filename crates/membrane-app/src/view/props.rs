@@ -11,6 +11,17 @@ use super::model::{Callbacks, Color, Image, ModelRc, PropSet, SharedString, Slot
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default)]
+pub struct BigTorrent {
+    pub id: i32,
+    pub name: SharedString,
+    pub folder: SharedString,
+    pub size: SharedString,
+    /// Its size against the biggest one's, 0 to 1.
+    pub share: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
 pub struct ControllerRow {
     pub name: SharedString,
     pub note: SharedString,
@@ -32,6 +43,29 @@ pub struct DayBar {
     pub future: bool,
     pub today: bool,
     pub tip: SharedString,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct DriveRow {
+    pub name: SharedString,
+    pub size: SharedString,
+    pub free: SharedString,
+    /// Shares of the drive, 0 to 1: Membrane's torrents and everything else.
+    pub membrane: f32,
+    pub other: f32,
+    pub low: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct FavFolder {
+    pub name: SharedString,
+    pub path: SharedString,
+    pub free: SharedString,
+    /// How full its drive is, 0 to 1.
+    pub used: f32,
+    pub default: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -393,6 +427,10 @@ pub struct RootProps {
     pub total_down: Slot<SharedString>,
     pub total_up: Slot<SharedString>,
     pub free_space: Slot<SharedString>,
+    pub space_low: Slot<bool>,
+    pub space_note: Slot<SharedString>,
+    pub space_drives: Slot<ModelRc<DriveRow>>,
+    pub space_big: Slot<ModelRc<BigTorrent>>,
     pub month_used: Slot<SharedString>,
     pub month_cap: Slot<SharedString>,
     pub notice: Slot<SharedString>,
@@ -477,6 +515,10 @@ impl RootProps {
         self.total_down.collect("total-down", out);
         self.total_up.collect("total-up", out);
         self.free_space.collect("free-space", out);
+        self.space_low.collect("space-low", out);
+        self.space_note.collect("space-note", out);
+        self.space_drives.collect("space-drives", out);
+        self.space_big.collect("space-big", out);
         self.month_used.collect("month-used", out);
         self.month_cap.collect("month-cap", out);
         self.notice.collect("notice", out);
@@ -562,6 +604,10 @@ impl RootProps {
             "total-down" => self.total_down.apply(value),
             "total-up" => self.total_up.apply(value),
             "free-space" => self.free_space.apply(value),
+            "space-low" => self.space_low.apply(value),
+            "space-note" => self.space_note.apply(value),
+            "space-drives" => self.space_drives.apply(value),
+            "space-big" => self.space_big.apply(value),
             "month-used" => self.month_used.apply(value),
             "month-cap" => self.month_cap.apply(value),
             "notice" => self.notice.apply(value),
@@ -1186,6 +1232,13 @@ pub struct SettingsDataProps {
     pub pair_note: Slot<SharedString>,
     pub pair_busy: Slot<bool>,
     pub licenses: Slot<ModelRc<LicenseLine>>,
+    pub cap_pace: Slot<f32>,
+    pub cap_resets: Slot<SharedString>,
+    pub cap_pace_label: Slot<SharedString>,
+    pub favorites: Slot<ModelRc<FavFolder>>,
+    pub has_kofi: Slot<bool>,
+    pub needs_restart: Slot<bool>,
+    pub sched_until: Slot<SharedString>,
     pub version: Slot<SharedString>,
     pub settings_file: Slot<SharedString>,
     pub state_folder: Slot<SharedString>,
@@ -1300,6 +1353,15 @@ impl SettingsDataProps {
         self.pair_note.collect("SettingsData.pair-note", out);
         self.pair_busy.collect("SettingsData.pair-busy", out);
         self.licenses.collect("SettingsData.licenses", out);
+        self.cap_pace.collect("SettingsData.cap-pace", out);
+        self.cap_resets.collect("SettingsData.cap-resets", out);
+        self.cap_pace_label
+            .collect("SettingsData.cap-pace-label", out);
+        self.favorites.collect("SettingsData.favorites", out);
+        self.has_kofi.collect("SettingsData.has-kofi", out);
+        self.needs_restart
+            .collect("SettingsData.needs-restart", out);
+        self.sched_until.collect("SettingsData.sched-until", out);
         self.version.collect("SettingsData.version", out);
         self.settings_file
             .collect("SettingsData.settings-file", out);
@@ -1400,6 +1462,13 @@ impl SettingsDataProps {
             "SettingsData.pair-note" => self.pair_note.apply(value),
             "SettingsData.pair-busy" => self.pair_busy.apply(value),
             "SettingsData.licenses" => self.licenses.apply(value),
+            "SettingsData.cap-pace" => self.cap_pace.apply(value),
+            "SettingsData.cap-resets" => self.cap_resets.apply(value),
+            "SettingsData.cap-pace-label" => self.cap_pace_label.apply(value),
+            "SettingsData.favorites" => self.favorites.apply(value),
+            "SettingsData.has-kofi" => self.has_kofi.apply(value),
+            "SettingsData.needs-restart" => self.needs_restart.apply(value),
+            "SettingsData.sched-until" => self.sched_until.apply(value),
             "SettingsData.version" => self.version.apply(value),
             "SettingsData.settings-file" => self.settings_file.apply(value),
             "SettingsData.state-folder" => self.state_folder.apply(value),
@@ -1778,6 +1847,60 @@ impl Props {
 }
 
 impl View {
+    pub fn on_space_opened(&self, f: impl Fn(bool) + 'static) {
+        self.props().callbacks.register("space-opened", move |v| {
+            let (a0,): (bool,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            {
+                f(a0);
+                serde_json::to_value(())
+            }
+            .map_err(|e| e.to_string())
+        });
+    }
+    pub fn on_space_folder(&self, f: impl Fn(i32) + 'static) {
+        self.props().callbacks.register("space-folder", move |v| {
+            let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            {
+                f(a0);
+                serde_json::to_value(())
+            }
+            .map_err(|e| e.to_string())
+        });
+    }
+    pub fn on_space_remove(&self, f: impl Fn(i32) + 'static) {
+        self.props().callbacks.register("space-remove", move |v| {
+            let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            {
+                f(a0);
+                serde_json::to_value(())
+            }
+            .map_err(|e| e.to_string())
+        });
+    }
+    pub fn set_space_low(&self, v: bool) {
+        self.props().root.space_low.set(v)
+    }
+    pub fn get_space_low(&self) -> bool {
+        self.props().root.space_low.get()
+    }
+    pub fn set_space_note(&self, v: SharedString) {
+        self.props().root.space_note.set(v)
+    }
+    pub fn get_space_note(&self) -> SharedString {
+        self.props().root.space_note.get()
+    }
+    pub fn set_space_drives(&self, v: ModelRc<DriveRow>) {
+        self.props().root.space_drives.set(v)
+    }
+    pub fn get_space_drives(&self) -> ModelRc<DriveRow> {
+        self.props().root.space_drives.get()
+    }
+    pub fn set_space_big(&self, v: ModelRc<BigTorrent>) {
+        self.props().root.space_big.set(v)
+    }
+    pub fn get_space_big(&self) -> ModelRc<BigTorrent> {
+        self.props().root.space_big.get()
+    }
     pub fn set_window_maximized(&self, v: bool) {
         self.props().root.window_maximized.set(v)
     }
@@ -4680,6 +4803,139 @@ impl<'a> super::model::Global<'a> for SettingsData<'a> {
 }
 
 impl SettingsData<'_> {
+    pub fn set_cap_pace(&self, v: f32) {
+        self.0.props().settings_data.cap_pace.set(v)
+    }
+    pub fn get_cap_pace(&self) -> f32 {
+        self.0.props().settings_data.cap_pace.get()
+    }
+    pub fn set_cap_resets(&self, v: SharedString) {
+        self.0.props().settings_data.cap_resets.set(v)
+    }
+    pub fn get_cap_resets(&self) -> SharedString {
+        self.0.props().settings_data.cap_resets.get()
+    }
+    pub fn set_cap_pace_label(&self, v: SharedString) {
+        self.0.props().settings_data.cap_pace_label.set(v)
+    }
+    pub fn get_cap_pace_label(&self) -> SharedString {
+        self.0.props().settings_data.cap_pace_label.get()
+    }
+    pub fn on_fav_default(&self, f: impl Fn(i32) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.fav-default", move |v| {
+                let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_fav_remove(&self, f: impl Fn(i32) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.fav-remove", move |v| {
+                let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_fav_add(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.fav-add", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_restart_now(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.restart-now", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_open_source(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.open-source", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_open_kofi(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.open-kofi", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_skip_schedule(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.skip-schedule", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn set_favorites(&self, v: ModelRc<FavFolder>) {
+        self.0.props().settings_data.favorites.set(v)
+    }
+    pub fn get_favorites(&self) -> ModelRc<FavFolder> {
+        self.0.props().settings_data.favorites.get()
+    }
+    pub fn set_has_kofi(&self, v: bool) {
+        self.0.props().settings_data.has_kofi.set(v)
+    }
+    pub fn get_has_kofi(&self) -> bool {
+        self.0.props().settings_data.has_kofi.get()
+    }
+    pub fn set_needs_restart(&self, v: bool) {
+        self.0.props().settings_data.needs_restart.set(v)
+    }
+    pub fn get_needs_restart(&self) -> bool {
+        self.0.props().settings_data.needs_restart.get()
+    }
+    pub fn set_sched_until(&self, v: SharedString) {
+        self.0.props().settings_data.sched_until.set(v)
+    }
+    pub fn get_sched_until(&self) -> SharedString {
+        self.0.props().settings_data.sched_until.get()
+    }
     pub fn set_page(&self, v: i32) {
         self.0.props().settings_data.page.set(v)
     }

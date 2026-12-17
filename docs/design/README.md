@@ -14,8 +14,7 @@ it first (with `source/`) and get it approved.
 | Add torrent | floating window in [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html) (approved and built Dec 2026; the `add-torrent*` mockups are the old dialog) |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
-| Settings | `settings-speed` (+ `-full`, `-1280x720`), `settings-general` (+ `-full`), `settings-about` |
-| Settings › Import | `settings-import` (+ `-full`, `-1280x720`), `settings-import-transmission`, `settings-import-done` (light only for now) |
+| Settings | every page, Quick speed limits and Free space in [`source/settings-page/prototype.html`](source/settings-page/prototype.html) (approved and built Dec 2026; the `settings-*` mockups are the old pages) |
 | Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (approved Dec 2026; the old `statistics*` mockups predate the main window style) |
 | Updater | [`updater/`](updater/README.md): sidebar card, What's new, updating, Settings › About › Updates (light only for now) |
 | Welcome | [`welcome/`](welcome/README.md): first start, quick settings, import offer, Skip; empty list |
@@ -30,7 +29,7 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 - **Scaling**: the geometry is the same at 1080p, 1440p and on a 4K TV at 300 %. 1280×720
   logical (4K at 300 %) is the smallest layout designed for.
 - **Font**: Funnel Sans, weight 300 by default; its digits are tabular, so live numbers use it
-  too. Roboto Mono only where mono is needed (the info hash).
+  too. Roboto Mono only where mono is needed (the info hash, pairing codes).
 - **Sidebar** 208 px: status filters with counts, favourite save folders (hearts) as filters (hidden when
   none is starred), totals at the bottom and Settings.
 - **Main window** (approved Dec 2026, clickable source in
@@ -187,9 +186,34 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   "Asking 4 peers for the file list" with a quiet bar; Add works already. A torrent already
   in the list shows a banner with Show in list and Add trackers instead. Glass bottom bar:
   Start right away, Cancel and Add torrent. Other dialogs follow its style.
-- **Settings** replaces the main area: a centred 720 px column of groups, label and hint on
-  the left, control on the right. Import's column is 860 px (narrower when the window is),
-  with its Import button in a bar under the page.
+- **Settings** (approved Dec 2026) replaces the main area like Statistics; the sidebar stays.
+  The glass top bar holds one pill with the pages (Speed & data, General, Remote, Import,
+  About; the current one on the icon-tile blue) and a Search pill. A centred 720 px column of
+  flat sections like Statistics': heading with a faint icon and hint (a switch on the right
+  when the section can be turned off), then rows with label and hint on the left and controls
+  on the right. Every action has an icon from `icons.ts`; choices are segmented with an icon
+  each. "Changes apply right away" closes each page.
+  - Speed & data: the month's use against the cap (Statistics' colours, pace stripes, a link
+    to Statistics), the cap rows; speed limits with a tile, "now" speed, slider, amount and
+    switch; scheduled limits with day chips; connections with Reset to the default.
+  - General: favourite folders as a hairline list (folder, path, drive fill, free, Default or
+    Make default on hover, filled rose heart to remove, Add a folder · N of 8); downloads,
+    network (port chip), seeding, app; Look with the theme as three small window previews and
+    the interface size, with Restart now once it changed.
+  - Remote: how Membrane runs as three radio rows with icon tiles, then This computer and
+    Membranes you control (Linked) or the web interface. The pairing code is Roboto Mono.
+  - Import: 860 px column, source cards, Files-page rows with a progress line, options, and
+    a glass bottom bar with Cancel and Import N torrents.
+  - About: app icon, name and version with Source code and Support on Ko-fi (heart) on the
+    right; updates, Built with (licence tags) and Your files.
+- **Quick popovers** open from the sidebar's totals instead of Settings, beside the sidebar,
+  with no pointer: Download and Upload are one block (highlighted together while open) that
+  opens Speed limits (both limits with switch, slider and amount; during scheduled hours the
+  scheduled ones and Use normal limits; All speed settings). A bolt after Download or Upload
+  says that limit is on. Free space opens Disk space: each drive with its free space and a bar
+  (accent = Membrane's torrents, grey = everything else), orange with a note when unfinished
+  torrents won't fit, then the biggest torrents on disk (hover: Show in folder, Remove; click:
+  Info). Esc or a click outside closes them.
 
 ## Colours
 
