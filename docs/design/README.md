@@ -43,7 +43,8 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   seeding and done ones. No column headers.
 - **Bars** are flat colours, no gradients. Downloading bars shimmer: a soft light sweeps along
   the fill every ~2 s, each row offset so they don't pulse together; off under reduced motion.
-  Queued is a dashed empty track.
+  Queued is an empty track of faint diagonal stripes (like the Statistics pace) that drift
+  slowly to the right; still under reduced motion.
 - **Bottom bar** 56 px, shown while a torrent is selected: its name and percentage, then pill
   buttons Files, Peers, Trackers and Info (each with its count; each opens its own page), then
   round pause, open folder and remove.
