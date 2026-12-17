@@ -70,7 +70,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 - **Bars** are flat colours, no gradients. Downloading bars shimmer: a soft light sweeps along
   the fill every ~2 s, each row offset so they don't pulse together; off under reduced motion.
   Queued is an empty track of faint diagonal stripes (like the Statistics pace) that drift
-  slowly to the right; still under reduced motion.
+  slowly to the right; still under reduced motion. Completed (finished and not seeding) has
+  no bar: a green check (finished colour) stands where the percentage would be, and the row
+  keeps the height of the others with its one line centred. Seeding keeps its green bar.
 - **Bottom bar** 56 px, shown while a torrent is selected: its name and percentage, then pill
   buttons Files, Peers, Trackers and Info (each with its count; each opens its own page), then
   round pause, open folder and remove.
