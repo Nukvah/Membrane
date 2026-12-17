@@ -180,17 +180,45 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .th.on .lb .radio{box-shadow:inset 0 0 0 4.5px var(--accent)}
 .restart{display:flex;align-items:center;gap:10px;margin:2px 0 6px;padding:9px 10px 9px 14px;border-radius:10px;background:var(--tile)}
 .restart>svg{color:var(--accent)}.restart .t{flex:1;font-weight:400}
+
+/* Remote */
+.modes{border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);padding:4px;margin:12px 0 4px}
+.mode{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border-radius:7px;text-align:left}
+.mode:hover{background:var(--row-hover)}.mode.on{background:color-mix(in srgb,var(--tile) 60%,transparent)}
+.mode .radio{width:16px;height:16px;border-radius:8px;box-shadow:inset 0 0 0 1.5px var(--ink-faint);flex:none}
+.mode.on .radio{box-shadow:inset 0 0 0 5px var(--accent)}
+.mode .tile{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--field);color:var(--ink-dim);flex:none}
+.mode.on .tile{background:var(--tile);color:var(--accent)}
+.mode .t{flex:1;display:flex;flex-direction:column;gap:2px}.mode .t b{font-weight:500;font-size:13.5px}.mode.on .t b{color:var(--accent)}
+.mode .t small{color:var(--ink-dim);font-size:12.5px}
+.mode .badge{font-size:11.5px;color:var(--ink-faint);background:var(--field);padding:3px 8px;border-radius:10px}
+.addr{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border-radius:8px;background:var(--field);font-weight:400;user-select:all}
+.addr svg{width:15px;height:15px;color:var(--accent)}
+.ibtn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ink-dim);border:1px solid var(--line)}
+.ibtn:hover{background:var(--field);color:var(--ink)}.ibtn svg{width:15px;height:15px}
+.chip.idle{background:var(--field);color:var(--ink-dim)}
+.code{display:inline-flex;align-items:center;height:40px;padding:0 16px;border-radius:9px;background:var(--tile);font:600 20px "Roboto Mono",ui-monospace,monospace;letter-spacing:3px;color:var(--ink)}
+.peer{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--line-soft)}
+.peer:last-child{border-bottom:0}
+.peer .tile{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--field);color:var(--ink-dim);flex:none}
+.peer .tile svg{width:16px;height:16px}
+.peer .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.peer .t b{font-weight:500}.peer .t small{color:var(--ink-dim);font-size:12.5px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:4px;margin-right:6px;vertical-align:1px}
+.field{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);width:var(--w,160px)}
+.field svg{width:15px;height:15px;color:var(--ink-faint)}.field input{flex:1;min-width:0;outline:0;font-weight:400}.field input::placeholder{color:var(--ink-faint);font-weight:300}
+.gnote{display:flex;gap:8px;align-items:flex-start;margin-top:10px;color:var(--ink-faint);font-size:12.5px;line-height:1.45}.gnote svg{width:15px;height:15px;flex:none;margin-top:1px}
+.btn.del:hover{color:#DC2626;border-color:color-mix(in srgb,#DC2626 40%,var(--line))}
 </style></head><body>
 <div class="picker">
   <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
-  <div class="seg" id="pg"><button data-pg="speed" class="on">Speed &amp; data</button><button data-pg="general">General</button></div>
+  <div class="seg" id="pg"><button data-pg="speed" class="on">Speed &amp; data</button><button data-pg="general">General</button><button data-pg="remote">Remote</button></div>
   <div class="seg" id="st"></div>
   <div class="seg" id="wh"><button data-h="760" class="on">1280×760</button><button data-h="720">1280×720</button></div>
 </div>
 <div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
 <div class="win" id="win"></div>
 <script>
-// Paths from crates/membrane-app/ui/src/lib/icons.ts (clock and undo come with the Statistics page, PR 155).
+// Paths from crates/membrane-app/ui/src/lib/icons.ts (clock and undo come with the Statistics page, PR 155; edit with Trackers, PR 154; heart with Add torrent, PR 156).
 const P={
  check:"M5.5 12.5l4.5 4.5 8.5-9.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",
  list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
@@ -213,13 +241,14 @@ const P={
  upload:"M12 15V4.5M7.5 9L12 4.5 16.5 9M4.5 14.5v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4",trash:"M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7",
  lock:"M6.5 11h11v9h-11zM9 11V8a3 3 0 0 1 6 0v3",shield:"M12 3.5l7 2.8v5.2c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6.3z",moon:"M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z",
  refresh:"M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4",link:"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",dash:"M7 12h10",
+ copy:"M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9",edit:"M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4",arrr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5",
  chd:"M6 9.5l6 6 6-6",rarr:"M5 12h14M13.5 6.5L19 12l-5.5 5.5"};
 const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
 
 const FAV=[{n:"Downloads",p:"D:\\Downloads",free:212,disk:931,def:1},{n:"Datasets",p:"D:\\Downloads\\Datasets",free:212,disk:931},{n:"OS images",p:"D:\\Downloads\\OS images",free:212,disk:931},{n:"Audio",p:"E:\\Media\\Audio",free:18,disk:465},{n:"Video",p:"F:\\Video",free:1210,disk:3726}];
 const FOLDER=`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`;
 const tb=g=>g>=1000?(g/1000).toFixed(2)+" TB":g+" GB";
-const S={t:"light",s:"on",g:"ok",fav:FAV.map(f=>({...f})),sep:false,startNow:true,prealloc:false,upnp:true,disc:true,enc:1,then:0,login:false,tray:true,notify:true,theme:2,size:0,h:760,page:"speed",
+const S={t:"light",s:"on",g:"ok",r:"linked",allow:true,localOnly:true,fav:FAV.map(f=>({...f})),sep:false,startNow:true,prealloc:false,upnp:true,disc:true,enc:1,then:0,login:false,tray:true,notify:true,theme:2,size:0,h:760,page:"speed",
  cap:true,capV:"2",capU:"TB",act:0,countUp:true,
  dOn:true,dV:25,uOn:true,uV:5,
  sch:true,days:[1,1,1,1,1,0,0],
@@ -228,8 +257,12 @@ const WHAT={
  on:"<b>Speed &amp; data, data cap on.</b> The first Settings page. The cap's use this month sits at the top in the same colours as Statistics (striped = where the month is heading); the full charts stay on Statistics, one click away. Every action has an icon from the app's set.",
  hit:"<b>Cap reached.</b> The month has used the whole cap, so Membrane paused everything. A banner says so here, with Resume anyway (for the rest of the month), and the Cap row right under it to raise the cap; the sidebar's This month turns orange.",
  off:"<b>No data cap.</b> The switch in the heading turns the cap off: the summary and its rows fold away, leaving one line that says nothing is counted against a cap."};
-const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]]};
+const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
 Object.assign(WHAT,{
+ solo:"<b>Remote, standalone.</b> How Membrane runs, as three choices with an icon each. Standalone is the default: nothing listens, nothing else shows.",
+ linked:"<b>Linked.</b> Pair with Membrane on another computer. This computer: its name, and whether paired Membranes may control it (address with an On chip and Copy, port, Show pairing code, the ones paired to it with Remove). Membranes you control: each with a dot for whether it answers, Open (shows its torrents) and Remove, then Pair with an address and a code.",
+ code:"<b>Linked, pairing.</b> Show pairing code turned into the code, big and spaced, with how long it lasts and Cancel. It is typed into Pair on the other computer and approved here once.",
+ web:"<b>Web interface.</b> A page any browser on your network can open. Address with an On chip, Copy and Open in browser; port; password (Change once set); only from this network. The note says the page is not encrypted.",
  ok:"<b>General.</b> Downloads, favourite folders, network, seeding, the app and its look. Favourite folders are the same list as in Add torrent, with the same filled hearts: click a heart to drop a folder, hover a row to make it the default. Theme is three small previews instead of words.",
  attn:"<b>Needs a look.</b> What it looks like when something wants you: the port is closed (orange chip, with Test again), another app opens magnet links (Use Membrane), and the interface size changed, which needs a restart (Restart now)."});
 const PAGES=[["speed","bolt","Speed & data"],["general","gear","General"],["remote","monitor","Remote"],["import","download","Import"],["about","info","About"]];
@@ -322,18 +355,49 @@ function preview(k){const L={bg:"#FFFFFF",sd:"#F4F4F5",ln:"#E4E4E7",b:"#2563EB",
  if(k==="s")return `<span class="pv"><span style="display:flex;width:100%;clip-path:polygon(0 0,100% 0,0 100%);position:absolute;inset:0">${half(L)}</span><span style="display:flex;width:100%;clip-path:polygon(100% 0,100% 100%,0 100%);position:absolute;inset:0">${half(D)}</span></span>`;
  return `<span class="pv">${half(k==="l"?L:D)}</span>`}
 
+function remoteBody(){const m=S.r==="web"?2:S.r==="solo"?0:1;
+ const MODES=[["monitor","Standalone","Membrane runs only on this computer","Default"],["link","Linked","Pair with Membrane on another computer: control it from here, or let it control this one",""],["globe","Web interface","Serve a page any browser on your network can open, for a phone or a computer without Membrane",""]];
+ const how=`<div class="sec"><h3>${ic("link",16)}How Membrane runs<span class="h">use Membrane on another computer from here, or from a browser</span></h3>
+  <div class="modes">${MODES.map(([icn,t,h,b],i)=>`<button class="mode ${m===i?"on":""}" data-mode="${i}"><span class="radio"></span><span class="tile">${ic(icn,17)}</span><span class="t"><b>${t}</b><small>${h}</small></span>${b?`<span class="badge">${b}</span>`:""}</button>`).join("")}</div></div>`;
+ if(m===0)return `<div class="page">${how}<div class="foot">${ic("check",14)}Changes apply right away</div></div>`;
+ if(m===2)return `<div class="page">${how}
+  <div class="sec"><h3>${ic("globe",16)}Web interface<span class="h">Membrane keeps running here; the page shows the list and controls it</span></h3>
+   <div class="row"><div class="t"><b>Address</b><small>Open it on a phone or another computer on this network</small></div><div class="c"><span class="chip ok">${ic("check",13)}On</span><span class="addr">${ic("globe",15)}http://192.168.1.14:8080</span><button class="ibtn" title="Copy">${ic("copy",15)}</button><button class="ibtn" title="Open in browser">${ic("open",15)}</button></div></div>
+   <div class="row"><div class="t"><b>Port</b><small>1024 to 65535</small></div><div class="c">${num(8080,64)}</div></div>
+   <div class="row"><div class="t"><b>Password</b><small>Asked when the page opens</small></div><div class="c"><span class="field" style="--w:170px">${ic("lock",15)}<input type="password" value="xxxxxxxxxxxx" disabled></span><button class="btn">${ic("edit",15)}Change</button></div></div>
+   <div class="row"><div class="t"><b>Only from this network</b><small>Refuse browsers from the internet</small></div><div class="c">${sw("localOnly")}</div></div>
+   <div class="gnote">${ic("info",15)}The page travels unencrypted, like most home devices' pages: use it on a network you trust.</div>
+  </div><div class="foot">${ic("check",14)}Changes apply right away</div></div>`;
+ const code=S.r==="code";
+ return `<div class="page">${how}
+  <div class="sec"><h3>${ic("monitor",16)}This computer<span class="h">each pairing is approved once, here</span></h3>
+   <div class="row"><div class="t"><b>Name of this computer</b><small>How other Membranes see it</small></div><div class="c"><span class="field" style="--w:200px">${ic("monitor",15)}<input placeholder="DESKTOP-7Q2K" value="Study PC"></span></div></div>
+   <div class="row"><div class="t"><b>Let other Membranes control this one</b><small>Only the ones paired with a code shown here</small></div><div class="c">${sw("allow")}</div></div>
+   ${S.allow?`<div class="row"><div class="t"><b>Address</b><small>Type it into Pair on the other computer</small></div><div class="c"><span class="chip ok">${ic("check",13)}On</span><span class="addr">${ic("link",15)}192.168.1.14:8081</span><button class="ibtn" title="Copy">${ic("copy",15)}</button></div></div>
+   <div class="row"><div class="t"><b>Port</b><small>1024 to 65535</small></div><div class="c">${num(8081,64)}</div></div>
+   <div class="row"><div class="t"><b>${code?"Pairing code":"Pair another Membrane"}</b><small>${code?"Type it on the other computer · works for 4:52 more":"Shows a code to type on the other computer"}</small></div><div class="c">${code?`<span class="code">482 913</span><button class="btn">${ic("close",15)}Cancel</button>`:`<button class="btn">${ic("shield",15)}Show pairing code</button>`}</div></div>
+   <div class="peer" style="padding-top:14px"><div class="t"><b style="font-size:13px;color:var(--ink-dim);font-weight:400">Paired to control this one</b></div></div>
+   <div class="peer"><span class="tile">${ic("monitor",16)}</span><div class="t"><b>Laptop</b><small>Paired 3 December · last here 2 hours ago</small></div><button class="btn del">${ic("trash",15)}Remove</button></div>`:""}
+  </div>
+  <div class="sec"><h3>${ic("people",16)}Membranes you control<span class="h">pick one in the sidebar to see its torrents and pause, resume, remove or add</span></h3>
+   <div class="peer"><span class="tile">${ic("monitor",16)}</span><div class="t"><b>Living room server</b><small><span class="dot" style="background:var(--up)"></span>Answers · 192.168.1.20:8081 · 23 torrents</small></div><button class="btn">${ic("arrr",15)}Open</button><button class="btn del">${ic("trash",15)}Remove</button></div>
+   <div class="peer"><span class="tile">${ic("monitor",16)}</span><div class="t"><b>Office NAS</b><small><span class="dot" style="background:var(--ink-faint)"></span>Not answering · last seen yesterday · 10.0.0.8:8081</small></div><button class="btn">${ic("arrr",15)}Open</button><button class="btn del">${ic("trash",15)}Remove</button></div>
+   <div class="row"><div class="t"><b>Pair with another Membrane</b><small>On the other computer, turn on Let other Membranes control this one and show a code</small></div><div class="c"><span class="field" style="--w:170px">${ic("link",15)}<input placeholder="192.168.1.20:8081"></span><span class="field" style="--w:96px">${ic("shield",15)}<input placeholder="Code"></span><button class="btn acc">${ic("link",15)}Pair</button></div></div>
+  </div><div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
+
 function body(){
+ if(S.page==="remote")return remoteBody();
  if(S.page==="general")return generalBody();
- if(S.page!=="speed"){const p=PAGES.find(x=>x[0]===S.page);return `<div class="later"><div>${ic(p[1],28)}${p[2]}<small>Designed next, once General is approved.</small></div></div>`}
+ if(S.page!=="speed"){const p=PAGES.find(x=>x[0]===S.page);return `<div class="later"><div>${ic(p[1],28)}${p[2]}<small>Designed next, once Remote is approved.</small></div></div>`}
  return `<div class="page">${capSec()}${speedSec()}${schedSec()}${connSec()}<div class="foot">${ic("check",14)}Changes apply right away</div></div>`}
 
 function render(){document.documentElement.dataset.theme=S.t;
- const key=S.page==="general"?"g":"s";const sts=STATES[S.page]||STATES.speed;
+ const key=S.page==="general"?"g":S.page==="remote"?"r":"s";const sts=STATES[S.page]||STATES.speed;
  document.getElementById("st").innerHTML=sts.map(([k,l])=>`<button data-s="${k}" class="${S[key]===k?"on":""}">${l}</button>`).join("");
  document.querySelectorAll("#pg button").forEach(b=>b.classList.toggle("on",b.dataset.pg===S.page));
  for(const [id,k,a] of [["thm","t","t"],["wh","h","h"]])document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle("on",String(S[k])===b.dataset[a]));
  document.getElementById("win").style.setProperty("--wh",S.h+"px");
- document.getElementById("what").innerHTML=WHAT[S.page==="general"?S.g:S.s];
+ document.getElementById("what").innerHTML=WHAT[S[key]];
  const hit=S.page==="speed"&&S.s==="hit",off=S.s==="off";
  document.getElementById("win").innerHTML=`<aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
   <div class="nav"><button>${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dnl")}Downloading<span class="n">${hit?0:7}</span></button><button>${ic("upl")}Seeding<span class="n">${hit?0:5}</span></button><button>${ic("pause")}Paused<span class="n">${hit?14:2}</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
@@ -348,10 +412,11 @@ function render(){document.documentElement.dataset.theme=S.t;
 
 document.addEventListener("click",e=>{let x;const sc=document.getElementById("scroll")?.scrollTop||0;let keep=true;
  if(x=e.target.closest("[data-t]"))S.t=x.dataset.t;
- else if(x=e.target.closest("[data-s]")){if(S.page==="general"){S.g=x.dataset.s;S.size=0}else{S.s=x.dataset.s;S.page="speed"}}
+ else if(x=e.target.closest("[data-s]")){if(S.page==="remote")S.r=x.dataset.s;else if(S.page==="general"){S.g=x.dataset.s;S.size=0}else{S.s=x.dataset.s;S.page="speed"}}
  else if(x=e.target.closest("[data-pg]")){S.page=x.dataset.pg;keep=false}
  else if(x=e.target.closest("[data-unfav]")){const i=+x.dataset.unfav,was=S.fav[i].def;S.fav.splice(i,1);if(was&&S.fav[0])S.fav[0].def=1}
  else if(x=e.target.closest("[data-def]")){S.fav.forEach((f,i)=>f.def=i===+x.dataset.def?1:0)}
+ else if(x=e.target.closest("[data-mode]"))S.r=["solo","linked","web"][+x.dataset.mode];
  else if(x=e.target.closest("[data-theme-i]"))S.theme=+x.dataset.themeI;
  else if(x=e.target.closest("[data-h]"))S.h=+x.dataset.h;
  else if(x=e.target.closest("[data-page]")){S.page=x.dataset.page;keep=false}
@@ -363,7 +428,7 @@ document.addEventListener("click",e=>{let x;const sc=document.getElementById("sc
  else if(x=e.target.closest("[data-sl]")){const r=x.getBoundingClientRect(),p=Math.max(0,Math.min(1,(e.clientX-r.left-9)/(r.width-18))),dn=x.dataset.sl==="d";S[x.dataset.sl+"V"]=Math.max(1,Math.round(p*(dn?40:10)))}
  else return;
  render();const s=document.getElementById("scroll");if(s)s.scrollTop=keep?sc:0});
-const q=new URLSearchParams(location.search);for(const k of ["t","s","g","page"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
+const q=new URLSearchParams(location.search);for(const k of ["t","s","g","r","page"])if(q.get(k))S[k]=q.get(k);if(q.get("h"))S.h=+q.get("h");
 if(q.get("scroll"))requestAnimationFrame(()=>{document.getElementById("scroll").scrollTop=+q.get("scroll")});
 render();
 </script></body></html>
