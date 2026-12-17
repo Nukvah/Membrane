@@ -1857,6 +1857,13 @@ impl View {
             .map_err(|e| e.to_string())
         });
     }
+    /// Free space's "Show all, biggest first": All torrents, sorted by size.
+    pub fn on_space_show_all(&self, f: impl Fn() + 'static) {
+        self.props().callbacks.register("space-show-all", move |_| {
+            f();
+            serde_json::to_value(()).map_err(|e| e.to_string())
+        });
+    }
     pub fn on_space_folder(&self, f: impl Fn(i32) + 'static) {
         self.props().callbacks.register("space-folder", move |v| {
             let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;

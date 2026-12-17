@@ -4251,6 +4251,16 @@ fn wire_settings(ui: &AppWindow) {
             }
         })
     });
+    ui.on_space_show_all(|| {
+        with_app(|app, ui| {
+            app.list.set_filter(Filter::default());
+            app.list.pick_sort(SortKey::Size);
+            app.list.set_sort_rev(false);
+            app.save_sorts();
+            ui.set_view(0);
+            app.push_list(ui);
+        })
+    });
     ui.on_space_folder(|id| {
         with_app(move |app, _| {
             if app.viewing.is_some() {
