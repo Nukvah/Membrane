@@ -258,6 +258,7 @@ fn main() -> anyhow::Result<()> {
             TreeModel::new(move |l| file_row(l, &icons))
         }),
         add: AddState::default(),
+        pending_options: HashMap::new(),
         last_folder: paths::LastFolder::new(state.as_deref()),
         favorites: paths::FavoriteFolders::new(state.as_deref()),
         favorites_model: Rc::new(VecModel::default()),
@@ -678,6 +679,19 @@ fn wire(ui: &AppWindow) {
             }
         })
     });
+    ui.on_add_unfavorite(|i| {
+        with_app(move |app, ui| {
+            if let Some(p) = usize::try_from(i)
+                .ok()
+                .and_then(|i| app.favorites.list.get(i).cloned())
+            {
+                app.favorites.toggle(&p);
+                app.push_add(ui);
+            }
+        })
+    });
+    ui.on_add_show_existing(|| with_app(|app, ui| app.show_existing(ui)));
+    ui.on_add_add_trackers(|| with_app(|app, ui| app.add_existing_trackers(ui)));
     ui.on_add_confirm(|| with_app(|app, ui| app.confirm_add(ui)));
     ui.on_add_cancel(|| with_app(|app, ui| app.close_add(ui)));
 
@@ -846,9 +860,43 @@ fn on_window_event(_h: &tauri::AppHandle, event: tauri::RunEvent) {
             }
             _ => return,
         },
+        // The Add torrent window: its ✕ cancels; a .torrent dropped on it is the one to add.
+        RunEvent::WindowEvent { label, event, .. } if label == view::ADD => match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                with_app(|app, ui| app.close_add(ui));
+            }
+            WindowEvent::DragDrop(DragDropEvent::Enter { .. } | DragDropEvent::Over { .. }) => {
+                with_app(|_, ui| ui.set_add_drop_hover(true))
+            }
+            WindowEvent::DragDrop(DragDropEvent::Leave) => {
+                with_app(|_, ui| ui.set_add_drop_hover(false))
+            }
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                with_app(move |app, ui| {
+                    ui.set_add_drop_hover(false);
+                    if let Some(p) = paths.into_iter().next() {
+                        let text = p.display().to_string();
+                        if Source::parse(&text).is_some() {
+                            ui.set_add_source(text.as_str().into());
+                            app.source_edited(ui, &text);
+                        }
+                    }
+                });
+            }
+            _ => return,
+        },
         _ => return,
     }
     view::flush();
+}
+
+/// How full a disk is, 0 to 1, from `paths::disk_space` (free, size).
+fn disk_used(disk: Option<(u64, u64)>) -> f32 {
+    match disk {
+        Some((free, all)) if all > 0 => all.saturating_sub(free) as f32 / all as f32,
+        _ => 0.0,
+    }
 }
 
 #[derive(Default)]
@@ -859,6 +907,37 @@ struct AddState {
     error: Option<String>,
     /// Bumped on every edit so late answers for old text are ignored.
     generation: u64,
+}
+
+/// This torrent's own speed caps and seeding goal, from the Add torrent window.
+#[derive(Debug, Clone, PartialEq)]
+struct AddOptions {
+    down_limit: Option<settings::Rate>,
+    up_limit: Option<settings::Rate>,
+    seeding: Option<settings::Seeding>,
+}
+
+impl AddOptions {
+    /// Reads the window's fields: a ratio, days, and speeds in MB/s. Empty fields follow
+    /// Settings; a seeding goal fills what was left empty from the one in Settings.
+    fn read(ratio: &str, days: &str, down: &str, up: &str, global: &settings::Seeding) -> Self {
+        let num = |t: &str| settings::parse_number(t).filter(|v| *v > 0.0);
+        let rate = |t: &str| num(t).map(settings::Rate::mb);
+        let (ratio, days) = (num(ratio), num(days));
+        Self {
+            down_limit: rate(down),
+            up_limit: rate(up),
+            seeding: (ratio.is_some() || days.is_some()).then(|| settings::Seeding {
+                ratio: ratio.unwrap_or(global.ratio),
+                days: days.unwrap_or(global.days),
+                then: global.then,
+            }),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.down_limit.is_none() && self.up_limit.is_none() && self.seeding.is_none()
+    }
 }
 
 /// What the engine is started with besides the settings.
@@ -969,6 +1048,9 @@ struct App {
     folders_model: Rc<VecModel<SideItem>>,
     files_model: Rc<TreeModel<FileRow>>,
     add: AddState,
+    /// Settings picked in the Add torrent window for torrents not in the list yet (by info
+    /// hash); kept with the torrent once it shows up.
+    pending_options: HashMap<String, AddOptions>,
     last_folder: paths::LastFolder,
     favorites: paths::FavoriteFolders,
     favorites_model: Rc<VecModel<SaveFolder>>,
@@ -1491,6 +1573,31 @@ impl App {
         ui.set_add_save_dir(self.default_save_dir().display().to_string());
         ui.set_add_start_now(self.settings.settings.downloads.start_now);
         ui.set_add_in_order(false);
+        for set in [
+            AppWindow::set_add_seed_ratio,
+            AppWindow::set_add_seed_days,
+            AppWindow::set_add_down_limit,
+            AppWindow::set_add_up_limit,
+        ] {
+            set(ui, SharedString::new());
+        }
+        let g = &self.settings.settings.seeding;
+        let never = |v: f64, f: &dyn Fn(String) -> String| {
+            if v > 0.0 {
+                format!("Default · {}", f(settings::number(v)))
+            } else {
+                "Never".to_owned()
+            }
+        };
+        ui.set_add_ratio_hint(never(g.ratio, &|n| n));
+        ui.set_add_days_hint(never(g.days, &|n| {
+            if n == "1" {
+                "1 day".into()
+            } else {
+                format!("{n} days")
+            }
+        }));
+        ui.set_add_drop_hover(false);
         self.push_add(ui);
         ui.set_add_open(true);
     }
@@ -1631,15 +1738,42 @@ impl App {
             .list
             .iter()
             .zip(labels)
-            .map(|(p, label)| SaveFolder {
-                label,
-                path: p.display().to_string(),
-                current: paths::same_folder(p, &save_dir),
+            .map(|(p, label)| {
+                let disk = paths::disk_space(p);
+                SaveFolder {
+                    label,
+                    path: p.display().to_string(),
+                    current: paths::same_folder(p, &save_dir),
+                    free: disk
+                        .map(|d| format!("{} free", format::size(d.0)))
+                        .unwrap_or_default(),
+                    used: disk_used(disk),
+                }
             })
             .collect();
         sync_model(&self.favorites_model, favorites);
         ui.set_add_save_dir_starred(self.favorites.contains(&save_dir));
         let disk = paths::disk_space(&save_dir);
+        ui.set_add_other(!save_dir.as_os_str().is_empty() && !self.favorites.contains(&save_dir));
+        ui.set_add_other_free(
+            disk.map(|d| format!("{} free", format::size(d.0)))
+                .unwrap_or_default(),
+        );
+        ui.set_add_other_used(disk_used(disk));
+        ui.set_add_name(match (&a.preview, &a.source) {
+            (Some(p), _) => p.name.clone(),
+            (None, Some(s)) => s.magnet_name().unwrap_or_else(|| s.label()),
+            (None, None) => String::new(),
+        });
+        ui.set_add_waiting(
+            a.preview.is_none()
+                && a.error.is_none()
+                && a.source.as_ref().is_some_and(Source::is_magnet),
+        );
+        let dupe = a.preview.as_ref().filter(|p| p.already_added);
+        ui.set_add_dupe(dupe.is_some());
+        ui.set_add_new_trackers(dupe.map_or(0, |p| p.new_trackers.len() as i32));
+        ui.set_add_dupe_note(dupe.map(|p| self.dupe_note(p)).unwrap_or_default());
         ui.set_add_free_space(
             disk.map(|d| format::size(d.0))
                 .unwrap_or_else(|| "–".into()),
@@ -1668,6 +1802,84 @@ impl App {
         ui.set_add_can_confirm(can);
     }
 
+    /// "Added on 12 Dec and 63% done." for a torrent that is already in the list.
+    fn dupe_note(&self, p: &Preview) -> String {
+        let Some(r) = self
+            .local()
+            .all()
+            .iter()
+            .find(|r| r.info_hash == p.info_hash)
+        else {
+            return String::new();
+        };
+        let done = if r.total_bytes > 0 && r.done_bytes >= r.total_bytes {
+            "finished".to_owned()
+        } else {
+            format!("{}% done", (r.progress() * 100.0).floor() as u32)
+        };
+        let added = self
+            .meta
+            .get(&r.info_hash)
+            .and_then(|m| m.added)
+            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+            .map(|t| t.with_timezone(&chrono::Local).format("%-d %b").to_string());
+        match added {
+            Some(day) => format!("Added on {day} and {done}."),
+            None => format!("It is {done}."),
+        }
+    }
+
+    /// The torrent already in the list: selected in the list, with the main window forward.
+    fn show_existing(&mut self, ui: &AppWindow) {
+        let Some(hash) = self.add.preview.as_ref().map(|p| p.info_hash.clone()) else {
+            return;
+        };
+        self.close_add(ui);
+        if self.viewing.is_none()
+            && let Some(id) = self
+                .list
+                .all()
+                .iter()
+                .find(|r| r.info_hash == hash)
+                .map(|r| r.id)
+        {
+            self.list.press(id, false, false);
+        }
+        self.refresh(ui);
+        if let Err(e) = ui.show() {
+            tracing::warn!("showing the window: {e}");
+        }
+    }
+
+    /// Gives the torrent already in the list the trackers it was missing.
+    fn add_existing_trackers(&mut self, ui: &AppWindow) {
+        let Some(p) = self.add.preview.clone() else {
+            return;
+        };
+        let Some(id) = self
+            .local()
+            .all()
+            .iter()
+            .find(|r| r.info_hash == p.info_hash)
+            .map(|r| r.id)
+        else {
+            return;
+        };
+        for url in &p.new_trackers {
+            self.engine().add_tracker(id, url, false);
+        }
+        let n = p.new_trackers.len();
+        self.close_add(ui);
+        self.notice(
+            ui,
+            if n == 1 {
+                "Added 1 tracker.".into()
+            } else {
+                format!("Added {n} trackers.")
+            },
+        );
+    }
+
     fn confirm_add(&mut self, ui: &AppWindow) {
         let Some(source) = self.add.source.clone() else {
             return;
@@ -1678,6 +1890,10 @@ impl App {
             self.close_add(ui);
             return;
         }
+        let hash = match &self.add.preview {
+            Some(p) => Some(p.info_hash.clone()),
+            None => source.magnet_hash(),
+        };
         let save_text = ui.get_add_save_dir().trim().to_owned();
         let save_dir = (!save_text.is_empty()).then(|| PathBuf::from(&save_text));
         let mut req = match &self.add.preview {
@@ -1695,6 +1911,18 @@ impl App {
         };
         req.paused = !ui.get_add_start_now();
         req.sequential = ui.get_add_in_order();
+        let options = AddOptions::read(
+            &ui.get_add_seed_ratio(),
+            &ui.get_add_seed_days(),
+            &ui.get_add_down_limit(),
+            &ui.get_add_up_limit(),
+            &self.settings.settings.seeding,
+        );
+        if let Some(hash) = hash
+            && !options.is_empty()
+        {
+            self.pending_options.insert(hash, options);
+        }
         if let Some(dir) = save_dir {
             self.last_folder.save(&dir);
             // The engine's own folder needs no override, so it can name the torrent's
@@ -2123,6 +2351,18 @@ impl App {
             .meta
             .observe(&rows, unix, |r| finished_time(&engine, r));
         self.usage.note(added, finished);
+        if !self.pending_options.is_empty() {
+            for r in rows.iter().filter(|r| !r.pending) {
+                if let Some(o) = self.pending_options.remove(&r.info_hash) {
+                    self.meta.edit(&r.info_hash, |m| {
+                        m.down_limit = o.down_limit;
+                        m.up_limit = o.up_limit;
+                        m.seeding = o.seeding;
+                    });
+                    self.meta.save();
+                }
+            }
+        }
 
         // Finished downloads: notify, and move out of the unfinished folder.
         let done: HashSet<usize> = rows

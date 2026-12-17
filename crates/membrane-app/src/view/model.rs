@@ -325,7 +325,12 @@ impl Callbacks {
     }
 
     /// The window asked for an action: its arguments come as a JSON array.
+    /// An action without arguments comes as `[]`, which reads as `()` only once it is `null`.
     pub fn call(&self, name: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+        let args = match args {
+            serde_json::Value::Array(a) if a.is_empty() => serde_json::Value::Null,
+            other => other,
+        };
         let f = self.0.borrow().get(name).cloned();
         match f {
             Some(f) => f(args),
@@ -389,5 +394,31 @@ impl Color {
     }
     pub fn blue(&self) -> u8 {
         self.0 as u8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_without_arguments_take_an_empty_list() {
+        let c = Callbacks::default();
+        c.register("ping", |v| {
+            let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!(true))
+        });
+        c.register("one", |v| {
+            let (a,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!(a))
+        });
+        assert_eq!(
+            c.call("ping", serde_json::json!([])),
+            Ok(serde_json::json!(true))
+        );
+        assert_eq!(
+            c.call("one", serde_json::json!([4])),
+            Ok(serde_json::json!(4))
+        );
     }
 }

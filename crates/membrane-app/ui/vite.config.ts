@@ -5,5 +5,11 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
-  build: { target: ["es2022", "chrome110", "safari16"], outDir: "dist", emptyOutDir: true },
+  build: {
+    target: ["es2022", "chrome110", "safari16"],
+    outDir: "dist",
+    emptyOutDir: true,
+    // The main window and the floating Add torrent window.
+    rollupOptions: { input: { main: "index.html", add: "add.html" } },
+  },
 });
