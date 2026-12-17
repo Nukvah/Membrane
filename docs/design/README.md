@@ -13,7 +13,7 @@ it first (with `source/`) and get it approved.
 | Trackers page | clickable source in [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html) |
 | Add torrent | floating window in [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html) (approved and built Dec 2026; the `add-torrent*` mockups are the old dialog) |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
-| Create torrent | `create-torrent`, `create-torrent-empty` |
+| Create torrent | page in the main area in [`source/create-torrent/prototype.html`](source/create-torrent/prototype.html) (proposed Dec 2026; the `create-torrent*` mockups are the old page) |
 | Settings | every page, Quick speed limits and Free space in [`source/settings-page/prototype.html`](source/settings-page/prototype.html) (approved and built Dec 2026; the `settings-*` mockups are the old pages) |
 | Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (approved Dec 2026; the old `statistics*` mockups predate the main window style) |
 | Window buttons | circles approved and built Dec 2026; circles and rounded squares side by side in [`source/window-buttons/prototype.html`](source/window-buttons/prototype.html) |
