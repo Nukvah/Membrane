@@ -1,6 +1,7 @@
 <!-- A stroke icon from icons.ts, drawn in the text colour (`currentColor`). -->
 <script lang="ts">
   import { icons, type IconName } from "../icons";
+  import { snap } from "./snap";
 
   let {
     name,
@@ -13,6 +14,7 @@
 </script>
 
 <svg
+  use:snap
   width={size}
   height={size}
   viewBox="0 0 24 24"
