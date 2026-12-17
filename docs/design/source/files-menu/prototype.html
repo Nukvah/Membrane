@@ -158,6 +158,9 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .prio button svg{width:14px;height:14px}
 .prio button.on{background:var(--pill);color:var(--ink);font-weight:500;box-shadow:inset 0 0 0 1px var(--pill-line),0 1px 2px #0000001a}
 .prio button.on.high{color:var(--warn)}
+.prio button.on.max{color:var(--accent)}
+.pri span.max{color:var(--accent);font-weight:500}
+.going.maxing .line i{background:var(--accent)}
 .prio button.kb{box-shadow:inset 0 0 0 1.5px var(--accent)}
 .menu .hd .ft{width:30px;height:30px;border-radius:8px;background:var(--field);color:var(--ink-dim);display:grid;place-items:center;flex:none}
 .menu .hd .ft.fo{background:var(--tile);color:var(--accent)}
@@ -214,11 +217,11 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 <div class="win" id="win"></div>
 <script>
 // Icons: crates/membrane-app/ui/src/lib/icons.ts, unchanged.
-const P={"arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5", "arrow-left-long": "M19 12H5M10.5 6.5L5 12l5.5 5.5", "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5", "chart": "M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3", "check": "M5.5 12.5l4.5 4.5 8.5-9.5", "chevron-down": "M6 9.5l6 6 6-6", "chevron-right": "M9.5 6l6 6-6 6", "chevron-up": "M6 14.5l6-6 6 6", "close": "M6 6l12 12M18 6L6 18", "copy": "M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9", "dash": "M7 12h10", "edit": "M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4", "file": "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5", "file-plus": "M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6", "folder": "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", "gear": "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "heart": "M12 20.5L4.4 12.8a4.6 4.6 0 0 1 7.6-5.6a4.6 4.6 0 0 1 7.6 5.6z", "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01", "list": "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10", "pause": "M8.5 5.5v13M15.5 5.5v13", "search": "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5", "alert": "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z", "window-max": "M6.5 6.5h11v11h-11z", "window-min": "M6 12h12"};
+const P={"bolt": "M13 2.5L4.5 13.5H12l-1 8 8.5-11H12z", "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5", "arrow-left-long": "M19 12H5M10.5 6.5L5 12l5.5 5.5", "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5", "chart": "M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3", "check": "M5.5 12.5l4.5 4.5 8.5-9.5", "chevron-down": "M6 9.5l6 6 6-6", "chevron-right": "M9.5 6l6 6-6 6", "chevron-up": "M6 14.5l6-6 6 6", "close": "M6 6l12 12M18 6L6 18", "copy": "M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9", "dash": "M7 12h10", "edit": "M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4", "file": "M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5", "file-plus": "M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6", "folder": "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", "gear": "M10.62 4.62 L10.92 2.56 A9.5 9.5 0 0 1 13.08 2.56 L13.38 4.62 A7.5 7.5 0 0 1 16.24 5.81 L17.92 4.56 A9.5 9.5 0 0 1 19.44 6.08 L18.19 7.76 A7.5 7.5 0 0 1 19.38 10.62 L21.44 10.92 A9.5 9.5 0 0 1 21.44 13.08 L19.38 13.38 A7.5 7.5 0 0 1 18.19 16.24 L19.44 17.92 A9.5 9.5 0 0 1 17.92 19.44 L16.24 18.19 A7.5 7.5 0 0 1 13.38 19.38 L13.08 21.44 A9.5 9.5 0 0 1 10.92 21.44 L10.62 19.38 A7.5 7.5 0 0 1 7.76 18.19 L6.08 19.44 A9.5 9.5 0 0 1 4.56 17.92 L5.81 16.24 A7.5 7.5 0 0 1 4.62 13.38 L2.56 13.08 A9.5 9.5 0 0 1 2.56 10.92 L4.62 10.62 A7.5 7.5 0 0 1 5.81 7.76 L4.56 6.08 A9.5 9.5 0 0 1 6.08 4.56 L7.76 5.81 A7.5 7.5 0 0 1 10.62 4.62Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "heart": "M12 20.5L4.4 12.8a4.6 4.6 0 0 1 7.6-5.6a4.6 4.6 0 0 1 7.6 5.6z", "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01", "list": "M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10", "pause": "M8.5 5.5v13M15.5 5.5v13", "search": "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5", "alert": "M12 8v5M12 16.5h.01M12 3.5l9.5 16.5h-19z", "window-max": "M6.5 6.5h11v11h-11z", "window-min": "M6 12h12"};
 const ic=(n,s=17,cls="",w="")=>`<svg class="i ${cls}" viewBox="0 0 24 24" style="width:${s}px;height:${s}px${w?";stroke-width:"+w:""}"><path d="${P[n]}"/></svg>`;
 const esc=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 
-// A made-up torrent. pr: 0 high, 1 normal, 2 skip. Sizes in MB, p = done 0..1.
+// A made-up torrent. pr: 4 max, 0 high, 1 normal, 2 skip (3 = a mixed folder). Sizes in MB, p = done 0..1.
 const TOR="Harborlight Season 1 (1080p)",ROOT="D:\\Torrents\\Video\\Harborlight Season 1 (1080p)";
 const TREE=[
  {n:"Episodes",open:true,kids:[
@@ -251,7 +254,7 @@ const prOf=x=>{const s=new Set(files(x).map(f=>f.pr));return s.size>1?3:[...s][0
 const mb=m=>m<1?Math.max(1,Math.round(m*1000))+" KB":m<1000?Math.round(m)+" MB":(m/1000).toFixed(1)+" GB";
 const pathOf=x=>{const a=[];for(let y=x;y;y=y.par)a.unshift(y.n);return ROOT+"\\"+a.join("\\")};
 const vis=()=>{const o=[];(function w(l){for(const x of l){o.push(x);if(x.folder&&x.open)w(x.kids)}})(TREE);return o};
-const PRI=["High","Normal","Skip","Mixed"];
+const PRI=["High","Normal","Skip","Mixed","Max"];
 
 const S={t:"light",scn:"file",sel:[],menu:null,kb:-1,dlg:null,toast:null};
 
@@ -259,12 +262,12 @@ function rowH(x){
  const pr=prOf(x),p=doneOf(x),cls=pr===2?"skip":p>=1?"done":p>0?"going":"";
  const fs=files(x),chk=fs.every(f=>f.pr!==2)?1:fs.every(f=>f.pr===2)?0:2;
  const on=S.sel.includes(x.id),ctx=S.menu&&S.menu.ids.length===1&&S.menu.ids[0]===x.id;
- return `<div class="frow grid ${cls} ${x.folder?"folder":""} ${on?"sel":""} ${ctx?"ctx":""}" data-id="${x.id}">
+ return `<div class="frow grid ${cls} ${x.folder?"folder":""} ${pr===4?"maxing":""} ${on?"sel":""} ${ctx?"ctx":""}" data-id="${x.id}">
   <span class="name" style="padding-left:${x.d*22}px">${x.folder?`<span class="chev ${x.open?"open":""}" data-tw="${x.id}">${ic("chevron-right",14)}</span>`:`<span class="chev"></span>`}
   <span class="box ${chk===1?"on":chk===2?"some":""}">${chk===1?ic("check",12,"","2.6"):chk===2?ic("dash",12,"","2.6"):""}</span>
   <span class="ficon">${ic(x.folder?"folder":"file",16)}</span><span class="text">${esc(x.n)}</span></span>
   <span class="size">${mb(x.folder?fullSz(x):x.sz)}</span><span class="pct">${pr===2?"–":Math.floor(p*100)+"%"}</span>
-  <span class="pri"><span class="${pr===0?"high":""}">${PRI[pr]}${ic("chevron-down",12)}</span></span>
+  <span class="pri"><span class="${pr===0?"high":pr===4?"max":""}">${pr===4?ic("bolt",12,"","2"):""}${PRI[pr]}${ic("chevron-down",12)}</span></span>
   ${pr!==2?`<span class="line" style="left:${24+x.d*22+50}px"><i style="width:${Math.min(1,p)*100}%"></i></span>`:""}</div>`}
 
 // ---- the menu ----
@@ -290,8 +293,9 @@ function menuHTML(){
  h+=itemsH;
  // priority
  h+=`<hr><div class="sub">${ic("arrow-down-long",14)}Download${pr===3?`<small>mixed now</small>`:one&&one.folder?`<small>everything inside</small>`:xs.length>1?`<small>all ${fs.length} files</small>`:""}</div>
-  <div class="prio">${[[0,"arrow-up-long","High"],[1,"dash","Normal"],[2,"close","Skip"]].map(([v,i,l])=>`<button class="${pr===v?"on":""} ${v===0?"high":""}" data-pr="${v}">${ic(i,14)}${l}</button>`).join("")}</div>`;
+  <div class="prio">${[[4,"bolt","Max"],[0,"arrow-up-long","High"],[1,"dash","Normal"],[2,"close","Skip"]].map(([v,i,l])=>`<button class="${pr===v?"on":""} ${v===0?"high":v===4?"max":""}" data-pr="${v}">${ic(i,14)}${l}</button>`).join("")}</div>`;
  if(pr===2||fs.some(f=>f.pr===2&&f.p>0))h+=`<div class="note">${ic("info",14)}<span>Skipped files aren't downloaded. Pieces they share with the files next to them still are, and what is already on disk stays.</span></div>`;
+ else if(pr===4)h+=`<div class="note">${ic("bolt",14)}<span>Max downloads ${fs.length>1?"these files":"this file"} before anything else: the other files wait until ${fs.length>1?"they are":"it is"} done, then carry on.</span></div>`;
  else if(pr===0)h+=`<div class="note">${ic("info",14)}<span>High comes first: Membrane asks peers for its pieces before the others.</span></div>`;
  // name and path
  const L2=[];
@@ -329,7 +333,7 @@ function render(){
   <div class="grow"></div><div class="stats"><span>Download</span><span class="d">23.7 MB/s</span><span>Upload</span><span class="u">6.7 MB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>412 GB <small style="color:var(--ink-faint)">of 2 TB</small></span></div>
   <div class="nav" style="margin-top:6px"><button>${ic("gear")}<span class="lb">Settings</span></button></div></aside>
  <div class="main" id="main"><div class="scroll ${sel.length?"picked":""}" id="scroll">
-   <div class="sum"><b>${all.length} files · ${mb(all.reduce((a,f)=>a+f.sz,0))}</b><span class="note">${all.length-want.length} skipped · ${Math.floor(doneOf({folder:true,kids:TREE})*100)}% done</span></div>
+   <div class="sum"><b>${all.length} files · ${mb(all.reduce((a,f)=>a+f.sz,0))}</b><span class="note">${all.length-want.length} skipped · ${Math.floor(doneOf({folder:true,kids:TREE})*100)}% done${all.some(f=>f.pr===4)?` · ${all.filter(f=>f.pr===4).length} on Max, the rest wait`:""}</span></div>
    <div class="head grid"><span>Name</span><span>Size</span><span>Done</span><span>Priority</span></div>
    ${vis().map(rowH).join("")}</div>
   <div class="top"><button class="pill round">${ic("arrow-left-long",16)}</button><div class="title"><h1>Files</h1><span>${TOR}</span></div><div class="sp"></div>
@@ -350,17 +354,18 @@ function place(){const m=document.getElementById("menu");if(!m)return;
  m.style.left=x+"px";m.style.top=y+"px"}
 
 const ROWY=id=>{const i=vis().findIndex(x=>x.id===id);return 52+56+32+i*36+18};
-const SCN=[["file","File"],["going","Not done yet"],["folder","Folder"],["mixed","Mixed folder"],["many","Several"],["skip","Skipped"],["rename","Rename"]];
+const SCN=[["file","File"],["going","Not done yet"],["max","Max"],["folder","Folder"],["mixed","Mixed folder"],["many","Several"],["skip","Skipped"],["rename","Rename"]];
 const WHAT={
- file:"<b>Right-click a file.</b> The same card as the torrent menu, at the pointer; the row gets the thin accent edge. On top the file with its size and how far it is. Open (Enter, or double-click) and Show in folder, as the bottom bar has them. Then Download: High, Normal and Skip as one segmented row, the Sort popover's direction switch, so the priority is one click and the menu stays open to show it took. Then Rename… (F2) and Copy path (Ctrl C).",
+ file:"<b>Right-click a file.</b> The same card as the torrent menu, at the pointer; the row gets the thin accent edge. On top the file with its size and how far it is. Open (Enter, or double-click) and Show in folder, as the bottom bar has them. Then Download: Max, High, Normal and Skip as one segmented row, the Sort popover's direction switch, so the priority is one click and the menu stays open to show it took. Then Rename… (F2) and Copy path (Ctrl C).",
  going:"<b>A file still downloading.</b> Open waits until it's done (“once it's done”); Show in folder works, the part on disk is there. It is on High, so the High segment is orange like the Priority column, with a line on what High does.",
  folder:"<b>A folder.</b> Its icon on the blue tile, how many files it holds, their size and how far. Open folder opens it in Explorer. Download sets everything inside at once (“everything inside”). Expand all inside and Collapse all inside open or close every folder under it. Rename is for files only, as now.",
  mixed:"<b>A folder whose files differ.</b> No segment is picked and it says “mixed now”, like the Mixed in the Priority column; picking one sets every file inside. There are skipped files in it, so a note says what Skip means.",
- many:"<b>Several selected</b> (Ctrl or Shift click). “3 selected · 6 files · 4.3 GB” on a count tile, as the torrent menu does. Show in folder, the priority for all of them, Copy 3 paths. Open and Rename are for one file.",
+ many:"<b>Several selected</b>: Ctrl click adds or drops a file, Shift click takes the range, Ctrl A all; right-click keeps the selection. “3 selected · 6 files · 4.3 GB” on a count tile, as the torrent menu does. Show in folder, the priority for all of them, Copy 3 paths. Open and Rename are for one file.",
  skip:"<b>A skipped file.</b> Its box is empty and Skip is picked. Skipped files aren't downloaded, but pieces they share with the files next to them still are, and what is on disk stays; the note says so. Nothing is on disk yet, so Open and Show in folder wait.",
+ max:"<b>Max</b> (new priority). Max downloads this file before anything else: Membrane asks peers only for its pieces, and the other files wait until it is done, then carry on with their own priorities. It is the accent blue with a bolt, in the menu and in the Priority column (whose dropdown gets Max too), and its progress line turns blue-accent while it runs. The summary line says “1 on Max, the rest wait”. Several files can be on Max; they share the speed and the rest wait for all of them.",
  rename:"<b>Rename…</b> opens the app's small prompt in the Remove dialog's style: a blue edit tile, “Rename file”, one line on what happens (renamed on disk, the torrent pauses a moment and carries on), and the field with the name picked but not the extension. Enter renames, Esc cancels. The torrent list's Rename… uses the same prompt, saying the files on disk keep their names.",
 };
-function scenario(k){S.scn=k;S.menu=null;S.kb=-1;S.dlg=null;S.toast=null;
+function scenario(k){S.scn=k;ALL[4].pr=1;S.menu=null;S.kb=-1;S.dlg=null;S.toast=null;
  ALL[9].open=false;
  const at=(id,x)=>{S.sel=[id];S.menu={ids:[id],x,y:ROWY(id)}};
  if(k==="file")at(2,420);
@@ -369,6 +374,7 @@ function scenario(k){S.scn=k;S.menu=null;S.kb=-1;S.dlg=null;S.toast=null;
  if(k==="mixed"){ALL[9].open=true;at(9,340)}
  if(k==="many"){S.sel=[4,5,6];S.menu={ids:[4,5,6],x:520,y:ROWY(5)}}
  if(k==="skip")at(7,460);
+ if(k==="max"){ALL[4].pr=4;at(4,500)}
  if(k==="rename"){S.sel=[2];S.dlg={id:2}}
  render()}
 
@@ -392,7 +398,8 @@ win.addEventListener("click",e=>{const g=s=>e.target.closest(s);let b;
  if(S.menu){S.menu=null;render();return}
  if(b=g("[data-tw]")){const x=ALL[+b.dataset.tw];x.open=!x.open;render();return}
  if(b=g(".frow")){const id=+b.dataset.id;
-  if(e.ctrlKey||e.metaKey)S.sel=S.sel.includes(id)?S.sel.filter(x=>x!==id):[...S.sel,id];else S.sel=[id];render()}});
+  if(e.shiftKey&&S.sel.length){const v=vis().map(x=>x.id),a=v.indexOf(S.sel[S.sel.length-1]),b2=v.indexOf(id);S.sel=v.slice(Math.min(a,b2),Math.max(a,b2)+1)}
+  else if(e.ctrlKey||e.metaKey)S.sel=S.sel.includes(id)?S.sel.filter(x=>x!==id):[...S.sel,id];else S.sel=[id];render()}});
 document.addEventListener("keydown",e=>{
  if(S.dlg){if(e.key==="Escape"){S.dlg=null;render()}if(e.key==="Enter"){S.dlg=null;toast("Renamed")}return}
  if(!S.menu){if(e.key==="F2"&&S.sel.length===1&&!ALL[S.sel[0]].folder){S.dlg={id:S.sel[0]};render()}return}
