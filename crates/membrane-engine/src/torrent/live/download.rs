@@ -320,6 +320,9 @@ struct DlPeer {
     /// Since when it has had a piece we want, unchoked us, and had no request from us
     /// (`self_check`); `None` while it hasn't.
     idle_since: Option<Instant>,
+    /// A block asked while nothing else was asked of the peer, and when: the time until it
+    /// comes is how fast the peer answers (published in `counters.response_ms`).
+    probe: Option<(ChunkInfo, Instant)>,
 }
 
 /// A block being written.
@@ -550,6 +553,7 @@ impl DownloadLoop {
                         cursor: None,
                         retry_at: None,
                         idle_since: None,
+                        probe: None,
                     },
                 );
                 // Super-seeding: a peer with nothing may never send a bitfield, and hears
@@ -1338,6 +1342,12 @@ impl DownloadLoop {
             true
         } else if p.requests.remove(chunk) {
             p.set_requests_count();
+            if let Some((asked, at)) = p.probe
+                && asked == *chunk
+            {
+                p.probe = None;
+                p.counters.note_response(at.elapsed());
+            }
             false
         } else if p.late > 0 {
             // Any block, not necessarily the one cancelled, but no more than we cancelled.
@@ -1706,6 +1716,7 @@ impl DownloadLoop {
             };
             p.requests.insert(chunk);
             p.set_requests_count();
+            let alone = p.requests.len() == 1;
             if let Some(c) = &mut p.cursor {
                 c.asked += 1;
             }
@@ -1716,6 +1727,10 @@ impl DownloadLoop {
                         chunk.offset,
                         chunk.size,
                     )));
+                    // Paced requests leave later and queue behind others: not timed.
+                    if alone {
+                        p.probe = Some((chunk, Instant::now()));
+                    }
                     if let Some(rec) = &mut self.rec {
                         rec.asked(addr, &chunk);
                     }

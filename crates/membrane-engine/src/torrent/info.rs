@@ -139,6 +139,8 @@ pub struct SwarmPeer {
     pub uploaded_bytes: u64,
     /// Pieces the peer says it has.
     pub have_pieces: u32,
+    /// How fast it answers a request (ms, smoothed); `None` until it has answered one.
+    pub response_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]

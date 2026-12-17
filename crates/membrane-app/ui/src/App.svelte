@@ -1,7 +1,7 @@
 <script lang="ts">
   // The main window: the sidebar on the left, and on the right either the torrent list or a
-  // page for the selected torrent (Files, Peers, Info and its Piece map for now). Settings,
-  // Statistics and the Trackers page come with the next steps of the move to Tauri.
+  // page for the selected torrent (Files, Peers, Swarm, Info and its Piece map for now).
+  // Settings, Statistics and the Trackers page come with the next steps of the move to Tauri.
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "./view.svelte";
   import { followTheme } from "./lib/theme.svelte";
@@ -10,18 +10,22 @@
   import TorrentsView from "./main/TorrentsView.svelte";
   import FilesPage from "./main/FilesPage.svelte";
   import PeersPage from "./main/PeersPage.svelte";
+  import SwarmPage from "./main/SwarmPage.svelte";
   import InfoPage from "./main/InfoPage.svelte";
   import PieceMapPage from "./main/PieceMapPage.svelte";
 
   followTheme();
 
-  type Page = "list" | "files" | "peers" | "trackers" | "info" | "pieces";
+  type Page = "list" | "files" | "peers" | "swarm" | "trackers" | "info" | "pieces";
   const titles: Record<Page, string> = {
-    list: "", files: "Files", peers: "Peers", trackers: "Trackers", info: "Info", pieces: "Piece map",
+    list: "", files: "Files", peers: "Peers", swarm: "Swarm", trackers: "Trackers", info: "Info",
+    pieces: "Piece map",
   };
   // Detail tabs on the Rust side (detail_view.rs): files are only worked out on tab 3, every
-  // piece only on tab 4.
-  const tabs: Record<Page, number> = { list: 0, info: 0, trackers: 1, peers: 2, files: 3, pieces: 4 };
+  // piece only on tab 4. The Swarm page draws the peers, so it asks for the peers tab.
+  const tabs: Record<Page, number> = {
+    list: 0, info: 0, trackers: 1, peers: 2, swarm: 2, files: 3, pieces: 4,
+  };
 
   let page: Page = $state("list");
 
@@ -60,7 +64,9 @@
   {:else if page === "files"}
     <FilesPage title={selected?.name ?? ""} onback={() => open("list")} />
   {:else if page === "peers"}
-    <PeersPage title={selected?.name ?? ""} onback={() => open("list")} />
+    <PeersPage title={selected?.name ?? ""} onback={() => open("list")} onswarm={() => open("swarm")} />
+  {:else if page === "swarm"}
+    <SwarmPage title={selected?.name ?? ""} onback={() => open("peers")} onpeers={() => open("peers")} />
   {:else if page === "info"}
     <InfoPage title={selected?.name ?? ""} onback={() => open("list")} onpieces={() => open("pieces")} />
   {:else if page === "pieces"}

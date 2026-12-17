@@ -129,6 +129,13 @@ pub struct PeerItem {
     pub up_idle: bool,
     /// Moving no data either way: listed under "Idle".
     pub idle: bool,
+    /// Bytes per second, for the swarm map (star size, streams).
+    pub down_rate: f32,
+    pub up_rate: f32,
+    /// How fast it answers a request, in ms; -1 until it has answered one.
+    pub response_ms: i32,
+    /// "38 ms", or "–" until it has answered one.
+    pub response: SharedString,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
