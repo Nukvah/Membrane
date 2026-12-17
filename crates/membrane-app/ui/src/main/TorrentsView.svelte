@@ -10,6 +10,7 @@
   import FilterPopover, { type FilterItem } from "./FilterPopover.svelte";
   import type { IconName } from "../lib/icons";
   import TorrentMenu, { type TorrentMenuInfo } from "./menus/TorrentMenu.svelte";
+  import TorrentBar from "./TorrentBar.svelte";
 
   let { onpage }: { onpage: (page: "files" | "peers" | "trackers" | "info") => void } = $props();
 
@@ -120,9 +121,6 @@
     e.preventDefault();
     if (view["can-pause"]) call("pause-selected");
     else if (view["can-resume"]) call("resume-selected");
-  }
-  function peersOf(t: Torrent & { peers?: string }) {
-    return t.peers ? t.peers.split(" ")[0] : "";
   }
   function setSearch(text: string) {
     search = text;
@@ -248,29 +246,7 @@
     {/if}
   </div>
 
-  {#if selected.length}
-    <footer class="glass bottom">
-      <span class="who">
-        {#if one}<span class="nm">{one.name}</span> <b>{one.percent}</b>
-        {:else}<b>{selected.length} selected</b>{/if}
-      </span>
-      {#if one}
-        <PillButton icon="file" label="Files" onclick={() => onpage("files")} />
-        <PillButton icon="people" label="Peers" count={peersOf(one)} onclick={() => onpage("peers")} />
-        <PillButton icon="globe" label="Trackers" onclick={() => onpage("trackers")} />
-        <PillButton icon="info" label="Info" onclick={() => onpage("info")} />
-        <span class="gap"></span>
-      {/if}
-      {#if view["can-resume"]}
-        <PillButton round icon="play" label="Resume" onclick={() => call("resume-selected")} />
-      {/if}
-      {#if view["can-pause"]}
-        <PillButton round icon="pause" label="Pause" onclick={() => call("pause-selected")} />
-      {/if}
-      <PillButton round icon="folder" label="Open folder" onclick={() => call("open-folder-selected")} />
-      <PillButton round icon="trash" label="Remove" disabled={!view["can-remove"]} onclick={() => call("remove-selected")} />
-    </footer>
-  {/if}
+  <TorrentBar over {onpage} />
 </section>
 
 {#if menu}
@@ -392,16 +368,6 @@
   .lnk { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 400; }
   .hint { display: flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ink-faint); font-size: 12.5px; }
 
-  .bottom {
-    bottom: 0;
-    height: 56px;
-    padding: 0 12px;
-    border-top: 1px solid var(--line);
-  }
-  .who { display: flex; flex: 1; gap: 8px; min-width: 0; padding: 0 12px; font-size: 13px; }
-  .who .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .who b { font-weight: 600; white-space: nowrap; }
-  .gap { width: 8px; }
 
   .label {
     display: flex;

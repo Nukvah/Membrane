@@ -62,7 +62,7 @@
 
   <nav class:counted>
     {#each statuses as s (s.key)}
-      <button class:on={list && filter === s.key} class:zero={!s.count} class:hit={!!s.count} onclick={() => pick(s.key)}>
+      <button class:on={list && filter === s.key} class:zero={!s.count} class:has={!!s.count} onclick={() => pick(s.key)}>
         <Icon name={statusIcons[s.key] ?? "list"} />
         <span class="label">{s.label}</span>
         <span class="n">{s.count}</span>
@@ -74,7 +74,7 @@
     <h6>Folders</h6>
     <nav class:counted>
       {#each folders as f (f.key)}
-        <button class:on={list && filter === f.key} class:zero={!f.count} class:hit={!!f.count} onclick={() => pick(f.key)}>
+        <button class:on={list && filter === f.key} class:zero={!f.count} class:has={!!f.count} onclick={() => pick(f.key)}>
           <span class="fav"><Icon name="heart" /></span>
           <span class="label">{f.label}</span>
           <span class="n">{f.count}</span>
@@ -168,9 +168,10 @@
   .fav { display: inline-flex; }
   nav button .fav :global(svg) { color: #E11D48; fill: #FDE2E7; }
   :global([data-theme="dark"]) nav button .fav :global(svg) { color: #FB7185; fill: #4C1D2A; }
-  /* While filters are on, views with matches count in blue, the rest fade. */
+  /* While filters are on, views with matches count in blue, the rest fade. Not `.hit`: that
+     is the totals' grid row class below, and on a nav button it broke the row into two lines. */
   nav.counted button.zero .label, nav.counted button.zero :global(svg) { opacity: 0.45; }
-  nav.counted button.hit:not(.on) .n { color: var(--accent); font-weight: 500; }
+  nav.counted button.has:not(.on) .n { color: var(--accent); font-weight: 500; }
   nav button:hover { background: var(--side-hover); }
   nav button.on { background: var(--side-on); font-weight: 500; }
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

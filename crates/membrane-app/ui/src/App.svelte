@@ -8,6 +8,7 @@
   import { CaptionButtons, PillButton, dragWindow } from "./lib/controls";
   import Sidebar from "./main/Sidebar.svelte";
   import TorrentsView from "./main/TorrentsView.svelte";
+  import TorrentBar, { type TorrentPage } from "./main/TorrentBar.svelte";
   import FilesPage from "./main/FilesPage.svelte";
   import PeersPage from "./main/PeersPage.svelte";
   import StatisticsPage from "./main/StatisticsPage.svelte";
@@ -37,6 +38,10 @@
   const selected = $derived(((view["torrents"] ?? []) as { name: string; selected: boolean }[])
     .find((t) => t.selected));
   const other = $derived((view["view"] ?? 0) as number);
+  // The torrent bar stays at the foot of a torrent's pages (the Piece map counts as Info).
+  const barPage = $derived<TorrentPage | undefined>(
+    other === 0 && page !== "list" ? (page === "pieces" ? "info" : page) : undefined,
+  );
 
   function home() {
     set("view", 0);
@@ -77,6 +82,7 @@
 <Sidebar onopen={openInfo} onlist={() => page !== "list" && open("list")} />
 
 <div class="main">
+  <div class="page">
   {#if other === 3}
     <StatisticsPage onopen={openInfo} />
   {:else if other === 1}
@@ -96,6 +102,8 @@
   {:else}
     <TorrentsView onpage={open} />
   {/if}
+  </div>
+  {#if barPage}<TorrentBar current={barPage} onpage={open} />{/if}
 </div>
 
 {#if view["notice"]}<p class="notice">{view["notice"]}</p>{/if}
@@ -124,6 +132,8 @@
     flex-direction: column;
     background: var(--surface);
   }
+  /* The page, list or view above the torrent bar. */
+  .page { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .bar {
     position: relative;
     display: flex;
