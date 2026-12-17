@@ -11,7 +11,7 @@ it first (with `source/`) and get it approved.
 | Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` |
 | Swarm page | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html) |
 | Trackers page | clickable source in [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html) |
-| Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
+| Add torrent | floating window in [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html) (approved and built Dec 2026; the `add-torrent*` mockups are the old dialog) |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
 | Settings | `settings-speed` (+ `-full`, `-1280x720`), `settings-general` (+ `-full`), `settings-about` |
@@ -145,9 +145,26 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   two files shows under both. Have green, arriving now blue (breathing), rare orange (missing,
   and only one connected peer has it), missing grey, skipped hatched. Hover a square: piece number, state (and from
   how many peers it is arriving), file, how many peers have it.
-- **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
-  Add button, never for a torrent handed over by the system or a browser. Other dialogs
-  follow its style.
+- **Add torrent** (proposed, [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html)):
+  a floating window of its own, 760 × 640 (min 640 × 520, resizable, size remembered),
+  opened centred on the main window; several can be open at once. Glass top bar with an
+  accent icon tile, "Add torrent" over the torrent's name, then a Pieces in order toggle pill
+  and a Torrent settings pill (gear) that opens quick settings for this torrent only: stop
+  seeding at ratio, stop seeding after, download and upload limits, max peers. Empty fields
+  follow Settings; the pill's badge counts what differs, and Use defaults clears them.
+  The "Magnet link or .torrent file" row (link field, Browse) shows only when opened from the
+  Add button; a .torrent or magnet opened from the system or a browser is already known, so
+  the window starts at Save to. With nothing picked yet, a drop zone takes .torrent files.
+  Save to: the favourite folders as a list in a hairline card, one 40 px row each: radio,
+  folder icon, name, path, a thin free-space bar and "212 GB free", and a filled heart (the
+  favourite mark, rose `#E11D48` / `#F43F5E`; click to remove). The last row, "Other folder…",
+  opens the picker and then shows an empty heart to add it to the favourites. Under them a disk bar (used, this torrent in accent,
+  free) turns orange with "12.5 GB more than is free" when it doesn't fit (the button becomes
+  Add anyway). Files: the Files page's 36 px tree (checkbox, file icon, size, Normal/High
+  priority) in a hairline card with Search files. A magnet without its file list yet shows
+  "Asking 4 peers for the file list" with a quiet bar; Add works already. A torrent already
+  in the list shows a banner with Show in list and Add trackers instead. Glass bottom bar:
+  Start right away, Cancel and Add torrent. Other dialogs follow its style.
 - **Settings** replaces the main area: a centred 720 px column of groups, label and hint on
   the left, control on the right. Import's column is 860 px (narrower when the window is),
   with its Import button in a bar under the page.

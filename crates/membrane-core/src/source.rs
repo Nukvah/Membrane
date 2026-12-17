@@ -69,6 +69,27 @@ impl Source {
         }
     }
 
+    /// A magnet link's v1 info hash, in hex as [`crate::TorrentRow::info_hash`] has it.
+    pub fn magnet_hash(&self) -> Option<String> {
+        match self {
+            Self::Link(l) if self.is_magnet() => Magnet::parse(l)
+                .ok()
+                .and_then(|m| m.as_id20())
+                .map(|h| h.as_string()),
+            _ => None,
+        }
+    }
+
+    /// The trackers a magnet link names (`tr=`).
+    pub fn magnet_trackers(&self) -> Vec<String> {
+        match self {
+            Self::Link(l) if self.is_magnet() => {
+                Magnet::parse(l).map(|m| m.trackers).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The magnet link's display name, which becomes the torrent's folder.
     pub fn magnet_name(&self) -> Option<String> {
         match self {
