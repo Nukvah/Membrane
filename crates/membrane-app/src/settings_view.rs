@@ -40,14 +40,14 @@ const TILE_WORDS: [&str; 13] = [
     "upload limit speed cap rate",
     "scheduled limits schedule hours days working time night alternative",
     "connections peers per torrent total active downloads queue at once",
-    "downloads save folder location unfinished incomplete separate start right away paused pre-allocate preallocate disk space",
+    "favourite favorite folders heart default downloads save folder location unfinished incomplete separate start right away paused pre-allocate preallocate disk space",
     "network listening port upnp router dht peer exchange pex local discovery lsd encryption",
     "seeding ratio days stop seed pause remove goal",
     "app open at login startup autostart close to tray notify notification finished theme dark light appearance interface size scale scaling zoom dpi magnet links torrent files default handler association",
     "remote mode how membrane runs standalone linked web interface webui web ui browser server control another computer",
     "linked pair pairing remote control another computer name code password sign in web interface webui browser server address port network",
     "import qbittorrent transmission move migrate switch bring over other app client torrents fastresume resume",
-    "about version licenses licence tauri svelte librqbit funnel sans roboto mono fonts credits files folder settings data usage",
+    "about version updates update check release notes source code ko-fi kofi support licenses licence tauri svelte librqbit funnel sans roboto mono fonts credits files folder settings data usage",
 ];
 
 impl SettingsView {
@@ -71,7 +71,11 @@ impl SettingsView {
             ("Tauri 2", "MIT or Apache-2.0", "The window"),
             ("Svelte 5", "MIT", "The window's interface"),
             ("Funnel Sans", "SIL OFL 1.1", "The font"),
-            ("Roboto Mono", "SIL OFL 1.1", "The font for the info hash"),
+            (
+                "Roboto Mono",
+                "SIL OFL 1.1",
+                "The font for the info hash and pairing codes",
+            ),
             ("flag-icons 7.6", "MIT", "Country flags in the Peers tab"),
             ("ip-location-db", "PDDL 1.0", "Which country a peer is in"),
             (
@@ -386,6 +390,13 @@ impl SettingsView {
             format::day(last),
             if left == 1 { "day" } else { "days" },
             format::size(month.projection(today, count_up))
+        ));
+        let pace = month.projection(today, count_up);
+        d.set_cap_pace((pace.saturating_sub(used) as f64 / cap as f64).min(1.0) as f32);
+        d.set_cap_pace_label(format!("On pace for {}", format::size(pace)));
+        d.set_cap_resets(format!(
+            "Resets in {left} {}",
+            if left == 1 { "day" } else { "days" }
         ));
         d.set_cap_down_share((month.down() as f64 / cap as f64) as f32);
         d.set_cap_up_share(if count_up {

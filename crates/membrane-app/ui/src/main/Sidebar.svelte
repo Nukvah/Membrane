@@ -3,6 +3,19 @@
 <script lang="ts">
   import { view, call, set } from "../view.svelte";
   import { Icon, dragWindow } from "../lib/controls";
+  import SpeedPopover from "./SpeedPopover.svelte";
+  import SpacePopover from "./SpacePopover.svelte";
+
+  let { onopen }: { onopen: (id: number) => void } = $props();
+
+  // The quick popovers at the foot: speed limits (Download and Upload) and disk space.
+  let pop: "speed" | "space" | null = $state(null);
+  function toggle(p: "speed" | "space") {
+    pop = pop === p ? null : p;
+  }
+  function outside(e: PointerEvent) {
+    if (pop && !(e.target as Element).closest?.("[data-pop]")) pop = null;
+  }
 
   // The window owns which view shows (1 settings, 3 statistics); the app is told after.
   function show(v: number) {
@@ -68,9 +81,19 @@
   <div class="grow"></div>
 
   <dl class="totals">
-    <dt>Download</dt><dd class="down">{view["total-down"] ?? ""}</dd>
-    <dt>Upload</dt><dd class="up">{view["total-up"] ?? ""}</dd>
-    <dt>Free space</dt><dd>{view["free-space"] ?? ""}</dd>
+    <button class="hits" class:open={pop === "speed"} data-pop aria-expanded={pop === "speed"} onclick={() => toggle("speed")}>
+      <span class="hit">
+        <dt>Download{#if view["SettingsData.down-on"]}<Icon name="bolt" size={11} />{/if}</dt>
+        <dd class="down">{view["total-down"] ?? ""}</dd>
+      </span>
+      <span class="hit">
+        <dt>Upload{#if view["SettingsData.up-on"]}<Icon name="bolt" size={11} />{/if}</dt>
+        <dd class="up">{view["total-up"] ?? ""}</dd>
+      </span>
+    </button>
+    <button class="hits one" class:open={pop === "space"} data-pop aria-expanded={pop === "space"} onclick={() => toggle("space")}>
+      <span class="hit"><dt>Free space</dt><dd class:low={view["space-low"]}>{view["free-space"] ?? ""}</dd></span>
+    </button>
     <dt>This month</dt>
     <dd>{view["month-used"] ?? ""}{#if view["month-cap"]}{" "}<small>of {view["month-cap"]}</small>{/if}</dd>
   </dl>
@@ -78,6 +101,22 @@
     <button onclick={() => show(1)}><Icon name="gear" /><span class="label">Settings</span></button>
   </nav>
 </aside>
+
+<svelte:window onpointerdown={outside} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
+
+{#if pop === "speed"}
+  <div data-pop><SpeedPopover onclose={() => (pop = null)} /></div>
+{:else if pop === "space"}
+  <div data-pop>
+    <SpacePopover
+      onclose={() => (pop = null)}
+      onopen={(id) => {
+        pop = null;
+        onopen(id);
+      }}
+    />
+  </div>
+{/if}
 
 <style>
   .side {
@@ -140,6 +179,26 @@
   dt { color: var(--ink-dim); }
   dd { margin: 0; text-align: right; font-weight: 400; }
   dd small { color: var(--ink-faint); font-size: 12px; }
+  .hits {
+    display: flex;
+    flex-direction: column;
+    grid-column: 1 / 3;
+    gap: 7px;
+    margin: -5px -8px;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  .hits.one { margin: -3px -8px; padding: 3px 8px; }
+  .hits:hover, .hits.open { background: var(--side-on); }
+  .hit { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  .hit dt { display: flex; align-items: center; gap: 4px; }
+  .hit dt :global(svg) { color: var(--ink-faint); }
+  .low { color: var(--warn); }
   .down { color: var(--down); }
   .up { color: var(--up); }
 </style>
