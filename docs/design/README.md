@@ -8,7 +8,7 @@ it first (with `source/`) and get it approved.
 
 | Screen | Mockups |
 |---|---|
-| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page` |
+| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` (+ `-availability`) |
 | Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
@@ -75,15 +75,24 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   torrent and pieces arriving now are blue; neighbouring pieces merge into solid runs. A
   legend (Have, Downloading now, Missing) and "1,248 of 2,016 pieces". Then a row split in
   two: the speed of the last 10 minutes (download line with a faint fill, upload line in
-  green) and the Piece map ("2,016 pieces · 2 MB each"): every piece of the torrent as one
-  small square, in order left to right and top to bottom, inside a hairline card, in the same
-  colours as the bar (have green, arriving now blue, missing grey). Hover a square for its
-  number, state, file and how many connected peers have it. Above ~3,000 pieces one square
-  stands for several pieces (the heading says how many) and shows the least done of them.
-  The speed chart is as tall as the map. The Swarm map opens from the Peers page only.
+  green) and the Piece map card: the whole torrent scaled to a fixed 42 × 16 grid in a hairline
+  card, so it looks the same for any torrent ("1 square = 3 pieces" beside the heading). A
+  square fills green in proportion to how many of its pieces you have; a square with a piece
+  arriving now is blue and breathes (still under reduced motion). It updates live. Hover lifts
+  the card and shows an "All pieces →" pill; click opens the Piece map page. The speed chart is
+  as tall as the card. The Swarm map opens from the Peers page only.
   Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
+- **Piece map page** opens from the Info page's Piece map card and replaces the main area like
+  Peers (round Back pill, "Piece map" over the torrent's name, a State / Availability group on
+  the right). Summary line ("1,248 of 2,016 pieces · 2 MB each · 36 arriving now · 1 file
+  skipped") with the legend on the right. Then every piece as a 10 px square (2 px gap), in
+  order, under a heading for its file (name, size, piece count, percentage); a piece that spans
+  two files shows under both. State: have green, arriving now blue (breathing), missing grey,
+  skipped hatched. Availability colours the missing pieces by how many connected peers have
+  them: 1 peer orange, 2–4 mid grey, 5+ light. Hover a square: piece number, state (and from
+  how many peers it is arriving), file, how many peers have it.
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.
