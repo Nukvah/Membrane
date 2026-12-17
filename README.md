@@ -5,7 +5,7 @@
 <h1 align="center">Membrane</h1>
 
 <p align="center">
-  A light BitTorrent client for Windows and Linux, written in Rust.<br>
+  BitTorrent client for Windows and Linux<br>
 </p>
 
 ## Licences
