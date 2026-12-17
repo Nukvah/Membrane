@@ -46,7 +46,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
 .side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
 .stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
-.stats span:nth-child(odd){color:var(--ink-dim)}.stats span:nth-child(even){text-align:right;font-weight:400}
+.stats>span:nth-child(even){color:var(--ink-dim)}.stats>span:nth-child(odd){text-align:right;font-weight:400}
 .stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}.stats .w{color:var(--warn)}
 
 /* main area with the glass top bar */
@@ -280,9 +280,10 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 
 /* Quick speed limits: a popover from the sidebar's Download / Upload */
 .stats .sbtn{display:contents}
-.stats .hit{grid-column:1/3;display:grid;grid-template-columns:1fr auto;align-items:center;margin:-3px -8px;padding:3px 8px;border-radius:6px;cursor:pointer}
-.stats .hit:hover,.stats .hit.open{background:var(--side-on)}
-.stats .hit span:first-child{color:var(--ink-dim);display:flex;align-items:center;gap:5px}
+.stats .hits{grid-column:1/3;display:flex;flex-direction:column;gap:7px;margin:-5px -8px;padding:5px 8px;border-radius:7px;cursor:pointer}
+.stats .hits:hover,.stats .hits.open{background:var(--side-on)}
+.stats .hit{display:grid;grid-template-columns:1fr auto;align-items:center}
+.stats .hit>span:first-child{color:var(--ink-dim);display:flex;align-items:center;gap:5px}
 .stats .hit>span:last-child{text-align:right;font-weight:400;white-space:nowrap;display:flex;align-items:baseline;justify-content:flex-end}
 .stats .hit span.d{color:var(--bar-down)}.stats .hit span.u{color:var(--up)}
 .stats .hit .lim{color:var(--ink-faint);margin-left:2px;display:inline-flex;align-items:center;gap:2px}
@@ -292,9 +293,8 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .lrow .l1{display:flex;gap:10px;font-size:13px}.lrow .l1 b{font-weight:400;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lrow .l1 span{color:var(--ink-faint)}.lrow .l1 em{font-style:normal;width:36px;text-align:right}
 .lrow .bar{height:6px;border-radius:3px;background:var(--bar-track);margin-top:8px;overflow:hidden}.lrow .bar i{display:block;height:100%}
 .lhead{padding:16px 24px 6px;color:var(--ink-faint);font-size:12px}
-.pop{position:absolute;z-index:6;left:206px;bottom:58px;width:372px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 1px var(--pill-line),0 2px 6px #0000001a,0 16px 40px #00000033;padding:14px 16px 10px}
+.pop{position:absolute;z-index:6;left:216px;bottom:96px;width:372px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 1px var(--pill-line),0 2px 6px #0000001a,0 16px 40px #00000033;padding:14px 16px 10px}
 [data-theme="dark"] .pop{box-shadow:inset 0 0 0 1px var(--pill-line),0 16px 40px #000000b3}
-.pop::before{content:"";position:absolute;left:-6px;bottom:var(--ay,40px);width:12px;height:12px;background:var(--card);transform:rotate(45deg);box-shadow:-1px 1px 0 var(--pill-line)}
 .pop .ph{display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px;margin-bottom:4px}
 .pop .ph svg{color:var(--ink-faint);width:16px;height:16px}
 .pop .ph small{margin-left:auto;color:var(--ink-faint);font-weight:400;font-size:12px}
@@ -304,9 +304,6 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .qrow .ctl{display:flex;align-items:center;gap:10px;margin-top:10px;padding-left:38px}
 .qrow .ctl .slider{width:auto;flex:1}
 .qrow.off .ctl{opacity:.4;pointer-events:none}
-.presets{display:flex;gap:4px;margin-top:8px;padding-left:38px}
-.presets button{height:24px;padding:0 9px;border-radius:12px;background:var(--field);color:var(--ink-dim);font-size:12px;font-weight:400}
-.presets button:hover{color:var(--ink)}.presets button.on{background:var(--tile);color:var(--accent);font-weight:500}
 .sched{display:flex;align-items:center;gap:8px;margin:10px 0 2px;padding:8px 10px;border-radius:8px;background:var(--tile);font-size:12.5px}
 .sched svg{color:var(--accent);width:15px;height:15px}.sched span{flex:1}
 .pop .pf{display:flex;align-items:center;gap:8px;padding-top:10px}
@@ -362,12 +359,11 @@ const WHAT={
  on:"<b>Speed &amp; data, data cap on.</b> The first Settings page. The cap's use this month sits at the top in the same colours as Statistics (striped = where the month is heading); the full charts stay on Statistics, one click away. Every action has an icon from the app's set.",
  hit:"<b>Cap reached.</b> The month has used the whole cap, so Membrane paused everything. A banner says so here, with Resume anyway (for the rest of the month), and the Cap row right under it to raise the cap; the sidebar's This month turns orange.",
  off:"<b>No data cap.</b> The switch in the heading turns the cap off: the summary and its rows fold away, leaving one line that says nothing is counted against a cap."};
-const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],quick:[["dl","From Download"],["ul","From Upload"],["sch","During scheduled hours"],["none","No limits yet"]],about:[["fresh","Up to date"],["ready","Update ready"]],import:[["found","Ready to import"],["tr","Second app, a warning"],["done","Imported"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
+const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],quick:[["dl","Limits on"],["sch","During scheduled hours"],["none","No limits yet"]],about:[["fresh","Up to date"],["ready","Update ready"]],import:[["found","Ready to import"],["tr","Second app, a warning"],["done","Imported"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
 Object.assign(WHAT,{
- dl:"<b>Quick speed limits.</b> Clicking Download or Upload at the foot of the sidebar no longer opens Settings: a small popover opens beside it, over the list. Both limits, each with its switch, a slider, the amount and a few presets; the speed now in the row's colour. All speed settings opens Settings › Speed & data. Esc or a click outside closes it; changes apply at once.",
- ul:"<b>From Upload.</b> The same popover, its arrow pointing at Upload, which is the row that stays highlighted.",
+ dl:"<b>Quick speed limits.</b> Clicking Download or Upload at the foot of the sidebar no longer opens Settings: a small popover opens beside it, over the list. Download and Upload are one block in the sidebar, highlighted together while it is open. Both limits, each with its switch, a slider and the amount; the speed now in the row's colour. All speed settings opens Settings › Speed & data. Esc or a click outside closes it; changes apply at once.",
  sch:"<b>During scheduled hours.</b> While scheduled limits are on, the popover says so and shows those limits; Use normal limits until 18:00 sets them aside for today.",
- none:"<b>No limits yet.</b> Both switches off; turning one on starts at the preset in the middle. The sidebar shows no limit tag.",
+ none:"<b>No limits yet.</b> Both switches off; turning one on starts at the last limit used. The sidebar shows no limit tag.",
  fresh:"<b>About, up to date.</b> The app icon, name and version at the top with Source code and, under it, Support on Ko-fi (with the heart); Updates says when Membrane last checked, with Check now; then what Membrane is built with and where its files are.",
  ready:"<b>Update ready.</b> The same as the sidebar card: the new version is downloaded and checked, What's new opens the dialog, Restart to update installs it in a few seconds.",
  found:"<b>Import, ready.</b> Bring torrents over from another app. Pick the app (or Choose a folder for a portable install), look through what was found in Files-page rows (the line under a row is its progress there), choose how to bring them over, then Import in the glass bar under the page. Import's column is wider than the other pages, as before.",
@@ -574,14 +570,14 @@ function aboutBody(){const ready=S.ab==="ready";
 function quickMain(){const R=[["Moonforge OS 25.04 desktop amd64.iso","↓ 8.4 MB/s · 3 min left · 4.2 GB",63,"var(--bar-down)"],["Mirelle Open Dataset v3","↓ 12.1 MB/s · 26 min left · 22.6 GB",18,"var(--bar-down)"],["Cobalt Ridge 3D scans","↓ 4.2 MB/s · 41 min left · 14.4 GB",52,"var(--bar-down)"],["Glasshouse photo set 2025","Waiting in queue · 6.3 GB",0,"var(--bar-track)"],["Kestrel Engine sample assets","Paused · 640 MB",41,"var(--bar-paused)"]];
  const F=[["Starfall Field Recordings","Seeding · 1.1 MB/s",100],["Lumen Archive 2019–2024","Seeding · 240 KB/s",100],["Quillmere public-domain audiobooks","Done",100]];
  return `<div class="list">${R.map(([n,t,p,c])=>`<div class="lrow"><div class="l1"><b>${n}</b><span>${t}</span><em>${p}%</em></div><div class="bar"><i style="width:${p}%;background:${c}"></i></div></div>`).join("")}<div class="lhead">Finished</div>${F.map(([n,t,p])=>`<div class="lrow"><div class="l1"><b>${n}</b><span>${t}</span><em>${p}%</em></div><div class="bar"><i style="width:${p}%;background:var(--bar-done)"></i></div></div>`).join("")}</div>`}
-function quickPop(){const none=S.q==="none",sch=S.q==="sch",up=S.q==="ul";
+function quickPop(){const none=S.q==="none",sch=S.q==="sch";
  const on={d:!none&&S.qd,u:!none&&S.qu};
  const row=(dir)=>{const dn=dir==="d",v=sch?(dn?2:0.25):S["q"+dir+"V"],max=dn?40:10,o=on[dir];
-  const pre=dn?[5,10,25]:[1,2,5];
+
   return `<div class="qrow ${o?"":"off"}" style="${dir==="u"?"border-bottom:0":""}"><div class="l"><span class="lead" style="color:${dn?"var(--bar-down)":"var(--up)"}">${ic(dn?"dnl":"upl",16)}</span><b>${dn?"Download":"Upload"} limit<small>now <span class="${dn?"d2":"u2"}" style="font-weight:400">${sch?(dn?"1.9 MB/s":"250 KB/s"):(dn?"32.4 MB/s":"4.4 MB/s")}</span>${o?"":" · no limit"}</small></b><button class="sw ${o?"on":""}" data-qsw="${dir}"></button></div>
    <div class="ctl"><div class="slider" style="--tint:${dn?"var(--bar-down)":"var(--bar-done)"}"><i style="width:${Math.min(1,v/max)*100}%"></i><em style="left:calc(9px + (100% - 18px) * ${Math.min(1,v/max)})"></em></div>${sch&&!dn?amt(256,"KB/s",44):amt(v,"MB/s",40)}</div>
-   ${sch?"":`<div class="presets">${pre.map(x=>`<button class="${o&&v===x?"on":""}" data-qp="${dir}" data-v="${x}">${x} MB/s</button>`).join("")}</div>`}</div>`};
- return `<div class="pop" style="--ay:${up?"44px":"67px"}"><div class="ph">${ic("bolt",16)}Speed limits<small>for all torrents</small></div>
+</div>`};
+ return `<div class="pop"><div class="ph">${ic("bolt",16)}Speed limits<small>for all torrents</small></div>
   ${sch?`<div class="sched">${ic("clock",15)}<span>Scheduled limits until 18:00</span><button class="lnk">${ic("undo",13)}Use normal limits</button></div>`:""}
   ${row("d")}${row("u")}
   <div class="pf"><button class="lnk">${ic("gear",14)}All speed settings</button></div></div>`}
@@ -607,7 +603,7 @@ function render(){document.documentElement.dataset.theme=S.t;
   <div class="nav"><button class="${S.page==="quick"?"on":""}">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dnl")}Downloading<span class="n">${hit?0:7}</span></button><button>${ic("upl")}Seeding<span class="n">${hit?0:5}</span></button><button>${ic("pause")}Paused<span class="n">${hit?14:2}</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
   <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
   <div class="grow"></div><div class="stats">${(()=>{const qk=S.page==="quick",lim=qk&&S.q!=="none",sch=qk&&S.q==="sch";const tag=(on,v)=>on?`<span class="lim" title="Limited to ${v}">${ic("bolt",11)}</span>`:"";
-   return `<div class="hit ${qk&&S.q!=="ul"?"open":""}" data-hit="dl" title="Speed limits"><span>Download${tag(lim&&S.qd,sch?"2 MB/s":S.qdV+" MB/s")}</span><span><span class="d">${hit?"0 B/s":sch?"1.9 MB/s":"32.4 MB/s"}</span></span></div><div class="hit ${qk&&S.q==="ul"?"open":""}" data-hit="ul" title="Speed limits"><span>Upload${tag(lim&&S.qu,sch?"256 KB/s":S.quV+" MB/s")}</span><span><span class="u">${hit?"0 B/s":sch?"250 KB/s":"4.4 MB/s"}</span></span></div>`})()}<span>Free space</span><span>212 GB</span><span>This month</span><span class="${hit?"w":""}">${hit?"2 TB":"412 GB"}${off?"":` <small style="color:var(--ink-faint)">of 2 TB</small>`}</span></div>
+   return `<div class="hits ${qk?"open":""}" data-hit="dl" title="Speed limits"><div class="hit"><span>Download${tag(lim&&S.qd,sch?"2 MB/s":S.qdV+" MB/s")}</span><span><span class="d">${hit?"0 B/s":sch?"1.9 MB/s":"32.4 MB/s"}</span></span></div><div class="hit"><span>Upload${tag(lim&&S.qu,sch?"256 KB/s":S.quV+" MB/s")}</span><span><span class="u">${hit?"0 B/s":sch?"250 KB/s":"4.4 MB/s"}</span></span></div></div>`})()}<span>Free space</span><span>212 GB</span><span>This month</span><span class="${hit?"w":""}">${hit?"2 TB":"412 GB"}${off?"":` <small style="color:var(--ink-faint)">of 2 TB</small>`}</span></div>
   <div class="nav" style="margin-top:6px"><button class="${S.page==="quick"?"":"on"}">${ic("gear")}Settings</button></div>${S.page==="quick"?quickPop():""}</aside>
  <div class="main"><div class="scroll" id="scroll">${body()}</div>${importBar()}
  ${S.page==="quick"?`<div class="top"><h1>All torrents <span style="color:var(--ink-faint);font-weight:400">15</span></h1><div class="sp"></div><button class="pill">${ic("sort",16)}Sort</button><button class="pill">${ic("search",16)}Search</button><button class="pill acc">${ic("plus",16)}Add</button><div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div>`:`<div class="top"><h1>Settings</h1>
@@ -622,8 +618,7 @@ document.addEventListener("click",e=>{let x;const sc=document.getElementById("sc
  else if(x=e.target.closest("[data-unfav]")){const i=+x.dataset.unfav,was=S.fav[i].def;S.fav.splice(i,1);if(was&&S.fav[0])S.fav[0].def=1}
  else if(x=e.target.closest("[data-def]")){S.fav.forEach((f,i)=>f.def=i===+x.dataset.def?1:0)}
  else if(x=e.target.closest("[data-qsw]")){const k="q"+x.dataset.qsw;if(S.q==="none"){S.q="dl";S.qd=S.qu=false}S[k]=!S[k]}
- else if(x=e.target.closest("[data-qp]")){S["q"+x.dataset.qp+"V"]=+x.dataset.v}
- else if(x=e.target.closest("[data-hit]")){S.page="quick";S.q=x.dataset.hit}
+  else if(x=e.target.closest("[data-hit]"))S.page="quick";
  else if(x=e.target.closest("[data-im]"))S.im=x.dataset.im;
  else if(x=e.target.closest("[data-mode]"))S.r=["solo","linked","web"][+x.dataset.mode];
  else if(x=e.target.closest("[data-theme-i]"))S.theme=+x.dataset.themeI;
