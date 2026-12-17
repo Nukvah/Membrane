@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: completion in the top bar of a torrent's pages, and on the swarm map</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--field:#F1F1F3;--surface-soft:#F7F7F8;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--icon:#52545B;--line:#E7E7EA;--line-soft:#F0F0F2;--up:#16A34A;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-stuck:#DC2626;--bar-paused:#B8BAC0;--bar-track:#ECECEF;--shine:#FFFFFF99;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;--glass:#F4F4F5B8;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--field:#1E1E21;--surface-soft:#161618;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#8C8C95;--icon:#B4B4BC;--line:#232326;--line-soft:#1B1B1E;--up:#4CC27E;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-stuck:#F87171;--bar-paused:#55555D;--bar-track:#26262A;--shine:#FFFFFF59;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;--glass:#0B0B0CB3;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 6px;flex-wrap:wrap}
+.picker label{color:var(--ink-dim)}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:1068px;margin:6px auto 16px;line-height:1.5}.what b{color:var(--ink);font-weight:500}
+h2{max-width:1068px;margin:26px auto 8px;font-weight:500;font-size:15px}
+
+/* One page of a torrent: its glass top bar over a few rows. 1068 px = the 1280 px window less the sidebar. */
+.page{width:1068px;height:132px;margin:0 auto 14px;position:relative;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 10px 30px #14141E22}
+.rows{position:absolute;inset:0;padding-top:52px}
+.rows div{height:36px;border-bottom:1px solid var(--line-soft);display:flex;align-items:center;padding:0 24px;gap:12px;color:var(--ink-dim)}
+.rows div i{display:block;height:8px;border-radius:4px;background:var(--field)}
+.top{position:absolute;top:0;left:0;right:0;height:52px;display:flex;align-items:center;gap:12px;padding:0 0 0 14px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.5);border-bottom:1px solid var(--line);z-index:2}
+.pill{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 13px 0 10px;border-radius:15px;background:var(--pill);color:var(--ink);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill.round{width:30px;padding:0;justify-content:center}
+.pill svg{color:var(--icon)}
+.title{display:flex;flex-direction:column;min-width:0;line-height:1.3}
+.title h1{margin:0;font-size:15px;font-weight:500}
+.title span{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:300px}
+.grow{flex:1}
+.search{display:flex;align-items:center;gap:7px;width:220px;height:30px;padding:0 12px;border-radius:15px;background:var(--field);color:var(--ink-faint)}
+.caps{display:flex;align-items:center;gap:6px;padding-right:11px}
+.caps .dv{width:1px;height:22px;margin-right:4px;background:var(--line)}
+.caps b{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);color:var(--ink-dim)}
+.caps svg{width:14px;height:14px}
+
+/* ---- The completion: a ring and the numbers beside the title ---- */
+.done{display:flex;align-items:center;gap:10px;padding-left:14px;margin-left:2px;border-left:1px solid var(--line);height:30px;min-width:0}
+.ring{width:26px;height:26px;flex:none;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:3}
+.ring .tr{stroke:var(--bar-track)}
+.ring .fill{stroke-linecap:round}
+.ck{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;flex:none;color:#fff}
+.ck svg{width:15px;height:15px;stroke-width:2.6}
+.nums{display:flex;flex-direction:column;line-height:1.3;white-space:nowrap}
+.nums b{font-size:15px;font-weight:500}
+.nums span{color:var(--ink-faint);font-size:12px}
+.nums .up{color:var(--up)}
+.s-down .fill{stroke:var(--bar-down)} .s-down .nums b{color:var(--ink)}
+.s-seed .ck{background:var(--bar-done)} .s-seed .nums b{color:var(--bar-done)}
+.s-complete .ck{background:var(--bar-done)}
+.s-paused .fill{stroke:var(--bar-paused)}
+.s-stuck .fill{stroke:var(--bar-stuck)} .s-stuck .nums b,.s-stuck .nums span{color:var(--bar-stuck)}
+.s-queued .tr{stroke:var(--bar-paused);stroke-dasharray:2 3;opacity:.7;animation:spin 6s linear infinite;transform-origin:center}
+@keyframes spin{to{stroke-dashoffset:-30}}
+
+/* The edge: the bar's bottom line is the torrent's progress bar, page wide. */
+.edge{position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--bar-track);overflow:hidden}
+.edge i{position:absolute;inset:0 auto 0 0;overflow:hidden}
+.s-down .edge i{background:var(--bar-down)} .s-seed .edge i,.s-complete .edge i{background:var(--bar-done)}
+.s-paused .edge i{background:var(--bar-paused)} .s-stuck .edge i{background:var(--bar-stuck)}
+.s-queued .edge{background:linear-gradient(-45deg,var(--bar-paused) 25%,transparent 25% 50%,var(--bar-paused) 50% 75%,transparent 75%) 0 0/8px 8px;opacity:.6;animation:drift 1.4s linear infinite}
+@keyframes drift{to{background-position:8px 0}}
+.s-down .edge i::before,.s-seed .edge i::before{content:"";position:absolute;top:0;bottom:0;left:-200px;width:200px;background:linear-gradient(90deg,transparent,var(--shine) 50%,transparent);animation:shimmer 2.2s cubic-bezier(.4,0,.2,1) infinite}
+@keyframes shimmer{to{left:100%}}
+.noedge .edge{display:none}
+
+/* ---- The swarm map ---- */
+.sky{width:1068px;margin:0 auto 14px;display:grid;grid-template-columns:repeat(3,1fr);gap:0;background:#000;border-radius:10px;overflow:hidden}
+.sky figure{margin:0;position:relative}
+.sky canvas{display:block;width:356px;height:300px}
+.sky figcaption{position:absolute;left:0;right:0;bottom:12px;text-align:center;color:#8C8C95;font-size:12px}
+.foot{height:40px}
+</style>
+</head>
+<body>
+<div class="picker">
+  <label>Theme</label>
+  <div class="seg" id="theme"><button class="on" data-v="light">Light</button><button data-v="dark">Dark</button></div>
+  <label>Edge line</label>
+  <div class="seg" id="edge"><button class="on" data-v="on">With</button><button data-v="off">Without</button></div>
+</div>
+<p class="what"><b>Completion in the top bar.</b> Files, Peers, Trackers and Info (and the Piece map) show the torrent's completion right after the page title: a ring in the torrent list's colours (blue downloading, grey paused, red stuck, faint turning dashes queued), then the percentage with how much and how long under it. A seeding torrent gets a green check and its ratio and upload; a completed one a green check. The bar's bottom edge doubles as a page wide progress line, shimmering while data moves, like the list's bars. "Without" keeps only the ring.</p>
+
+<h2>Top bar on each page</h2>
+<div id="pages"></div>
+
+<h2>Swarm map: you, the sun, with your completion</h2>
+<p class="what">The sun gets the same ring around its core: blue for what you have while you download. Once you are a seed the ring closes into a full green circle and the sun's glow turns green. The full view writes your percentage under the sun ("You · 63%").</p>
+<div class="sky">
+  <figure><canvas id="c0" width="712" height="600"></canvas><figcaption>Downloading, 63%</figcaption></figure>
+  <figure><canvas id="c1" width="712" height="600"></canvas><figcaption>Downloading, 12%</figcaption></figure>
+  <figure><canvas id="c2" width="712" height="600"></canvas><figcaption>Seeding</figcaption></figure>
+</div>
+<div class="foot"></div>
+
+<script>
+const P={
+  "arrow-left-long":"M19 12H5M10.5 6.5L5 12l5.5 5.5",search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",
+  refresh:"M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4",plus:"M12 5v14M5 12h14",check:"M5.5 12.5l4.5 4.5 8.5-9.5",
+  "window-min":"M6 12h12","window-max":"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",
+};
+const I=(n)=>`<svg class="i" viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+const pages=[
+  {h:"Files",s:"down",p:.63,big:"63%",line:"2.1 of 3.4 GB · 4 min left",right:`<label class="search">${I("search")}Search files</label>`},
+  {h:"Peers",s:"seed",p:1,big:"Seeding",line:`ratio 1.42 · <span class="up">↑ 1.2 MB/s</span>`,right:""},
+  {h:"Trackers",s:"paused",p:.41,big:"41%",line:"Paused · 1.4 of 3.4 GB",right:`<span class="pill">${I("refresh")}Announce now</span><span class="pill">${I("plus")}Add tracker</span>`},
+  {h:"Info",s:"complete",p:1,big:"Completed",line:"3.4 GB · finished 2 days ago",right:""},
+  {h:"Files",s:"stuck",p:.27,big:"27%",line:"Not moving · no seeds for 2 h",right:`<label class="search">${I("search")}Search files</label>`},
+  {h:"Peers",s:"queued",p:0,big:"Queued",line:"3rd in line · 0 of 3.4 GB",right:""},
+];
+const C=2*Math.PI*11.5;
+function ring(pg){
+  if(pg.s==="seed"||pg.s==="complete") return `<span class="ck">${I("check")}</span>`;
+  return `<svg class="ring" viewBox="0 0 26 26"><circle class="tr" cx="13" cy="13" r="11.5"/>${pg.p?`<circle class="fill" cx="13" cy="13" r="11.5" stroke-dasharray="${C*pg.p} ${C}"/>`:""}</svg>`;
+}
+document.getElementById("pages").innerHTML=pages.map(pg=>`
+<div class="page s-${pg.s}">
+  <div class="rows">${[0,1,2].map(i=>`<div><i style="width:${[340,260,300][i]}px"></i><span class="grow"></span><i style="width:60px"></i></div>`).join("")}</div>
+  <header class="top">
+    <span class="pill round">${I("arrow-left-long")}</span>
+    <div class="title"><h1>${pg.h}</h1><span>Starfall Collection, Season One</span></div>
+    <div class="done">${ring(pg)}<div class="nums"><b>${pg.big}</b><span>${pg.line}</span></div></div>
+    <span class="grow"></span>${pg.right}
+    <div class="caps"><span class="dv"></span><b>${I("window-min")}</b><b>${I("window-max")}</b><b>${I("close")}</b></div>
+    <div class="edge"><i style="width:${pg.p*100}%"></i></div>
+  </header>
+</div>`).join("");
+
+function seg(id,f){const g=document.getElementById(id);g.onclick=e=>{const b=e.target.closest("button");if(!b)return;g.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));f(b.dataset.v)}}
+seg("theme",v=>document.documentElement.dataset.theme=v);
+seg("edge",v=>document.body.classList.toggle("noedge",v==="off"));
+
+// The sun drawn as SwarmMap.svelte draws it, plus the completion ring.
+function sky(id,have,seed){
+  const cv=document.getElementById(id),cx=cv.getContext("2d");cx.scale(2,2);
+  const W=356,H=300,x=W/2,y=H/2-10,f=1;
+  cx.fillStyle="#000";cx.fillRect(0,0,W,H);
+  cx.strokeStyle="#fff";cx.globalAlpha=.11;cx.setLineDash([2,5]);
+  for(const r of[40,80,120]){cx.beginPath();cx.ellipse(x,y,r*1.2,r*.38,0,0,7);cx.stroke()}
+  cx.setLineDash([]);cx.globalAlpha=1;
+  const stars=[[-100,-30,1,.4],[90,-50,0,.7],[130,20,0,.2],[-60,40,1,1],[40,60,0,.55],[-140,10,0,.8]];
+  for(const[dx,dy,sd,p]of stars){
+    cx.strokeStyle=sd?"#4CC27E":"#60A5FA";cx.globalAlpha=.25;cx.lineWidth=1;cx.beginPath();cx.moveTo(x,y);cx.lineTo(x+dx,y+dy);cx.stroke();
+    cx.globalAlpha=1;cx.fillStyle=sd?"#4CC27E":"#F2F2F5";cx.beginPath();cx.arc(x+dx,y+dy,3,0,7);cx.fill();
+    if(!sd){cx.strokeStyle="#4CC27E";cx.lineWidth=1.3;cx.beginPath();cx.arc(x+dx,y+dy,6,-Math.PI/2,-Math.PI/2+p*Math.PI*2);cx.stroke()}
+  }
+  const col=seed?"#4CC27E":"#5B8CF0";
+  const g=cx.createRadialGradient(x,y,0,x,y,46*f);g.addColorStop(0,col+"AA");g.addColorStop(.25,col+"40");g.addColorStop(1,col+"00");
+  cx.fillStyle=g;cx.beginPath();cx.arc(x,y,46*f,0,7);cx.fill();
+  cx.fillStyle=seed?"#E6FFEF":"#E8EEFF";cx.beginPath();cx.arc(x,y,7*f,0,7);cx.fill();
+  // The completion ring: a faint track, blue for what you have, a full green circle once you seed.
+  const R=13*f;cx.lineWidth=2.5;cx.lineCap="round";
+  cx.strokeStyle="#FFFFFF";cx.globalAlpha=.16;cx.beginPath();cx.arc(x,y,R,0,7);cx.stroke();cx.globalAlpha=1;
+  cx.strokeStyle=seed?"#4CC27E":"#60A5FA";cx.beginPath();cx.arc(x,y,R,-Math.PI/2,-Math.PI/2+(seed?1:have)*Math.PI*2);cx.stroke();
+  cx.fillStyle="#ECECEF";cx.font='500 12px "Funnel Sans"';cx.textAlign="center";
+  cx.fillText(seed?"You · seeding":`You · ${Math.round(have*100)}%`,x,y+34);
+}
+document.fonts.ready.then(()=>{sky("c0",.63,false);sky("c1",.12,false);sky("c2",1,true)});
+</script>
+</body>
+</html>
