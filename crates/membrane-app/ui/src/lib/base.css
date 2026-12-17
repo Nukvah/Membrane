@@ -14,8 +14,8 @@
   --mono: "Roboto Mono", ui-monospace, monospace;
   /* The window's own frame (chrome.slint): the toolbar doubles as the title bar. */
   --bar-height: 52px;
-  --caption-height: 36px;
-  --caption-width: 138px;
+  /* Window buttons with their divider (CaptionButtons.svelte). */
+  --caption-width: 124px;
   --fast: 120ms;
 }
 
