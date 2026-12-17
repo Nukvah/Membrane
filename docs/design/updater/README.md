@@ -1,8 +1,11 @@
 # Updater
 
-Approved 2026-12-12. Goal: updating is one click and needs no thinking. Built in
-`crates/membrane-app/src/update.rs` (network, signature, install) and `update_view.rs` (state and
-UI, `ui/update.slint`). Release side: `packaging/update/README.md`.
+Approved 2026-12-12, redesigned for 0.2.0 on 2026-12-17 (`source/updater/prototype.html`). Goal:
+updating is one click and needs no thinking. Built in `crates/membrane-app/src/update.rs`
+(network, signature, install) and `update_view.rs` (state); the window draws it in
+`ui/src/main/UpdateCard.svelte` (the card above the sidebar totals) and
+`ui/src/main/menus/UpdateDialogs.svelte` (What's new and Updating). The mockups below are of 0.1.
+Release side: `packaging/update/README.md`.
 
 ![What's new](mockups/u2-whats-new.webp)
 

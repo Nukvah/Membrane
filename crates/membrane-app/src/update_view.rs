@@ -441,7 +441,7 @@ impl Updater {
             .map(|m| m.version.clone())
             .unwrap_or_else(|| VERSION.into());
         d.set_version(version.clone());
-        let carry = "Takes a few seconds, your torrents carry on.";
+        // The sidebar card (UpdateCard.svelte): a short title, then the version or a line.
         let (title, text, button) = match (self.phase, self.kind) {
             (Phase::Updated, _) => (
                 format!("Updated to {VERSION}"),
@@ -453,33 +453,38 @@ impl Updater {
                 String::new(),
             ),
             (Phase::Failed, _) => (
-                "The update didn't finish".into(),
+                "Update didn't finish".into(),
                 self.problem.clone(),
                 "Try again".into(),
             ),
             (_, Kind::Manual) => (
-                format!("Membrane {version} is out"),
-                "Get it from the release page.".into(),
+                "New version out".into(),
+                format!("Membrane {version}"),
                 "Download".into(),
             ),
             (Phase::Downloading, _) => (
-                format!("Membrane {version} is ready"),
-                "Downloading…".into(),
+                "Downloading".into(),
+                format!("Membrane {version}"),
                 String::new(),
             ),
             (Phase::Ready, _) if self.on_quit => (
-                format!("Membrane {version} is ready"),
-                "Installs when you quit Membrane.".into(),
+                "Update ready".into(),
+                format!("Membrane {version} · installs when you quit"),
                 "Restart to update".into(),
             ),
             (Phase::Ready, _) => (
-                format!("Membrane {version} is ready"),
-                format!("Downloaded and checked. {carry}"),
+                "Update ready".into(),
+                format!("Membrane {version}"),
                 "Restart to update".into(),
             ),
+            (_, Kind::Apt) => (
+                "Update ready".into(),
+                format!("Membrane {version} · asks for your password"),
+                "Update now".into(),
+            ),
             _ => (
-                format!("Membrane {version} is ready"),
-                carry.into(),
+                "New version out".into(),
+                format!("Membrane {version}"),
                 "Update now".into(),
             ),
         };
@@ -508,10 +513,10 @@ impl Updater {
                         "Signed by Membrane"
                     },
                     "Membrane closes, installs the update and opens again by itself, usually in under 10 seconds. \
-                     Downloads pause for that moment and resume. No admin rights or clicks needed.",
-                    "Later: install when I quit",
+                     Downloads pause for that moment and resume. Later installs it quietly the next time you quit.",
+                    "Later",
                     if self.phase == Phase::Ready {
-                        "Restart and update"
+                        "Restart to update"
                     } else {
                         "Update now"
                     },
