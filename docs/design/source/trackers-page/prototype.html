@@ -105,13 +105,14 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .os .x{font-size:12.5px;color:var(--ink-faint);text-align:right;white-space:nowrap}
 
 /* add field: an inline row at the top of the list */
-.addrow{padding:12px 24px 14px;border-bottom:1px solid var(--line-soft);background:var(--row-hover)}
-.addrow .box{display:flex;gap:10px;align-items:flex-start}
-.addrow textarea{flex:1;resize:none;height:62px;border:0;outline:0;border-radius:10px;background:var(--field);color:var(--ink);font:300 13px "Funnel Sans";padding:9px 12px;box-shadow:inset 0 0 0 1px var(--pill-line)}
-.addrow textarea:focus{box-shadow:inset 0 0 0 1.5px var(--accent)}
-.addrow .hint{color:var(--ink-faint);font-size:12px;margin-top:7px}
-.addrow .btns{display:flex;flex-direction:column;gap:6px}
-
+.addrow{padding:12px 24px 12px;border-bottom:1px solid var(--line-soft)}
+.addrow .box{display:flex;gap:8px;align-items:center}
+.addrow textarea{flex:1;resize:none;height:34px;min-height:34px;max-height:120px;border:0;outline:0;border-radius:17px;background:var(--field);color:var(--ink);font:300 13px/16px "Funnel Sans";padding:9px 15px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--pill-line)}
+.addrow textarea.multi{border-radius:12px;overflow:auto}
+.addrow textarea:focus{box-shadow:inset 0 0 0 1px var(--accent)}
+.addrow textarea::placeholder{color:var(--ink-faint)}
+.addrow .hint{color:var(--ink-faint);font-size:12px;margin:7px 0 0 15px}
+.addrow .box.multi{align-items:flex-end}
 .empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:70px 24px 40px;text-align:center}
 .empty h2{margin:0;font:500 15px "Funnel Sans"}.empty p{margin:0;color:var(--ink-faint);max-width:380px;line-height:1.5}
 .empty .ic{width:46px;height:46px;border-radius:12px;background:var(--field);display:grid;place-items:center;color:var(--ink-faint);margin-bottom:4px}
@@ -180,8 +181,9 @@ function render(){document.documentElement.dataset.theme=S.t;
  const ok=S.tr.filter(x=>x.st==="ok").length,bad=S.tr.filter(x=>x.st==="err"||x.st==="slow").length,got=S.tr.reduce((a,x)=>a+(x.st==="ok"?x.got||0:0),0);
  const off=S.scn==="paused",sel=S.tr.find(x=>x.id===S.sel);
  const head=`<div class="head">${COLS.map(([k,l],i)=>`<span class="${i>1?"r":""} ${S.sort===k?"on":""}" data-sort="${k}" ${k==="got"?'title="Peers it gave you in its last answer"':k==="seeds"||k==="lee"?'title="What the tracker counts in the whole swarm"':""}>${l}${S.sort===k?" "+ic(S.desc?"chevd":"chevu",11).replace('class="i"','class="i" style="display:inline;vertical-align:-1px;width:11px;height:11px"'):""}</span>`).join("")}</div>`;
- const add=S.adding?`<div class="addrow"><div class="box"><div style="flex:1;display:flex;flex-direction:column"><textarea id="newtr" placeholder="udp://tracker.example:6969/announce"></textarea><div class="hint">Paste one address or a list, one per line. Ones already here are skipped.</div></div>
-   <div class="btns"><button class="pill accent" data-act="addok">Add</button><button class="pill ghost" data-act="addno">Cancel</button></div></div></div>`:"";
+ const add=S.adding?`<div class="addrow"><div class="box"><textarea id="newtr" rows="1" placeholder="Tracker address, or paste a list"></textarea>
+   <button class="pill ghost" data-act="addno">Cancel</button><button class="pill accent" data-act="addok">${S.editId?"Save":"Add"}</button></div>
+   <div class="hint">udp://, http:// or https://. A pasted list adds one tracker per line; ones already here are skipped.</div></div>`:"";
  const list=S.tr.length?`<div class="sum"><b>${S.tr.length} tracker${S.tr.length>1?"s":""}</b><span class="f">${off?"torrent paused, asked again when it starts":`${ok} working${bad?` · ${bad} failing`:""} · ${got} peers handed out`}</span></div>${head}${add}${sorted().map(trow).join("")}`
   :`${add}<div class="empty"><div class="ic">${ic("radar",22)}</div><h2>No trackers</h2><p>This torrent finds peers through DHT, peer exchange and the local network only. Add a tracker to reach more of the swarm.</p>${S.adding?"":`<button class="pill" data-act="add" style="margin-top:6px">${ic("plus",16)}Add tracker</button>`}</div>`;
  document.getElementById("win").innerHTML=`
@@ -198,7 +200,7 @@ function render(){document.documentElement.dataset.theme=S.t;
   <button class="pill" data-act="one" ${off?"disabled":""}>${ic("refresh",16)}Announce</button><button class="pill" data-act="copy">${ic("copy",16)}Copy address</button><button class="pill" data-act="edit">${ic("edit",16)}Edit</button><button class="pill round" title="Remove tracker" data-act="rm">${ic("trash",16)}</button></div>`:""}
  ${S.toast?`<div class="toast">${S.toast}</div>`:""}
  </div>`;
- if(S.adding){const t=document.getElementById("newtr");if(t){if(S.edit){t.value=S.edit;S.edit=null}t.focus()}}
+ if(S.adding){const t=document.getElementById("newtr");if(t){if(S.edit){t.value=S.edit;S.edit=null}t.focus();t.oninput=()=>{t.style.height="34px";const m=t.value.includes("\n");t.classList.toggle("multi",m);t.parentNode.classList.toggle("multi",m);if(m)t.style.height=Math.min(120,t.scrollHeight)+"px"}}}
 }
 function toast(m){S.toast=m;render();clearTimeout(toast.t);toast.t=setTimeout(()=>{S.toast=null;render()},1800)}
 function ask(list){list.forEach(x=>{x.st="upd";delete x.msg});render();setTimeout(()=>{list.forEach(x=>{if(x.h.includes("kestrel")){x.st="err";x.msg="Connection refused";x.next=300}else if(x.h.includes("mirelle")){x.st="slow";x.msg="Timed out";x.next=120}else{x.st="ok";x.seeds??=12+x.id*3;x.lee??=20+x.id*4;x.got??=40;x.next=1800}});render()},1600)}
