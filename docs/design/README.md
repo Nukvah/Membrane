@@ -9,6 +9,7 @@ it first (with `source/`) and get it approved.
 | Screen | Mockups |
 |---|---|
 | Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page` |
+| Swarm page (proposed) | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html), not approved yet |
 | Add torrent | `add-torrent`, `add-torrent-1280x720`, `add-torrent-handoff` |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
 | Create torrent | `create-torrent`, `create-torrent-empty` |
@@ -78,6 +79,19 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   green) and the Swarm map, a placeholder for now. Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
+- **Swarm page** (proposed, not approved yet; [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html)):
+  opens from the Info page's Swarm map and replaces the main area like Peers (round Back pill,
+  "Swarm" over the torrent's name, Orbit / From above, and a Live pill that pauses the motion).
+  The live swarm as a 3D star map drawn on a canvas: you are the sun in the middle, each
+  connected peer a star. Distance is response time (log scale, faint rings at 10, 50, 150 and
+  500 ms); size is how much data it moves; seeds are green, other peers white with a green ring
+  for how much they have; idle peers are dimmer. Peers of one country sit in one sector, joined by
+  faint constellation lines. Blue light flows in along a line for download, green flows out for
+  upload. Peers seen but not connected are faint dust at the edge. New peers arrive with a flare,
+  leaving ones fade. The camera never moves by itself: drag with the mouse to turn the map,
+  scroll to zoom. Hover shows a card (address, client, has, speeds, response, found via); click
+  selects, and the bottom bar shows the peer with Show in Peers and Disconnect. Under reduced
+  motion nothing flows or twinkles.
 - **Add torrent**: the "Magnet link or .torrent file" row shows only when opened from the
   Add button, never for a torrent handed over by the system or a browser. Other dialogs
   follow its style.

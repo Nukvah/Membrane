@@ -78,7 +78,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .selinfo .dn{color:#2563EB}[data-theme=dark] .selinfo .dn{color:#60A5FA}.selinfo .up{color:var(--up)}
 </style></head><body>
 <div class="picker"><div class="seg" id="thm"><button data-t="light">Light</button><button data-t="dark" class="on">Dark</button></div></div>
-<div class="picker" style="padding-top:0"><div class="what"><b>Swarm page.</b> The live swarm as a star map in 3D. You are the sun in the middle. Each peer is a star: the nearer, the faster it answers; the bigger, the more data it moves. Seeds glow green. Streams of light show data coming in (blue) and going out (green). Peers from one country sit together like a constellation. Faint dust far out is peers seen but not connected. Drag to turn, scroll to zoom, hover a star, click to select.</div></div>
+<div class="picker" style="padding-top:0"><div class="what"><b>Swarm page.</b> The live swarm as a star map in 3D. You are the sun in the middle. Each peer is a star: the nearer, the faster it answers; the bigger, the more data it moves. Seeds glow green. Streams of light show data coming in (blue) and going out (green). Peers from one country sit together like a constellation. Faint dust far out is peers seen but not connected. The camera stays still: drag with the mouse to turn the map, scroll to zoom, hover a star, click to select.</div></div>
 <div class="win" id="win">
  <aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
   <div class="nav" id="nav1"></div><div class="div"></div><div class="nav" id="nav2"></div>
@@ -163,8 +163,7 @@ const rate=p=>p.dn+p.up;
 let last=performance.now(),clock=0,nextEvent=4;
 function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const still=reduce.matches;
  if(S.live&&!still){clock+=dt;S.idle+=dt;
-  if(!S.drag&&S.idle>2&&S.view==="orbit")S.yaw+=dt*.05;
-  for(const p of peers){p.th+=dt*p.spin*.15;p.ph+=dt;if(p.flare>0)p.flare=Math.max(0,p.flare-dt*.8);
+  for(const p of peers){p.ph+=dt;if(p.flare>0)p.flare=Math.max(0,p.flare-dt*.8);
    p.a=p.gone?Math.max(0,p.a-dt*.7):Math.min(1,p.a+dt*.9);
    if(rate(p)>0){p.dn=p.dn?Math.max(20,p.dn*(1+(rnd()-.5)*dt*.8)):0;p.up=p.up?Math.max(20,p.up*(1+(rnd()-.5)*dt*.8)):0}}
   if(clock>nextEvent){nextEvent=clock+5+rnd()*4;event()}
@@ -187,7 +186,7 @@ function draw(t,still){const C=colors();cx.setTransform(DPR,0,0,DPR,0,0);cx.fill
   const q=proj(r*Math.cos(-S.yaw),0,r*Math.sin(-S.yaw));cx.globalAlpha=.9;cx.fillStyle=C.faint;cx.textAlign="left";cx.fillText(ms+" ms",q.x+6,q.y+4)}
  cx.globalAlpha=1;
  // Dust: peers seen but not connected.
- for(const d of dust){const th=d.th+(still?0:t*.004);const q=proj(Math.cos(th)*Math.cos(d.el)*d.r,Math.sin(d.el)*d.r*.75,Math.sin(th)*Math.cos(d.el)*d.r);
+ for(const d of dust){const th=d.th;const q=proj(Math.cos(th)*Math.cos(d.el)*d.r,Math.sin(d.el)*d.r*.75,Math.sin(th)*Math.cos(d.el)*d.r);
   cx.fillStyle=C.faint;cx.globalAlpha=(C.d?.35:.4)*Math.min(1,q.f);cx.beginPath();cx.arc(q.x,q.y,1.2*q.f,0,6.2832);cx.fill()}
  cx.globalAlpha=1;
  const sun=proj(0,0,0);
