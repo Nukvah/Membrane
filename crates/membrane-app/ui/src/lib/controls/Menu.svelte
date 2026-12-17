@@ -147,7 +147,7 @@
     text-align: left;
     white-space: nowrap;
   }
-  button :global(svg) { color: var(--ink-dim); }
+  button :global(svg) { color: var(--icon); }
   button:hover:not(:disabled), button:focus-visible { background: var(--field); outline: none; }
   button:disabled { color: var(--ink-faint); }
   .strong { font-weight: 500; }

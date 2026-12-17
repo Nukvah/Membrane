@@ -14,6 +14,9 @@
   --on-ink: #FFFFFF;
   --ink-hover: #27272A;
   --ink-dim: #5F6168;
+  /* Icons on pills, rows and menus: darker than --ink-dim text, since thin strokes read
+     lighter than letters (most on Windows). */
+  --icon: #3F3F46;
   --line: #E7E7EA;
   --down: #2459D6;
   --up: #16A34A;
@@ -127,6 +130,7 @@
   --on-ink: #111113;
   --ink-hover: #D4D4D8;
   --ink-dim: #A3A3AC;
+  --icon: #C9C9D0;
   --line: #232326;
   --down: #5B8CF0;
   --up: #4CC27E;

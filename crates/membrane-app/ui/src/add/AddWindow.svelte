@@ -343,7 +343,7 @@
     white-space: nowrap;
     box-shadow: inset 0 0 0 1px var(--pill-line), var(--pill-shadow);
   }
-  .pill :global(svg) { color: var(--ink-dim); }
+  .pill :global(svg) { color: var(--icon); }
   .pill:hover { background: var(--pill-hover); }
   .pill.open { background: var(--field); }
   .tog.on { background: var(--row-selected); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -365,7 +365,7 @@
   .sec { padding: 18px 24px 0; }
   .sec.last { padding-bottom: 20px; }
   .sh { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13.5px; font-weight: 500; }
-  .sh :global(svg) { color: var(--ink-dim); }
+  .sh :global(svg) { color: var(--icon); }
   .sh .f { margin-left: 2px; color: var(--ink-faint); font-size: 12.5px; font-weight: 400; }
   .sh .fav :global(svg) { color: var(--fav); }
   .frow { display: flex; align-items: center; gap: 8px; }
@@ -526,7 +526,7 @@
   }
   .ph { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .ph b { font-weight: 500; }
-  .ph :global(svg) { color: var(--ink-dim); }
+  .ph :global(svg) { color: var(--icon); }
   .lnk { display: flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 400; }
   .lnk:disabled { color: var(--ink-faint); }
   .lnk :global(svg) { color: inherit; }

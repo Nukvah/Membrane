@@ -163,7 +163,7 @@
     text-align: left;
     cursor: default;
   }
-  nav button :global(svg) { color: var(--ink-dim); }
+  nav button :global(svg) { color: var(--icon); }
   /* Favourite folders: filled hearts, as in Add torrent and Settings. */
   .fav { display: inline-flex; }
   nav button .fav :global(svg) { color: #E11D48; fill: #FDE2E7; }
