@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Membrane: Files window</title>
+<style>
+@font-face{font-family:"Funnel Sans";font-weight:300;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Light.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:400;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Regular.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:500;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-Medium.woff2)}
+@font-face{font-family:"Funnel Sans";font-weight:600;src:url(../../../../crates/membrane-app/ui/public/fonts/FunnelSans-SemiBold.woff2)}
+
+:root,[data-theme="light"]{
+  --stage:#DCDCE0;--surface:#FFFFFF;--side:#F4F4F5;--side-hover:#EBEBED;--side-on:#E4E4E7;--field:#F1F1F3;
+  --ink:#18181B;--ink-dim:#5F6168;--ink-faint:#7C7E86;--line:#E7E7EA;--line-soft:#F0F0F2;--accent:#2459D6;--up:#16A34A;--warn:#C2570C;
+  --bar-down:#2563EB;--bar-done:#22A35A;--bar-paused:#B8BAC0;--bar-track:#ECECEF;--shine:#FFFFFF99;
+  --pill:#FFFFFF;--pill-line:#00000012;--pill-shadow:0 1px 2px #0000000F,0 4px 14px #00000014;--accent-glow:0 1px 2px #2459D633,0 4px 14px #2459D640;
+  --glass:#F4F4F5B8;--row-hover:#F7F7F8;--row-sel:#EAF0FD;--box:#B4B6BC;--high:#C2570C;--high-fill:#FBE7D9;
+}
+[data-theme="dark"]{
+  --stage:#050506;--surface:#111113;--side:#0B0B0C;--side-hover:#141416;--side-on:#1F1F23;--field:#1E1E21;
+  --ink:#ECECEF;--ink-dim:#A3A3AC;--ink-faint:#74747C;--line:#232326;--line-soft:#1B1B1E;--accent:#5B8CF0;--up:#4CC27E;--warn:#F08A4B;
+  --bar-down:#60A5FA;--bar-done:#2F9E5E;--bar-paused:#55555D;--bar-track:#26262A;--shine:#FFFFFF59;
+  --pill:#1C1C20;--pill-line:#FFFFFF1F;--pill-shadow:0 1px 2px #00000066,0 4px 14px #00000080;--accent-glow:0 1px 2px #00000066,0 4px 14px #5B8CF040;
+  --glass:#0B0B0CB3;--row-hover:#161618;--row-sel:#16203A;--box:#4A4A52;--high:#F08A4B;--high-fill:#3A2416;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--stage);color:var(--ink);font:300 13px "Funnel Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.picker{display:flex;gap:14px;justify-content:center;align-items:center;padding:18px 0 14px}
+.seg{display:flex;background:var(--surface);border-radius:9px;padding:3px;gap:2px;box-shadow:0 1px 2px #0000000f}
+.seg button{padding:7px 14px;border-radius:7px;color:var(--ink-dim);font-weight:400}
+.seg button.on{background:var(--ink);color:var(--surface);font-weight:500}
+.what{color:var(--ink-dim);max-width:520px}.what b{color:var(--ink);font-weight:500}
+.win{width:1280px;height:760px;margin:0 auto 40px;display:flex;background:var(--surface);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px #14141E33;position:relative}
+
+.side{width:212px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:14px 10px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;padding:4px 10px 18px;font-weight:600;font-size:15px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:7px 10px;border-radius:7px;font-weight:400;text-align:left}
+.nav button.on{background:var(--side-on);font-weight:500}
+.nav .n{margin-left:auto;color:var(--ink-faint);font-size:12px}.nav svg{color:var(--ink-dim)}
+.side .div{height:1px;background:var(--line);margin:10px 8px}.grow{flex:1}
+.stats{border-top:1px solid var(--line);padding:12px 10px 6px;display:grid;grid-template-columns:1fr auto;row-gap:7px;font-size:12.5px}
+.stats span:nth-child(odd){color:var(--ink-dim)}.stats span:nth-child(even){text-align:right;font-weight:400}
+.stats .d{color:var(--bar-down)}.stats .u{color:var(--up)}
+
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.scroll{position:absolute;inset:0;overflow:auto;padding:60px 0 66px}
+.top,.bottom{position:absolute;left:0;right:0;z-index:2;display:flex;align-items:center;gap:10px;background:var(--glass);backdrop-filter:blur(18px) saturate(1.4)}
+.top{top:0;height:60px;padding:0 0 0 14px;border-bottom:1px solid var(--line)}
+.bottom{bottom:0;height:57px;padding:0 14px 0 24px;border-top:1px solid var(--line)}
+.ttl{min-width:0;margin-left:4px}.ttl h1{margin:0;font:500 15px "Funnel Sans"}
+.ttl div{color:var(--ink-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
+.sp{flex:1}
+.caps{display:flex;align-self:flex-start}.caps button{width:46px;height:36px;display:grid;place-items:center;color:var(--ink-dim)}.caps svg{width:14px;height:14px;stroke-width:1.5}
+.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow);font-weight:500;white-space:nowrap;flex:none}
+.pill .c{color:var(--ink-faint);font-weight:400}
+.pill.round{width:34px;padding:0;justify-content:center}
+.pill.on{background:var(--ink);color:var(--surface)}
+.pill.search{width:230px;font-weight:400;color:var(--ink-faint);gap:8px}
+.group{display:flex;gap:2px;padding:3px;border-radius:19px;background:var(--pill);box-shadow:inset 0 0 0 1px var(--pill-line),var(--pill-shadow)}
+.group button{height:28px;padding:0 13px;border-radius:14px;font-weight:500;color:var(--ink-dim)}
+.group button.on{background:var(--field);color:var(--ink)}
+.group button.hi.on{background:var(--high-fill);color:var(--high)}
+.selinfo{font-weight:500;white-space:nowrap}.selinfo span{color:var(--ink-faint);font-weight:400;margin-left:6px}
+
+.sum{display:flex;align-items:baseline;gap:14px;padding:18px 24px 14px}
+.sum b{font-weight:500;font-size:13.5px}.sum .f{color:var(--ink-faint);font-size:12.5px}
+
+/* shared bits */
+.bar{position:relative;height:var(--h,4px);border-radius:3px;background:var(--bar-track);overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--c,var(--bar-down))}
+.bar.down i::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--shine),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:sh 2.2s linear infinite}
+@keyframes sh{from{background-position:-40% 0}to{background-position:140% 0}}
+.bar.done i{--c:var(--bar-done)}
+.chk{width:16px;height:16px;border-radius:5px;display:grid;place-items:center;flex:none;box-shadow:inset 0 0 0 1.5px var(--box)}
+.chk.on{background:var(--accent);box-shadow:none;color:#fff}
+.chk.part{background:var(--accent);box-shadow:none;color:#fff}
+.chk svg{width:12px;height:12px;stroke-width:2.6}
+.chev{width:18px;height:18px;display:grid;place-items:center;color:var(--ink-faint);flex:none}
+.chev svg{width:14px;height:14px}
+.tag{font-size:11.5px;font-weight:500;padding:1px 7px;border-radius:9px;background:var(--high-fill);color:var(--high);margin-left:8px}
+.nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.skip .nm,.skip .meta{color:var(--ink-faint)}
+
+/* A: rows like the torrent list */
+.a .row{padding:11px 24px 12px calc(24px + var(--d)*26px);border-bottom:1px solid var(--line-soft);cursor:default}
+.a .row:hover{background:var(--row-hover)}.a .row.sel{background:var(--row-sel)}
+.a .line1{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.a .line1 .nm{flex:1;font-size:13.5px;font-weight:400}
+.a .meta{color:var(--ink-faint);font-size:12.5px;white-space:nowrap}
+.a .pct{width:40px;text-align:right;font-size:13px;color:var(--ink-faint)}
+.a .row.going .pct{color:var(--ink);font-weight:500}
+.a .bar{margin-left:26px}
+.a .folder{padding:16px 24px 8px calc(24px + var(--d)*26px);display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line-soft)}
+.a .folder .nm{font-weight:500;font-size:13.5px}
+.a .folder .meta{margin-left:auto;color:var(--ink-faint);font-size:12.5px}
+.a .folder .pct{width:40px;text-align:right;color:var(--ink-faint);font-size:13px}
+.a .skip .bar{background:repeating-linear-gradient(90deg,var(--bar-track) 0 6px,transparent 6px 10px)}
+
+/* B: dense tree, progress as the row's bottom line */
+.b .head{display:grid;grid-template-columns:minmax(0,1fr) 90px 52px 92px;gap:0;padding:14px 24px 8px;color:var(--ink-faint);font-size:12px;border-bottom:1px solid var(--line)}
+.b .head span:not(:first-child){text-align:right}
+.b .row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 90px 52px 92px;align-items:center;height:36px;padding:0 24px;cursor:default}
+.b .row:hover{background:var(--row-hover)}.b .row.sel{background:var(--row-sel)}
+.b .row .left{display:flex;align-items:center;gap:8px;min-width:0;padding-left:calc(var(--d)*22px)}
+.b .row .meta{text-align:right;color:var(--ink-faint);font-size:12.5px}
+.b .row .pct{text-align:right;font-size:12.5px;color:var(--ink-faint)}
+.b .row.going .pct{color:var(--ink);font-weight:500}
+.b .row.fold .nm{font-weight:500}
+.fi{width:18px;height:18px;flex:none;display:block}
+[data-theme=dark] .fi path[fill='#FFFFFF']{fill:#E6E6EA}
+.b .prio{justify-self:end;display:flex;align-items:center;gap:3px;height:24px;padding:0 6px 0 9px;margin-right:-6px;border-radius:12px;font-size:12.5px;color:var(--ink-faint)}
+.b .prio svg{width:12px;height:12px;opacity:.7}
+.b .prio:hover{background:var(--field);color:var(--ink)}
+.b .prio.hi{color:var(--high);font-weight:500}
+.b .row .bar{position:absolute;left:calc(24px + var(--d)*22px + 52px);right:24px;bottom:0;--h:2px;border-radius:0}
+.b .row .bar i{border-radius:0}
+.b .skip .bar{opacity:.0}
+</style>
+</head>
+<body>
+<div class="picker">
+  
+  <div class="seg" id="thm"><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+</div>
+<div class="picker" style="padding-top:0"><div class="what" id="what"></div></div>
+<div class="win" id="win"></div>
+<script>
+const P={file:"M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5",folder:"M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",search:"M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5",check:"M5.5 12.5l4.5 4.5 8.5-9.5",dash:"M7 12h10",chevr:"M9.5 6l6 6-6 6",chevd:"M6 9.5l6 6 6-6",back:"M14.5 6l-6 6 6 6",larr:"M19 12H5M10.5 6.5L5 12l5.5 5.5",min:"M6 12h12",max:"M6.5 6.5h11v11h-11z",close:"M6 6l12 12M18 6L6 18",list:"M8.5 6h11M8.5 12h11M8.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",dn:"M12 5v14M6.5 13.5L12 19l5.5-5.5",upa:"M12 19V5M6.5 10.5L12 5l5.5 5.5",pause:"M8.5 5.5v13M15.5 5.5v13",chart:"M4.5 19.5h15M7 16v-5M11 16V7M15 16v-7M19 16v-3",fplus:"M13.5 3.5H7v17h11V8zM13.5 3.5V8H18M12.5 11v6M9.5 14h6",open:"M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10",gear:"M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"};
+const FI={
+ folder:`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M1.5 7.2h17v8.3a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#FFCB4C"/></svg>`,
+ folderOpen:`<svg viewBox="0 0 20 20" class="fi"><path d="M1.5 4.5a1 1 0 0 1 1-1h5l1.6 1.6h8.4a1 1 0 0 1 1 1V15.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#E8A92E"/><path d="M3.6 8h15.4l-1.9 8.5H1.5z" fill="#FFCB4C"/></svg>`,
+ doc:(c,t)=>`<svg viewBox="0 0 20 20" class="fi"><path d="M4 1.5h8l4 4V18.5H4z" fill="#FFFFFF" stroke="#B9BCC4"/><path d="M12 1.5v4h4" fill="#E9EAEE" stroke="#B9BCC4"/>${c?`<rect x="2" y="10" width="11" height="7" rx="1.2" fill="${c}"/><text x="7.5" y="15.3" font-size="5" font-family="Segoe UI,Arial" font-weight="700" fill="#fff" text-anchor="middle">${t}</text>`:`<path d="M6.5 9h7M6.5 11.5h7M6.5 14h5" stroke="#9A9DA6"/>`}</svg>`,
+ video:`<svg viewBox="0 0 20 20" class="fi"><path d="M4 1.5h8l4 4V18.5H4z" fill="#FFFFFF" stroke="#B9BCC4"/><path d="M12 1.5v4h4" fill="#E9EAEE" stroke="#B9BCC4"/><rect x="5.5" y="8.5" width="9" height="7" rx="1.3" fill="#7B5CD6"/><path d="M9 10.3v3.4l2.8-1.7z" fill="#fff"/></svg>`};
+function fileIcon(n){const e=n.split(".").pop();return e==="mkv"?FI.video:e==="pdf"?FI.doc("#D9412F","PDF"):FI.doc()}
+const ic=(n,s=17)=>`<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px"><path d="${P[n]}"/></svg>`;
+// Made-up torrent: Ember Valley lecture videos.
+const TREE=[
+ {f:1,d:0,n:"Week 1 · Foundations",id:"w1",open:1},
+ {d:1,n:"01 Why rivers bend.mkv",s:"1.2 GB",p:100,par:"w1"},
+ {d:1,n:"02 Sediment and time.mkv",s:"1.4 GB",p:100,par:"w1"},
+ {d:1,n:"03 Field notes.pdf",s:"8.2 MB",p:100,par:"w1"},
+ {f:1,d:0,n:"Week 2 · Valleys",id:"w2",open:1},
+ {d:1,n:"04 Glaciers at work.mkv",s:"1.3 GB",p:64,hi:1,par:"w2"},
+ {d:1,n:"05 The long erosion.mkv",s:"1.5 GB",p:22,par:"w2"},
+ {d:1,n:"06 Q&A session.mkv",s:"980 MB",p:0,skip:1,par:"w2"},
+ {f:1,d:0,n:"Week 3 · Deltas",id:"w3",open:0},
+ {d:1,n:"07 Where water meets sea.mkv",s:"1.4 GB",p:0,par:"w3"},
+ {d:1,n:"08 Mapping a delta.mkv",s:"1.6 GB",p:0,par:"w3"},
+ {d:0,n:"Course outline.pdf",s:"1.1 MB",p:100},
+ {d:0,n:"Reading list.txt",s:"4 KB",p:100},
+];
+const S={o:"b",t:"light",sel:new Set([5])};
+const kids=id=>TREE.filter(x=>x.par===id);
+function folderInfo(f){const k=kids(f.id).filter(x=>!x.skip);const tot=k.reduce((a,x)=>a+sz(x.s),0);const got=k.reduce((a,x)=>a+sz(x.s)*x.p/100,0);const any=kids(f.id).some(x=>x.skip);return{n:kids(f.id).length,size:fmt(kids(f.id).reduce((a,x)=>a+sz(x.s),0)),p:Math.round(got/tot*100),part:any}}
+function sz(s){const[v,u]=s.split(" ");return +v*({KB:1e-6,MB:1e-3,GB:1}[u])}
+function fmt(g){return g>=1?g.toFixed(1)+" GB":Math.round(g*1000)+" MB"}
+const visible=()=>TREE.filter(x=>!x.par||TREE.find(f=>f.id===x.par).open);
+function chk(x){if(x.f){const i=folderInfo(x);return `<span class="chk ${i.part?"part":"on"}">${ic(i.part?"dash":"check")}</span>`}return `<span class="chk ${x.skip?"":"on"}">${x.skip?"":ic("check")}</span>`}
+function barOf(p,skip,going){return `<div class="bar ${p>=100?"done":going?"down":""}"><i style="width:${skip?0:p}%"></i></div>`}
+function rowsA(){return visible().map(x=>{const i=TREE.indexOf(x);
+ if(x.f){const fi=folderInfo(x);return `<div class="folder" style="--d:${x.d}" data-fold="${x.id}"><span class="chev">${ic(x.open?"chevd":"chevr")}</span>${chk(x)}<span class="nm">${x.n}</span><span class="meta">${fi.n} files · ${fi.size}</span><span class="pct">${fi.p}%</span></div>`}
+ const going=x.p>0&&x.p<100&&!x.skip;
+ return `<div class="row ${S.sel.has(i)?"sel":""} ${x.skip?"skip":""} ${going?"going":""}" style="--d:${x.d}" data-i="${i}"><div class="line1">${chk(x)}<span class="nm">${x.n}${x.hi?'<span class="tag">High</span>':""}</span><span class="meta">${x.skip?"Skipped · ":""}${x.s}</span><span class="pct">${x.skip?"–":x.p+"%"}</span></div>${barOf(x.p,x.skip,going)}</div>`}).join("")}
+function prioBtn(l,c){return `<button class="prio ${c}">${l}${ic("chevd")}</button>`}
+function rowsB(){return `<div class="head"><span>Name</span><span>Size</span><span>Done</span><span>Priority</span></div>`+visible().map(x=>{const i=TREE.indexOf(x);
+ if(x.f){const fi=folderInfo(x);return `<div class="row fold" style="--d:${x.d}" data-fold="${x.id}"><span class="left"><span class="chev">${ic(x.open?"chevd":"chevr")}</span>${chk(x)}${x.open?FI.folderOpen:FI.folder}<span class="nm">${x.n}</span></span><span class="meta">${fi.size}</span><span class="pct">${fi.p}%</span>${prioBtn(x.id==="w2"?"Mixed":"Normal","")}${barOf(fi.p,0,fi.p<100)}</div>`}
+ const going=x.p>0&&x.p<100&&!x.skip;
+ return `<div class="row ${S.sel.has(i)?"sel":""} ${x.skip?"skip":""} ${going?"going":""}" style="--d:${x.d}" data-i="${i}"><span class="left"><span class="chev"></span>${chk(x)}${fileIcon(x.n)}<span class="nm">${x.n}</span></span><span class="meta">${x.s}</span><span class="pct">${x.skip?"–":x.p+"%"}</span>${prioBtn(x.skip?"Skip":x.hi?"High":"Normal",x.hi?"hi":"")}${barOf(x.p,x.skip,going)}</div>`}).join("")}
+function render(){
+ document.documentElement.dataset.theme=S.t;
+ document.querySelectorAll("#opt button").forEach(b=>b.classList.toggle("on",b.dataset.o===S.o));
+ document.querySelectorAll("#thm button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.t));
+ document.getElementById("what").innerHTML=S.o==="a"?"<b>Like the list.</b> Every file is a two-line row with a full-width bar, the same as torrents. Folders are quiet headers. Priority moves off the rows into the bottom bar.":"<b>Dense tree.</b> One line per file, 36 px, so big torrents fit. The bar becomes a thin line along the bottom of each row. Priority sits next to the percentage; click it to change.";
+ const sel=[...S.sel].map(i=>TREE[i]);const one=sel.length===1?sel[0]:null;
+ const pr=one?(one.skip?"skip":one.hi?"high":"normal"):"";
+ document.getElementById("win").innerHTML=`
+ <aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px;stroke-width:2.2"><path d="M3 19V6.5l5 6 4-6 4 6 5-6V19"/></svg>Membrane</div>
+  <div class="nav"><button class="on">${ic("list")}All torrents<span class="n">15</span></button><button>${ic("dn")}Downloading<span class="n">7</span></button><button>${ic("upa")}Seeding<span class="n">5</span></button><button>${ic("pause")}Paused<span class="n">2</span></button><button>${ic("check")}Completed<span class="n">6</span></button></div>
+  <div class="div"></div><div class="nav"><button>${ic("fplus")}Create torrent</button><button>${ic("chart")}Statistics</button></div>
+  <div class="grow"></div><div class="stats"><span>Download</span><span class="d">32.4 MB/s</span><span>Upload</span><span class="u">4.4 MB/s</span><span>Free space</span><span>212 GB</span><span>This month</span><span>412 GB <small style="color:var(--ink-faint)">of 2 TB</small></span></div>
+  <div class="nav" style="margin-top:6px"><button>${ic("gear")}Settings</button></div></aside>
+ <div class="main ${S.o}">
+  <div class="scroll">
+   <div class="sum"><b>11 files</b><span class="f">10.4 GB · 1 skipped · 48% done</span></div>
+   ${S.o==="a"?rowsA():rowsB()}
+  </div>
+  <div class="top"><button class="pill round" title="Back">${ic("larr",17)}</button><div class="ttl"><h1>Files</h1><div>Ember Valley lecture videos</div></div><div class="sp"></div>
+   <span class="pill search">${ic("search",15)}Search files</span>
+   <div class="caps"><button>${ic("min")}</button><button>${ic("max")}</button><button>${ic("close")}</button></div></div>
+  ${sel.length?`<div class="bottom"><span class="selinfo">${one?one.n:sel.length+" files"}<span>${one?one.s:""}</span></span><div class="sp"></div>
+   <button class="pill">${ic("open",16)}Open</button><button class="pill round" title="Show in folder">${ic("folder",16)}</button></div>`:""}
+ </div>`;
+}
+document.addEventListener("click",e=>{const g=s=>e.target.closest(s);let x;
+ if(x=g("[data-o]")){S.o=x.dataset.o}else if(x=g("[data-t]")){S.t=x.dataset.t}
+ else if(x=g("[data-fold]")){const f=TREE.find(t=>t.id===x.dataset.fold);f.open=!f.open}
+ else if(x=g("[data-i]")){const i=+x.dataset.i;if(e.ctrlKey){S.sel.has(i)?S.sel.delete(i):S.sel.add(i)}else S.sel=new Set([i])}
+ else return;render()});
+render();
+</script>
+</body>
+</html>
