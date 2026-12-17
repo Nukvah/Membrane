@@ -9,7 +9,7 @@ it first (with `source/`) and get it approved.
 | Screen | Mockups |
 |---|---|
 | Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` |
-| Swarm page | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html) |
+| Swarm page | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html); proposed Dec 2026: map docked under the Peers list, black sky, slow orbit, in [`source/peers-swarm/prototype.html`](source/peers-swarm/prototype.html) |
 | Trackers page | clickable source in [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html) |
 | Add torrent | floating window in [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html) (approved and built Dec 2026; the `add-torrent*` mockups are the old dialog) |
 | Trackers, Peers, Files tabs | `trackers`, `trackers-sort`, `peers`, `files` (+ `-1280x720`) |
