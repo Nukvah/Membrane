@@ -3,7 +3,8 @@
      It lives in a dock at the bottom of the Peers page and expands over the page into the
      full Swarm view; the chevron folds the dock to its header strip.
 
-     You are the sun in the middle; each connected peer is a star. Distance is how fast the
+     You are the sun in the middle, ringed with your completion (blue while you download, a
+     full green circle and green glow once you have it all); each connected peer is a star. Distance is how fast the
      peer answers a request (log scale, rings at 10, 50, 150 and 500 ms; peers not timed yet
      sit just outside the last ring). Size is how much data it moves; seeds are green, other
      peers white with a green ring for how much they have; idle peers are dimmer. Peers of
@@ -86,6 +87,11 @@
   };
 
   const peers = $derived((view["DetailData.peers"] ?? []) as Peer[]);
+  /** Your own completion, 0 to 1, and whether you have it all (seeding or completed). */
+  const haveTarget = $derived(Math.max(0, Math.min(1, (view["DetailData.head-progress"] ?? 0) as number)));
+  const seeding = $derived(haveTarget >= 1);
+  /** The ring as drawn, eased toward your completion. */
+  let have = 0;
   const live = $derived(!!view["DetailData.live"]);
   const folded = $derived(!full && !!view["DetailData.swarm-folded"]);
 
@@ -211,7 +217,7 @@
   // The night sky in either theme.
   const C = {
     bg: "#000000", ring: "#FFFFFF", ink: "#ECECEF", faint: "#8C8C95", down: "#60A5FA", up: "#4CC27E",
-    seed: "#4CC27E", sun: "#5B8CF0", sunCore: "#E8EEFF", star: "#F2F2F5", glow: "66",
+    seed: "#4CC27E", sun: "#5B8CF0", sunCore: "#E8EEFF", seedCore: "#E6FFEF", star: "#F2F2F5", glow: "66",
   };
 
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -338,24 +344,46 @@
     cx.lineWidth = 1;
     cx.globalAlpha = 1;
 
-    // The sun: you.
+    // The sun: you, with your completion in a ring around the core: blue for what you have
+    // while you download, a full green circle and a green glow once you are a seed.
+    have += (haveTarget - have) * Math.min(1, dt * 3);
+    const glow = seeding ? C.seed : C.sun;
     const g = cx.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, 46 * sun.f);
-    g.addColorStop(0, C.sun + "AA");
-    g.addColorStop(0.25, C.sun + "40");
-    g.addColorStop(1, C.sun + "00");
+    g.addColorStop(0, glow + "AA");
+    g.addColorStop(0.25, glow + "40");
+    g.addColorStop(1, glow + "00");
     cx.fillStyle = g;
     cx.beginPath();
     cx.arc(sun.x, sun.y, 46 * sun.f, 0, Math.PI * 2);
     cx.fill();
-    cx.fillStyle = C.sunCore;
+    cx.fillStyle = seeding ? C.seedCore : C.sunCore;
     cx.beginPath();
     cx.arc(sun.x, sun.y, Math.max(3.5, 7 * sun.f), 0, Math.PI * 2);
     cx.fill();
+    const ringR = Math.max(7.5, 13 * sun.f);
+    cx.lineWidth = Math.max(2, 2.5 * sun.f);
+    cx.lineCap = "round";
+    cx.strokeStyle = C.ring;
+    cx.globalAlpha = 0.16;
+    cx.beginPath();
+    cx.arc(sun.x, sun.y, ringR, 0, Math.PI * 2);
+    cx.stroke();
+    cx.globalAlpha = 1;
+    const arc = seeding ? 1 : have;
+    if (arc > 0.001) {
+      cx.strokeStyle = seeding ? C.seed : C.down;
+      cx.beginPath();
+      cx.arc(sun.x, sun.y, ringR, -Math.PI / 2, -Math.PI / 2 + arc * Math.PI * 2);
+      cx.stroke();
+    }
+    cx.lineCap = "butt";
+    cx.lineWidth = 1;
     if (full) {
       cx.fillStyle = C.ink;
       cx.font = `500 12px ${font}`;
       cx.textAlign = "center";
-      cx.fillText("You", sun.x, sun.y + 26 * sun.f);
+      const you = seeding ? "You · seeding" : `You · ${Math.floor(haveTarget * 100)}%`;
+      cx.fillText(you, sun.x, sun.y + Math.max(22, 34 * sun.f));
     }
 
     // Stars, far ones first.

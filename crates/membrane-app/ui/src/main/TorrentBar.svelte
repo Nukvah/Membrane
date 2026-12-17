@@ -1,7 +1,8 @@
 <!-- The torrent bar: the selected torrent's name and progress, pills for its Files, Peers,
      Trackers and Info pages, then Resume or Pause, Open folder and Remove. The list shows it
      over its rows while something is selected; the four pages keep it at their foot, with the
-     page that is showing marked, so one click moves between them. -->
+     page that is showing marked, so one click moves between them; clicking the marked pill
+     again goes back to the list. -->
 <script lang="ts" module>
   export type TorrentPage = "files" | "peers" | "trackers" | "info";
 </script>

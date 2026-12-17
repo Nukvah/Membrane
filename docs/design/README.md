@@ -118,6 +118,15 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
   (with Open), private, info hash (with Copy).
+- **Completion in the top bar** (approved Dec 2026,
+  [`source/completion-bar/prototype.html`](source/completion-bar/prototype.html)): Files, Peers,
+  Trackers, Info and the Piece map show the torrent's completion right after the page title,
+  past a hairline: a 26 px ring in the list's colours (blue downloading, grey paused, red stuck,
+  faint turning dashes queued), or a green check when seeding or completed, then the big word
+  ("63%", "Seeding", "Completed", "Queued") over a quiet line ("2.1 GB of 3.4 GB · 4 min left",
+  "ratio 1.42 · ↑ 1.2 MB/s" with the upload green). The top bar's bottom edge is a 3 px page
+  wide progress line in the same colours, shimmering while data moves. In the torrent bar at
+  the foot of these pages, clicking the marked pill again goes back to the list.
 - **Create torrent** (approved Dec 2026, [`source/create-torrent/prototype.html`](source/create-torrent/prototype.html))
   replaces the main area like Statistics (the sidebar entry lit), flat sections like Settings
   in a 784 px column. What to share: a drop area (a drop anywhere on the window counts) with
@@ -140,7 +149,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   "Swarm" over the torrent's name, Orbit / From above, and a Live pill that pauses the motion;
   Back or Esc folds it down again. The sky is pitch black (#000, so OLED pixels stay off) in
   both themes, and everything on it uses the dark tokens. The live swarm is a 3D star map:
-  you are the sun in the middle, each connected peer a star. Distance is
+  you are the sun in the middle, ringed with your completion (blue while you download; a full
+  green circle and a green glow once you have it all; "You · 63%" under it in the full view),
+  each connected peer a star. Distance is
   response time, the time a request asked while nothing else waits on the peer takes to come
   back (log scale, faint rings at 10, 50, 150 and 500 ms, labelled in the full view; peers not
   timed yet sit just outside the last ring); size is how much data it moves; seeds are green,

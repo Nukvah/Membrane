@@ -8,6 +8,7 @@
   import { tick } from "svelte";
   import { view, call } from "../view.svelte";
   import { CaptionButtons, Icon, PillButton, dragWindow } from "../lib/controls";
+  import Completion from "./Completion.svelte";
   import type { IconName } from "../lib/icons";
 
   let { title, onback }: { title: string; onback: () => void } = $props();
@@ -175,6 +176,7 @@
       <h1>Trackers</h1>
       <span>{title}</span>
     </div>
+    <Completion />
     <span class="grow"></span>
     {#if trackers.length}
       <PillButton icon="refresh" label="Announce now" disabled={!live} onclick={() => call("reannounce-selected")} />

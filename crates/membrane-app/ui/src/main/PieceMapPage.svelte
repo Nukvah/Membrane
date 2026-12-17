@@ -10,6 +10,7 @@
   import { onMount } from "svelte";
   import { view } from "../view.svelte";
   import { CaptionButtons, PillButton, dragWindow } from "../lib/controls";
+  import Completion from "./Completion.svelte";
 
   let { title, onback }: { title: string; onback: () => void } = $props();
 
@@ -334,6 +335,7 @@
       <h1>Piece map</h1>
       <span>{title}</span>
     </div>
+    <Completion />
     <div class="captions"><CaptionButtons /></div>
   </header>
 </section>
