@@ -718,6 +718,16 @@ impl FileTree {
         self.files().filter(|n| n.checked).map(|n| n.len).sum()
     }
 
+    /// Bytes of every file, checked or not.
+    pub fn total_bytes(&self) -> u64 {
+        self.files().map(|n| n.len).sum()
+    }
+
+    /// Bytes done of the checked files.
+    pub fn checked_done(&self) -> u64 {
+        self.files().filter(|n| n.checked).map(|n| n.done.min(n.len)).sum()
+    }
+
     /// `None` when every file is checked (download everything).
     pub fn only_files(&self) -> Option<Vec<usize>> {
         if self.checked_count() == self.file_count() {
