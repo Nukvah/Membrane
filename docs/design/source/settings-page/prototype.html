@@ -268,7 +268,8 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .abouthero .t{flex:1;display:flex;flex-direction:column;gap:3px}
 .abouthero .t b{font:400 26px/1.15 "Funnel Sans";letter-spacing:-.3px}
 .abouthero .t span{color:var(--ink-dim)}.abouthero .t small{color:var(--ink-faint);font-size:12.5px}
-.abouthero .r{display:flex;gap:8px}
+.abouthero .r{display:flex;flex-direction:column;align-items:stretch;gap:8px}
+.btn.kofi svg{color:var(--fav);fill:var(--fav)}.btn.kofi:hover{border-color:color-mix(in srgb,var(--fav) 45%,var(--line))}
 .upd{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 14px;margin:12px 0 4px;border-radius:10px;background:var(--field)}
 .upd.ready{background:var(--tile)}
 .upd .ok{width:32px;height:32px;border-radius:16px;display:grid;place-items:center;background:var(--up);color:#fff;flex:none}.upd .ok svg{stroke-width:2.4;width:16px;height:16px}
@@ -327,7 +328,7 @@ const WHAT={
  off:"<b>No data cap.</b> The switch in the heading turns the cap off: the summary and its rows fold away, leaving one line that says nothing is counted against a cap."};
 const STATES={speed:[["on","Data cap on"],["hit","Cap reached"],["off","No data cap"]],general:[["ok","As usual"],["attn","Needs a look"]],about:[["fresh","Up to date"],["ready","Update ready"]],import:[["found","Ready to import"],["tr","Second app, a warning"],["done","Imported"]],remote:[["solo","Standalone"],["linked","Linked"],["code","Linked, pairing"],["web","Web interface"]]};
 Object.assign(WHAT,{
- fresh:"<b>About, up to date.</b> The app icon, name and version at the top with Release notes and Source code; Updates says when Membrane last checked, with Check now; then what Membrane is built with and where its files are.",
+ fresh:"<b>About, up to date.</b> The app icon, name and version at the top with Source code and, under it, Support on Ko-fi (with the heart); Updates says when Membrane last checked, with Check now; then what Membrane is built with and where its files are.",
  ready:"<b>Update ready.</b> The same as the sidebar card: the new version is downloaded and checked, What's new opens the dialog, Restart to update installs it in a few seconds.",
  found:"<b>Import, ready.</b> Bring torrents over from another app. Pick the app (or Choose a folder for a portable install), look through what was found in Files-page rows (the line under a row is its progress there), choose how to bring them over, then Import in the glass bar under the page. Import's column is wider than the other pages, as before.",
  tr:"<b>The second app, with a warning.</b> Transmission found in two places, each with a checkbox. Its service is running, so a warning gives the command to stop it with Copy and Check again; Import waits until it is stopped.",
@@ -513,7 +514,7 @@ function aboutBody(){const ready=S.ab==="ready";
  const built=[["Membrane engine 0.2","Torrent engine, grown out of librqbit","Apache-2.0"],["Tauri 2.13","Window and system integration","MIT or Apache-2.0"],["Svelte 5.61","User interface","MIT"],["Funnel Sans","Font for everything","SIL OFL"],["Roboto Mono","Font for codes and the info hash","SIL OFL"]];
  return `<div class="page">
  <div class="abouthero"><img src="../../../../crates/membrane-app/data/icon/app-256.png" alt=""><div class="t"><b>Membrane</b><span>Version 0.2.0</span><small>A light BitTorrent client for Windows and Debian · MIT or Apache-2.0</small></div>
-  <div class="r"><button class="btn">${ic("open",15)}Source code</button></div></div>
+  <div class="r"><button class="btn">${ic("open",15)}Source code</button><button class="btn kofi" title="Opens Membrane's Ko-fi page">${ic("heart",15)}Support on Ko-fi</button></div></div>
  <div class="sec"><h3>${ic("refresh",16)}Updates<span class="h">nothing about you or your torrents is sent</span></h3>
   ${ready?`<div class="upd ready"><span class="ok new">${ic("download",16)}</span><div class="t"><b>Membrane 0.2.1 is ready</b><small>You have 0.2.0 · downloaded and checked · <button class="lnk">${ic("info",13)}What's new</button></small></div><button class="pill acc">${ic("refresh",16)}Restart to update</button></div>`
   :`<div class="upd"><span class="ok">${ic("check",16)}</span><div class="t"><b>Membrane is up to date</b><small>0.2.0 is the newest · checked today at 11:42</small></div><button class="btn">${ic("refresh",15)}Check now</button></div>`}
