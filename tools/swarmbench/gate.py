@@ -5,14 +5,20 @@
     python3 tools/swarmbench/gate.py [--membrane-target DIR]   # check a build against it
     python3 tools/swarmbench/gate.py --ram                     # also baseline.py's load test
 
-Runs Membrane alone through every scenario (bench.py's), seeds 1-3, and compares each
-scenario's main time (finish; first full copy for `seeder`) and peak memory with
-docs/engine/baseline.json.
+Runs Membrane alone through every scenario (bench.py's), seeds 1-3, and compares every metric
+the bench records for a scenario (METRICS: finish, 90 %, rare pieces, first block, first piece,
+first copy out...) and peak memory with docs/engine/baseline.json.
 
-Noise: the baseline runs every seed --repeat times (default 2). A scenario's noise band is the
-widest spread between repeats of one seed, at least 2 % of its time and 0.3 s. A change only
-counts past that band: "better" or "worse"; inside it, "same". Memory counts as worse past
-+10 %.
+Noise: the baseline runs every seed --repeat times (default 2). Each metric's noise band is the
+widest spread between repeats of one seed, at least a floor that depends on the kind of metric:
+2 % and 0.3 s for whole-download times, 10 % and 0.05 s for start-up times (a tenth of a second
+or so, where 2 % is less than the rounding), and none for counts, where any drop is real. A
+change only counts past that band: "better" or "worse"; inside it, "same". Memory counts as
+worse past +10 %.
+
+With some 45 checks a run, a few would come out worse on noise alone. So a scenario that came
+out worse runs again (--confirm times, default 1), and fails only if the same metric is worse
+again. A run the engine's self-checks caught fails at once.
 
 Prints one line per scenario and exits 1 if anything got worse, so it can gate a pull request.
 The baseline is a file in the repository: an engine PR that moves a scenario on purpose runs
@@ -20,6 +26,7 @@ The baseline is a file in the repository: an engine PR that moves a scenario on 
 """
 
 import argparse
+import copy
 import json
 import statistics
 import subprocess
@@ -33,14 +40,41 @@ import bench  # noqa: E402
 ROOT = bench.ROOT
 BASELINE = ROOT / "docs/engine/baseline.json"
 SCENARIOS = "rare,mixed,slowtail,tft,start,startin,rough,many,seeder,real-seeds,real-tft,drops"
-# The smallest band, whatever the measured spread: 2 % of the time, and 0.3 s.
-MIN_BAND_PCT = 2.0
-MIN_BAND_S = 0.3
+# The smallest band, whatever the measured spread, by kind of metric: (percent, seconds).
+FLOORS = {"time": (2.0, 0.3), "start": (10.0, 0.05), "count": (0.0, 0.0)}
 RAM_SLACK = 1.10
+
+# What the gate checks in each scenario, the main time first. `start` and `startin` count their
+# start-up from the client's launch, which is what a person waits for; the others from the
+# first handshake, with less noise from the process starting. `seeder` downloads nothing.
+DOWNLOAD = ["finish_s", "t90_s", "first_block_s", "first_piece_s"]
+METRICS = {
+    "rare": DOWNLOAD + ["rare_done_s", "rare_before_gone"],
+    "start": ["finish_s", "t90_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
+    "startin": ["finish_s", "t90_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
+    "many": ["finish_s", "t50_s", "first_block_s"],
+    "seeder": ["copy_s", "peers_all_done_s"],
+}
+# Higher is better for these; every other metric is a time.
+COUNTS = {"rare_before_gone"}
+SHORT = {"finish_s": "finish", "copy_s": "copy", "t90_s": "t90", "t50_s": "t50", "first_block_s": "1st block",
+         "first_piece_s": "1st piece", "metadata_s_launch": "metadata", "first_block_s_launch": "1st block",
+         "first_piece_s_launch": "1st piece", "rare_done_s": "rare done", "rare_before_gone": "rare<gone",
+         "peers_all_done_s": "peers done"}
+
+
+def metrics(scenario):
+    return METRICS.get(scenario, DOWNLOAD)
+
+
+def kind(metric):
+    if metric in COUNTS:
+        return "count"
+    return "start" if metric.startswith(("first_", "metadata_", "handshake")) else "time"
 
 
 def main_time(r):
-    return r.get("copy_s") if r["scenario"] == "seeder" else r.get("finish_s")
+    return r.get(metrics(r["scenario"])[0])
 
 
 def run(scenarios, seeds, repeat, a):
@@ -62,34 +96,48 @@ def run(scenarios, seeds, repeat, a):
     return out
 
 
+def summarize_metric(metric, by_seed):
+    """One metric over the seeds: per-seed medians, the median of those and its noise band.
+    A seed where any run lacks the metric (never finished, never got every rare piece) makes
+    the whole value None: a hang is no slower time to average out."""
+    per_seed, spreads = {}, []
+    for seed, rs in by_seed.items():
+        vals = [r.get(metric) for r in rs]
+        if not vals or any(v is None for v in vals):
+            per_seed[str(seed)] = None
+            continue
+        per_seed[str(seed)] = round(statistics.median(vals), 2)
+        spreads.append(max(vals) - min(vals))
+    done = [v for v in per_seed.values() if v is not None]
+    value = round(statistics.median(done), 2) if done and len(done) == len(per_seed) else None
+    band = None
+    if value is not None:
+        pct, floor = FLOORS[kind(metric)]
+        band = round(max(max(spreads, default=0.0), abs(value) * pct / 100, floor), 2)
+    return {"value": value, "per_seed": per_seed, "band": band}
+
+
 def summarize(scenario, by_seed):
-    """Per-seed medians, the scenario's median of those, its band and memory."""
-    per_seed, spreads, pss, gaps = {}, [], [], []
+    """Every metric of the scenario, its main time (as before, for older readers) and memory."""
+    pss, gaps = [], []
     best = None
     checks, first_check = 0, None
-    for seed, rs in by_seed.items():
+    for rs in by_seed.values():
         for r in rs:
             checks += r.get("self_checks") or 0
             first_check = first_check or r.get("self_check_first")
-        times = [main_time(r) for r in rs]
-        if any(t is None for t in times):
-            per_seed[str(seed)] = None
-            continue
-        per_seed[str(seed)] = round(statistics.median(times), 2)
-        spreads.append(max(times) - min(times))
-        pss += [r["peak_pss_mib"] for r in rs if r.get("peak_pss_mib") is not None]
-        gaps += [r["gap_pct"] for r in rs if r.get("gap_pct") is not None]
-        best = best or rs[0].get("best_possible_s")
-    done = [t for t in per_seed.values() if t is not None]
-    # One run that never finished fails the scenario: a hang is no slower time to average out.
-    median = round(statistics.median(done), 2) if done and len(done) == len(per_seed) else None
-    band = None
-    if median is not None:
-        band = round(max(max(spreads, default=0.0), median * MIN_BAND_PCT / 100, MIN_BAND_S), 2)
+            if r.get("peak_pss_mib") is not None:
+                pss.append(r["peak_pss_mib"])
+            if r.get("gap_pct") is not None:
+                gaps.append(r["gap_pct"])
+            best = best or r.get("best_possible_s")
+    ms = {m: summarize_metric(m, by_seed) for m in metrics(scenario)}
+    main = ms[metrics(scenario)[0]]
     return {
-        "time_s": median,
-        "per_seed_s": per_seed,
-        "band_s": band,
+        "time_s": main["value"],
+        "per_seed_s": main["per_seed"],
+        "band_s": main["band"],
+        "metrics": ms,
         "gap_pct": round(statistics.median(gaps), 1) if gaps else None,
         "best_possible_s": best,
         "peak_pss_mib": round(max(pss), 1) if pss else None,
@@ -107,22 +155,78 @@ def ram_load(minutes):
     return data["load"]["peak_pss_mb"]
 
 
-def compare(base, now):
-    """better / worse / same for the time, and whether memory grew past the slack."""
+def base_metrics(scenario, base):
+    """The baseline's metrics; one saved before the gate checked every metric has only its main
+    time, and the rest come out "new"."""
+    if "metrics" in base:
+        return base["metrics"]
+    main = metrics(scenario)[0]
+    return {main: {"value": base.get("time_s"), "band": base.get("band_s")}} if base.get("time_s") is not None else {}
+
+
+def compare_metric(metric, base, now):
+    """better / worse / same / new for one metric, and a note."""
+    name = SHORT.get(metric, metric)
+    b, n = (base or {}).get("value"), now.get("value")
+    if b is None:
+        return ("new", f"{name} {n}") if n is not None else ("skip", "")
+    if n is None:
+        return "worse", f"{name} {b} -> none"
+    diff = n - b
+    band = base.get("band") or 0.0
+    lower_better = kind(metric) != "count"
+    if abs(diff) <= band:
+        verdict = "same"
+    else:
+        verdict = "better" if (diff < 0) == lower_better else "worse"
+    if kind(metric) == "count":
+        return verdict, f"{name} {b:g} -> {n:g}"
+    return verdict, f"{name} {b} -> {n} ({diff:+.2f}, band {band})"
+
+
+def compare(scenario, base, now):
+    """The scenario's verdict, a note, and the metrics that came out worse. The main time is
+    always in the note; other metrics only when they moved."""
     if now["time_s"] is None:
-        return "worse", "did not finish"
+        return "worse", f"{SHORT.get(metrics(scenario)[0])}: did not finish", {metrics(scenario)[0]}
     if now.get("self_checks"):
         # The engine caught itself in a state that should never last; finishing anyway was luck.
-        return "worse", f"{now['self_checks']} self-check errors, first: {now['self_check_first']}"
+        return "worse", f"{now['self_checks']} self-check errors, first: {now['self_check_first']}", {"self-check"}
     if base.get("time_s") is None:
-        return "new", ""
-    diff = now["time_s"] - base["time_s"]
-    band = base["band_s"]
-    verdict = "better" if diff < -band else "worse" if diff > band else "same"
-    note = f"{base['time_s']} -> {now['time_s']} s ({diff:+.2f}, band {band})"
+        return "new", "", set()
+    old = base_metrics(scenario, base)
+    verdicts, notes, worse = [], [], set()
+    for i, m in enumerate(metrics(scenario)):
+        v, note = compare_metric(m, old.get(m), now["metrics"][m])
+        if v == "skip":
+            continue
+        verdicts.append(v)
+        if v == "worse":
+            worse.add(m)
+        if i == 0 or v != "same":
+            notes.append(note if v in ("same", "new") else f"{note} {v}")
     if base.get("peak_pss_mib") and now.get("peak_pss_mib") and now["peak_pss_mib"] > base["peak_pss_mib"] * RAM_SLACK:
-        verdict = "worse"
-        note += f"; memory {base['peak_pss_mib']} -> {now['peak_pss_mib']} MiB"
+        worse.add("memory")
+        notes.append(f"memory {base['peak_pss_mib']} -> {now['peak_pss_mib']} MiB")
+    verdict = "worse" if worse else "better" if "better" in verdicts else "same"
+    return verdict, "; ".join(notes), worse
+
+
+def settle(scenario, base, now, rerun, times):
+    """compare(), with the noise check: a scenario that came out worse runs again (rerun(n)
+    returns a new summary), up to `times` times, and stays worse only if the same metric is worse
+    every time. A self-check is never noise."""
+    verdict, note, bad = compare(scenario, base, now)
+    for tries in range(1, times + 1):
+        if verdict != "worse" or "self-check" in bad:
+            break
+        _, note2, bad2 = compare(scenario, base, rerun(tries))
+        if "self-check" in bad2:
+            return "worse", note2
+        bad &= bad2
+        if not bad:
+            return "same", f"{note2}; worse once, not again (noise)"
+        note = f"{note2}; worse again: {', '.join(SHORT.get(m, m) for m in sorted(bad))}"
     return verdict, note
 
 
@@ -132,6 +236,8 @@ def main():
     ap.add_argument("--repeat", type=int, default=None, help="runs per seed (default 2 with --save, else 1)")
     ap.add_argument("--scenarios", default=SCENARIOS)
     ap.add_argument("--seeds", default="1,2,3")
+    ap.add_argument("--confirm", type=int, default=1,
+                    help="re-runs of a scenario that came out worse before it fails (default 1; 0: none)")
     ap.add_argument("--ram", action="store_true", help="also run baseline.py's load test (adds --ram-minutes)")
     ap.add_argument("--ram-minutes", type=int, default=3)
     ap.add_argument("--out", type=Path, default=Path("/tmp/swarmbench-gate"))
@@ -170,14 +276,24 @@ def main():
         print(f"\nsaved {BASELINE.relative_to(ROOT)}")
         for s in scenarios:
             n = now[s]
-            print(f"{s:9} {n['time_s']} s  band {n['band_s']}  gap {n['gap_pct']} %  pss {n['peak_pss_mib']} MiB")
+            rest = ", ".join(f"{SHORT.get(m, m)} {v['value']} (band {v['band']})"
+                             for m, v in list(n["metrics"].items())[1:])
+            print(f"{s:9} {n['time_s']} s  band {n['band_s']}  gap {n['gap_pct']} %  pss {n['peak_pss_mib']} MiB  {rest}")
         return 0
 
     base = json.loads(BASELINE.read_text())
     worse = False
     print(f"\nagainst {base['commit']} ({base['date']})")
     for s in scenarios:
-        verdict, note = compare(base["scenarios"].get(s, {}), now[s])
+        b = base["scenarios"].get(s, {})
+
+        def rerun(tries, s=s):
+            print(f"{s:9} came out worse; running it again to confirm", flush=True)
+            again_a = copy.copy(a)
+            again_a.out = a.out / f"confirm{tries}"
+            return summarize(s, run([s], seeds, repeat, again_a)[s])
+
+        verdict, note = settle(s, b, now[s], rerun, a.confirm)
         worse |= verdict == "worse"
         print(f"{s:9} {verdict:6} {note}  gap {now[s]['gap_pct']} %")
     if ram is not None:

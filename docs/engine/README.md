@@ -111,8 +111,10 @@ The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. 
 
 - **`tools/swarmbench`**: made-up swarms on localhost (no internet traffic), from scenarios
   fitted to real recordings. The swarm measures every client the same way. `bench.py` races
-  clients; `gate.py` compares a build with `docs/engine/baseline.json` (time, distance from
-  the best possible time, memory) and says "same", "better" or "worse" per scenario. The
+  clients; `gate.py` compares a build with `docs/engine/baseline.json` on every metric the
+  bench records (finish, 90 %, rare pieces, first block and piece, first copy out, memory),
+  each with its own noise band, and says "same", "better" or "worse" per scenario; a "worse"
+  is re-run once and counts only if it comes back. `test_gate.py` checks those verdicts. The
   scenarios and the race results are on the wiki's Engine race page.
 - **`tools/interop`**: real qBittorrent and Transmission in Docker, transferring both ways,
   byte for byte.
