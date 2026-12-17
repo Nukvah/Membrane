@@ -30,6 +30,7 @@ export const icons = {
   "arrow-up-long": "M12 19V5M6.5 10.5L12 5l5.5 5.5",
   "arrow-down-long": "M12 5v14M6.5 13.5L12 19l5.5-5.5",
   "arrow-left-long": "M19 12H5M10.5 6.5L5 12l5.5 5.5",
+  "arrow-right-long": "M5 12h14M13.5 6.5L19 12l-5.5 5.5",
   "open": "M14 4.5h5.5V10M19.5 4.5L11 13M17 14v5.5H4.5V7H10",
   "arrow-in": "M7.5 7.5l9 9M16.5 9.5v7h-7",
   "moon": "M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z",
@@ -45,6 +46,9 @@ export const icons = {
   "shield": "M12 3.5l7 2.8v5.2c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6.3z",
   "lock": "M6.5 11h11v9h-11zM9 11V8a3 3 0 0 1 6 0v3",
   "info": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.8h.01",
+  "calendar": "M5 6.5h14v13H5zM5 10.5h14M9 4v4M15 4v4",
+  "undo": "M9 7.5L4.5 12 9 16.5M4.5 12H15a4.5 4.5 0 0 0 0-9h-2",
+  "clock": "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4.5l3 2",
   "expand": "M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6",
 } as const;
 

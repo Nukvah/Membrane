@@ -135,7 +135,7 @@ impl StatsView {
             Some((i, x)) => {
                 d.set_busiest(format::size(x[0] + x[1]));
                 let day = first.with_day(i as u32 + 1).unwrap_or(first);
-                d.set_busiest_sub(day.format("%A, %b %-d").to_string());
+                d.set_busiest_sub(day.format("%a %-d %b").to_string());
             }
             None => {
                 d.set_busiest("–".into());
@@ -143,10 +143,11 @@ impl StatsView {
             }
         }
 
-        let peak = days.iter().map(|x| x[0].max(x[1])).max().unwrap_or(0);
+        // Bars stack download under upload, the way the cap counts them.
+        let peak = days.iter().map(|x| x[0] + x[1]).max().unwrap_or(0);
         let (top, ticks) = scale(peak);
         d.set_day_ticks(ModelRc::new(VecModel::from(ticks)));
-        let labels = [1, 8, 15, 22, length];
+        let labels = day_labels(length, current.then(|| today.day() as usize));
         let bars = (0..length)
             .map(|i| {
                 let [down, up] = days.get(i).copied().unwrap_or([0, 0]);
@@ -157,14 +158,15 @@ impl StatsView {
                     up: (up as f64 / top) as f32,
                     has_data: !future,
                     current: current && day == today,
-                    label: if labels.contains(&(i + 1)) {
-                        (i + 1).to_string()
-                    } else {
-                        SharedString::new()
-                    },
-                    tip_title: day.format("%a, %b %-d").to_string(),
+                    label: labels[i].clone(),
+                    tip_title: day.format("%a %-d %b").to_string(),
                     tip_down: format::size(down),
                     tip_up: format::size(up),
+                    tip_note: if current && day == today {
+                        "so far".into()
+                    } else {
+                        ratio_note(down, up)
+                    },
                 }
             })
             .collect();
@@ -172,6 +174,7 @@ impl StatsView {
 
         let cap = &s.cap;
         let used = down + if cap.count_uploads { up } else { 0 };
+        self.push_hero(d, s, (down, up), current, first, length, usage, today);
         let line = if !cap.on || cap.bytes() == 0 {
             "No monthly data cap is set".to_owned()
         } else {
@@ -190,6 +193,83 @@ impl StatsView {
         };
         d.set_cap_line(line);
         d.set_cap_on(cap.on && cap.bytes() > 0);
+    }
+
+    /// The top of the page: the month's total, against the cap when there is one.
+    #[allow(clippy::too_many_arguments)]
+    fn push_hero(
+        &self,
+        d: &StatsData,
+        s: &Settings,
+        (down, up): (u64, u64),
+        current: bool,
+        first: NaiveDate,
+        length: usize,
+        usage: &Usage,
+        today: NaiveDate,
+    ) {
+        let cap = &s.cap;
+        let bytes = cap.bytes();
+        let on = cap.on && bytes > 0;
+        let counts_up = !on || cap.count_uploads;
+        let used = down + if counts_up { up } else { 0 };
+        let pace = if current {
+            usage.month.projection(today, counts_up)
+        } else {
+            used
+        };
+        d.set_total(format::size(used));
+        d.set_cap_counts_up(counts_up);
+        let end = first.with_day(length as u32).unwrap_or(first);
+        if on {
+            let share = |b: u64| (b as f64 / bytes as f64).min(1.0) as f32;
+            d.set_total_note(format!("of {} data cap", tick(bytes as f64)));
+            d.set_cap_down(share(down));
+            d.set_cap_up(if counts_up { share(up) } else { 0.0 });
+            d.set_cap_pace(if current {
+                share(pace.saturating_sub(used))
+            } else {
+                0.0
+            });
+            d.set_pace(if current {
+                format!("On pace for {}", format::size(pace))
+            } else {
+                String::new()
+            });
+            d.set_cap_note(if current {
+                let left = length as u32 - today.day() + 1;
+                format!(
+                    "Resets in {left} {}",
+                    if left == 1 { "day" } else { "days" }
+                )
+            } else if used > bytes {
+                "Went over the cap".to_owned()
+            } else {
+                format!(
+                    "{}% of the cap used",
+                    (used as f64 / bytes as f64 * 100.0).round()
+                )
+            });
+        } else {
+            d.set_total_note(if current {
+                "moved this month".to_owned()
+            } else {
+                format!("moved in {}", first.format("%B"))
+            });
+            d.set_cap_down(0.0);
+            d.set_cap_up(0.0);
+            d.set_cap_pace(0.0);
+            d.set_pace(if current {
+                format!(
+                    "On pace for {} by {}",
+                    format::size(pace),
+                    end.format("%-d %B")
+                )
+            } else {
+                format!("{}, ended {}", first.format("%B %Y"), end.format("%-d %b"))
+            });
+            d.set_cap_note("No monthly data cap".to_owned());
+        }
     }
 
     fn push_months(&mut self, d: &StatsData, usage: &Usage, s: &Settings, today: NaiveDate) {
@@ -217,7 +297,7 @@ impl StatsView {
         let peak = totals
             .iter()
             .flatten()
-            .map(|(d, u)| (*d).max(*u))
+            .map(|(d, u)| *d + *u)
             .max()
             .unwrap_or(0);
         // The cap's line only when some month comes near it; else it squashes the bars.
@@ -249,6 +329,11 @@ impl StatsView {
                     tip_title: first.format("%B %Y").to_string(),
                     tip_down: format::size(down),
                     tip_up: format::size(up),
+                    tip_note: if *k == usage.month.month {
+                        "so far".into()
+                    } else {
+                        ratio_note(down, up)
+                    },
                 }
             })
             .collect();
@@ -264,7 +349,7 @@ impl StatsView {
         ));
         d.set_since_note(format!(
             "Membrane counts from {}.",
-            since.format("%b %-d, %Y")
+            since.format("%-d %B %Y")
         ));
     }
 
@@ -291,6 +376,8 @@ impl StatsView {
         let items = list
             .into_iter()
             .map(|(r, up, ratio)| TopRow {
+                id: r.id as i32,
+                size: format::size(r.total_bytes),
                 name: meta
                     .get(&r.info_hash)
                     .and_then(|m| m.name.clone())
@@ -302,7 +389,11 @@ impl StatsView {
                 } else {
                     up as f32 / best_up
                 },
-                ratio: format!("ratio {ratio:.2}"),
+                ratio: if ratio >= 10.0 {
+                    format!("{ratio:.1}")
+                } else {
+                    format!("{ratio:.2}")
+                },
             })
             .collect();
         crate::sync_model(&self.top, items);
@@ -324,8 +415,35 @@ fn push_all_time(d: &StatsData, usage: &Usage) {
         usage
             .history
             .since()
-            .map_or(String::new(), |s| s.format("%b %-d, %Y").to_string()),
+            .map_or(String::new(), |s| s.format("%-d %B %Y").to_string()),
     );
+}
+
+/// "ratio 0.24", or nothing for a day that only uploaded or moved nothing.
+fn ratio_note(down: u64, up: u64) -> SharedString {
+    if down > 0 {
+        format!("ratio {:.2}", up as f64 / down as f64)
+    } else {
+        SharedString::new()
+    }
+}
+
+/// Labels under a month's days: 1, 8, 15, 22 and the last day, and "Today" in place of any
+/// number within two days of it so the two never run into each other.
+fn day_labels(length: usize, today: Option<usize>) -> Vec<SharedString> {
+    (1..=length)
+        .map(|day| {
+            if Some(day) == today {
+                "Today".into()
+            } else if [1, 8, 15, 22, length].contains(&day)
+                && today.is_none_or(|t| t.abs_diff(day) > 2)
+            {
+                day.to_string()
+            } else {
+                SharedString::new()
+            }
+        })
+        .collect()
 }
 
 /// Months with counts, oldest first: the kept ones and this one. `from_since` adds the
@@ -400,6 +518,16 @@ mod tests {
         assert_eq!(top, 2e12);
         assert_eq!(t[2], "1 TB");
         assert_eq!(scale(0).0, 4.0);
+    }
+
+    #[test]
+    fn today_takes_the_place_of_a_close_label() {
+        let l = day_labels(31, Some(16));
+        assert_eq!(l[15], "Today");
+        assert_eq!(l[14], "");
+        assert_eq!(l[7], "8");
+        assert_eq!(l[30], "31");
+        assert_eq!(day_labels(30, None)[29], "30");
     }
 
     #[test]

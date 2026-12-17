@@ -187,12 +187,17 @@ pub struct StatBar {
     pub tip_title: SharedString,
     pub tip_down: SharedString,
     pub tip_up: SharedString,
+    /// "ratio 0.24", or "so far" for today and this month.
+    pub tip_note: SharedString,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default)]
 pub struct TopRow {
+    /// The torrent's id in the list, to select it and open its Info.
+    pub id: i32,
     pub name: SharedString,
+    pub size: SharedString,
     pub folder: bool,
     pub uploaded: SharedString,
     pub share: f32,
@@ -1237,6 +1242,14 @@ pub struct StatsDataProps {
     pub day_ticks: Slot<ModelRc<SharedString>>,
     pub cap_line: Slot<SharedString>,
     pub cap_on: Slot<bool>,
+    pub total: Slot<SharedString>,
+    pub total_note: Slot<SharedString>,
+    pub cap_down: Slot<f32>,
+    pub cap_up: Slot<f32>,
+    pub cap_pace: Slot<f32>,
+    pub cap_counts_up: Slot<bool>,
+    pub pace: Slot<SharedString>,
+    pub cap_note: Slot<SharedString>,
     pub range: Slot<i32>,
     pub months: Slot<ModelRc<StatBar>>,
     pub month_ticks: Slot<ModelRc<SharedString>>,
@@ -1273,6 +1286,14 @@ impl StatsDataProps {
         self.day_ticks.collect("StatsData.day-ticks", out);
         self.cap_line.collect("StatsData.cap-line", out);
         self.cap_on.collect("StatsData.cap-on", out);
+        self.total.collect("StatsData.total", out);
+        self.total_note.collect("StatsData.total-note", out);
+        self.cap_down.collect("StatsData.cap-down", out);
+        self.cap_up.collect("StatsData.cap-up", out);
+        self.cap_pace.collect("StatsData.cap-pace", out);
+        self.cap_counts_up.collect("StatsData.cap-counts-up", out);
+        self.pace.collect("StatsData.pace", out);
+        self.cap_note.collect("StatsData.cap-note", out);
         self.range.collect("StatsData.range", out);
         self.months.collect("StatsData.months", out);
         self.month_ticks.collect("StatsData.month-ticks", out);
@@ -1310,6 +1331,14 @@ impl StatsDataProps {
             "StatsData.day-ticks" => self.day_ticks.apply(value),
             "StatsData.cap-line" => self.cap_line.apply(value),
             "StatsData.cap-on" => self.cap_on.apply(value),
+            "StatsData.total" => self.total.apply(value),
+            "StatsData.total-note" => self.total_note.apply(value),
+            "StatsData.cap-down" => self.cap_down.apply(value),
+            "StatsData.cap-up" => self.cap_up.apply(value),
+            "StatsData.cap-pace" => self.cap_pace.apply(value),
+            "StatsData.cap-counts-up" => self.cap_counts_up.apply(value),
+            "StatsData.pace" => self.pace.apply(value),
+            "StatsData.cap-note" => self.cap_note.apply(value),
             "StatsData.range" => self.range.apply(value),
             "StatsData.months" => self.months.apply(value),
             "StatsData.month-ticks" => self.month_ticks.apply(value),
@@ -5214,6 +5243,30 @@ impl StatsData<'_> {
     }
     pub fn get_cap_on(&self) -> bool {
         self.0.props().stats_data.cap_on.get()
+    }
+    pub fn set_total(&self, v: impl Into<SharedString>) {
+        self.0.props().stats_data.total.set(v.into())
+    }
+    pub fn set_total_note(&self, v: impl Into<SharedString>) {
+        self.0.props().stats_data.total_note.set(v.into())
+    }
+    pub fn set_cap_down(&self, v: f32) {
+        self.0.props().stats_data.cap_down.set(v)
+    }
+    pub fn set_cap_up(&self, v: f32) {
+        self.0.props().stats_data.cap_up.set(v)
+    }
+    pub fn set_cap_pace(&self, v: f32) {
+        self.0.props().stats_data.cap_pace.set(v)
+    }
+    pub fn set_cap_counts_up(&self, v: bool) {
+        self.0.props().stats_data.cap_counts_up.set(v)
+    }
+    pub fn set_pace(&self, v: impl Into<SharedString>) {
+        self.0.props().stats_data.pace.set(v.into())
+    }
+    pub fn set_cap_note(&self, v: impl Into<SharedString>) {
+        self.0.props().stats_data.cap_note.set(v.into())
     }
     pub fn set_range(&self, v: i32) {
         self.0.props().stats_data.range.set(v)

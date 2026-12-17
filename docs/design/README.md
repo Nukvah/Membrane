@@ -15,7 +15,7 @@ it first (with `source/`) and get it approved.
 | Create torrent | `create-torrent`, `create-torrent-empty` |
 | Settings | `settings-speed` (+ `-full`, `-1280x720`), `settings-general` (+ `-full`), `settings-about` |
 | Settings › Import | `settings-import` (+ `-full`, `-1280x720`), `settings-import-transmission`, `settings-import-done` (light only for now) |
-| Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (proposed; the old `statistics*` mockups predate the main window style) |
+| Statistics | clickable source in [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html) (approved Dec 2026; the old `statistics*` mockups predate the main window style) |
 | Updater | [`updater/`](updater/README.md): sidebar card, What's new, updating, Settings › About › Updates (light only for now) |
 | Welcome | [`welcome/`](welcome/README.md): first start, quick settings, import offer, Skip; empty list |
 
@@ -94,7 +94,7 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   moves by itself: drag with the mouse to turn the map, scroll to zoom. Hover shows a card
   (address, client, has, speeds, response, found via); click selects, and the bottom bar shows
   the peer with Show in Peers. Under reduced motion nothing flows or twinkles.
-- **Statistics page** (proposed,
+- **Statistics page** (approved Dec 2026,
   [`source/statistics-page/prototype.html`](source/statistics-page/prototype.html)): opens from
   the sidebar and replaces the main area, content in Info's centred 880 px column. Glass top bar:
   "Statistics" with "since 1 June 2026" faint, then a This month pill with a return icon (only

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The main window: the sidebar on the left, and on the right either the torrent list or a
-  // page for the selected torrent (Files, Peers and Swarm for now). Settings, Statistics and the
-  // Trackers and Info pages come with the next steps of the move to Tauri.
+  // page for the selected torrent (Files, Peers and Swarm for now), or Statistics. Settings and
+  // the Trackers and Info pages come with the next steps of the move to Tauri.
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "./view.svelte";
   import { followTheme } from "./lib/theme.svelte";
@@ -11,6 +11,7 @@
   import FilesPage from "./main/FilesPage.svelte";
   import PeersPage from "./main/PeersPage.svelte";
   import SwarmPage from "./main/SwarmPage.svelte";
+  import StatisticsPage from "./main/StatisticsPage.svelte";
 
   followTheme();
 
@@ -38,6 +39,13 @@
     call("DetailData.tab-changed", tabs[p]);
   }
 
+  /** From Statistics: select that torrent alone and show its Info. */
+  async function openInfo(id: number) {
+    await call("row-pressed", id, false, false);
+    home();
+    open("info");
+  }
+
   // A page belongs to one torrent: back to the list once nothing is selected.
   $effect(() => {
     if (page !== "list" && !selected) page = "list";
@@ -54,8 +62,10 @@
 <Sidebar />
 
 <div class="main">
-  {#if other !== 0}
-    {@render later(other === 1 ? "Settings" : "Statistics", home)}
+  {#if other === 3}
+    <StatisticsPage onopen={openInfo} />
+  {:else if other !== 0}
+    {@render later("Settings", home)}
   {:else if page === "files"}
     <FilesPage title={selected?.name ?? ""} onback={() => open("list")} />
   {:else if page === "peers"}

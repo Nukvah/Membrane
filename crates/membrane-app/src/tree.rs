@@ -725,7 +725,10 @@ impl FileTree {
 
     /// Bytes done of the checked files.
     pub fn checked_done(&self) -> u64 {
-        self.files().filter(|n| n.checked).map(|n| n.done.min(n.len)).sum()
+        self.files()
+            .filter(|n| n.checked)
+            .map(|n| n.done.min(n.len))
+            .sum()
     }
 
     /// `None` when every file is checked (download everything).
