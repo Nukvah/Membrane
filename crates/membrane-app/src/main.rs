@@ -2847,6 +2847,7 @@ impl App {
             _ => settings_view::theme_value(self.settings.settings.app.theme),
         };
         ui.global::<Tokens>().set_theme(theme);
+        ui.set_window_theme(theme);
         ui.global::<DetailData>()
             .set_short_names(self.settings.settings.app.short_file_names);
     }

@@ -48,6 +48,8 @@ struct Inner {
     /// Where the window was when it was last closed (physical pixels), so it reopens there.
     /// Not kept between runs: a new run lets the system place it.
     position: RefCell<Option<(i32, i32)>>,
+    /// Light or dark for the frame and shadow; None follows the system.
+    theme: RefCell<Option<tauri::Theme>>,
 }
 
 /// The window as the app sees it. Cheap to clone.
@@ -73,6 +75,7 @@ impl View {
             size: RefCell::new((1280.0, 800.0)),
             maximized: RefCell::new(false),
             position: RefCell::new(None),
+            theme: RefCell::new(None),
         })))
     }
 
@@ -113,6 +116,7 @@ impl View {
             .min_inner_size(1180.0, 640.0)
             .decorations(false)
             .maximized(*self.0.maximized.borrow())
+            .theme(*self.0.theme.borrow())
             .visible(false)
             .build()?;
         if !*self.0.maximized.borrow()
@@ -135,6 +139,20 @@ impl View {
             w.destroy()?;
         }
         Ok(())
+    }
+
+    /// The app's theme (0 light, 1 dark, 2 the system's), for the window's frame and the
+    /// web view's `prefers-color-scheme`; the page itself follows `Tokens.theme`.
+    pub fn set_window_theme(&self, theme: i32) {
+        let t = match theme {
+            0 => Some(tauri::Theme::Light),
+            1 => Some(tauri::Theme::Dark),
+            _ => None,
+        };
+        *self.0.theme.borrow_mut() = t;
+        if let Some(w) = self.window() {
+            let _ = w.set_theme(t);
+        }
     }
 
     pub fn is_maximized(&self) -> bool {

@@ -47,7 +47,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 
 ## Colours
 
-Tokens live in `crates/membrane-app/ui/theme.slint`.
+Tokens live in `crates/membrane-app/ui/src/lib/tokens.css`; the shared controls in
+`ui/src/lib/controls`. `npm run gallery` (in `crates/membrane-app/ui`) shows every control in
+light and dark side by side ([gallery.webp](gallery.webp)).
 
 | Role | Light | Dark |
 |---|---|---|
