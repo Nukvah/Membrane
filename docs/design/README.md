@@ -195,8 +195,8 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   state, found and connected peers (DHT also its node count); for a private torrent DHT and
   peer exchange read "Off for private torrents". Add tracker opens an inline field at the top of
   the list that takes one address or a pasted list. A selected tracker fills the bottom bar:
-  its host and status, then Copy address, Edit and a round remove (Announce now always asks
-  every tracker). A torrent with no trackers shows an empty state with Add tracker, the other sources still under it.
+  its host and status, then Announce (asks only that tracker), Copy address, Edit and a round
+  remove (Announce now in the top bar asks every tracker). A torrent with no trackers shows an empty state with Add tracker, the other sources still under it.
 - **Piece map page** opens from the Info page's Piece map card and replaces the main area like
   Peers (round Back pill, "Piece map" over the torrent's name). Summary line ("1,248 of 2,016
   pieces · 2 MB each · 36 arriving now · 85 rare · 1 file skipped") with the legend on the

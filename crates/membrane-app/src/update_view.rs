@@ -1,6 +1,6 @@
-//! The updater's state and UI (ui/update.slint): checks once a day, downloads (Windows),
-//! offers the update, installs it and starts Membrane again. The network and install parts
-//! are in update.rs.
+//! The updater's state, drawn by UpdateCard.svelte and menus/UpdateDialogs.svelte: checks once
+//! a day, downloads (Windows), offers the update, installs it and starts Membrane again. The
+//! network and install parts are in update.rs.
 
 use std::{
     path::PathBuf,

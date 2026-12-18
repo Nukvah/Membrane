@@ -14,6 +14,17 @@ pub fn state_dir() -> Option<PathBuf> {
     std::env::home_dir().map(|h| h.join(".local").join("share").join("membrane"))
 }
 
+/// The third-party licences file the packages ship: next to the program on Windows (and in
+/// portable copies), `/usr/share/doc/membrane` from the .deb. None in a plain dev build.
+pub fn licenses_file() -> Option<PathBuf> {
+    const NAME: &str = "THIRD-PARTY-LICENSES.txt";
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|d| d.join(NAME)));
+    let deb = (!cfg!(windows)).then(|| Path::new("/usr/share/doc/membrane").join(NAME));
+    beside.into_iter().chain(deb).find(|p| p.is_file())
+}
+
 pub fn default_download_dir() -> PathBuf {
     std::env::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))

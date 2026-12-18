@@ -1305,6 +1305,7 @@ pub struct SettingsDataProps {
     pub version: Slot<SharedString>,
     pub settings_file: Slot<SharedString>,
     pub state_folder: Slot<SharedString>,
+    pub licenses_file: Slot<SharedString>,
 }
 
 impl SettingsDataProps {
@@ -1429,6 +1430,8 @@ impl SettingsDataProps {
         self.settings_file
             .collect("SettingsData.settings-file", out);
         self.state_folder.collect("SettingsData.state-folder", out);
+        self.licenses_file
+            .collect("SettingsData.licenses-file", out);
     }
     /// The window changed a two-way property (a text field, a toggle).
     pub fn apply(&self, key: &str, value: serde_json::Value) -> bool {
@@ -1535,6 +1538,7 @@ impl SettingsDataProps {
             "SettingsData.version" => self.version.apply(value),
             "SettingsData.settings-file" => self.settings_file.apply(value),
             "SettingsData.state-folder" => self.state_folder.apply(value),
+            "SettingsData.licenses-file" => self.licenses_file.apply(value),
             _ => false,
         }
     }
@@ -3905,6 +3909,20 @@ impl DetailData<'_> {
             .callbacks
             .call_typed("DetailData.tab-changed", (a0,))
     }
+    pub fn on_announce_tracker(&self, f: impl Fn(SharedString) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("DetailData.announce-tracker", move |v| {
+                let (a0,): (SharedString,) =
+                    serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
     pub fn on_remove_tracker(&self, f: impl Fn(SharedString) + 'static) {
         self.0
             .props()
@@ -5766,6 +5784,12 @@ impl SettingsData<'_> {
     pub fn get_state_folder(&self) -> SharedString {
         self.0.props().settings_data.state_folder.get()
     }
+    pub fn set_licenses_file(&self, v: SharedString) {
+        self.0.props().settings_data.licenses_file.set(v)
+    }
+    pub fn get_licenses_file(&self) -> SharedString {
+        self.0.props().settings_data.licenses_file.get()
+    }
     pub fn on_search_edited(&self, f: impl Fn(SharedString) + 'static) {
         self.0
             .props()
@@ -5995,6 +6019,19 @@ impl SettingsData<'_> {
             .props()
             .callbacks
             .call_typed("SettingsData.open-state-folder", ())
+    }
+    pub fn on_open_licenses(&self, f: impl Fn() + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("SettingsData.open-licenses", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
     }
     pub fn on_changed(&self, f: impl Fn() + 'static) {
         self.0

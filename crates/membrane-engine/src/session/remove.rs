@@ -74,7 +74,9 @@ impl Session {
             debug!("error pausing torrent before deletion: {e:#}")
         }
 
-        let metadata = removed.metadata.load_full().expect("TODO");
+        // Every torrent in the list has its metadata today (a magnet joins the list once it
+        // has it), but the field can hold none: then there are no files to delete.
+        let metadata = removed.metadata.load_full();
 
         let storage = removed
             .with_state_mut(|s| match s.take() {
@@ -92,11 +94,10 @@ impl Session {
                 _ => None,
             })
             .map(Ok)
-            .unwrap_or_else(|| {
-                removed
-                    .shared
-                    .storage_factory
-                    .create(removed.shared(), &metadata)
+            .or_else(|| {
+                metadata
+                    .as_ref()
+                    .map(|m| removed.shared.storage_factory.create(removed.shared(), m))
             });
 
         if let Err(e) = self.have_store.clear(removed.info_hash()).await {
@@ -113,9 +114,11 @@ impl Session {
             }
         }
 
-        match (storage, delete_files) {
-            (Err(e), true) => return Err(e).context("torrent deleted, but could not delete files"),
-            (Ok(storage), true) => {
+        match (storage, metadata, delete_files) {
+            (Some(Err(e)), _, true) => {
+                return Err(e).context("torrent deleted, but could not delete files");
+            }
+            (Some(Ok(storage)), Some(metadata), true) => {
                 debug!("will delete files");
                 remove_files_and_dirs(&metadata.file_infos, &storage);
                 if removed.output_folder() != self.output_folder
@@ -124,7 +127,10 @@ impl Session {
                     warn!(?id, "error removing {:?}: {e:#}", removed.output_folder())
                 }
             }
-            (_, false) => {
+            (_, _, true) => {
+                warn!(?id, "torrent has no metadata: no files to delete")
+            }
+            (_, _, false) => {
                 debug!("not deleting files")
             }
         };
