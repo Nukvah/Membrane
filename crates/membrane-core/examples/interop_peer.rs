@@ -59,6 +59,8 @@ fn main() -> anyhow::Result<()> {
     // (tools/interop/holepunch.py).
     opts.enable_pex = public || std::env::var("MEMBRANE_PEX").is_ok_and(|v| v == "1");
     opts.enable_lsd = public;
+    // MEMBRANE_UTP_ONLY=1: peers over uTP only, no TCP either way (tools/interop's --utp-only).
+    opts.utp_only = std::env::var("MEMBRANE_UTP_ONLY").is_ok_and(|v| v == "1");
     // MEMBRANE_DHT_BOOTSTRAP=<ip:port,...>: DHT on, starting from these nodes only (the
     // bench's made-up DHT, tools/swarmbench/src/dht.rs).
     if let Ok(nodes) = std::env::var("MEMBRANE_DHT_BOOTSTRAP") {

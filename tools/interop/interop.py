@@ -2,6 +2,7 @@
 """Interop swarm: Membrane against other torrent clients, without any internet traffic.
 
     python3 tools/interop/interop.py [--keep] [--work DIR] [--size-mb N] [--encryption off|allowed|required]
+                                     [--tcp-only | --utp-only]
 
 Starts qBittorrent and Transmission in Docker containers (host network, so everything is on
 127.0.0.1), a tiny HTTP tracker in this script, and Membrane's engine through the
@@ -14,6 +15,9 @@ Four made-up torrents:
   from-qbit      qBittorrent seeds, Membrane downloads
   from-tr        Transmission seeds, Membrane downloads
   from-both      qBittorrent and Transmission seed, Membrane downloads from both
+
+With --utp-only, Membrane neither listens on nor dials TCP, so every transfer it takes part in
+runs over uTP: a check of its uTP against libtorrent's (qBittorrent) and libutp (Transmission).
 
 Every download is compared byte for byte with the original. Prints a table with the time
 each torrent took, Membrane's bytes on the wire against the payload, and its peak memory,
@@ -375,7 +379,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "membrane-interop")
     ap.add_argument("--size-mb", type=int, default=128, help="size of each made-up torrent")
-    ap.add_argument("--tcp-only", action="store_true", help="qBittorrent and Transmission without uTP")
+    proto = ap.add_mutually_exclusive_group()
+    proto.add_argument("--tcp-only", action="store_true", help="qBittorrent and Transmission without uTP")
+    proto.add_argument("--utp-only", action="store_true", help="Membrane over uTP only, no TCP either way")
     ap.add_argument("--json", type=Path, help="also write the result here")
     ap.add_argument("--keep", action="store_true", help="leave the containers and files afterwards")
     ap.add_argument("--encryption", choices=["off", "allowed", "required"], default="allowed",
@@ -447,7 +453,7 @@ def main():
             continue
         tr("torrent-add", metainfo=base64.b64encode(t["raw"]).decode(), **{"download-dir": "/downloads"})
     mem = Membrane(exe, homes["membrane"], [tdir / f"{k}.torrent" for k in torrents],
-                   {"MEMBRANE_ENCRYPTION": a.encryption})
+                   {"MEMBRANE_ENCRYPTION": a.encryption, **({"MEMBRANE_UTP_ONLY": "1"} if a.utp_only else {})})
 
     # Who must end up with what.
     want = {
@@ -525,6 +531,7 @@ def main():
         "failed": failed,
     }
     result["tcp_only"] = a.tcp_only
+    result["utp_only"] = a.utp_only
     result["size_mb"] = a.size_mb
     (work / "result.json").write_text(json.dumps(result, indent=1))
     if a.json:
