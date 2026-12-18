@@ -459,7 +459,12 @@ impl Session {
     /// `addr` is us: our public address with our port.
     pub(crate) fn is_me(&self, addr: SocketAddr) -> bool {
         let port = self.announce_port.or(self.listen_addr.map(|a| a.port()));
-        Some(addr.port()) == port && self.membrane_my_public_ips.lock().contains(&addr.ip())
+        Some(addr.port()) == port
+            && (self.membrane_my_public_ips.lock().contains(&addr.ip())
+                || self
+                    .dht
+                    .as_ref()
+                    .is_some_and(|d| d.public_ips().contains(&addr.ip())))
     }
 }
 

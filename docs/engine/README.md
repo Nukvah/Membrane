@@ -102,7 +102,7 @@ The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. 
 
 - **Crates used as they are**: `librqbit-utp` (uTP, which also pulls in
   `librqbit-dualstack-sockets`). Its own version is the next milestone; the DHT is already
-  Membrane's own (`dht/`, read-only per BEP 43).
+  Membrane's own (`dht/`: read-only per BEP 43, IPv4 and IPv6, BEP 42 ids preferred).
 - **Files derived from librqbit** (they say so in their first lines): the tracker announces
   (`tracker/announce.rs`, `http.rs`, `udp.rs`), metadata and peer exchange
   (`exchange/metadata.rs`, `pex.rs`), the connection (`wire/conn.rs`, `read_buf.rs`) and the

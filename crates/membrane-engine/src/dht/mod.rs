@@ -13,6 +13,9 @@
 //!   45 % of nodes from other tables are gone, and waiting the full time for each of those
 //!   is most of a lookup.
 //!
+//! IPv4 and IPv6 (BEP 32) share the socket but each has its own table and its own lookup:
+//! an IPv4 node names IPv4 nodes, an IPv6 node IPv6 ones.
+//!
 //! One task owns the socket and all the state; the rest of the engine talks to it through
 //! a channel.
 
@@ -38,6 +41,11 @@ use crate::net::socket::UdpSocket;
 use krpc::{Message, Query};
 use table::{K, Table, distance};
 
+/// 0 for IPv4, 1 for IPv6: which table.
+fn fam(a: &SocketAddr) -> usize {
+    usize::from(a.is_ipv6())
+}
+
 /// Queries in flight per lookup, not counting nodes that are only slow.
 const ALPHA: usize = 4;
 /// Bootstrap routers (no id known yet) asked at once per lookup.
@@ -59,6 +67,8 @@ const REFRESH_EVERY: Duration = Duration::from_secs(15 * 60);
 const REFRESH_SMALL: Duration = Duration::from_secs(60);
 const TOKEN_EVERY: Duration = Duration::from_secs(5 * 60);
 const TICK: Duration = Duration::from_millis(100);
+/// Nodes that must name the same address before we take it as ours.
+pub const SEEN_AS_VOTES: usize = 3;
 
 pub const DEFAULT_BOOTSTRAP: &[&str] = &[
     "router.bittorrent.com:6881",
@@ -96,6 +106,7 @@ enum Cmd {
 pub struct Dht {
     tx: mpsc::UnboundedSender<Cmd>,
     nodes: Arc<AtomicUsize>,
+    public_ips: Arc<parking_lot::Mutex<Vec<IpAddr>>>,
     port: u16,
 }
 
@@ -120,13 +131,14 @@ impl Dht {
         };
         let port = sock.local_addr().port();
 
-        let mut table = Table::new(me);
+        let families = if cfg.ipv4_only { 1 } else { 2 };
+        let mut tables = [Table::new(me), Table::new(me)];
         for (id, addr) in &saved.nodes {
-            if addr.is_ipv4() {
-                table.add(*id, *addr, false);
+            if fam(addr) < families {
+                tables[fam(addr)].add(*id, *addr, false);
             }
         }
-        let nodes = Arc::new(AtomicUsize::new(table.len()));
+        let nodes = Arc::new(AtomicUsize::new(tables[0].len() + tables[1].len()));
         let (tx, rx) = mpsc::unbounded_channel();
 
         let hosts = cfg
@@ -139,7 +151,8 @@ impl Dht {
                 async move {
                     match tokio::net::lookup_host(&h).await {
                         Ok(a) => {
-                            let _ = tx.send(Cmd::Seeds(a.filter(SocketAddr::is_ipv4).collect()));
+                            let a = a.filter(|a| fam(a) < families).collect();
+                            let _ = tx.send(Cmd::Seeds(a));
                         }
                         Err(e) => debug!("DHT bootstrap {h}: {e}"),
                     }
@@ -148,11 +161,15 @@ impl Dht {
             futures::future::join_all(each).await;
         });
 
+        let public_ips = Arc::default();
         let now = Instant::now();
         let worker = Worker {
+            public_ips: Arc::clone(&public_ips),
+            seen_as: HashMap::new(),
             sock,
             me,
-            table,
+            tables,
+            families,
             nodes: nodes.clone(),
             seeds: Vec::new(),
             pending: HashMap::new(),
@@ -160,8 +177,8 @@ impl Dht {
             next_id: 0,
             lookups: HashMap::new(),
             searches: HashMap::new(),
-            refresh: None,
-            next_refresh: now,
+            refresh: [None; 2],
+            next_refresh: [now; 2],
             secret: rand::random(),
             old_secret: rand::random(),
             next_token: now + TOKEN_EVERY,
@@ -169,7 +186,12 @@ impl Dht {
             next_save: now + SAVE_EVERY,
         };
         tokio::spawn(worker.run(rx, cfg.cancel));
-        Ok(Self { tx, nodes, port })
+        Ok(Self {
+            tx,
+            nodes,
+            public_ips,
+            port,
+        })
     }
 
     /// Peers for `info_hash`, as they are found, for as long as the stream is kept; with
@@ -188,9 +210,15 @@ impl Dht {
         UnboundedReceiverStream::new(rx)
     }
 
-    /// Nodes in the routing table.
+    /// Nodes in the routing tables, IPv4 and IPv6.
     pub fn node_count(&self) -> usize {
         self.nodes.load(Ordering::Relaxed)
+    }
+
+    /// Our address on the internet, as nodes say they see it (BEP 42's `ip`): one per
+    /// family at most, once [`SEEN_AS_VOTES`] nodes agree.
+    pub fn public_ips(&self) -> Vec<IpAddr> {
+        self.public_ips.lock().clone()
     }
 
     pub fn port(&self) -> u16 {
@@ -217,6 +245,8 @@ struct Cand {
 
 struct Lookup {
     target: Id20,
+    /// Which table: see [`fam`].
+    fam: usize,
     /// The torrent search it serves (`get_peers`); `None`: `find_node`.
     search: Option<u64>,
     /// Sorted by distance to `target`.
@@ -269,8 +299,17 @@ struct Search {
     announce_port: Option<u16>,
     tx: mpsc::UnboundedSender<SocketAddr>,
     found: HashSet<SocketAddr>,
-    lookup: Option<u64>,
+    /// The running lookup on each table.
+    lookup: [Option<u64>; 2],
+    /// Answers in this run, both tables.
+    answers: usize,
     next_run: Instant,
+}
+
+impl Search {
+    fn idle(&self) -> bool {
+        self.lookup.iter().all(Option::is_none)
+    }
 }
 
 struct Pending {
@@ -282,9 +321,14 @@ struct Pending {
 }
 
 struct Worker {
+    /// What nodes say our address is, and how many said so.
+    seen_as: HashMap<IpAddr, usize>,
+    public_ips: Arc<parking_lot::Mutex<Vec<IpAddr>>>,
     sock: UdpSocket,
     me: Id20,
-    table: Table,
+    tables: [Table; 2],
+    /// 1: IPv4 only; 2: IPv6 too.
+    families: usize,
     nodes: Arc<AtomicUsize>,
     /// Resolved bootstrap addresses.
     seeds: Vec<SocketAddr>,
@@ -293,9 +337,9 @@ struct Worker {
     next_id: u64,
     lookups: HashMap<u64, Lookup>,
     searches: HashMap<u64, Search>,
-    /// The running `find_node` on our own id, which fills the table near us.
-    refresh: Option<u64>,
-    next_refresh: Instant,
+    /// The running `find_node` on our own id, per table, which fills it near us.
+    refresh: [Option<u64>; 2],
+    next_refresh: [Instant; 2],
     secret: [u8; 16],
     old_secret: [u8; 16],
     next_token: Instant,
@@ -332,7 +376,7 @@ impl Worker {
     }
 
     fn send(&mut self, addr: SocketAddr, q: &Query<'_>, lookup: Option<u64>, seed: bool) -> bool {
-        if !addr.is_ipv4() {
+        if fam(&addr) >= self.families {
             return false;
         }
         let mut tid = self.next_tid;
@@ -373,7 +417,8 @@ impl Worker {
                         announce_port,
                         tx,
                         found: HashSet::new(),
-                        lookup: None,
+                        lookup: [None; 2],
+                        answers: 0,
                         next_run: Instant::now(),
                     },
                 );
@@ -385,33 +430,43 @@ impl Worker {
                     .filter(|a| !self.seeds.contains(a))
                     .collect();
                 self.seeds.extend(&new);
-                if self.table.good() >= K {
-                    return;
-                }
                 let ids: Vec<u64> = self.lookups.keys().copied().collect();
                 for lid in ids {
                     if let Some(l) = self.lookups.get_mut(&lid) {
-                        l.seeds.extend(new.iter().filter(|a| !l.asked.contains(a)));
+                        if self.tables[l.fam].good() >= K {
+                            continue;
+                        }
+                        let f = l.fam;
+                        l.seeds
+                            .extend(new.iter().filter(|a| fam(a) == f && !l.asked.contains(a)));
                     }
                     self.step(lid);
                 }
                 let now = Instant::now();
                 for s in self.searches.values_mut() {
-                    if s.lookup.is_none() && s.found.is_empty() {
+                    if s.idle() && s.found.is_empty() {
                         s.next_run = now;
                     }
                 }
-                if self.refresh.is_none() {
-                    self.next_refresh = now;
+                for f in 0..self.families {
+                    if self.refresh[f].is_none() && self.tables[f].good() < K {
+                        self.next_refresh[f] = now;
+                    }
                 }
             }
         }
     }
 
-    fn start_lookup(&mut self, target: Id20, search: Option<u64>) -> u64 {
+    /// Whether table `f` has anything to start a lookup from.
+    fn usable(&self, f: usize) -> bool {
+        f < self.families && (self.tables[f].len() > 0 || self.seeds.iter().any(|a| fam(a) == f))
+    }
+
+    fn start_lookup(&mut self, target: Id20, search: Option<u64>, f: usize) -> u64 {
         let lid = self.id();
         let mut l = Lookup {
             target,
+            fam: f,
             search,
             cands: Vec::new(),
             seeds: Vec::new(),
@@ -420,11 +475,11 @@ impl Worker {
             seeds_flying: 0,
             answers: 0,
         };
-        for (id, addr) in self.table.closest(&target, 2 * K) {
+        for (id, addr) in self.tables[f].closest(&target, 2 * K) {
             l.add_cand(id, addr, State::New, None);
         }
-        if self.table.good() < K {
-            l.seeds = self.seeds.clone();
+        if self.tables[f].good() < K {
+            l.seeds = self.seeds.iter().copied().filter(|a| fam(a) == f).collect();
             // Popped from the end: ask them in the order given.
             l.seeds.reverse();
         }
@@ -438,12 +493,28 @@ impl Worker {
             return;
         };
         let target = s.info_hash;
-        let lid = self.start_lookup(target, Some(sid));
-        // `start_lookup` may have finished it already (nothing to ask).
-        if self.lookups.contains_key(&lid)
-            && let Some(s) = self.searches.get_mut(&sid)
-        {
-            s.lookup = Some(lid);
+        let fams: Vec<usize> = (0..self.families).filter(|&f| self.usable(f)).collect();
+        if fams.is_empty() {
+            // Nothing to ask yet; the bootstrap answer starts it.
+            if let Some(s) = self.searches.get_mut(&sid) {
+                s.next_run = Instant::now() + RERUN_NOTHING;
+            }
+            return;
+        }
+        if let Some(s) = self.searches.get_mut(&sid) {
+            s.answers = 0;
+            // Marked running first, so a lookup that ends at once still finishes the run.
+            for &f in &fams {
+                s.lookup[f] = Some(0);
+            }
+        }
+        for f in fams {
+            let lid = self.start_lookup(target, Some(sid), f);
+            if self.lookups.contains_key(&lid)
+                && let Some(s) = self.searches.get_mut(&sid)
+            {
+                s.lookup[f] = Some(lid);
+            }
         }
     }
 
@@ -514,27 +585,30 @@ impl Worker {
     fn finish(&mut self, l: Lookup) {
         let now = Instant::now();
         let Some(sid) = l.search else {
-            self.refresh = None;
-            let every = if self.table.good() < K {
+            self.refresh[l.fam] = None;
+            let every = if self.tables[l.fam].good() < K {
                 REFRESH_SMALL
             } else {
                 REFRESH_EVERY
             };
-            self.next_refresh = now + every;
+            self.next_refresh[l.fam] = now + every;
             return;
         };
         let Some(s) = self.searches.get_mut(&sid) else {
             return;
         };
-        s.lookup = None;
-        s.next_run = now
-            + if l.answers == 0 {
-                RERUN_NOTHING
-            } else if s.found.len() >= ENOUGH_PEERS {
-                RERUN_SLOW
-            } else {
-                RERUN_FAST
-            };
+        s.lookup[l.fam] = None;
+        s.answers += l.answers;
+        if s.idle() {
+            s.next_run = now
+                + if s.answers == 0 {
+                    RERUN_NOTHING
+                } else if s.found.len() >= ENOUGH_PEERS {
+                    RERUN_SLOW
+                } else {
+                    RERUN_FAST
+                };
+        }
         let (info_hash, port) = (s.info_hash, s.announce_port);
         if let Some(port) = port {
             for c in l.cands.iter().filter(|c| c.state == State::Done).take(K) {
@@ -570,10 +644,15 @@ impl Worker {
         let Some(p) = self.pending.remove(&tid) else {
             return;
         };
+        if let Some(ip) = r.as_ref().and_then(|r| r.ip) {
+            self.vote(ip.ip());
+        }
         if let Some(r) = &r {
-            self.table.add(r.id, from, true);
+            self.tables[fam(&from)].add(r.id, from, true);
             for &(id, addr) in &r.nodes {
-                self.table.add(id, addr, false);
+                if fam(&addr) < self.families {
+                    self.tables[fam(&addr)].add(id, addr, false);
+                }
             }
         }
         let Some(lid) = p.lookup else { return };
@@ -592,7 +671,7 @@ impl Worker {
             Some(r) => {
                 l.add_cand(r.id, from, State::Done, r.token);
                 for (id, addr) in r.nodes {
-                    if id != self.me {
+                    if id != self.me && fam(&addr) == l.fam {
                         l.add_cand(id, addr, State::New, None);
                     }
                 }
@@ -613,6 +692,26 @@ impl Worker {
         self.step(lid);
     }
 
+    fn vote(&mut self, ip: IpAddr) {
+        if !crate::torrent::info::is_public_ip(ip) || self.seen_as.len() > 64 {
+            return;
+        }
+        let n = self.seen_as.entry(ip).or_default();
+        *n += 1;
+        if *n != SEEN_AS_VOTES {
+            return;
+        }
+        // The most named address of each family.
+        let mut best: [Option<(IpAddr, usize)>; 2] = [None, None];
+        for (&ip, &n) in &self.seen_as {
+            let f = usize::from(ip.is_ipv6());
+            if n >= SEEN_AS_VOTES && best[f].is_none_or(|(_, m)| n > m) {
+                best[f] = Some((ip, n));
+            }
+        }
+        *self.public_ips.lock() = best.into_iter().flatten().map(|(ip, _)| ip).collect();
+    }
+
     fn token(&self, secret: &[u8; 16], ip: IpAddr) -> [u8; 8] {
         let mut h = crate::meta::sha1::Sha1::new();
         h.update(secret);
@@ -627,16 +726,17 @@ impl Worker {
     /// Our answer to another node's query. We are read-only, so few should come: nodes we
     /// asked something sometimes ask back.
     fn answer(&self, q: &krpc::Incoming<'_>, from: SocketAddr) -> Vec<u8> {
+        let table = &self.tables[fam(&from)];
         match q.method {
-            b"ping" => krpc::reply(q.tid, &self.me, &[], None),
+            b"ping" => krpc::reply(q.tid, &self.me, from, &[], None),
             b"find_node" => match q.target {
-                Some(t) => krpc::reply(q.tid, &self.me, &self.table.closest(&t, K), None),
+                Some(t) => krpc::reply(q.tid, &self.me, from, &table.closest(&t, K), None),
                 None => krpc::error(q.tid, 203, "no target"),
             },
             b"get_peers" => match q.info_hash {
                 Some(ih) => {
                     let token = self.token(&self.secret, from.ip());
-                    krpc::reply(q.tid, &self.me, &self.table.closest(&ih, K), Some(&token))
+                    krpc::reply(q.tid, &self.me, from, &table.closest(&ih, K), Some(&token))
                 }
                 None => krpc::error(q.tid, 203, "no info_hash"),
             },
@@ -647,7 +747,7 @@ impl Worker {
                 });
                 // Read-only: we keep no peers, but a valid announce gets its answer.
                 if ok {
-                    krpc::reply(q.tid, &self.me, &[], None)
+                    krpc::reply(q.tid, &self.me, from, &[], None)
                 } else {
                     krpc::error(q.tid, 203, "bad token")
                 }
@@ -686,7 +786,7 @@ impl Worker {
             let Some(p) = self.pending.remove(&tid) else {
                 continue;
             };
-            self.table.failed(p.addr);
+            self.tables[fam(&p.addr)].failed(p.addr);
             if let Some(l) = p.lookup.and_then(|lid| self.lookups.get_mut(&lid)) {
                 if let Some(c) = l.cands.iter_mut().find(|c| c.addr == p.addr)
                     && c.state == State::Slow
@@ -708,26 +808,30 @@ impl Worker {
             .map(|(&id, _)| id)
             .collect();
         for sid in closed {
-            if let Some(lid) = self.searches.remove(&sid).and_then(|s| s.lookup) {
-                self.lookups.remove(&lid);
+            if let Some(s) = self.searches.remove(&sid) {
+                for lid in s.lookup.into_iter().flatten() {
+                    self.lookups.remove(&lid);
+                }
             }
         }
         let due: Vec<u64> = self
             .searches
             .iter()
-            .filter(|(_, s)| s.lookup.is_none() && s.next_run <= now)
+            .filter(|(_, s)| s.idle() && s.next_run <= now)
             .map(|(&id, _)| id)
             .collect();
         for sid in due {
             self.run_search(sid);
         }
 
-        if self.refresh.is_none() && now >= self.next_refresh {
-            // Far enough in the future that a finish right away doesn't loop.
-            self.next_refresh = now + REFRESH_SMALL;
-            let lid = self.start_lookup(self.me, None);
-            if self.lookups.contains_key(&lid) {
-                self.refresh = Some(lid);
+        for f in 0..self.families {
+            if self.refresh[f].is_none() && now >= self.next_refresh[f] && self.usable(f) {
+                // Far enough in the future that a finish right away doesn't loop.
+                self.next_refresh[f] = now + REFRESH_SMALL;
+                let lid = self.start_lookup(self.me, None, f);
+                if self.lookups.contains_key(&lid) {
+                    self.refresh[f] = Some(lid);
+                }
             }
         }
         if now >= self.next_token {
@@ -739,12 +843,15 @@ impl Worker {
             self.next_save = now + SAVE_EVERY;
             self.save();
         }
-        self.nodes.store(self.table.len(), Ordering::Relaxed);
+        self.nodes.store(
+            self.tables[0].len() + self.tables[1].len(),
+            Ordering::Relaxed,
+        );
     }
 
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let mut nodes: Vec<_> = self.table.nodes().collect();
+        let mut nodes: Vec<_> = self.tables.iter().flat_map(Table::nodes).collect();
         // Nodes that answered first, so a reader that stops early gets the best ones.
         nodes.sort_by_key(|n| (n.seen.is_none(), n.fails));
         let nodes: Vec<_> = nodes.iter().map(|n| (n.id, n.addr)).collect();
@@ -752,5 +859,116 @@ impl Worker {
         if let Err(e) = store::save(path, &text) {
             warn!("error saving the DHT table to {}: {e}", path.display());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bencode::{self, Value};
+    use futures::StreamExt;
+
+    /// A one-node DHT on `bind`: answers every query, and get_peers with `peer`.
+    async fn fake_node(bind: &str, peer: SocketAddr) -> Option<SocketAddr> {
+        let sock = tokio::net::UdpSocket::bind(bind).await.ok()?;
+        let addr = sock.local_addr().ok()?;
+        tokio::spawn(async move {
+            let mut buf = [0u8; 1500];
+            while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+                let Some(Message::Query(q)) = krpc::parse(&buf[..n]) else {
+                    continue;
+                };
+                let mut value = Vec::new();
+                let mut ip = Vec::new();
+                for (out, a) in [
+                    (&mut value, peer),
+                    (&mut ip, "203.0.113.5:4000".parse().unwrap()),
+                ] {
+                    match a {
+                        SocketAddr::V4(a) => out.extend_from_slice(&a.ip().octets()),
+                        SocketAddr::V6(a) => out.extend_from_slice(&a.ip().octets()),
+                    }
+                    out.extend_from_slice(&a.port().to_be_bytes());
+                }
+                let mut r = vec![(&b"id"[..], Value::Bytes(&[9u8; 20]))];
+                if q.method == b"get_peers" {
+                    r.push((b"token", Value::Bytes(b"tk")));
+                    r.push((b"values", Value::List(vec![Value::Bytes(&value)])));
+                }
+                let pkt = bencode::encode(&Value::Dict(vec![
+                    (b"t", Value::Bytes(q.tid)),
+                    (b"y", Value::Bytes(b"r")),
+                    (b"ip", Value::Bytes(&ip)),
+                    (b"r", Value::Dict(r)),
+                ]));
+                let _ = sock.send_to(&pkt, from).await;
+            }
+        });
+        Some(addr)
+    }
+
+    async fn finds_a_peer_through(bind: &str, peer: &str, ipv4_only: bool) {
+        let peer: SocketAddr = peer.parse().unwrap();
+        let Some(node) = fake_node(bind, peer).await else {
+            return; // no IPv6 here
+        };
+        let dht = Dht::start(DhtConfig {
+            bootstrap: Some(vec![node.to_string()]),
+            port: None,
+            ipv4_only,
+            persistence: None,
+            cancel: CancellationToken::new(),
+        })
+        .await
+        .unwrap();
+        let mut peers = dht.get_peers(Id20([1; 20]), Some(4000));
+        let got = tokio::time::timeout(Duration::from_secs(3), peers.next()).await;
+        assert_eq!(got.ok().flatten(), Some(peer));
+        // The table took the node in, and enough answers named our address.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(dht.node_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn finds_a_peer_over_ipv4() {
+        finds_a_peer_through("127.0.0.1:0", "10.1.2.3:6881", true).await;
+    }
+
+    #[tokio::test]
+    async fn finds_a_peer_over_ipv6() {
+        if std::net::UdpSocket::bind("[::1]:0").is_err() {
+            return;
+        }
+        finds_a_peer_through("[::1]:0", "[2001:db8::3]:6881", false).await;
+    }
+
+    #[tokio::test]
+    async fn learns_our_address_from_three_nodes() {
+        let node = fake_node("127.0.0.1:0", "10.1.2.3:6881".parse().unwrap())
+            .await
+            .unwrap();
+        let dht = Dht::start(DhtConfig {
+            bootstrap: Some(vec![node.to_string()]),
+            port: None,
+            ipv4_only: true,
+            persistence: None,
+            cancel: CancellationToken::new(),
+        })
+        .await
+        .unwrap();
+        // Three lookups, three answers from the node.
+        let _keep: Vec<_> = (1..=3u8)
+            .map(|i| dht.get_peers(Id20([i; 20]), None))
+            .collect();
+        for _ in 0..30 {
+            if !dht.public_ips().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            dht.public_ips(),
+            vec!["203.0.113.5".parse::<IpAddr>().unwrap()]
+        );
     }
 }
