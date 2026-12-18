@@ -6,7 +6,7 @@
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "../view.svelte";
   import { followTheme } from "../lib/theme.svelte";
-  import { CaptionButtons, Check, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
+  import { CaptionButtons, Check, FileIcon, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
 
   followTheme();
 
@@ -217,8 +217,7 @@
                   <button class="boxb" aria-label="Download this" onclick={() => call("add-toggle-file", i)}>
                     <Check state={l.checked} />
                   </button>
-                  {#if l["has-icon"] && l.icon}<img class="fi" src={l.icon} alt="" />
-                  {:else}<span class="fi"><Icon name={l.folder ? "folder" : "file"} size={16} /></span>{/if}
+                  <span class="fi"><FileIcon name={l.name} folder={l.folder} size={18} /></span>
                   <span class="nm" title={l.name}>{l.name}</span>
                 </span>
                 <span class="meta">{l.size}</span>
