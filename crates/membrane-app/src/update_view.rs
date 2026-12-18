@@ -541,8 +541,10 @@ impl Updater {
         if self.phase == Phase::Updated {
             d.set_version(VERSION.into());
             d.set_dialog_sub("Updated just now".into());
-            let notes: Vec<SharedString> =
-                update::own_notes().iter().map(|n| n.as_str().into()).collect();
+            let notes: Vec<SharedString> = update::own_notes()
+                .iter()
+                .map(|n| n.as_str().into())
+                .collect();
             d.set_notes(ModelRc::new(VecModel::from(notes)));
         }
         let steps: Vec<SharedString> = match self.kind {

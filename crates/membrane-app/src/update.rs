@@ -422,7 +422,11 @@ mod tests {
             ["One thing", "Another"]
         );
         let own = super::own_notes();
-        assert!(!own.is_empty() && own.len() <= 6, "docs/releases/{}.md has no - lines", super::VERSION);
+        assert!(
+            !own.is_empty() && own.len() <= 6,
+            "docs/releases/{}.md has no - lines",
+            super::VERSION
+        );
     }
 
     use super::*;
