@@ -4,6 +4,8 @@
 //!     swarmbench dump RECORDING      (a swarm recording from `membrane --record-swarm`, as text)
 //!     swarmbench fit RECORDING...    (what the recorded swarms were like, as a profile; see fit.rs)
 //!     swarmbench replay RECORDING    (the recorded peers, as `run replay:RECORDING` plays them)
+//!     swarmbench probe [--lookups N] [--hashes FILE] [--out FILE]
+//!                                    (the real DHT from this network, to fit dht.rs; see probe.rs)
 //!     swarmbench run SCENARIO --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen]
 //!                             [--client-dir DIR]
 //!
@@ -30,13 +32,14 @@
 //! In the `utp-*` scenarios the peers speak only uTP, behind a relay that models the line
 //! (utp.rs).
 //!
-//! Writes DIR/result.json and prints `done`. Nothing leaves the machine.
+//! Writes DIR/result.json and prints `done`. Nothing leaves the machine (`probe` aside).
 
 #![recursion_limit = "256"]
 
 mod data;
 mod dht;
 mod fit;
+mod probe;
 mod recording;
 mod scenario;
 mod utp;
@@ -1668,6 +1671,24 @@ fn main() -> anyhow::Result<()> {
             let file = args.next().context("RECORDING")?;
             fit::describe(&file)
         }
+        Some("probe") => {
+            let (mut lookups, mut hashes, mut out, mut start) =
+                (8usize, None, "probe.json".to_string(), None);
+            while let Some(a) = args.next() {
+                let v = args.next().with_context(|| format!("{a} needs a value"))?;
+                match a.as_str() {
+                    "--lookups" => lookups = v.parse()?,
+                    "--hashes" => hashes = Some(v),
+                    "--out" => out = v,
+                    "--start" => start = Some(v),
+                    _ => bail!("unknown option {a}"),
+                }
+            }
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(probe::run(lookups, hashes, out, start))
+        }
         Some("run") => {
             let name = args.next().context("SCENARIO")?;
             let (mut dir, mut seed, mut tport, mut pport, mut dial, mut cdir) =
@@ -1696,7 +1717,7 @@ fn main() -> anyhow::Result<()> {
         }
         _ => {
             eprintln!(
-                "usage: swarmbench list | swarmbench dump RECORDING | swarmbench fit RECORDING... | swarmbench replay RECORDING | swarmbench run SCENARIO|replay:RECORDING --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen] [--client-dir DIR]"
+                "usage: swarmbench list | swarmbench dump RECORDING | swarmbench fit RECORDING... | swarmbench replay RECORDING | swarmbench probe [--lookups N] [--hashes FILE] [--out FILE] [--start NODES] | swarmbench run SCENARIO|replay:RECORDING --dir DIR [--seed N] [--tracker-port P] [--peer-port P] [--listen] [--client-dir DIR]"
             );
             std::process::exit(2);
         }
