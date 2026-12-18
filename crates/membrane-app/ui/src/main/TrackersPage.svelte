@@ -3,7 +3,7 @@
      status (the reason when it fails), what it last reported and when it is asked next. DHT,
      peer exchange and local network sit under a quiet "Other sources" label. Add tracker opens
      a field at the top of the list that takes one address or a pasted list. A selected
-     tracker fills the bottom bar: Copy address, Edit and Remove. -->
+     tracker fills the bottom bar: Announce, Copy address, Edit and Remove. -->
 <script lang="ts">
   import { tick } from "svelte";
   import { view, call } from "../view.svelte";
@@ -188,6 +188,7 @@
   {#if chosen}
     <footer class="glass bottom">
       <span class="who"><span class="nm">{chosen.host}</span> <span class="sub">{chosen.label}</span></span>
+      <PillButton icon="refresh" label="Announce" disabled={!live} onclick={() => call("DetailData.announce-tracker", chosen.url)} />
       <PillButton icon={copied ? "check" : "copy"} label={copied ? "Copied" : "Copy address"} onclick={() => copy(chosen.url)} />
       <PillButton icon="edit" label="Edit" onclick={() => openAdd(chosen.url, chosen.url)} />
       <PillButton round icon="trash" label="Remove tracker" onclick={() => remove(chosen.url)} />

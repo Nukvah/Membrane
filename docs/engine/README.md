@@ -6,7 +6,7 @@ Membrane is three crates:
 |---|---|
 | `membrane-engine` | The BitTorrent engine: sessions, torrents, peers, pieces, files, trackers. No UI. |
 | `membrane-core` | What the app sees of the engine: `Engine::start`, add, pause, snapshots of the list and of one torrent's detail. It owns the async runtime (two worker threads). |
-| `membrane-app` | The Slint desktop app. It only talks to `membrane-core`. |
+| `membrane-app` | The desktop app (Tauri, with a Svelte window in `ui/`). It only talks to `membrane-core`. |
 
 This page is about `membrane-engine`. Each module's own documentation (`//!` at the top of
 its `mod.rs`) says what it does in detail; this is the map.

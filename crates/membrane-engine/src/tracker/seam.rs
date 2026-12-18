@@ -125,6 +125,9 @@ pub struct TrackerReport {
     /// Trackers the user removed; their announce tasks end.
     removed: Mutex<HashSet<String>>,
     gone: tokio::sync::Notify,
+    /// Trackers asked to announce now on their own (the Trackers page's Announce).
+    asked: Mutex<HashSet<String>>,
+    ask: tokio::sync::Notify,
 }
 
 impl TrackerReport {
@@ -137,6 +140,33 @@ impl TrackerReport {
     /// Wait until [`TrackerReport::reannounce`] is called.
     pub async fn kicked(&self) {
         self.kick.notified().await
+    }
+
+    /// Ask one tracker again now. Like [`TrackerReport::reannounce`], a tracker backing off
+    /// after an error is asked at its next retry.
+    pub fn reannounce_one(&self, url: &str) {
+        self.asked.lock().unwrap().insert(url.to_owned());
+        self.ask.notify_waiters();
+    }
+
+    /// Returns once [`TrackerReport::reannounce`] is called, or
+    /// [`TrackerReport::reannounce_one`] for `url`.
+    pub async fn kicked_for(&self, url: &str) {
+        let one = async {
+            loop {
+                let ask = self.ask.notified();
+                tokio::pin!(ask);
+                ask.as_mut().enable();
+                if self.asked.lock().unwrap().remove(url) {
+                    return;
+                }
+                ask.await;
+            }
+        };
+        tokio::select! {
+            _ = self.kicked() => {}
+            _ = one => {}
+        }
     }
 
     pub fn snapshot(&self) -> Vec<TrackerStatus> {
@@ -267,5 +297,31 @@ mod tests {
                 .unwrap()
                 .contains("udp://a.test:1/announce")
         );
+    }
+
+    #[tokio::test]
+    async fn announce_one_wakes_only_that_tracker() {
+        let report = Arc::new(TrackerReport::default());
+        let (r1, r2) = (report.clone(), report.clone());
+        let a = tokio::spawn(async move { r1.kicked_for("udp://a.test:1/announce").await });
+        let mut b = tokio::spawn(async move { r2.kicked_for("udp://b.test:1/announce").await });
+        tokio::task::yield_now().await;
+        report.reannounce_one("udp://a.test:1/announce");
+        tokio::time::timeout(Duration::from_secs(1), a)
+            .await
+            .expect("a is asked")
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut b)
+                .await
+                .is_err(),
+            "b keeps waiting"
+        );
+        // Announce now still asks every tracker.
+        report.reannounce();
+        tokio::time::timeout(Duration::from_secs(1), b)
+            .await
+            .expect("b is asked")
+            .unwrap();
     }
 }

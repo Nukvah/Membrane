@@ -1009,6 +1009,13 @@ impl Engine {
         }
     }
 
+    /// Ask one tracker of a running torrent for peers now.
+    pub fn reannounce_tracker(&self, id: usize, url: &str) {
+        if let Some(t) = self.torrents(&[id]).pop() {
+            t.membrane_reannounce_tracker(url);
+        }
+    }
+
     /// Download a torrent's pieces in order (or not). Saved in the state folder.
     pub fn set_sequential(&self, id: usize, on: bool) {
         if let Some(t) = self.torrents(&[id]).pop() {

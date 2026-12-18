@@ -37,9 +37,7 @@
         <Icon name={phase === 6 ? "refresh" : kind === 2 ? "open" : kind === 1 ? "shield" : "refresh"} size={15} />{U("card-button")}
       </button>
     {/if}
-    {#if phase === 5}
-      <button class="lnk" onclick={() => call("UpdateData.open-page")}><Icon name="info" size={14} />What's new</button>
-    {:else if phase !== 6 && (U("notes") ?? []).length}
+    {#if phase !== 6 && (U("notes") ?? []).length}
       <button class="lnk" onclick={() => set("UpdateData.dialog-open", true)}><Icon name="info" size={14} />What's new</button>
     {/if}
   </div>

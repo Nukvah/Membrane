@@ -32,8 +32,8 @@ fn page_of(group: usize) -> usize {
     }
 }
 
-/// Words each group answers to in the settings search, by number (`Group.index` in
-/// settings.slint; the speed limits group answers to both 1 and 2).
+/// Words each group answers to in the settings search, by number (a section's `groups` in
+/// ui/src/main/settings; the speed limits group answers to both 1 and 2).
 const TILE_WORDS: [&str; 13] = [
     "monthly data cap usage month limit pause slow notify count uploads warn",
     "download limit speed cap rate",
