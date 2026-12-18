@@ -10,8 +10,7 @@
   </developer>
   <description>
     <p>
-      Membrane downloads and shares files over BitTorrent and stays small: it is built to use
-      under 40 MB of memory on a desktop.
+      Membrane downloads and shares files over BitTorrent.
     </p>
     <ul>
       <li>Add magnet links and .torrent files, pick files and the save folder</li>
@@ -30,7 +29,7 @@
   <url type="bugtracker">https://github.com/Nukvah/membrane/issues</url>
   <screenshots>
     <screenshot type="default">
-      <caption>Torrent list with the Overview tab</caption>
+      <caption>Torrent list</caption>
       <image>https://raw.githubusercontent.com/Nukvah/membrane/main/docs/screenshots/overview-light.png</image>
     </screenshot>
   </screenshots>
@@ -46,6 +45,7 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-18"/>
     <release version="0.1.3" date="2026-12-14"/>
     <release version="0.1.2" date="2026-12-13"/>
     <release version="0.1.1" date="2026-12-13"/>

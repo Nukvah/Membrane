@@ -69,9 +69,8 @@ changelog = "../../packaging/linux/changelog"
 section = "net"
 priority = "optional"
 extended-description = """\
-Membrane downloads and shares files over BitTorrent and stays small: it is built \
-to use under 40 MB of memory on a desktop. It opens magnet links and torrent \
-files, has a monthly data cap, speed limits, a tray icon and a download queue."""
+Membrane downloads and shares files over BitTorrent. It opens magnet links and \
+torrent files, has a monthly data cap, speed limits, a tray icon and a download queue."""
 # $auto finds what is linked (WebKitGTK 4.1, GTK 3, D-Bus).
 depends = "$auto"
 recommends = "xdg-desktop-portal, xdg-utils, pkexec"
