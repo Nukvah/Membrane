@@ -521,7 +521,6 @@ impl Engine {
                     persistence: opts.state_dir.as_ref().map(|d| {
                         membrane_engine::dht::DhtPersistenceConfig {
                             config_filename: Some(d.join("dht.json")),
-                            ..Default::default()
                         }
                     }),
                     ..Default::default()

@@ -419,10 +419,7 @@ pub(crate) fn build(
             dht: (public && dht.is_some()).then(|| count(PeerSource::Dht)),
             pex: public.then(|| count(PeerSource::Pex)),
             lsd: public.then(|| count(PeerSource::Lsd)),
-            dht_nodes: dht.map(|d| {
-                let s = d.stats();
-                s.routing_table_size + s.routing_table_size_v6
-            }),
+            dht_nodes: dht.map(|d| d.node_count()),
         };
     }
 

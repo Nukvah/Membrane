@@ -36,4 +36,4 @@ pub mod tracker;
 pub mod traffic;
 pub mod wire;
 
-pub use dht;
+pub mod dht;
