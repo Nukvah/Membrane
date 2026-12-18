@@ -17,6 +17,10 @@
     group: string;
     ratio: string;
     tone: number;
+    /** The system's icon for the torrent's one file, or a folder; a data: URL. */
+    icon: string;
+    "has-icon": boolean;
+    folder: boolean;
     selected: boolean;
   };
 </script>
@@ -83,6 +87,9 @@
     onmenu?.(e);
   }}
 >
+  {#if t["has-icon"] && t.icon}<img class="ficon" src={t.icon} alt="" />
+  {:else}<span class="ficon"><Icon name={t.folder ? "folder" : "file"} size={16} /></span>{/if}
+  <div class="body">
   <div class="top">
     <span class="name">{t.name}</span>
     <span class="what">
@@ -100,10 +107,20 @@
     {/if}
   </div>
   {#if t.tone !== 6}<div class="bar"><i style:width="{Math.min(1, t.progress) * 100}%" style:--d={delay}></i></div>{/if}
+  </div>
 </div>
 
 <style>
-  .row { padding: 12px 24px 13px; border-bottom: 1px solid var(--line-soft); cursor: default; }
+  .row { position: relative; padding: 12px 24px 13px; border-bottom: 1px solid var(--line-soft); cursor: default; }
+  /* MOCK: html[data-ri] picks the variant. small = 16 px before the name, bar full width;
+     big = 32 px spanning both lines, name and bar start after it. */
+  .ficon { display: none; flex: none; place-items: center; color: var(--ink-faint); object-fit: contain; }
+  :global(html[data-ri="small"]) .ficon { display: grid; position: absolute; top: 13px; left: 24px; width: 18px; height: 18px; }
+  :global(html[data-ri="small"]) .top { padding-left: 28px; }
+  :global(html[data-ri="big"]) .row { display: flex; align-items: center; gap: 14px; }
+  :global(html[data-ri="big"]) .ficon { display: grid; width: 32px; height: 32px; }
+  :global(html[data-ri="big"]) .ficon :global(svg) { width: 28px; height: 28px; }
+  .body { flex: 1; min-width: 0; }
   .row:hover { background: var(--row-hover, var(--surface-soft)); }
   .row.selected { background: var(--row-selected); }
   .row.menu { box-shadow: inset 3px 0 0 var(--accent); }
@@ -130,6 +147,8 @@
      row keeps the height of the others, its one line centred. */
   .complete { padding-top: 19px; padding-bottom: 20px; }
   .complete .top { margin-bottom: 0; }
+  :global(html[data-ri="small"]) .complete .ficon { top: 20px; }
+  :global(html[data-ri="big"]) .complete { box-sizing: border-box; min-height: 57.5px; padding-top: 12px; padding-bottom: 13px; }
   .pct.check { display: inline-flex; justify-content: flex-end; align-self: center; color: var(--bar-done); }
 
   .bar { position: relative; height: 6px; overflow: hidden; border-radius: 3px; background: var(--bar-track); }
