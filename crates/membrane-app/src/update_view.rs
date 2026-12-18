@@ -331,11 +331,11 @@ impl Updater {
     }
 
     fn open_page(&self) {
-        let page = self
-            .manifest
-            .as_ref()
-            .map(|m| m.page.clone())
-            .unwrap_or_else(|| "https://github.com/Nukvah/membrane/releases".into());
+        let page = match &self.manifest {
+            Some(m) if self.phase != Phase::Updated => m.page.clone(),
+            _ if self.phase == Phase::Updated => update::own_page(),
+            _ => "https://github.com/Nukvah/membrane/releases".into(),
+        };
         crate::open::url(&page);
     }
 
@@ -536,6 +536,14 @@ impl Updater {
             d.set_how_text(how.into());
             d.set_later_text(later.into());
             d.set_go_text(go.into());
+        }
+        // Just updated: What's new is about the version running now, from its own notes.
+        if self.phase == Phase::Updated {
+            d.set_version(VERSION.into());
+            d.set_dialog_sub("Updated just now".into());
+            let notes: Vec<SharedString> =
+                update::own_notes().iter().map(|n| n.as_str().into()).collect();
+            d.set_notes(ModelRc::new(VecModel::from(notes)));
         }
         let steps: Vec<SharedString> = match self.kind {
             Kind::Apt => vec![

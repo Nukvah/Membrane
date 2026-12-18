@@ -36,6 +36,34 @@ const RELEASES: &str = "https://github.com/Nukvah/membrane/releases/latest/downl
 /// The version this program is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// This version's release notes (docs/releases/VERSION.md), for What's new after an update:
+/// the manifest that offered the update is gone by then.
+const OWN_NOTES: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../docs/releases/",
+    env!("CARGO_PKG_VERSION"),
+    ".md"
+));
+
+/// The `- ` lines of a release notes file, up to six, as packaging/update/latest.sh takes them.
+pub fn note_lines(md: &str) -> Vec<String> {
+    md.lines()
+        .filter_map(|l| l.strip_prefix("- "))
+        .map(|l| l.trim().to_owned())
+        .take(6)
+        .collect()
+}
+
+/// What's new in the running version.
+pub fn own_notes() -> Vec<String> {
+    note_lines(OWN_NOTES)
+}
+
+/// The release page of the running version.
+pub fn own_page() -> String {
+    format!("https://github.com/Nukvah/membrane/releases/tag/v{VERSION}")
+}
+
 /// The apt source the .deb installs.
 pub const APT_SOURCE: &str = "/etc/apt/sources.list.d/membrane.sources";
 
@@ -387,6 +415,16 @@ impl Memo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn own_notes_are_the_release_lines() {
+        assert_eq!(
+            super::note_lines("# Membrane 9.9.9\n\n- One thing\n- Another  \nNot a note\n"),
+            ["One thing", "Another"]
+        );
+        let own = super::own_notes();
+        assert!(!own.is_empty() && own.len() <= 6, "docs/releases/{}.md has no - lines", super::VERSION);
+    }
+
     use super::*;
 
     #[test]

@@ -40,6 +40,28 @@
     <div class="pbar"><i style:width="{Math.min(100, ((step + 0.6) / Math.max(1, steps.length)) * 100)}%"></i></div>
     <p class="quiet"><Icon name="info" size={14} />The window disappears for a moment. You don't need to do anything.</p>
   </Dialog>
+{:else if U("dialog-open") && phase === 5}
+  <!-- Just updated: what this version brought, from its own release notes. -->
+  <Dialog
+    icon="list"
+    image={appIcon}
+    width={580}
+    title="What's new in Membrane {U('version') ?? ''}"
+    text={U("dialog-sub") ?? ""}
+    enterLabel="close"
+    escLabel="close"
+    onenter={close}
+    oncancel={close}
+  >
+    <ul class="notes first">
+      {#each notes as n}<li>{n}</li>{/each}
+    </ul>
+    <button class="lnk" onclick={() => call("UpdateData.open-page")}><Icon name="open" size={14} />Full release notes on GitHub</button>
+
+    {#snippet buttons()}
+      <PillButton icon="check" label="Close" accent onclick={close} />
+    {/snippet}
+  </Dialog>
 {:else if U("dialog-open")}
   <Dialog
     icon="download"
@@ -87,6 +109,7 @@
   h4 { display: flex; align-items: center; gap: 8px; margin: 20px 0 8px; font-size: 13px; font-weight: 500; }
   h4 :global(svg) { color: var(--ink-faint); }
   .notes { display: flex; flex-direction: column; gap: 7px; margin: 0 0 12px; padding: 0; list-style: none; }
+  .notes.first { margin-top: 20px; }
   .notes li { display: flex; gap: 10px; color: var(--ink-dim); line-height: 1.45; }
   .notes li::before { content: ""; flex: none; width: 5px; height: 5px; margin-top: 7px; border-radius: 3px; background: var(--accent); }
   .lnk { display: inline-flex; align-items: center; gap: 5px; margin-top: 14px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 400; }
