@@ -11,6 +11,10 @@ exchange, local discovery and port mapping off, uTP off where it can be, encrypt
 required. The swarm measures, whatever the client: when each piece arrived and when the client
 said it had it. This script adds the client's peak memory (PSS) and CPU time.
 
+The dht-* scenarios are the exception: the client gets a magnet link with no tracker and DHT on,
+starting from the made-up DHT's nodes only (see swarmbench's dht.rs). Membrane alone runs them for
+now.
+
 Clients:
   membrane      this repo's engine (`interop_peer` example, release build)
   rqbit         stock librqbit 9.1 CLI (`cargo install rqbit`), the engine Membrane grew from
@@ -27,6 +31,7 @@ Writes OUT/<scenario>/<client>-<seed>.json and OUT/summary.json, and prints a ta
 import argparse
 import json
 import os
+import resource
 import shutil
 import signal
 import statistics
@@ -94,6 +99,8 @@ class Client:
         self.up_limit = None
         # Milliseconds each block write waits, like a busy disk (Membrane only).
         self.slow_writes = None
+        # The made-up DHT's nodes to start from (`ip:port,...`), in the dht-* scenarios.
+        self.dht_bootstrap = None
 
     def start(self, sources):
         """Add the torrents (paths or magnet links) and start; data already in work/dl is seeded."""
@@ -126,7 +133,8 @@ class Membrane(Client):
             stdin=subprocess.PIPE,
             env={**os.environ, "RUST_LOG": "warn",
                  **({"MEMBRANE_UP_LIMIT": str(self.up_limit)} if self.up_limit else {}),
-                 **({"MEMBRANE_SLOW_WRITES": str(self.slow_writes)} if self.slow_writes else {})},
+                 **({"MEMBRANE_SLOW_WRITES": str(self.slow_writes)} if self.slow_writes else {}),
+                 **({"MEMBRANE_DHT_BOOTSTRAP": self.dht_bootstrap} if self.dht_bootstrap else {})},
         )
 
     def stop(self):
@@ -353,9 +361,22 @@ def scenario_dir(scenario):
     return scenario
 
 
+def is_dht(scenario):
+    """Peers only on swarmbench's made-up DHT: a magnet link with no tracker."""
+    return scenario.startswith("dht-")
+
+
+def raise_file_limit():
+    """The made-up DHT is a socket per node (1000): more than the usual soft limit of open files."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard == resource.RLIM_INFINITY or hard > soft:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (hard if hard != resource.RLIM_INFINITY else 65536, hard))
+
+
 def start_swarm(scenario, seed, work: Path, i=0):
-    """Starts one swarmbench; returns the process, the .torrent, the magnet link and the client's
-    upload cap the scenario sets (bytes a second, or None)."""
+    """Starts one swarmbench; returns the process, the .torrent, the magnet link, the client's
+    upload cap the scenario sets (bytes a second, or None) and the DHT nodes to start from
+    (`ip:port,...`, or None)."""
     # From a magnet link the client connects out: some clients take no incoming peers before
     # they have the metadata. `startin` is the same swarm with the peers connecting in, as
     # peers behind a router do.
@@ -367,12 +388,14 @@ def start_swarm(scenario, seed, work: Path, i=0):
          "--seed", str(seed + 1000 * i), "--tracker-port", str(TRACKER_PORT + i),
          "--peer-port", str(26881 + i), "--client-dir", str(work / "dl"), *listen],
         stdout=subprocess.PIPE, stderr=open(work / f"swarm{i}.log", "w"), text=True,
+        preexec_fn=raise_file_limit,
     )
     line = swarm.stdout.readline().split()
     if not line or line[0] != "ready":
         raise RuntimeError(f"swarm did not start: {line!r}")
     up = next((int(x[3:]) for x in line[3:] if x.startswith("up=")), None)
-    return swarm, Path(line[1]), line[2], up
+    dht = next((x[4:] for x in line[3:] if x.startswith("dht=")), None)
+    return swarm, Path(line[1]), line[2], up, dht
 
 
 def combine(results):
@@ -413,18 +436,19 @@ def run_once(client_cls, scenario, seed, out: Path, args):
     try:
         if scenario == "many":
             swarms = [start_swarm("small", seed, work, i) for i in range(MANY)]
-            sources = [t for _, t, _, _ in swarms]
+            sources = [t for _, t, *_ in swarms]
         else:
             swarms = [start_swarm(scenario, seed, work)]
-            _, torrent, magnet, _ = swarms[0]
-            sources = [magnet if scenario in ("start", "startin") else torrent]
+            _, torrent, magnet, *_ = swarms[0]
+            sources = [magnet if scenario in ("start", "startin") or is_dht(scenario) else torrent]
     except Exception:
-        for sw, _, _, _ in swarms:
+        for sw, *_ in swarms:
             sw.kill()
         raise
     client = client_cls(work, args)
     # Only Membrane takes the cap for now (MEMBRANE_UP_LIMIT); the others run uncapped.
     client.up_limit = swarms[0][3]
+    client.dht_bootstrap = swarms[0][4]
     # Peers that drop at any moment, against a disk slow enough that some drop while a block
     # of theirs waits to be written (as on a busy Windows disk).
     client.slow_writes = SLOW_WRITES.get(scenario)
@@ -433,7 +457,7 @@ def run_once(client_cls, scenario, seed, out: Path, args):
     aborted = False
     try:
         client.start(sources)
-        while any(sw.poll() is None for sw, _, _, _ in swarms):
+        while any(sw.poll() is None for sw, *_ in swarms):
             pids = client.pids()
             peak = max(peak, sum(pss_kib(p) for p in pids))
             cpu = max(cpu, sum(cpu_s(p) for p in pids))
@@ -444,7 +468,7 @@ def run_once(client_cls, scenario, seed, out: Path, args):
             time.sleep(0.5)
     finally:
         client.stop()
-        for sw, _, _, _ in swarms:
+        for sw, *_ in swarms:
             if sw.poll() is None:
                 sw.kill()
     if aborted:
@@ -461,6 +485,9 @@ def run_once(client_cls, scenario, seed, out: Path, args):
         for k in ("metadata_s", "first_block_s", "first_piece_s"):
             if result.get(k) is not None:
                 result[k + "_launch"] = round(result[k] + hs, 2)
+    if result.get("dht_first_values_unix"):
+        # When a DHT node first handed the client the peers, from its launch.
+        result["dht_peers_s_launch"] = round(result["dht_first_values_unix"] - launched, 2)
     if client_cls is Membrane and "sent" in result.get("end", "").split(","):
         # Membrane tells its peers each piece it gets (HAVE). Every block sent but no word
         # that it has them all means it never finished: it hung, however soon the last block
@@ -509,6 +536,8 @@ EXTRA = {
     "tft": ["client_up_mib", "tft_unchoked_share"],
     "start": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
     "startin": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
+    **{s: ["dht_peers_s_launch", "handshake_s", "metadata_s_launch", "first_piece_s_launch", "dht_queries",
+           "dht_nodes_asked"] for s in ("dht-cold", "dht-warm", "dht-lossy")},
     "rough": ["t90_s", "bad_mib", "bad_mib_after_first"],
     "many": ["t50_s", "swarms_done"],
     "seeder": ["copy_s", "client_up_at_copy_mib", "peers_median_done_s", "peers_all_done_s", "gap_all_pct",
@@ -516,7 +545,8 @@ EXTRA = {
 }
 HEAD = {"t90_s": "t90", "rare_done_s": "rare", "rare_before_gone": "rare<gone", "client_up_mib": "upMiB",
         "tft_unchoked_share": "unchoked", "handshake_s": "hshake", "metadata_s_launch": "meta",
-        "first_block_s_launch": "1stblk", "first_piece_s_launch": "1stpc",
+        "first_block_s_launch": "1stblk", "dht_peers_s_launch": "dhtpeer", "dht_queries": "queries",
+        "dht_nodes_asked": "asked", "first_piece_s_launch": "1stpc",
         "bad_mib": "badMiB", "bad_mib_after_first": "bad>1st", "t50_s": "t50", "copy_s": "copy",
         "client_up_at_copy_mib": "up@copy", "swarms_done": "done", "gap_pct": "gap%", "gap_all_pct": "gapAll%", "peers_median_done_s": "peers50", "peers_all_done_s": "peers100"}
 
@@ -549,6 +579,9 @@ def main():
         for seed in seeds:
             # Clients take turns within a seed, so slow drift of the machine hits all alike.
             for name in a.clients.split(","):
+                if is_dht(scenario) and name != "membrane":
+                    # Only Membrane can be pointed at the made-up DHT's nodes so far.
+                    continue
                 t = time.time()
                 try:
                     r = run_once(CLIENTS[name], scenario, seed, a.out, a)

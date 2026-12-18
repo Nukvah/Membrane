@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use crate::data::Rng;
+use crate::dht::DhtSpec;
 
 const KIB: f64 = 1024.0;
 const MIB: f64 = 1024.0 * 1024.0;
@@ -87,6 +88,9 @@ pub struct Scenario {
     pub client_seeds: bool,
     /// The client's own upload cap, a setting (bytes a second): bench.py hands it over.
     pub client_up_limit: Option<f64>,
+    /// Peers come only from a made-up DHT (the client gets a magnet link with no tracker, and
+    /// no peer connects to it: it has to find them and dial out).
+    pub dht: Option<DhtSpec>,
 }
 
 pub const NAMES: &[(&str, &str)] = &[
@@ -137,6 +141,18 @@ pub const NAMES: &[(&str, &str)] = &[
     (
         "drops",
         "64 MiB. 6 seeds that reset the connection right after a block, now and then (a crash, a lost line), and come back; bench.py makes the client's disk slow (20 ms a block). 4 MiB/s line.",
+    ),
+    (
+        "dht-cold",
+        "64 MiB from a magnet link with no tracker: 8 seeds found only on a made-up DHT of 1000 nodes (40 % never answer, 30-400 ms, 2 % loss), starting from one bootstrap node. Nobody can connect to the client. 4 MiB/s line.",
+    ),
+    (
+        "dht-warm",
+        "dht-cold's swarm and DHT, starting from 60 nodes saved from an earlier run (stale ones too).",
+    ),
+    (
+        "dht-lossy",
+        "dht-cold's swarm on a worse DHT: 60 % of nodes never answer, 80-800 ms, 15 % of queries lost.",
     ),
 ];
 
@@ -211,6 +227,16 @@ fn ensure(rng: &mut Rng, peers: &mut [PeerSpec], which: &[usize], least: usize) 
     }
 }
 
+fn dht(dead: f64, rtt_ms: (f64, f64), loss: f64, bootstrap: usize) -> DhtSpec {
+    DhtSpec {
+        nodes: 1000,
+        dead,
+        rtt_ms,
+        loss,
+        bootstrap,
+    }
+}
+
 pub fn build(name: &str, seed: u64) -> Option<Scenario> {
     let mut rng = Rng::new(
         seed ^ name
@@ -271,6 +297,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "mixed" => {
@@ -310,6 +337,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "slowtail" => {
@@ -342,6 +370,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "fast" => {
@@ -362,6 +391,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "tft" => {
@@ -398,6 +428,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "start" => {
@@ -424,6 +455,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: true,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "rough" => {
@@ -466,6 +498,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "drops" => {
@@ -495,6 +528,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "small" => {
@@ -521,6 +555,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "seeder" => {
@@ -548,6 +583,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: true,
                 client_up_limit: None,
+                dht: None,
             }
         }
         "real-seeds" => {
@@ -623,6 +659,41 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: Some(600.0 * KIB),
+                dht: None,
+            }
+        }
+        "dht-cold" | "dht-warm" | "dht-lossy" => {
+            // The same swarm in all three, so only the DHT differs.
+            let mut rng = Rng::new(seed ^ 0xC01D);
+            let (size, piece_len) = (64 * MIB as u64, 64 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..8)
+                .map(|_| {
+                    PeerSpec::new("seed", n)
+                        .seed()
+                        .rate(rng.log_range(200.0 * KIB, 800.0 * KIB))
+                        .rtt_ms(rng.log_range(20.0, 300.0))
+                })
+                .collect();
+            peers.push(watcher(n));
+            let (idx, nm, dht) = match name {
+                "dht-cold" => (12, "dht-cold", dht(0.4, (30.0, 400.0), 0.02, 1)),
+                "dht-warm" => (13, "dht-warm", dht(0.4, (30.0, 400.0), 0.02, 60)),
+                _ => (14, "dht-lossy", dht(0.6, (80.0, 800.0), 0.15, 1)),
+            };
+            Scenario {
+                name: nm,
+                about: NAMES[idx].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(4.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: None,
+                magnet: true,
+                client_seeds: false,
+                client_up_limit: None,
+                dht: Some(dht),
             }
         }
         _ => return None,

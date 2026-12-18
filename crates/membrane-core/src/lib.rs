@@ -47,6 +47,9 @@ pub struct EngineOptions {
     pub worker_threads: usize,
     /// Keep DHT on (needed for magnet links without trackers).
     pub enable_dht: bool,
+    /// DHT nodes to start from instead of the built-in ones (hidden; for the bench's made-up
+    /// DHT). `None`: the built-in bootstrap nodes.
+    pub dht_bootstrap: Option<Vec<String>>,
     /// Peers to try for every added torrent. Development aid for local swarms.
     pub initial_peers: Vec<SocketAddr>,
     /// Global download cap in bytes per second.
@@ -88,6 +91,7 @@ impl EngineOptions {
             download_dir: download_dir.into(),
             worker_threads: 2,
             enable_dht: true,
+            dht_bootstrap: None,
             initial_peers: Vec::new(),
             download_limit: None,
             upload_limit: None,
@@ -502,6 +506,7 @@ impl Engine {
             so.dht = opts
                 .enable_dht
                 .then(|| membrane_engine::session::DhtSessionConfig {
+                    bootstrap_addrs: opts.dht_bootstrap.clone(),
                     persistence: opts.state_dir.as_ref().map(|d| {
                         membrane_engine::dht::DhtPersistenceConfig {
                             config_filename: Some(d.join("dht.json")),

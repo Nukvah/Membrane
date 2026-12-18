@@ -124,5 +124,18 @@ class Confirm(unittest.TestCase):
         self.assertEqual(gate.settle("rare", self.base, self.now(), lambda n: self.fail("re-ran"), 1)[0], "same")
 
 
+
+class Loads(unittest.TestCase):
+    def test_more_dht_queries_is_worse_past_its_band(self):
+        dht = {"finish_s": 30.0, "dht_peers_s_launch": 2.0, "metadata_s_launch": 2.5, "first_piece_s_launch": 3.0,
+               "dht_queries": 100}
+        base = gate.summarize("dht-cold", same_runs("dht-cold", dht))
+        self.assertEqual(base["metrics"]["dht_queries"]["band"], 10.0)  # 10 %, at least 5
+        more = gate.summarize("dht-cold", same_runs("dht-cold", {**dht, "dht_queries": 120}))
+        fewer = gate.summarize("dht-cold", same_runs("dht-cold", {**dht, "dht_queries": 80}))
+        self.assertEqual(gate.compare("dht-cold", base, more)[0], "worse")
+        self.assertEqual(gate.compare("dht-cold", base, fewer)[0], "better")
+
+
 if __name__ == "__main__":
     unittest.main()

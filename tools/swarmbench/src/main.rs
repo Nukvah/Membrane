@@ -25,11 +25,15 @@
 //! What the swarm sees is the result, whatever the client: when each piece's last block was
 //! sent and when the client said it had the piece (HAVE, sent to the watcher peer at least),
 //! what the client uploaded, and when the peers had what they wanted.
+//! In the `dht-*` scenarios the client gets a magnet link with no tracker and finds the peers on
+//! a made-up DHT (dht.rs); `ready` then also prints `dht=NODES`, the nodes to start from.
+//!
 //! Writes DIR/result.json and prints `done`. Nothing leaves the machine.
 
 #![recursion_limit = "256"]
 
 mod data;
+mod dht;
 mod fit;
 mod recording;
 mod scenario;
@@ -51,6 +55,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 
 const BLOCK: u32 = 16384;
+/// The made-up DHT's nodes listen on this port, each on an address of its own.
+const DHT_PORT: u16 = 6881;
 /// A replayed recording's torrent is cut to this size (real speeds, real time).
 const REPLAY_MIB: u64 = 256;
 /// Receive buffer of a peer's connection when the client's upload is capped (the kernel
@@ -1226,6 +1232,8 @@ async fn run(
             .with_context(|| format!("no scenario {name:?}, see `list`"))?,
     };
     let name = sc.name;
+    // On the DHT the client has to find the peers and dial them: none of them knows it.
+    let dial = dial && sc.dht.is_none();
     std::fs::create_dir_all(&dir)?;
     let tl = TcpListener::bind(("127.0.0.1", tracker_port))
         .await
@@ -1325,17 +1333,43 @@ async fn run(
     }
     tokio::spawn(tracker(sw.clone(), tl));
     tokio::spawn(trader(sw.clone()));
+    let dht = match sw.sc.dht.clone() {
+        Some(spec) => {
+            let d = Arc::new(dht::Dht::build(&spec, seed, info_hash, DHT_PORT));
+            let sw2 = sw.clone();
+            let peers: dht::Peers = Arc::new(move || {
+                (0..sw2.sc.peers.len())
+                    .filter(|&i| sw2.present(&sw2.sc.peers[i]))
+                    .filter_map(|i| dht::compact(sw2.addr(i)))
+                    .collect()
+            });
+            d.start(seed, spec.loss, peers).await?;
+            Some(d)
+        }
+        None => None,
+    };
     let hex: String = info_hash.iter().map(|b| format!("{b:02x}")).collect();
-    let magnet = format!(
-        "magnet:?xt=urn:btih:{hex}&dn={file_name}&tr={}",
-        announce.replace(':', "%3A").replace('/', "%2F")
-    );
+    let magnet = match dht {
+        // No tracker: the DHT is the only way to the peers.
+        Some(_) => format!("magnet:?xt=urn:btih:{hex}&dn={file_name}"),
+        None => format!(
+            "magnet:?xt=urn:btih:{hex}&dn={file_name}&tr={}",
+            announce.replace(':', "%3A").replace('/', "%2F")
+        ),
+    };
     // The client's own upload cap, if the scenario sets one, for the runner to hand over.
     let up_limit = sw
         .sc
         .client_up_limit
         .map_or(String::new(), |l| format!(" up={}", l as u64));
-    println!("ready {} {magnet}{up_limit}", torrent_path.display());
+    // The DHT nodes the client starts from, for the runner to hand over.
+    let dht_nodes = dht
+        .as_ref()
+        .map_or(String::new(), |d| format!(" dht={}", d.bootstrap_list()));
+    println!(
+        "ready {} {magnet}{up_limit}{dht_nodes}",
+        torrent_path.display()
+    );
 
     let started = Instant::now();
     let mut last_print = Instant::now();
@@ -1429,7 +1463,7 @@ async fn run(
     };
     let peers_done: Vec<f64> = wanting.iter().filter_map(|&i| s.peer_done[i]).collect();
     let mib = |b: u64| r2(b as f64 / 1048576.0);
-    let result = json!({
+    let mut result = json!({
         "scenario": sc.name,
         "about": sc.about,
         "seed": seed,
@@ -1492,6 +1526,11 @@ async fn run(
         "piece_last_peer": s.last_peer,
         "piece_senders": s.senders,
     });
+    if let (Some(d), Some(r)) = (&dht, result.as_object_mut())
+        && let serde_json::Value::Object(more) = d.result()
+    {
+        r.extend(more);
+    }
     std::fs::write(dir.join("result.json"), serde_json::to_vec_pretty(&result)?)?;
     println!("done {reason}");
     Ok(())

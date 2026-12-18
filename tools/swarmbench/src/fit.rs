@@ -504,6 +504,7 @@ pub fn from_profile(
         magnet: false,
         client_seeds: false,
         client_up_limit: None,
+        dht: None,
     }
 }
 
@@ -574,6 +575,7 @@ pub fn replay(path: &str, size_mib: u64) -> anyhow::Result<Scenario> {
         magnet: false,
         client_seeds: false,
         client_up_limit: None,
+        dht: None,
     })
 }
 

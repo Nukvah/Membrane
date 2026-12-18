@@ -39,9 +39,10 @@ import bench  # noqa: E402
 
 ROOT = bench.ROOT
 BASELINE = ROOT / "docs/engine/baseline.json"
-SCENARIOS = "rare,mixed,slowtail,tft,start,startin,rough,many,seeder,real-seeds,real-tft,drops"
+SCENARIOS = ("rare,mixed,slowtail,tft,start,startin,rough,many,seeder,real-seeds,real-tft,drops,"
+             "dht-cold,dht-warm,dht-lossy")
 # The smallest band, whatever the measured spread, by kind of metric: (percent, seconds).
-FLOORS = {"time": (2.0, 0.3), "start": (10.0, 0.05), "count": (0.0, 0.0)}
+FLOORS = {"time": (2.0, 0.3), "start": (10.0, 0.05), "count": (0.0, 0.0), "load": (10.0, 5.0)}
 RAM_SLACK = 1.10
 
 # What the gate checks in each scenario, the main time first. `start` and `startin` count their
@@ -54,13 +55,17 @@ METRICS = {
     "startin": ["finish_s", "t90_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
     "many": ["finish_s", "t50_s", "first_block_s"],
     "seeder": ["copy_s", "peers_all_done_s"],
+    # Finding the peers on the made-up DHT, from the launch, and how many queries it took.
+    **{s: ["finish_s", "dht_peers_s_launch", "metadata_s_launch", "first_piece_s_launch", "dht_queries"]
+       for s in ("dht-cold", "dht-warm", "dht-lossy")},
 }
-# Higher is better for these; every other metric is a time.
+# Higher is better for these; every other metric is a time, or a load (lower is better too).
 COUNTS = {"rare_before_gone"}
+LOADS = {"dht_queries"}
 SHORT = {"finish_s": "finish", "copy_s": "copy", "t90_s": "t90", "t50_s": "t50", "first_block_s": "1st block",
          "first_piece_s": "1st piece", "metadata_s_launch": "metadata", "first_block_s_launch": "1st block",
          "first_piece_s_launch": "1st piece", "rare_done_s": "rare done", "rare_before_gone": "rare<gone",
-         "peers_all_done_s": "peers done"}
+         "peers_all_done_s": "peers done", "dht_peers_s_launch": "DHT peers", "dht_queries": "DHT queries"}
 
 
 def metrics(scenario):
@@ -70,7 +75,9 @@ def metrics(scenario):
 def kind(metric):
     if metric in COUNTS:
         return "count"
-    return "start" if metric.startswith(("first_", "metadata_", "handshake")) else "time"
+    if metric in LOADS:
+        return "load"
+    return "start" if metric.startswith(("first_", "metadata_", "handshake", "dht_peers")) else "time"
 
 
 def main_time(r):
@@ -179,7 +186,7 @@ def compare_metric(metric, base, now):
         verdict = "same"
     else:
         verdict = "better" if (diff < 0) == lower_better else "worse"
-    if kind(metric) == "count":
+    if kind(metric) in ("count", "load"):
         return verdict, f"{name} {b:g} -> {n:g}"
     return verdict, f"{name} {b} -> {n} ({diff:+.2f}, band {band})"
 

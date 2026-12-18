@@ -55,6 +55,7 @@ impl Rng {
 pub enum B {
     Int(i64),
     Bytes(Vec<u8>),
+    List(Vec<B>),
     Dict(Vec<(&'static str, B)>),
 }
 
@@ -69,6 +70,11 @@ impl B {
             B::Bytes(b) => {
                 out.extend(format!("{}:", b.len()).bytes());
                 out.extend(b);
+            }
+            B::List(l) => {
+                out.push(b'l');
+                l.iter().for_each(|v| v.encode(out));
+                out.push(b'e');
             }
             B::Dict(d) => {
                 let mut d: Vec<_> = d.iter().collect();
@@ -133,6 +139,13 @@ impl V {
     pub fn get(&self, key: &str) -> Option<&V> {
         match self {
             V::Dict(d) => d.iter().find(|(k, _)| k == key.as_bytes()).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            V::Bytes(b) => Some(b),
             _ => None,
         }
     }
