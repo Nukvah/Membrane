@@ -352,11 +352,11 @@ impl TrackerComms {
         }
     }
 
-    /// Waits `interval`, or less if a re-announce is forced.
-    async fn wait(&self, interval: Duration) {
+    /// Waits `interval`, or less if a re-announce is forced (for every tracker or this one).
+    async fn wait(&self, url: &str, interval: Duration) {
         tokio::select! {
             _ = tokio::time::sleep(interval) => {}
-            _ = self.report.kicked() => {}
+            _ = self.report.kicked_for(url) => {}
         }
     }
 
@@ -414,7 +414,7 @@ impl TrackerComms {
 
             let interval = self.answered(&tracker_url, answer).await?;
             debug!("sleeping for {:?} after calling tracker", interval);
-            self.wait(interval).await;
+            self.wait(tracker_url.as_str(), interval).await;
         }
     }
 
@@ -475,7 +475,7 @@ impl TrackerComms {
         loop {
             if let Some(i) = sleep_interval {
                 trace!(interval=?sleep_interval, "sleeping");
-                self.wait(i).await;
+                self.wait(&report_url, i).await;
             }
 
             // This should retry forever until the addrs are resolved.

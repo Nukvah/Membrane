@@ -87,6 +87,11 @@
         <div class="t"><b>{l.name}<span class="lic">{l.license}</span></b><small>{l.note}</small></div>
       </div>
     {/each}
+    {#if S("licenses-file")}
+      <Row label="All third-party licences" hint="Every library and font that ships with Membrane">
+        <button class="btn" onclick={() => call("SettingsData.open-licenses")}><Icon name="file" size={15} />View licences</button>
+      </Row>
+    {/if}
   </Sec>
 
   <Sec icon="folder" title="Your files" groups={[12]}>

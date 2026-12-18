@@ -318,6 +318,11 @@ impl Torrent {
         self.shared.membrane.tracker_report.reannounce();
     }
 
+    /// Ask one tracker for peers now.
+    pub fn membrane_reannounce_tracker(&self, url: &str) {
+        self.shared.membrane.tracker_report.reannounce_one(url);
+    }
+
     /// Hand peer addresses to a live torrent (a restored torrent has no `initial_peers`).
     pub fn add_peers(&self, addrs: &[SocketAddr]) {
         if let Some(live) = self.live() {

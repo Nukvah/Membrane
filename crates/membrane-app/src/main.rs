@@ -813,6 +813,14 @@ fn wire_detail(ui: &AppWindow) {
             after(Duration::from_millis(400), |app, ui| app.refresh(ui));
         })
     });
+    d.on_announce_tracker(|url| {
+        with_app(move |app, _| {
+            if let Some(id) = app.list.focused().map(|r| r.id) {
+                app.engine().reannounce_tracker(id, &url);
+                after(Duration::from_millis(400), |app, ui| app.refresh(ui));
+            }
+        })
+    });
     d.on_remove_tracker(|url| {
         with_app(move |app, ui| {
             let Some(id) = app.list.focused().map(|r| r.id) else {
@@ -2271,8 +2279,9 @@ fn row_line(r: &TorrentRow) -> String {
     }
 }
 
-/// Row colour (bar, percentage, icon), shared with app.slint `Tone`:
-/// 0 downloading blue, 1 done green, 2 paused grey, 3 queued purple, 4 stalled orange, 5 error.
+/// Row colour (bar, percentage, icon), read by TorrentRow.svelte as `tone`:
+/// 0 downloading blue, 1 seeding green, 2 paused grey, 3 queued purple, 4 stalled orange,
+/// 5 error, 6 completed (finished, not seeding).
 fn row_tone(r: &TorrentRow) -> i32 {
     if r.error.as_deref().is_some_and(|e| !e.is_empty()) {
         return 5;
@@ -3434,6 +3443,9 @@ impl App {
                 .as_ref()
                 .map_or(String::new(), |p| p.display().to_string()),
         );
+        d.set_licenses_file(
+            paths::licenses_file().map_or(String::new(), |p| p.display().to_string()),
+        );
         self.push_remote(ui);
         self.push_skip_note(ui);
         self.push_favorites(ui);
@@ -4255,6 +4267,11 @@ fn wire_settings(ui: &AppWindow) {
                 open::open(dir);
             }
         })
+    });
+    d.on_open_licenses(|| {
+        if let Some(file) = paths::licenses_file() {
+            open::open(&file);
+        }
     });
     d.on_search_edited(|text| with_app(move |app, ui| app.settings_view.search(ui, &text)));
     d.on_fav_default(|i| {
