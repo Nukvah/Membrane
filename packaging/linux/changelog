@@ -1,3 +1,11 @@
+membrane (0.2.1-1) unstable; urgency=medium
+
+  * What's new opens in the app after an update, not on GitHub.
+  * Announce can ask a single tracker from the Trackers page.
+  * About links to the third-party licences.
+
+ -- Membrane contributors <noreply@github.com>  Fri, 18 Dec 2026 14:00:00 +0000
+
 membrane (0.2.0-1) unstable; urgency=medium
 
   * A whole new look: every screen is redrawn.
