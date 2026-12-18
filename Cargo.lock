@@ -4399,6 +4399,7 @@ name = "swarmbench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "librqbit-utp",
  "serde_json",
  "sha1_smol",
  "tokio",

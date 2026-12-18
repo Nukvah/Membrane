@@ -119,6 +119,9 @@ The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. 
   hand the client a magnet link with no tracker: it finds the peers on a made-up DHT of 1000
   nodes (`tools/swarmbench/src/dht.rs`) and has to dial them, as behind CGNAT. They measure
   the time to the first DHT peers and the queries it took.
+  In the `utp-*` scenarios the peers speak only uTP, behind a relay with delay, loss and a
+  queue in front of the line (`tools/swarmbench/src/utp.rs`); `utp-seed` shows how long the
+  client's own uTP packets wait in its line's queue.
 - **`tools/interop`**: real qBittorrent and Transmission in Docker, transferring both ways,
   byte for byte.
 - **`tools/interop/holepunch.py`**: two made-up home routers (Linux NAT) in Docker, a relay on a

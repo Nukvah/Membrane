@@ -13,7 +13,8 @@ said it had it. This script adds the client's peak memory (PSS) and CPU time.
 
 The dht-* scenarios are the exception: the client gets a magnet link with no tracker and DHT on,
 starting from the made-up DHT's nodes only (see swarmbench's dht.rs). Membrane alone runs them for
-now.
+now. So are the utp-* scenarios, where the peers speak only uTP over a network with delay, loss
+and a queue in front of the line (see swarmbench's utp.rs).
 
 Clients:
   membrane      this repo's engine (`interop_peer` example, release build)
@@ -366,6 +367,11 @@ def is_dht(scenario):
     return scenario.startswith("dht-")
 
 
+def is_utp(scenario):
+    """Peers that speak only uTP, behind swarmbench's made-up network (utp.rs)."""
+    return scenario.startswith("utp-")
+
+
 def raise_file_limit():
     """The made-up DHT is a socket per node (1000): more than the usual soft limit of open files."""
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -522,7 +528,7 @@ def gap(value, best):
 def add_gaps(r):
     """The goal is the theoretical best, not the other clients: every result also says how far
     it is from it. Seeding: the first full copy out, and every peer done."""
-    main = r.get("copy_s") if r["scenario"] == "seeder" else r.get("finish_s")
+    main = r.get("copy_s") if r["scenario"] in ("seeder", "utp-seed") else r.get("finish_s")
     r["gap_pct"] = gap(main, r.get("best_possible_s"))
     if r.get("best_peers_done_s"):
         r["gap_all_pct"] = gap(r.get("peers_all_done_s"), r["best_peers_done_s"])
@@ -538,6 +544,9 @@ EXTRA = {
     "startin": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],
     **{s: ["dht_peers_s_launch", "handshake_s", "metadata_s_launch", "first_piece_s_launch", "dht_queries",
            "dht_nodes_asked"] for s in ("dht-cold", "dht-warm", "dht-lossy")},
+    "utp-clean": ["t90_s", "first_piece_s", "utp_down_queue_p95_ms", "utp_lost"],
+    "utp-loss": ["t90_s", "first_piece_s", "utp_down_queue_p95_ms", "utp_lost"],
+    "utp-seed": ["copy_s", "peers_all_done_s", "utp_up_queue_p50_ms", "utp_up_queue_p95_ms", "utp_up_queue_drops"],
     "rough": ["t90_s", "bad_mib", "bad_mib_after_first"],
     "many": ["t50_s", "swarms_done"],
     "seeder": ["copy_s", "client_up_at_copy_mib", "peers_median_done_s", "peers_all_done_s", "gap_all_pct",
@@ -546,7 +555,8 @@ EXTRA = {
 HEAD = {"t90_s": "t90", "rare_done_s": "rare", "rare_before_gone": "rare<gone", "client_up_mib": "upMiB",
         "tft_unchoked_share": "unchoked", "handshake_s": "hshake", "metadata_s_launch": "meta",
         "first_block_s_launch": "1stblk", "dht_peers_s_launch": "dhtpeer", "dht_queries": "queries",
-        "dht_nodes_asked": "asked", "first_piece_s_launch": "1stpc",
+        "dht_nodes_asked": "asked", "utp_down_queue_p95_ms": "q95ms", "utp_lost": "lost",
+        "utp_up_queue_p50_ms": "upq50ms", "utp_up_queue_p95_ms": "upq95ms", "utp_up_queue_drops": "updrops", "first_piece_s_launch": "1stpc",
         "bad_mib": "badMiB", "bad_mib_after_first": "bad>1st", "t50_s": "t50", "copy_s": "copy",
         "client_up_at_copy_mib": "up@copy", "swarms_done": "done", "gap_pct": "gap%", "gap_all_pct": "gapAll%", "peers_median_done_s": "peers50", "peers_all_done_s": "peers100"}
 
@@ -579,8 +589,9 @@ def main():
         for seed in seeds:
             # Clients take turns within a seed, so slow drift of the machine hits all alike.
             for name in a.clients.split(","):
-                if is_dht(scenario) and name != "membrane":
-                    # Only Membrane can be pointed at the made-up DHT's nodes so far.
+                if (is_dht(scenario) or is_utp(scenario)) and name != "membrane":
+                    # Only Membrane can be pointed at the made-up DHT's nodes so far, and the
+                    # others run with uTP off.
                     continue
                 t = time.time()
                 try:

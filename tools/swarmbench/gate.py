@@ -40,7 +40,7 @@ import bench  # noqa: E402
 ROOT = bench.ROOT
 BASELINE = ROOT / "docs/engine/baseline.json"
 SCENARIOS = ("rare,mixed,slowtail,tft,start,startin,rough,many,seeder,real-seeds,real-tft,drops,"
-             "dht-cold,dht-warm,dht-lossy")
+             "dht-cold,dht-warm,dht-lossy,utp-clean,utp-loss,utp-seed")
 # The smallest band, whatever the measured spread, by kind of metric: (percent, seconds).
 FLOORS = {"time": (2.0, 0.3), "start": (10.0, 0.05), "count": (0.0, 0.0), "load": (10.0, 5.0)}
 RAM_SLACK = 1.10
@@ -58,14 +58,17 @@ METRICS = {
     # Finding the peers on the made-up DHT, from the launch, and how many queries it took.
     **{s: ["finish_s", "dht_peers_s_launch", "metadata_s_launch", "first_piece_s_launch", "dht_queries"]
        for s in ("dht-cold", "dht-warm", "dht-lossy")},
+    # uTP: the download, and for seeding how long the client's own packets queued on its line.
+    "utp-seed": ["copy_s", "peers_all_done_s", "utp_up_queue_p95_ms"],
 }
 # Higher is better for these; every other metric is a time, or a load (lower is better too).
 COUNTS = {"rare_before_gone"}
-LOADS = {"dht_queries"}
+LOADS = {"dht_queries", "utp_up_queue_p95_ms"}
 SHORT = {"finish_s": "finish", "copy_s": "copy", "t90_s": "t90", "t50_s": "t50", "first_block_s": "1st block",
          "first_piece_s": "1st piece", "metadata_s_launch": "metadata", "first_block_s_launch": "1st block",
          "first_piece_s_launch": "1st piece", "rare_done_s": "rare done", "rare_before_gone": "rare<gone",
-         "peers_all_done_s": "peers done", "dht_peers_s_launch": "DHT peers", "dht_queries": "DHT queries"}
+         "peers_all_done_s": "peers done", "dht_peers_s_launch": "DHT peers", "dht_queries": "DHT queries",
+         "utp_up_queue_p95_ms": "up queue p95"}
 
 
 def metrics(scenario):
