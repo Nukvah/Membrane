@@ -1,5 +1,6 @@
-<!-- One torrent: name, then on the right what it is doing, its size and percentage; under it
-     a full-width bar, so every bar starts and ends at the same x. Downloading and seeding bars
+<!-- One torrent: Membrane's 32 px icon for its file type (a folder for many files), then the
+     name, on the right what it is doing, its size and percentage; under it a bar from the
+     icon to the right edge, so every bar starts and ends at the same x. Downloading and seeding bars
      shimmer; queued ones are faint stripes drifting right. The value the list is sorted by ends
      the line, in ink with the key's icon, and leaves the place it would show otherwise. -->
 <script lang="ts" module>
@@ -17,12 +18,15 @@
     group: string;
     ratio: string;
     tone: number;
+    folder: boolean;
+    /** The one file's name for single-file torrents; its extension picks the icon. */
+    file: string;
     selected: boolean;
   };
 </script>
 
 <script lang="ts">
-  import { Icon } from "../lib/controls";
+  import { FileIcon, Icon } from "../lib/controls";
   import { SORTS } from "./SortPopover.svelte";
 
   let {
@@ -83,6 +87,8 @@
     onmenu?.(e);
   }}
 >
+  <FileIcon name={t.file || t.name} folder={t.folder} />
+  <div class="body">
   <div class="top">
     <span class="name">{t.name}</span>
     <span class="what">
@@ -100,10 +106,15 @@
     {/if}
   </div>
   {#if t.tone !== 6}<div class="bar"><i style:width="{Math.min(1, t.progress) * 100}%" style:--d={delay}></i></div>{/if}
+  </div>
 </div>
 
 <style>
   .row { padding: 12px 24px 13px; border-bottom: 1px solid var(--line-soft); cursor: default; }
+  /* The file-type icon, 32 px, beside both lines; the name and bar start after it, so every
+     bar still starts at the same x. */
+  .row { display: flex; align-items: center; gap: 14px; }
+  .body { flex: 1; min-width: 0; }
   .row:hover { background: var(--row-hover, var(--surface-soft)); }
   .row.selected { background: var(--row-selected); }
   .row.menu { box-shadow: inset 3px 0 0 var(--accent); }
@@ -128,7 +139,7 @@
   .done .what { color: var(--ink-faint); }
   /* Completed (finished, not seeding): no bar, a green check where the percentage was. The
      row keeps the height of the others, its one line centred. */
-  .complete { padding-top: 19px; padding-bottom: 20px; }
+  .complete { box-sizing: border-box; min-height: 58px; }
   .complete .top { margin-bottom: 0; }
   .pct.check { display: inline-flex; justify-content: flex-end; align-self: center; color: var(--bar-done); }
 

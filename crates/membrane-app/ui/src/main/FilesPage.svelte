@@ -9,7 +9,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { view, call } from "../view.svelte";
-  import { CaptionButtons, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
+  import { CaptionButtons, FileIcon, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
   import Completion from "./Completion.svelte";
   import FileMenu, { type FileMenuInfo } from "./menus/FileMenu.svelte";
 
@@ -184,8 +184,7 @@
             onclick={(e) => { e.stopPropagation(); call("DetailData.file-toggle", i); }}>
             {#if l.checked === 1}<Icon name="check" size={12} weight={2.6} />{:else if l.checked === 2}<Icon name="dash" size={12} weight={2.6} />{/if}
           </button>
-          {#if l["has-icon"] && l.icon}<img class="ficon" src={l.icon} alt="" />
-          {:else}<span class="ficon"><Icon name={l.folder ? "folder" : "file"} size={16} /></span>{/if}
+          <span class="ficon"><FileIcon name={l.name} folder={l.folder} size={18} /></span>
           <span class="text" title={l.name}>{l.name}</span>
         </span>
         <span class="size">{l.size}</span>
