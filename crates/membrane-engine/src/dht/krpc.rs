@@ -4,7 +4,7 @@
 //! us in their tables. Behind CGNAT nobody could reach us anyway, and it spares them lookups
 //! that would time out on us.
 
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
 use crate::bencode::{self, Value};
 use crate::meta::Id20;
@@ -61,6 +61,8 @@ pub struct Response {
     pub nodes: Vec<(Id20, SocketAddr)>,
     pub values: Vec<SocketAddr>,
     pub token: Option<Vec<u8>>,
+    /// Where the node sees us from (BEP 42).
+    pub ip: Option<SocketAddr>,
 }
 
 /// A query another node sent us.
@@ -85,12 +87,46 @@ fn id_of(v: Option<&Value<'_>>) -> Option<Id20> {
         .map(Id20)
 }
 
-fn compact_v4(b: &[u8]) -> Option<SocketAddr> {
-    let b: [u8; 6] = b.try_into().ok()?;
-    let ip = Ipv4Addr::new(b[0], b[1], b[2], b[3]);
-    let port = u16::from_be_bytes([b[4], b[5]]);
-    (port != 0 && !ip.is_unspecified() && !ip.is_broadcast())
-        .then(|| SocketAddr::V4(SocketAddrV4::new(ip, port)))
+/// A compact address: 6 bytes for IPv4, 18 for IPv6.
+fn compact(b: &[u8]) -> Option<SocketAddr> {
+    let (addr, port) = match b.len() {
+        6 => {
+            let ip = Ipv4Addr::new(b[0], b[1], b[2], b[3]);
+            if ip.is_unspecified() || ip.is_broadcast() {
+                return None;
+            }
+            (
+                SocketAddr::V4(SocketAddrV4::new(ip, 0)),
+                u16::from_be_bytes([b[4], b[5]]),
+            )
+        }
+        18 => {
+            let ip = Ipv6Addr::from(<[u8; 16]>::try_from(&b[..16]).ok()?);
+            if ip.is_unspecified() || ip.is_multicast() {
+                return None;
+            }
+            (
+                SocketAddr::V6(SocketAddrV6::new(ip, 0, 0, 0)),
+                u16::from_be_bytes([b[16], b[17]]),
+            )
+        }
+        _ => return None,
+    };
+    (port != 0).then(|| SocketAddr::new(addr.ip(), port))
+}
+
+fn put_compact(out: &mut Vec<u8>, addr: &SocketAddr) {
+    match addr {
+        SocketAddr::V4(a) => out.extend_from_slice(&a.ip().octets()),
+        SocketAddr::V6(a) => out.extend_from_slice(&a.ip().octets()),
+    }
+    out.extend_from_slice(&addr.port().to_be_bytes());
+}
+
+/// `nodes` (26 bytes each) or `nodes6` (38 bytes each).
+fn nodes(b: &[u8], len: usize) -> impl Iterator<Item = (Id20, SocketAddr)> + '_ {
+    b.chunks_exact(len)
+        .filter_map(|c| Some((Id20(c[..20].try_into().ok()?), compact(&c[20..])?)))
 }
 
 pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
@@ -106,20 +142,22 @@ pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
             let Some(id) = id_of(r.get("id")) else {
                 return Some(Message::Error(tid));
             };
-            let nodes = r
-                .bytes_of("nodes")
-                .unwrap_or_default()
-                .chunks_exact(26)
-                .filter_map(|c| Some((Id20(c[..20].try_into().ok()?), compact_v4(&c[20..])?)))
+            let nodes = nodes(r.bytes_of("nodes").unwrap_or_default(), 26)
+                .filter(|(_, a)| a.is_ipv4())
+                .chain(
+                    nodes(r.bytes_of("nodes6").unwrap_or_default(), 38)
+                        .filter(|(_, a)| a.is_ipv6()),
+                )
                 .collect();
             let values = r
                 .get("values")
                 .and_then(Value::list)
                 .unwrap_or_default()
                 .iter()
-                .filter_map(|p| compact_v4(p.bytes()?))
+                .filter_map(|p| compact(p.bytes()?))
                 .collect();
             let token = r.bytes_of("token").map(<[u8]>::to_vec);
+            let ip = v.bytes_of("ip").and_then(compact);
             Some(Message::Response(
                 tid,
                 Response {
@@ -127,6 +165,7 @@ pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
                     nodes,
                     values,
                     token,
+                    ip,
                 },
             ))
         }
@@ -148,19 +187,28 @@ pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
 }
 
 /// Our reply to a query: our id, and for find_node and get_peers the closest nodes we know
-/// (and a token for get_peers).
-pub fn reply(tid: &[u8], me: &Id20, nodes: &[(Id20, SocketAddr)], token: Option<&[u8]>) -> Vec<u8> {
-    let mut compact = Vec::with_capacity(nodes.len() * 26);
-    for (id, addr) in nodes {
-        if let SocketAddr::V4(a) = addr {
-            compact.extend_from_slice(&id.0);
-            compact.extend_from_slice(&a.ip().octets());
-            compact.extend_from_slice(&a.port().to_be_bytes());
-        }
+/// (and a token for get_peers). `to` is where it goes, which the reply names (BEP 42).
+pub fn reply(
+    tid: &[u8],
+    me: &Id20,
+    to: SocketAddr,
+    found: &[(Id20, SocketAddr)],
+    token: Option<&[u8]>,
+) -> Vec<u8> {
+    let (mut n4, mut n6) = (Vec::new(), Vec::new());
+    for (id, addr) in found {
+        let out = if addr.is_ipv4() { &mut n4 } else { &mut n6 };
+        out.extend_from_slice(&id.0);
+        put_compact(out, addr);
     }
+    let mut ip = Vec::with_capacity(18);
+    put_compact(&mut ip, &to);
     let mut r = vec![(&b"id"[..], Value::Bytes(&me.0))];
-    if !nodes.is_empty() {
-        r.push((b"nodes", Value::Bytes(&compact)));
+    if !n4.is_empty() {
+        r.push((b"nodes", Value::Bytes(&n4)));
+    }
+    if !n6.is_empty() {
+        r.push((b"nodes6", Value::Bytes(&n6)));
     }
     if let Some(t) = token {
         r.push((b"token", Value::Bytes(t)));
@@ -168,6 +216,7 @@ pub fn reply(tid: &[u8], me: &Id20, nodes: &[(Id20, SocketAddr)], token: Option<
     bencode::encode(&Value::Dict(vec![
         (b"t", Value::Bytes(tid)),
         (b"y", Value::Bytes(b"r")),
+        (b"ip", Value::Bytes(&ip)),
         (b"r", Value::Dict(r)),
     ]))
 }
@@ -191,13 +240,16 @@ mod tests {
     fn reads_a_get_peers_reply() {
         let me = Id20([1; 20]);
         let node = (Id20([2; 20]), "10.0.0.2:6881".parse().unwrap());
-        let pkt = reply(&7u16.to_be_bytes(), &me, &[node], Some(b"tok"));
+        let node6 = (Id20([5; 20]), "[2001:db8::5]:6881".parse().unwrap());
+        let us = "203.0.113.9:4000".parse().unwrap();
+        let pkt = reply(&7u16.to_be_bytes(), &me, us, &[node, node6], Some(b"tok"));
         let Some(Message::Response(tid, r)) = parse(&pkt) else {
             panic!("not a response")
         };
         assert_eq!(tid, 7);
         assert_eq!(r.id, me);
-        assert_eq!(r.nodes, vec![node]);
+        assert_eq!(r.nodes, vec![node, node6]);
+        assert_eq!(r.ip, Some(us));
         assert_eq!(r.token.as_deref(), Some(&b"tok"[..]));
     }
 
@@ -213,6 +265,15 @@ mod tests {
         assert_eq!(q.info_hash, Some(ih));
         assert_eq!(q.tid, &9u16.to_be_bytes());
         assert!(pkt.windows(7).any(|w| w == b"2:roi1e"));
+    }
+
+    #[test]
+    fn ipv6_values() {
+        let pkt = b"d1:rd2:id20:aaaaaaaaaaaaaaaaaaaa6:valuesl18:\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07\x1a\xe1ee1:t2:\x00\x051:y1:re";
+        let Some(Message::Response(5, r)) = parse(pkt) else {
+            panic!("not a response")
+        };
+        assert_eq!(r.values, vec!["[2001:db8::7]:6881".parse().unwrap()]);
     }
 
     #[test]
