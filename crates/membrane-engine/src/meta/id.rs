@@ -81,18 +81,6 @@ fn base32(s: &[u8]) -> Option<[u8; 20]> {
     Some(out)
 }
 
-impl From<dht::Id20> for Id20 {
-    fn from(v: dht::Id20) -> Self {
-        Self(v.0)
-    }
-}
-
-impl From<Id20> for dht::Id20 {
-    fn from(v: Id20) -> Self {
-        dht::Id20::new(v.0)
-    }
-}
-
 /// As a hex string; reads a hex string or 20 raw bytes.
 impl serde::Serialize for Id20 {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {

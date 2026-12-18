@@ -17,7 +17,7 @@ its `mod.rs`) says what it does in detail; this is the map.
                     session ─────────── store (state folder)
                    /   |    \
      net (listen,    tracker  exchange (metadata, peer exchange)
-     dial, LSD,        |         |          dht (crate)
+     dial, LSD,        |         |          dht
      UPnP) ─────────── torrent ──┴──────────┘
                     /   |    \
                storage pieces picker   choke   traffic   record
@@ -100,8 +100,9 @@ piece map (atomics, no lock).
 
 The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. Left:
 
-- **Crates used as they are**: `librqbit-dht` (the DHT) and `librqbit-utp` (uTP, which also
-  pulls in `librqbit-dualstack-sockets`). Their own versions are the next milestone.
+- **Crates used as they are**: `librqbit-utp` (uTP, which also pulls in
+  `librqbit-dualstack-sockets`). Its own version is the next milestone; the DHT is already
+  Membrane's own (`dht/`, read-only per BEP 43).
 - **Files derived from librqbit** (they say so in their first lines): the tracker announces
   (`tracker/announce.rs`, `http.rs`, `udp.rs`), metadata and peer exchange
   (`exchange/metadata.rs`, `pex.rs`), the connection (`wire/conn.rs`, `read_buf.rs`) and the

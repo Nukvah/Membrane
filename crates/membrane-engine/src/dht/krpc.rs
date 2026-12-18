@@ -1,0 +1,227 @@
+//! KRPC (BEP 5): the DHT's messages, bencoded dictionaries over UDP.
+//!
+//! Queries carry `ro: 1` (BEP 43): we say we are a read-only node, so other nodes don't put
+//! us in their tables. Behind CGNAT nobody could reach us anyway, and it spares them lookups
+//! that would time out on us.
+
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+
+use crate::bencode::{self, Value};
+use crate::meta::Id20;
+
+/// A query we send.
+pub enum Query<'a> {
+    FindNode(&'a Id20),
+    GetPeers(&'a Id20),
+    AnnouncePeer {
+        info_hash: &'a Id20,
+        port: u16,
+        token: &'a [u8],
+    },
+}
+
+pub fn query(tid: u16, me: &Id20, q: &Query<'_>) -> Vec<u8> {
+    let tid = tid.to_be_bytes();
+    let mut a = vec![(&b"id"[..], Value::Bytes(&me.0))];
+    let name: &[u8] = match q {
+        Query::FindNode(t) => {
+            a.push((b"target", Value::Bytes(&t.0)));
+            b"find_node"
+        }
+        Query::GetPeers(ih) => {
+            a.push((b"info_hash", Value::Bytes(&ih.0)));
+            b"get_peers"
+        }
+        Query::AnnouncePeer {
+            info_hash,
+            port,
+            token,
+        } => {
+            a.push((b"info_hash", Value::Bytes(&info_hash.0)));
+            // implied_port: the port the query came from, which is what a NAT shows others.
+            a.push((b"implied_port", Value::Int(1)));
+            a.push((b"port", Value::Int(i64::from(*port))));
+            a.push((b"token", Value::Bytes(token)));
+            b"announce_peer"
+        }
+    };
+    bencode::encode(&Value::Dict(vec![
+        (b"t", Value::Bytes(&tid)),
+        (b"y", Value::Bytes(b"q")),
+        (b"q", Value::Bytes(name)),
+        (b"a", Value::Dict(a)),
+        (b"ro", Value::Int(1)),
+    ]))
+}
+
+/// What a node answered to one of our queries.
+#[derive(Debug, Default)]
+pub struct Response {
+    pub id: Id20,
+    pub nodes: Vec<(Id20, SocketAddr)>,
+    pub values: Vec<SocketAddr>,
+    pub token: Option<Vec<u8>>,
+}
+
+/// A query another node sent us.
+pub struct Incoming<'a> {
+    pub tid: &'a [u8],
+    pub method: &'a [u8],
+    pub target: Option<Id20>,
+    pub info_hash: Option<Id20>,
+    pub token: Option<&'a [u8]>,
+}
+
+pub enum Message<'a> {
+    Response(u16, Response),
+    /// An error reply, or a reply we can't read: the query got an answer all the same.
+    Error(u16),
+    Query(Incoming<'a>),
+}
+
+fn id_of(v: Option<&Value<'_>>) -> Option<Id20> {
+    v.and_then(Value::bytes)
+        .and_then(|b| <[u8; 20]>::try_from(b).ok())
+        .map(Id20)
+}
+
+fn compact_v4(b: &[u8]) -> Option<SocketAddr> {
+    let b: [u8; 6] = b.try_into().ok()?;
+    let ip = Ipv4Addr::new(b[0], b[1], b[2], b[3]);
+    let port = u16::from_be_bytes([b[4], b[5]]);
+    (port != 0 && !ip.is_unspecified() && !ip.is_broadcast())
+        .then(|| SocketAddr::V4(SocketAddrV4::new(ip, port)))
+}
+
+pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
+    let v = bencode::decode(pkt).ok()?;
+    let tid = v.bytes_of("t")?;
+    let tid16 = <[u8; 2]>::try_from(tid).ok().map(u16::from_be_bytes);
+    match v.bytes_of("y")? {
+        b"r" => {
+            let tid = tid16?;
+            let Some(r) = v.get("r") else {
+                return Some(Message::Error(tid));
+            };
+            let Some(id) = id_of(r.get("id")) else {
+                return Some(Message::Error(tid));
+            };
+            let nodes = r
+                .bytes_of("nodes")
+                .unwrap_or_default()
+                .chunks_exact(26)
+                .filter_map(|c| Some((Id20(c[..20].try_into().ok()?), compact_v4(&c[20..])?)))
+                .collect();
+            let values = r
+                .get("values")
+                .and_then(Value::list)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|p| compact_v4(p.bytes()?))
+                .collect();
+            let token = r.bytes_of("token").map(<[u8]>::to_vec);
+            Some(Message::Response(
+                tid,
+                Response {
+                    id,
+                    nodes,
+                    values,
+                    token,
+                },
+            ))
+        }
+        b"e" => Some(Message::Error(tid16?)),
+        b"q" => {
+            let a = v.get("a");
+            // The borrowed parts outlive `v` only through `pkt`: copy the small ones out.
+            let method = v.bytes_of("q")?;
+            Some(Message::Query(Incoming {
+                tid,
+                method,
+                target: id_of(a.and_then(|a| a.get("target"))),
+                info_hash: id_of(a.and_then(|a| a.get("info_hash"))),
+                token: a.and_then(|a| a.bytes_of("token")),
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// Our reply to a query: our id, and for find_node and get_peers the closest nodes we know
+/// (and a token for get_peers).
+pub fn reply(tid: &[u8], me: &Id20, nodes: &[(Id20, SocketAddr)], token: Option<&[u8]>) -> Vec<u8> {
+    let mut compact = Vec::with_capacity(nodes.len() * 26);
+    for (id, addr) in nodes {
+        if let SocketAddr::V4(a) = addr {
+            compact.extend_from_slice(&id.0);
+            compact.extend_from_slice(&a.ip().octets());
+            compact.extend_from_slice(&a.port().to_be_bytes());
+        }
+    }
+    let mut r = vec![(&b"id"[..], Value::Bytes(&me.0))];
+    if !nodes.is_empty() {
+        r.push((b"nodes", Value::Bytes(&compact)));
+    }
+    if let Some(t) = token {
+        r.push((b"token", Value::Bytes(t)));
+    }
+    bencode::encode(&Value::Dict(vec![
+        (b"t", Value::Bytes(tid)),
+        (b"y", Value::Bytes(b"r")),
+        (b"r", Value::Dict(r)),
+    ]))
+}
+
+pub fn error(tid: &[u8], code: i64, text: &str) -> Vec<u8> {
+    bencode::encode(&Value::Dict(vec![
+        (b"t", Value::Bytes(tid)),
+        (b"y", Value::Bytes(b"e")),
+        (
+            b"e",
+            Value::List(vec![Value::Int(code), Value::Bytes(text.as_bytes())]),
+        ),
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_get_peers_reply() {
+        let me = Id20([1; 20]);
+        let node = (Id20([2; 20]), "10.0.0.2:6881".parse().unwrap());
+        let pkt = reply(&7u16.to_be_bytes(), &me, &[node], Some(b"tok"));
+        let Some(Message::Response(tid, r)) = parse(&pkt) else {
+            panic!("not a response")
+        };
+        assert_eq!(tid, 7);
+        assert_eq!(r.id, me);
+        assert_eq!(r.nodes, vec![node]);
+        assert_eq!(r.token.as_deref(), Some(&b"tok"[..]));
+    }
+
+    #[test]
+    fn a_query_reads_back() {
+        let me = Id20([3; 20]);
+        let ih = Id20([4; 20]);
+        let pkt = query(9, &me, &Query::GetPeers(&ih));
+        let Some(Message::Query(q)) = parse(&pkt) else {
+            panic!("not a query")
+        };
+        assert_eq!(q.method, b"get_peers");
+        assert_eq!(q.info_hash, Some(ih));
+        assert_eq!(q.tid, &9u16.to_be_bytes());
+        assert!(pkt.windows(7).any(|w| w == b"2:roi1e"));
+    }
+
+    #[test]
+    fn values_and_bad_addresses() {
+        // A reply with two peers, one of them port 0 (dropped).
+        let pkt = b"d1:rd2:id20:aaaaaaaaaaaaaaaaaaaa6:valuesl6:\x7f\x00\x00\x01\x1a\xe16:\x7f\x00\x00\x02\x00\x00ee1:t2:\x00\x051:y1:re";
+        let Some(Message::Response(5, r)) = parse(pkt) else {
+            panic!("not a response")
+        };
+        assert_eq!(r.values, vec!["127.0.0.1:6881".parse().unwrap()]);
+    }
+}

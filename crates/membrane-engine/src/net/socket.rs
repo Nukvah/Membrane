@@ -129,6 +129,11 @@ impl UdpSocket {
         self.inner.send_to(buf, self.target(addr)).await
     }
 
+    /// Sends now or not at all: a full send buffer drops the datagram, as the network might.
+    pub fn try_send_to(&self, buf: &[u8], addr: SocketAddr) -> io::Result<usize> {
+        self.inner.try_send_to(buf, self.target(addr))
+    }
+
     /// An IPv6 socket reaches an IPv4 address only by its v4-mapped form.
     fn target(&self, addr: SocketAddr) -> SocketAddr {
         match (self.addr, addr) {

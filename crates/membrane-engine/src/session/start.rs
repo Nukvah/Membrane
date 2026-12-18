@@ -8,13 +8,13 @@ use std::{
     },
 };
 
+use crate::dht::{Dht, DhtConfig};
 use crate::net::connect::Connector;
 use crate::net::lsd::{LocalServiceDiscovery, LsdConfig};
 use crate::net::upnp::Proto;
 use crate::tasks::BlockingSpawner;
 use crate::tracker::TrackerContext;
 use anyhow::Context;
-use dht::{DhtBuilder, DhtConfig, PersistentDht, dht_listen_addr};
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use parking_lot::RwLock;
 use tracing::{Instrument, debug_span, error, info, warn};
@@ -56,33 +56,19 @@ impl Session {
                 None
             };
 
-            let dht = if let Some(dht_config) = opts.dht.take() {
-                let dht = if let Some(persistence_config) = dht_config.persistence {
-                    PersistentDht::create(
-                        persistence_config,
-                        dht_config.port,
-                        opts.ipv4_only,
-                        dht_config.bootstrap_addrs,
-                        Some(token.clone()),
-                        None,
-                    )
-                    .await
-                    .context("error initializing persistent DHT")?
-                } else {
-                    let listen_addr = dht_listen_addr(dht_config.port, None, opts.ipv4_only);
-                    DhtBuilder::with_config(DhtConfig {
-                        bootstrap_addrs: dht_config.bootstrap_addrs,
-                        cancellation_token: Some(token.child_token()),
-                        listen_addr: Some(listen_addr),
-                        ..Default::default()
+            let dht = match opts.dht.take() {
+                Some(c) => Some(
+                    Dht::start(DhtConfig {
+                        bootstrap: c.bootstrap_addrs,
+                        port: c.port,
+                        ipv4_only: opts.ipv4_only,
+                        persistence: c.persistence,
+                        cancel: token.child_token(),
                     })
                     .await
-                    .context("error initializing DHT")?
-                };
-
-                Some(dht)
-            } else {
-                None
+                    .context("error starting the DHT")?,
+                ),
+                None => None,
             };
             let peer_opts = opts
                 .connect

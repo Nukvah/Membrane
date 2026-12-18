@@ -119,11 +119,8 @@ impl Session {
             None
         } else {
             self.dht.as_ref().map(|dht| {
-                dht.get_peers(
-                    info_hash.into(),
-                    if announce { self.announce_port } else { None },
-                )
-                .map(stamp(PeerSource::Dht))
+                dht.get_peers(info_hash, if announce { self.announce_port } else { None })
+                    .map(stamp(PeerSource::Dht))
             })
         };
 

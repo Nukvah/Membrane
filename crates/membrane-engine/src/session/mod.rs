@@ -33,6 +33,7 @@ use std::{
     time::Duration,
 };
 
+use crate::dht::{Dht, DhtPersistenceConfig};
 use crate::meta::Id20;
 use crate::net::lsd::LocalServiceDiscovery;
 use crate::net::{ConnectionKind, ConnectionOptions, ListenerOptions, connect::Connector};
@@ -44,7 +45,6 @@ use crate::torrent::{TorrentHandle, TorrentMetadata};
 use crate::tracker::Trackers;
 use crate::traffic::{LimitsConfig, Traffic, TrafficFactory};
 use crate::wire::PeerConnectionOptions;
-use dht::{Dht, DhtPersistenceConfig};
 use parking_lot::RwLock;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::debug;
