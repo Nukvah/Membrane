@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::Context;
-use membrane_engine::net::{ListenerMode, ListenerOptions};
+use membrane_engine::net::{ConnectionOptions, ListenerMode, ListenerOptions};
 use membrane_engine::session::{AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
 use membrane_engine::torrent::Torrent;
 use membrane_engine::torrent::TorrentStatsState;
@@ -47,6 +47,11 @@ pub struct EngineOptions {
     pub worker_threads: usize,
     /// Keep DHT on (needed for magnet links without trackers).
     pub enable_dht: bool,
+    /// DHT nodes to start from instead of the built-in ones (hidden; for the bench's made-up
+    /// DHT). `None`: the built-in bootstrap nodes.
+    pub dht_bootstrap: Option<Vec<String>>,
+    /// Peer connections over uTP only, no TCP either way (hidden; for uTP interop tests).
+    pub utp_only: bool,
     /// Peers to try for every added torrent. Development aid for local swarms.
     pub initial_peers: Vec<SocketAddr>,
     /// Global download cap in bytes per second.
@@ -88,6 +93,8 @@ impl EngineOptions {
             download_dir: download_dir.into(),
             worker_threads: 2,
             enable_dht: true,
+            dht_bootstrap: None,
+            utp_only: false,
             initial_peers: Vec::new(),
             download_limit: None,
             upload_limit: None,
@@ -477,10 +484,18 @@ impl Engine {
                     upload_bps: opts.upload_limit,
                 },
                 listen: Some(ListenerOptions {
-                    mode: ListenerMode::TcpAndUtp,
+                    mode: if opts.utp_only {
+                        ListenerMode::UtpOnly
+                    } else {
+                        ListenerMode::TcpAndUtp
+                    },
                     listen_addr: (std::net::Ipv6Addr::UNSPECIFIED, listen_port).into(),
                     ipv4_only,
                     enable_upnp_port_forwarding: opts.upnp,
+                    ..Default::default()
+                }),
+                connect: opts.utp_only.then(|| ConnectionOptions {
+                    enable_tcp: false,
                     ..Default::default()
                 }),
                 ipv4_only,
@@ -502,6 +517,7 @@ impl Engine {
             so.dht = opts
                 .enable_dht
                 .then(|| membrane_engine::session::DhtSessionConfig {
+                    bootstrap_addrs: opts.dht_bootstrap.clone(),
                     persistence: opts.state_dir.as_ref().map(|d| {
                         membrane_engine::dht::DhtPersistenceConfig {
                             config_filename: Some(d.join("dht.json")),

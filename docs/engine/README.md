@@ -115,7 +115,13 @@ The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. 
   bench records (finish, 90 %, rare pieces, first block and piece, first copy out, memory),
   each with its own noise band, and says "same", "better" or "worse" per scenario; a "worse"
   is re-run once and counts only if it comes back. `test_gate.py` checks those verdicts. The
-  scenarios and the race results are on the wiki's Engine race page.
+  scenarios and the race results are on the wiki's Engine race page. The `dht-*` scenarios
+  hand the client a magnet link with no tracker: it finds the peers on a made-up DHT of 1000
+  nodes (`tools/swarmbench/src/dht.rs`) and has to dial them, as behind CGNAT. They measure
+  the time to the first DHT peers and the queries it took.
+  In the `utp-*` scenarios the peers speak only uTP, behind a relay with delay, loss and a
+  queue in front of the line (`tools/swarmbench/src/utp.rs`); `utp-seed` shows how long the
+  client's own uTP packets wait in its line's queue.
 - **`tools/interop`**: real qBittorrent and Transmission in Docker, transferring both ways,
   byte for byte.
 - **`tools/interop/holepunch.py`**: two made-up home routers (Linux NAT) in Docker, a relay on a

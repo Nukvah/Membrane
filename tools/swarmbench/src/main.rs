@@ -25,14 +25,21 @@
 //! What the swarm sees is the result, whatever the client: when each piece's last block was
 //! sent and when the client said it had the piece (HAVE, sent to the watcher peer at least),
 //! what the client uploaded, and when the peers had what they wanted.
+//! In the `dht-*` scenarios the client gets a magnet link with no tracker and finds the peers on
+//! a made-up DHT (dht.rs); `ready` then also prints `dht=NODES`, the nodes to start from.
+//! In the `utp-*` scenarios the peers speak only uTP, behind a relay that models the line
+//! (utp.rs).
+//!
 //! Writes DIR/result.json and prints `done`. Nothing leaves the machine.
 
 #![recursion_limit = "256"]
 
 mod data;
+mod dht;
 mod fit;
 mod recording;
 mod scenario;
+mod utp;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -45,12 +52,13 @@ use anyhow::{Context, bail};
 use data::Rng;
 use scenario::{Chokes, PeerSpec, Scenario};
 use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 
 const BLOCK: u32 = 16384;
+/// The made-up DHT's nodes listen on this port, each on an address of its own.
+const DHT_PORT: u16 = 6881;
 /// A replayed recording's torrent is cut to this size (real speeds, real time).
 const REPLAY_MIB: u64 = 256;
 /// Receive buffer of a peer's connection when the client's upload is capped (the kernel
@@ -153,6 +161,8 @@ struct Swarm {
     line: Option<Bucket>,
     /// The client's upload line (peers read from it no faster).
     up_line: Option<Bucket>,
+    /// The uTP scenarios' network (its links take the place of `line` and `up_line`).
+    net: Option<Arc<utp::Net>>,
     buckets: Vec<Option<Bucket>>,
     peers: Vec<PeerState>,
     /// How many scenario peers have each piece now.
@@ -479,7 +489,10 @@ async fn dialer(sw: Arc<Swarm>, idx: usize) {
     }
 }
 
-async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> anyhow::Result<()> {
+type Rd = Box<dyn AsyncRead + Unpin + Send>;
+type Wr = Box<dyn AsyncWrite + Unpin + Send>;
+
+async fn serve(sw: Arc<Swarm>, idx: usize, s: TcpStream, outgoing: bool) -> anyhow::Result<()> {
     s.set_nodelay(true)?;
     if sw.sc.peers[idx].drops > 0.0 {
         // Closing then resets the connection (RST) instead of ending it in order. A zero
@@ -487,6 +500,31 @@ async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> 
         #[allow(deprecated)]
         s.set_linger(Some(Duration::ZERO))?;
     }
+    let (rd, wr) = s.into_split();
+    serve_halves(sw, idx, Box::new(rd), Box::new(wr), outgoing).await
+}
+
+/// Takes the client's uTP connections to peer `idx`.
+async fn utp_listener(sw: Arc<Swarm>, idx: usize, sock: Arc<librqbit_utp::UtpSocketUdp>) {
+    loop {
+        let Ok(s) = sock.accept().await else {
+            continue;
+        };
+        let sw = sw.clone();
+        tokio::spawn(async move {
+            let (rd, wr) = s.split();
+            let _ = serve_halves(sw, idx, Box::new(rd), Box::new(wr), false).await;
+        });
+    }
+}
+
+async fn serve_halves(
+    sw: Arc<Swarm>,
+    idx: usize,
+    mut rd: Rd,
+    mut wr: Wr,
+    outgoing: bool,
+) -> anyhow::Result<()> {
     let mut ours = Vec::with_capacity(68);
     ours.push(19);
     ours.extend(b"BitTorrent protocol");
@@ -503,15 +541,15 @@ async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> 
     ours.extend(b"-SB0001-");
     ours.extend(format!("{idx:012}").bytes());
     if outgoing {
-        s.write_all(&ours).await?;
+        wr.write_all(&ours).await?;
     }
     let mut hs = [0u8; 68];
-    tokio::time::timeout(Duration::from_secs(10), s.read_exact(&mut hs)).await??;
+    tokio::time::timeout(Duration::from_secs(10), rd.read_exact(&mut hs)).await??;
     if hs[0] != 19 || &hs[1..20] != b"BitTorrent protocol" || hs[28..48] != sw.info_hash {
         bail!("not our torrent");
     }
     if !outgoing {
-        s.write_all(&ours).await?;
+        wr.write_all(&ours).await?;
     }
     sw.t0.get_or_init(Instant::now);
     if !sw.present(spec) {
@@ -519,7 +557,6 @@ async fn serve(sw: Arc<Swarm>, idx: usize, mut s: TcpStream, outgoing: bool) -> 
     }
     sw.stats.lock().unwrap().connections[idx] += 1;
     let leave_in = sw.leave_in(spec);
-    let (rd, wr) = s.into_split();
     let (tx, rx) = mpsc::unbounded_channel();
     let conn = Arc::new(Conn {
         tx,
@@ -600,7 +637,7 @@ fn hello(sw: &Swarm, idx: usize, conn: &Conn) {
     }
 }
 
-async fn reader(sw: &Swarm, idx: usize, mut rd: OwnedReadHalf, conn: &Conn) -> anyhow::Result<()> {
+async fn reader(sw: &Swarm, idx: usize, mut rd: Rd, conn: &Conn) -> anyhow::Result<()> {
     let spec = &sw.sc.peers[idx];
     let st = &sw.peers[idx];
     let mut body = Vec::new();
@@ -688,7 +725,14 @@ async fn reader(sw: &Swarm, idx: usize, mut rd: OwnedReadHalf, conn: &Conn) -> a
                         piece,
                         begin,
                         len: blen,
-                        due: Instant::now() + spec.rtt + extra,
+                        // On uTP the network's relay holds the round trip.
+                        due: Instant::now()
+                            + if sw.net.is_some() {
+                                Duration::ZERO
+                            } else {
+                                spec.rtt
+                            }
+                            + extra,
                     });
                     drop(g);
                     conn.notify.notify_one();
@@ -786,10 +830,7 @@ fn on_extended(sw: &Swarm, conn: &Conn, b: &[u8]) {
     sw.meta_sent(piece);
 }
 
-async fn writer(
-    mut wr: OwnedWriteHalf,
-    mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
-) -> anyhow::Result<()> {
+async fn writer(mut wr: Wr, mut rx: mpsc::UnboundedReceiver<Vec<u8>>) -> anyhow::Result<()> {
     loop {
         match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await {
             // Empty: reset the connection now, after what was sent before (see `drops`).
@@ -1226,6 +1267,8 @@ async fn run(
             .with_context(|| format!("no scenario {name:?}, see `list`"))?,
     };
     let name = sc.name;
+    // On the DHT the client has to find the peers and dial them: none of them knows it.
+    let dial = dial && sc.dht.is_none() && sc.utp.is_none();
     std::fs::create_dir_all(&dir)?;
     let tl = TcpListener::bind(("127.0.0.1", tracker_port))
         .await
@@ -1292,9 +1335,14 @@ async fn run(
             next_stall: Mutex::new(None),
         })
         .collect();
+    let net = sc
+        .utp
+        .as_ref()
+        .map(|u| Arc::new(utp::Net::new(u, sc.line_cap, sc.up_cap)));
     let sw = Arc::new(Swarm {
-        line: sc.line_cap.map(Bucket::new),
-        up_line: sc.up_cap.map(Bucket::new),
+        line: sc.line_cap.filter(|_| net.is_none()).map(Bucket::new),
+        up_line: sc.up_cap.filter(|_| net.is_none()).map(Bucket::new),
+        net,
         buckets: sc.peers.iter().map(|p| p.rate.map(Bucket::new)).collect(),
         peers,
         counts: Mutex::new(counts),
@@ -1310,6 +1358,17 @@ async fn run(
         stats: Mutex::new(stats),
     });
     for i in 0..sw.sc.peers.len() {
+        if let Some(net) = &sw.net {
+            // uTP only, behind the relay; nothing listens on TCP, so the client's TCP dial
+            // is refused at once.
+            let inner = utp::inner_addr(i, sw.peer_port);
+            let sock = librqbit_utp::UtpSocketUdp::new_udp(inner)
+                .await
+                .with_context(|| format!("uTP peer {inner}"))?;
+            tokio::spawn(utp_listener(sw.clone(), i, sock));
+            utp::relay(net.clone(), i, sw.addr(i), inner, sw.sc.peers[i].rtt, seed).await?;
+            continue;
+        }
         let l = {
             let sock = tokio::net::TcpSocket::new_v4()?;
             sock.set_reuseaddr(true)?;
@@ -1325,17 +1384,43 @@ async fn run(
     }
     tokio::spawn(tracker(sw.clone(), tl));
     tokio::spawn(trader(sw.clone()));
+    let dht = match sw.sc.dht.clone() {
+        Some(spec) => {
+            let d = Arc::new(dht::Dht::build(&spec, seed, info_hash, DHT_PORT));
+            let sw2 = sw.clone();
+            let peers: dht::Peers = Arc::new(move || {
+                (0..sw2.sc.peers.len())
+                    .filter(|&i| sw2.present(&sw2.sc.peers[i]))
+                    .filter_map(|i| dht::compact(sw2.addr(i)))
+                    .collect()
+            });
+            d.start(seed, spec.loss, peers).await?;
+            Some(d)
+        }
+        None => None,
+    };
     let hex: String = info_hash.iter().map(|b| format!("{b:02x}")).collect();
-    let magnet = format!(
-        "magnet:?xt=urn:btih:{hex}&dn={file_name}&tr={}",
-        announce.replace(':', "%3A").replace('/', "%2F")
-    );
+    let magnet = match dht {
+        // No tracker: the DHT is the only way to the peers.
+        Some(_) => format!("magnet:?xt=urn:btih:{hex}&dn={file_name}"),
+        None => format!(
+            "magnet:?xt=urn:btih:{hex}&dn={file_name}&tr={}",
+            announce.replace(':', "%3A").replace('/', "%2F")
+        ),
+    };
     // The client's own upload cap, if the scenario sets one, for the runner to hand over.
     let up_limit = sw
         .sc
         .client_up_limit
         .map_or(String::new(), |l| format!(" up={}", l as u64));
-    println!("ready {} {magnet}{up_limit}", torrent_path.display());
+    // The DHT nodes the client starts from, for the runner to hand over.
+    let dht_nodes = dht
+        .as_ref()
+        .map_or(String::new(), |d| format!(" dht={}", d.bootstrap_list()));
+    println!(
+        "ready {} {magnet}{up_limit}{dht_nodes}",
+        torrent_path.display()
+    );
 
     let started = Instant::now();
     let mut last_print = Instant::now();
@@ -1429,7 +1514,7 @@ async fn run(
     };
     let peers_done: Vec<f64> = wanting.iter().filter_map(|&i| s.peer_done[i]).collect();
     let mib = |b: u64| r2(b as f64 / 1048576.0);
-    let result = json!({
+    let mut result = json!({
         "scenario": sc.name,
         "about": sc.about,
         "seed": seed,
@@ -1492,6 +1577,14 @@ async fn run(
         "piece_last_peer": s.last_peer,
         "piece_senders": s.senders,
     });
+    if let (Some(net), Some(r)) = (&sw.net, result.as_object_mut()) {
+        r.extend(net.result());
+    }
+    if let (Some(d), Some(r)) = (&dht, result.as_object_mut())
+        && let serde_json::Value::Object(more) = d.result()
+    {
+        r.extend(more);
+    }
     std::fs::write(dir.join("result.json"), serde_json::to_vec_pretty(&result)?)?;
     println!("done {reason}");
     Ok(())

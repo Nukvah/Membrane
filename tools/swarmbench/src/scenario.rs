@@ -4,6 +4,8 @@
 use std::time::Duration;
 
 use crate::data::Rng;
+use crate::dht::DhtSpec;
+use crate::utp::UtpSpec;
 
 const KIB: f64 = 1024.0;
 const MIB: f64 = 1024.0 * 1024.0;
@@ -87,6 +89,12 @@ pub struct Scenario {
     pub client_seeds: bool,
     /// The client's own upload cap, a setting (bytes a second): bench.py hands it over.
     pub client_up_limit: Option<f64>,
+    /// Peers come only from a made-up DHT (the client gets a magnet link with no tracker, and
+    /// no peer connects to it: it has to find them and dial out).
+    pub dht: Option<DhtSpec>,
+    /// The peers speak only uTP, over a network with delay, loss and a queue in front of the
+    /// line (utp.rs); the client has to dial them.
+    pub utp: Option<UtpSpec>,
 }
 
 pub const NAMES: &[(&str, &str)] = &[
@@ -137,6 +145,30 @@ pub const NAMES: &[(&str, &str)] = &[
     (
         "drops",
         "64 MiB. 6 seeds that reset the connection right after a block, now and then (a crash, a lost line), and come back; bench.py makes the client's disk slow (20 ms a block). 4 MiB/s line.",
+    ),
+    (
+        "dht-cold",
+        "64 MiB from a magnet link with no tracker: 8 seeds found only on a made-up DHT of 1000 nodes (40 % never answer, 30-400 ms, 2 % loss), starting from one bootstrap node. Nobody can connect to the client. 4 MiB/s line.",
+    ),
+    (
+        "dht-warm",
+        "dht-cold's swarm and DHT, starting from 60 nodes saved from an earlier run (stale ones too).",
+    ),
+    (
+        "dht-lossy",
+        "dht-cold's swarm on a worse DHT: 60 % of nodes never answer, 80-800 ms, 15 % of queries lost.",
+    ),
+    (
+        "utp-clean",
+        "64 MiB. 8 seeds that speak only uTP, 20-300 ms, no loss; the client dials them. 4 MiB/s line with 100 ms of queue.",
+    ),
+    (
+        "utp-loss",
+        "utp-clean's seeds 80-250 ms away, with 2 % of packets lost each way.",
+    ),
+    (
+        "utp-seed",
+        "32 MiB new torrent seeded over uTP: the client dials 12 peers with nothing (20-200 ms), which trade among themselves. 512 KiB/s up with a 1 s queue: does the client's uTP fill it without piling up delay?",
     ),
 ];
 
@@ -211,6 +243,16 @@ fn ensure(rng: &mut Rng, peers: &mut [PeerSpec], which: &[usize], least: usize) 
     }
 }
 
+fn dht(dead: f64, rtt_ms: (f64, f64), loss: f64, bootstrap: usize) -> DhtSpec {
+    DhtSpec {
+        nodes: 1000,
+        dead,
+        rtt_ms,
+        loss,
+        bootstrap,
+    }
+}
+
 pub fn build(name: &str, seed: u64) -> Option<Scenario> {
     let mut rng = Rng::new(
         seed ^ name
@@ -271,6 +313,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "mixed" => {
@@ -310,6 +354,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "slowtail" => {
@@ -342,6 +388,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "fast" => {
@@ -362,6 +410,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "tft" => {
@@ -398,6 +448,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "start" => {
@@ -424,6 +476,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: true,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "rough" => {
@@ -466,6 +520,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "drops" => {
@@ -495,6 +551,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "small" => {
@@ -521,6 +579,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "seeder" => {
@@ -548,6 +608,8 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: true,
                 client_up_limit: None,
+                dht: None,
+                utp: None,
             }
         }
         "real-seeds" => {
@@ -623,6 +685,120 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: Some(600.0 * KIB),
+                dht: None,
+                utp: None,
+            }
+        }
+        "dht-cold" | "dht-warm" | "dht-lossy" => {
+            // The same swarm in all three, so only the DHT differs.
+            let mut rng = Rng::new(seed ^ 0xC01D);
+            let (size, piece_len) = (64 * MIB as u64, 64 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..8)
+                .map(|_| {
+                    PeerSpec::new("seed", n)
+                        .seed()
+                        .rate(rng.log_range(200.0 * KIB, 800.0 * KIB))
+                        .rtt_ms(rng.log_range(20.0, 300.0))
+                })
+                .collect();
+            peers.push(watcher(n));
+            let (idx, nm, dht) = match name {
+                "dht-cold" => (12, "dht-cold", dht(0.4, (30.0, 400.0), 0.02, 1)),
+                "dht-warm" => (13, "dht-warm", dht(0.4, (30.0, 400.0), 0.02, 60)),
+                _ => (14, "dht-lossy", dht(0.6, (80.0, 800.0), 0.15, 1)),
+            };
+            Scenario {
+                name: nm,
+                about: NAMES[idx].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(4.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: None,
+                magnet: true,
+                client_seeds: false,
+                client_up_limit: None,
+                dht: Some(dht),
+                utp: None,
+            }
+        }
+        "utp-clean" | "utp-loss" => {
+            let mut rng = Rng::new(seed ^ 0x07F);
+            let loss = name == "utp-loss";
+            let (size, piece_len) = (64 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..8)
+                .map(|_| {
+                    let rtt = if loss {
+                        rng.range(80.0, 250.0)
+                    } else {
+                        rng.log_range(20.0, 300.0)
+                    };
+                    PeerSpec::new("seed", n)
+                        .seed()
+                        .rate(rng.log_range(300.0 * KIB, 1.2 * MIB))
+                        .rtt_ms(rtt)
+                })
+                .collect();
+            peers.push(watcher(n));
+            let (idx, nm) = if loss {
+                (16, "utp-loss")
+            } else {
+                (15, "utp-clean")
+            };
+            Scenario {
+                name: nm,
+                about: NAMES[idx].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(4.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
+                client_up_limit: None,
+                dht: None,
+                utp: Some(UtpSpec {
+                    loss: if loss { 0.02 } else { 0.0 },
+                    down_queue_ms: 100.0,
+                    up_queue_ms: 100.0,
+                }),
+            }
+        }
+        "utp-seed" => {
+            let (size, piece_len) = (32 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let peers: Vec<PeerSpec> = (0..12)
+                .map(|_| {
+                    let mut p = PeerSpec::new("leecher", n)
+                        .rate(rng.log_range(100.0 * KIB, 400.0 * KIB))
+                        .rtt_ms(rng.log_range(20.0, 200.0));
+                    p.wants = true;
+                    p.trades = true;
+                    p
+                })
+                .collect();
+            Scenario {
+                name: "utp-seed",
+                about: NAMES[17].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: None,
+                peers,
+                timeout: 900.0,
+                up_cap: Some(512.0 * KIB),
+                magnet: false,
+                client_seeds: true,
+                client_up_limit: None,
+                dht: None,
+                utp: Some(UtpSpec {
+                    loss: 0.0,
+                    down_queue_ms: 100.0,
+                    up_queue_ms: 1000.0,
+                }),
             }
         }
         _ => return None,
