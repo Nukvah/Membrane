@@ -10,8 +10,7 @@
   </developer>
   <description>
     <p>
-      Membrane downloads and shares files over BitTorrent and stays small: it is built to use
-      under 40 MB of memory on a desktop.
+      Membrane downloads and shares files over BitTorrent.
     </p>
     <ul>
       <li>Add magnet links and .torrent files, pick files and the save folder</li>
