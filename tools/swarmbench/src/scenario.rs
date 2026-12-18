@@ -148,7 +148,7 @@ pub const NAMES: &[(&str, &str)] = &[
     ),
     (
         "dht-cold",
-        "64 MiB from a magnet link with no tracker: 8 seeds found only on a made-up DHT of 1000 nodes (40 % never answer, 30-400 ms, 2 % loss), starting from one bootstrap node. Nobody can connect to the client. 4 MiB/s line.",
+        "64 MiB from a magnet link with no tracker: 8 seeds found only on a made-up DHT of 1000 nodes fitted to a real line (43 % never answer, 48-305 ms, 5 % loss), starting from one bootstrap node. Nobody can connect to the client. 4 MiB/s line.",
     ),
     (
         "dht-warm",
@@ -704,8 +704,11 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 .collect();
             peers.push(watcher(n));
             let (idx, nm, dht) = match name {
-                "dht-cold" => (12, "dht-cold", dht(0.4, (30.0, 400.0), 0.02, 1)),
-                "dht-warm" => (13, "dht-warm", dht(0.4, (30.0, 400.0), 0.02, 60)),
+                // Fitted by `swarmbench probe` from the owner's line (3 runs, Dec 18): 35-48 %
+                // of nodes never answered, 4-6 % of queries to live ones went unanswered,
+                // round trips 46-52 ms at p10 and 298-318 ms at p90.
+                "dht-cold" => (12, "dht-cold", dht(0.43, (48.0, 305.0), 0.05, 1)),
+                "dht-warm" => (13, "dht-warm", dht(0.43, (48.0, 305.0), 0.05, 60)),
                 _ => (14, "dht-lossy", dht(0.6, (80.0, 800.0), 0.15, 1)),
             };
             Scenario {
