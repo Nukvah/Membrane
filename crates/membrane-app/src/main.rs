@@ -1401,23 +1401,21 @@ impl App {
 
     fn push_list(&mut self, ui: &AppWindow) {
         self.push_sidebar(ui);
-        // List icons are 16 px; asked for at the window's scale so they stay sharp.
-        let px = (16.0 * ui.scale_factor()).ceil() as u32;
-        let mut icons = self.file_icons.borrow_mut();
-        icons.px = px;
+        // The list draws Membrane's own file-type icons (FileIcon.svelte); the file trees'
+        // system icons are 16 px, asked for at the window's scale so they stay sharp.
+        self.file_icons.borrow_mut().px = (16.0 * ui.scale_factor()).ceil() as u32;
         let sort = self.list.sort().key;
         let now = chrono::Local::now();
         let items: Vec<TorrentItem> = self
             .list
             .visible()
             .map(|r| {
-                let mut it = to_item(r, self.list.is_selected(r.id), icons.get(&r.shape, px));
+                let mut it = to_item(r, self.list.is_selected(r.id));
                 it.context = context(r, sort, now);
                 it.group = self.list.group(r).unwrap_or_default();
                 it
             })
             .collect();
-        drop(icons);
         let shown = items.len();
         sync_model(&self.rows_model, items);
         ui.set_torrent_count(shown as i32);
@@ -2298,7 +2296,7 @@ fn row_tone(r: &TorrentRow) -> i32 {
     }
 }
 
-fn to_item(r: &TorrentRow, selected: bool, icon: Option<crate::view::Image>) -> TorrentItem {
+fn to_item(r: &TorrentRow, selected: bool) -> TorrentItem {
     let live = matches!(
         r.status,
         Status::Downloading | Status::Seeding | Status::Stalled
@@ -2342,9 +2340,11 @@ fn to_item(r: &TorrentRow, selected: bool, icon: Option<crate::view::Image>) -> 
         context: String::new(),
         group: String::new(),
         tone: row_tone(r),
-        has_icon: icon.is_some(),
-        icon: icon.unwrap_or_default(),
         folder: r.shape == membrane_core::Shape::Folder,
+        file: match &r.shape {
+            membrane_core::Shape::File(name) => name.as_str().into(),
+            _ => "".into(),
+        },
         ratio: if r.pending {
             "–".into()
         } else {

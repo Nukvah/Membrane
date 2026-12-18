@@ -5,6 +5,7 @@ export { default as CaptionButtons } from "./CaptionButtons.svelte";
 export { default as Check } from "./Check.svelte";
 export { default as CheckLine } from "./CheckLine.svelte";
 export { default as Field } from "./Field.svelte";
+export { default as FileIcon, fileKind, type FileKind } from "./FileIcon.svelte";
 export { default as GroupHead } from "./GroupHead.svelte";
 export { default as GroupNote } from "./GroupNote.svelte";
 export { default as Icon } from "./Icon.svelte";

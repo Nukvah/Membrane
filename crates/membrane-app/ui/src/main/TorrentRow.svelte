@@ -1,5 +1,6 @@
-<!-- One torrent: name, then on the right what it is doing, its size and percentage; under it
-     a full-width bar, so every bar starts and ends at the same x. Downloading and seeding bars
+<!-- One torrent: Membrane's 32 px icon for its file type (a folder for many files), then the
+     name, on the right what it is doing, its size and percentage; under it a bar from the
+     icon to the right edge, so every bar starts and ends at the same x. Downloading and seeding bars
      shimmer; queued ones are faint stripes drifting right. The value the list is sorted by ends
      the line, in ink with the key's icon, and leaves the place it would show otherwise. -->
 <script lang="ts" module>
@@ -17,16 +18,15 @@
     group: string;
     ratio: string;
     tone: number;
-    /** The system's icon for the torrent's one file, or a folder; a data: URL. */
-    icon: string;
-    "has-icon": boolean;
     folder: boolean;
+    /** The one file's name for single-file torrents; its extension picks the icon. */
+    file: string;
     selected: boolean;
   };
 </script>
 
 <script lang="ts">
-  import { Icon } from "../lib/controls";
+  import { FileIcon, Icon } from "../lib/controls";
   import { SORTS } from "./SortPopover.svelte";
 
   let {
@@ -87,8 +87,7 @@
     onmenu?.(e);
   }}
 >
-  {#if t["has-icon"] && t.icon}<img class="ficon" src={t.icon} alt="" />
-  {:else}<span class="ficon"><Icon name={t.folder ? "folder" : "file"} size={16} /></span>{/if}
+  <FileIcon name={t.file || t.name} folder={t.folder} />
   <div class="body">
   <div class="top">
     <span class="name">{t.name}</span>
@@ -111,15 +110,10 @@
 </div>
 
 <style>
-  .row { position: relative; padding: 12px 24px 13px; border-bottom: 1px solid var(--line-soft); cursor: default; }
-  /* MOCK: html[data-ri] picks the variant. small = 16 px before the name, bar full width;
-     big = 32 px spanning both lines, name and bar start after it. */
-  .ficon { display: none; flex: none; place-items: center; color: var(--ink-faint); object-fit: contain; }
-  :global(html[data-ri="small"]) .ficon { display: grid; position: absolute; top: 13px; left: 24px; width: 18px; height: 18px; }
-  :global(html[data-ri="small"]) .top { padding-left: 28px; }
-  :global(html[data-ri="big"]) .row { display: flex; align-items: center; gap: 14px; }
-  :global(html[data-ri="big"]) .ficon { display: grid; width: 32px; height: 32px; }
-  :global(html[data-ri="big"]) .ficon :global(svg) { width: 28px; height: 28px; }
+  .row { padding: 12px 24px 13px; border-bottom: 1px solid var(--line-soft); cursor: default; }
+  /* The file-type icon, 32 px, beside both lines; the name and bar start after it, so every
+     bar still starts at the same x. */
+  .row { display: flex; align-items: center; gap: 14px; }
   .body { flex: 1; min-width: 0; }
   .row:hover { background: var(--row-hover, var(--surface-soft)); }
   .row.selected { background: var(--row-selected); }
@@ -145,10 +139,8 @@
   .done .what { color: var(--ink-faint); }
   /* Completed (finished, not seeding): no bar, a green check where the percentage was. The
      row keeps the height of the others, its one line centred. */
-  .complete { padding-top: 19px; padding-bottom: 20px; }
+  .complete { box-sizing: border-box; min-height: 58px; }
   .complete .top { margin-bottom: 0; }
-  :global(html[data-ri="small"]) .complete .ficon { top: 20px; }
-  :global(html[data-ri="big"]) .complete { box-sizing: border-box; min-height: 57.5px; padding-top: 12px; padding-bottom: 13px; }
   .pct.check { display: inline-flex; justify-content: flex-end; align-self: center; color: var(--bar-done); }
 
   .bar { position: relative; height: 6px; overflow: hidden; border-radius: 3px; background: var(--bar-track); }

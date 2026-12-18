@@ -62,9 +62,10 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   stay across views until cleared, not across restarts. Sidebar counts follow the filters and
   search, blue where there are matches, faded where none; an empty view offers Show in All
   torrents and Clear filters. Favourite folders in the sidebar have filled hearts.
-- **List**: two-line rows. Line one: name, file count ("12 files") when there is more than
+- **List**: two-line rows led by Membrane's own 32 px file-type icon (`FileIcon.svelte`: the
+  one file's type, a folder when there are more), beside both lines. Line one: name, file count ("12 files") when there is more than
   one, then on the right "↓ 8.4 MB/s · 24 min left · 19.1 GB" and the percentage. Line two:
-  a 6 px solid bar across the full width, so all bars start and end at the same x. In the
+  a 6 px solid bar from the icon to the right edge, so all bars start and end at the same x. In the
   default Activity sort, active torrents first (downloading, stuck, queued, paused), then a
   quiet "Finished" label and the seeding and done ones. No column headers.
 - **Bars** are flat colours, no gradients. Downloading bars shimmer: a soft light sweeps along
@@ -84,7 +85,7 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
 - **Files page** replaces the main area, a dense tree under the same glass bars. Top bar: a
   round arrow-only Back pill, "Files" over the torrent's name, the Search files pill. A summary
   line ("11 files · 10.4 GB · 1 skipped · 48% done"), then columns Name, Size, Done, Priority.
-  Rows are 36 px: chevron for folders, checkbox, the system icon for the file type (folders
+  Rows are 36 px: chevron for folders, checkbox, Membrane's icon for the file type (folders
   get the folder icon), name, size, percentage, priority. Progress is a 2 px line along the
   bottom of the row, from the icon to the right edge, in the list bar colours; a skipped file
   has none. Priority is a quiet button with a chevron that opens Max, High, Normal, Skip: Max

@@ -370,9 +370,10 @@ pub struct TorrentItem {
     /// The quiet label the row sits under for this sort; empty for none.
     pub group: SharedString,
     pub tone: i32,
-    pub icon: Image,
-    pub has_icon: bool,
     pub folder: bool,
+    /// The one file's name for single-file torrents (the UI picks its icon by the
+    /// extension); empty otherwise.
+    pub file: SharedString,
     pub selected: bool,
 }
 
