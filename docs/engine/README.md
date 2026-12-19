@@ -131,6 +131,11 @@ The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. 
   In the `utp-*` scenarios the peers speak only uTP, behind a relay with delay, loss and a
   queue in front of the line (`tools/swarmbench/src/utp.rs`); `utp-seed` shows how long the
   client's own uTP packets wait in its line's queue.
+  `seed12` is the private-tracker race behind CGNAT: nobody can connect to the client, so it
+  dials what the tracker hands out (every 30 s), downloads, then seeds until it has uploaded
+  1.2 times what it got, while two rival uploaders serve the same leechers and most leechers
+  arrive late. It measures the time to ratio 1.2 and 1.0, against uploading 1.2 copies at the
+  full upload line.
 - **`tools/interop`**: real qBittorrent and Transmission in Docker, transferring both ways,
   byte for byte.
 - **`tools/interop/holepunch.py`**: two made-up home routers (Linux NAT) in Docker, a relay on a

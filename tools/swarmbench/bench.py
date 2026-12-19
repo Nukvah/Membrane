@@ -528,6 +528,10 @@ def gap(value, best):
 def add_gaps(r):
     """The goal is the theoretical best, not the other clients: every result also says how far
     it is from it. Seeding: the first full copy out, and every peer done."""
+    if r.get("ratio_target"):
+        # Seeding to a ratio: the time to it, against uploading it at the full line.
+        r["gap_pct"] = gap(r.get("ratio_s"), r.get("best_ratio_s"))
+        return
     main = r.get("copy_s") if r["scenario"] in ("seeder", "utp-seed") else r.get("finish_s")
     r["gap_pct"] = gap(main, r.get("best_possible_s"))
     if r.get("best_peers_done_s"):
@@ -549,6 +553,7 @@ EXTRA = {
     "utp-seed": ["copy_s", "peers_all_done_s", "utp_up_queue_p50_ms", "utp_up_queue_p95_ms", "utp_up_queue_drops"],
     "rough": ["t90_s", "bad_mib", "bad_mib_after_first"],
     "many": ["t50_s", "swarms_done"],
+    "seed12": ["ratio_s", "ratio_1_s", "best_ratio_s", "client_up_mib", "client_share_pct"],
     "seeder": ["copy_s", "client_up_at_copy_mib", "peers_median_done_s", "peers_all_done_s", "gap_all_pct",
                "client_up_mib"],
 }
@@ -558,7 +563,8 @@ HEAD = {"t90_s": "t90", "rare_done_s": "rare", "rare_before_gone": "rare<gone", 
         "dht_nodes_asked": "asked", "utp_down_queue_p95_ms": "q95ms", "utp_lost": "lost",
         "utp_up_queue_p50_ms": "upq50ms", "utp_up_queue_p95_ms": "upq95ms", "utp_up_queue_drops": "updrops", "first_piece_s_launch": "1stpc",
         "bad_mib": "badMiB", "bad_mib_after_first": "bad>1st", "t50_s": "t50", "copy_s": "copy",
-        "client_up_at_copy_mib": "up@copy", "swarms_done": "done", "gap_pct": "gap%", "gap_all_pct": "gapAll%", "peers_median_done_s": "peers50", "peers_all_done_s": "peers100"}
+        "client_up_at_copy_mib": "up@copy", "swarms_done": "done", "gap_pct": "gap%", "gap_all_pct": "gapAll%", "peers_median_done_s": "peers50", "peers_all_done_s": "peers100",
+        "ratio_s": "ratio", "ratio_1_s": "ratio1", "best_ratio_s": "bestRatio", "client_share_pct": "share%"}
 
 
 def med(rows, key):
@@ -569,7 +575,7 @@ def med(rows, key):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--clients", default="membrane,qbittorrent,libtorrent,rtorrent,aria2,anacrolix")
-    ap.add_argument("--scenarios", default="rare,mixed,slowtail,tft,start,startin,rough,many,seeder")
+    ap.add_argument("--scenarios", default="rare,mixed,slowtail,tft,start,startin,rough,many,seeder,seed12")
     ap.add_argument("--seeds", default="1,2,3")
     ap.add_argument("--out", type=Path, default=Path("/tmp/swarmbench-out"))
     ap.add_argument("--work", default=None, help="where downloads go (default: system temp)")
