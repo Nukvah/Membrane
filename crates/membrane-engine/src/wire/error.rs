@@ -7,13 +7,13 @@ pub enum Error {
     #[error("error connecting over TCP: {0:#}")]
     TcpConnect(#[source] std::io::Error),
     #[error("error connecting over uTP: {0:#}")]
-    UtpConnect(#[source] librqbit_utp::Error),
+    UtpConnect(#[source] std::io::Error),
     #[error("can't connect, all connection methods disabled")]
     ConnectDisabled,
     #[error("error connecting: TCP={tcp:#} uTP={utp:#}")]
     Connect {
         tcp: std::io::Error,
-        utp: librqbit_utp::Error,
+        utp: std::io::Error,
     },
 
     #[error("wrong info hash")]

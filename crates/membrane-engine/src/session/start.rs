@@ -64,6 +64,11 @@ impl Session {
                         ipv4_only: opts.ipv4_only,
                         persistence: c.persistence,
                         cancel: token.child_token(),
+                        // One port for uTP and the DHT (see `net::utp`).
+                        shared: listen_result
+                            .as_ref()
+                            .and_then(|l| l.utp_socket.as_ref())
+                            .map(|u| u.dht()),
                     })
                     .await
                     .context("error starting the DHT")?,

@@ -2548,7 +2548,6 @@ dependencies = [
  "futures",
  "hex",
  "itertools",
- "librqbit-utp",
  "network-interface",
  "num-bigint",
  "parking_lot",

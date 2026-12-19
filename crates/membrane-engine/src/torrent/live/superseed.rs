@@ -169,14 +169,22 @@ impl SuperSeed {
         let window = peer.window;
         let mut picked = Vec::new();
         while peer.offers.len() < window {
-            // Past its first offer, only pieces offered to nobody else: a wide window must
-            // not hand out the same piece twice while pieces nobody has are left.
+            // Past its first offer, pieces offered to nobody else first: a wide window must
+            // not hand out the same piece twice while pieces nobody has are left. When only
+            // pieces offered elsewhere remain, offer those too, while it still downloads: a
+            // client that runs out of pieces to want hangs up (qBittorrent did, with one
+            // piece to go that sat offered to a peer that wasn't downloading).
             let extra = !peer.offers.is_empty();
-            let pick = (0..n)
-                .map(|i| ((start + i) % n) as u32)
-                .filter(|&q| !has(q) && !peer.given.contains(&q) && !peer.told.contains(&q))
+            let candidates = || {
+                (0..n)
+                    .map(|i| ((start + i) % n) as u32)
+                    .filter(|&q| !has(q) && !peer.given.contains(&q) && !peer.told.contains(&q))
+            };
+            let key = |q: &u32| (self.seen[*q as usize], self.offered_count[*q as usize]);
+            let pick = candidates()
                 .filter(|&q| !extra || self.offered_count[q as usize] == 0)
-                .min_by_key(|&q| (self.seen[q as usize], self.offered_count[q as usize]));
+                .min_by_key(key)
+                .or_else(|| candidates().min_by_key(key));
             let Some(piece) = pick else { break };
             peer.offers.push(Offer {
                 piece,
@@ -386,6 +394,38 @@ mod tests {
             s.on_sent(addr(1), 1 - first, 1, 2, t, |_| false),
             Step::Done
         );
+    }
+
+    #[test]
+    fn a_fast_peer_hears_of_a_piece_an_idle_peer_holds_before_it_runs_out() {
+        let t = Instant::now();
+        let mut s = SuperSeed::new(6);
+        crowd(&mut s, t);
+        // An idle peer holds one offer and never downloads it.
+        let idle = offered(s.on_bitfield(addr(2), std::iter::empty(), &[], t, |_| false))[0];
+        let mut has: HashSet<u32> = HashSet::new();
+        let mut open = offered(s.on_bitfield(addr(1), std::iter::empty(), &[], t, |_| false));
+        let mut now = t;
+        // The fast peer finishes each piece quickly; it must be told of the idle peer's
+        // piece while it still has another offer open, or it may hang up with nothing to want.
+        while !open.is_empty() {
+            // Down to its last open offer, with only the idle peer's piece left beyond it.
+            assert!(
+                open.contains(&idle) || open.len() > 1 || has.len() + open.len() < 5,
+                "about to run out of pieces to want without hearing of {idle}: has {has:?}, open {open:?}"
+            );
+            if open.contains(&idle) {
+                return;
+            }
+            now += Duration::from_millis(100);
+            let p = open.remove(0);
+            has.insert(p);
+            let h = has.clone();
+            if let Step::Offer(_, more) = s.on_have(addr(1), p, false, now, |q| h.contains(&q)) {
+                open.extend(more);
+            }
+        }
+        panic!("{idle} never offered to the fast peer");
     }
 
     #[test]

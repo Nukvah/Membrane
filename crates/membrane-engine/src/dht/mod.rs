@@ -91,6 +91,9 @@ pub struct DhtConfig {
     pub ipv4_only: bool,
     pub persistence: Option<DhtPersistenceConfig>,
     pub cancel: CancellationToken,
+    /// The uTP socket's port, to share instead of binding one (`port` is then unused):
+    /// the socket to send from and the DHT messages that arrive on it.
+    pub shared: Option<(Arc<UdpSocket>, crate::net::utp::DhtPackets)>,
 }
 
 enum Cmd {
@@ -121,13 +124,19 @@ impl Dht {
             Ipv6Addr::UNSPECIFIED.into()
         };
         let bind = |port| UdpSocket::bind(SocketAddr::new(ip, port), true);
-        let sock = match cfg.port.or(saved.port).map(bind) {
-            Some(Ok(s)) => s,
-            // The saved port may be taken by now; an explicit one is an error.
-            Some(Err(e)) if cfg.port.is_some() => {
-                return Err(e).context("error binding the DHT port");
+        let (sock, packets) = match cfg.shared {
+            Some((sock, packets)) => (sock, Some(packets)),
+            None => {
+                let sock = match cfg.port.or(saved.port).map(bind) {
+                    Some(Ok(s)) => s,
+                    // The saved port may be taken by now; an explicit one is an error.
+                    Some(Err(e)) if cfg.port.is_some() => {
+                        return Err(e).context("error binding the DHT port");
+                    }
+                    _ => bind(0).context("error binding the DHT port")?,
+                };
+                (Arc::new(sock), None)
             }
-            _ => bind(0).context("error binding the DHT port")?,
         };
         let port = sock.local_addr().port();
 
@@ -167,6 +176,7 @@ impl Dht {
             public_ips: Arc::clone(&public_ips),
             seen_as: HashMap::new(),
             sock,
+            packets,
             me,
             tables,
             families,
@@ -324,7 +334,9 @@ struct Worker {
     /// What nodes say our address is, and how many said so.
     seen_as: HashMap<IpAddr, usize>,
     public_ips: Arc<parking_lot::Mutex<Vec<IpAddr>>>,
-    sock: UdpSocket,
+    sock: Arc<UdpSocket>,
+    /// With a shared socket, the DHT's messages come from the uTP socket's reader.
+    packets: Option<crate::net::utp::DhtPackets>,
     me: Id20,
     tables: [Table; 2],
     /// 1: IPv4 only; 2: IPv6 too.
@@ -352,10 +364,17 @@ impl Worker {
         let mut buf = vec![0u8; 2048];
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut packets = self.packets.take();
+        let sock = self.sock.clone();
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => break,
-                r = self.sock.recv_from(&mut buf) => match r {
+                r = async { packets.as_mut()?.recv().await }, if packets.is_some() => match r {
+                    Some((p, from)) => self.on_packet(&p, from),
+                    // The uTP socket is gone: the session is ending.
+                    None => break,
+                },
+                r = sock.recv_from(&mut buf), if packets.is_none() => match r {
                     Ok((n, from)) => self.on_packet(&buf[..n], from),
                     // Windows reports an ICMP "port unreachable" from an earlier send here.
                     Err(e) => debug!("DHT recv: {e}"),
@@ -918,6 +937,7 @@ mod tests {
             ipv4_only,
             persistence: None,
             cancel: CancellationToken::new(),
+            shared: None,
         })
         .await
         .unwrap();
@@ -953,6 +973,7 @@ mod tests {
             ipv4_only: true,
             persistence: None,
             cancel: CancellationToken::new(),
+            shared: None,
         })
         .await
         .unwrap();
