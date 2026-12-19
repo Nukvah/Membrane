@@ -43,7 +43,8 @@ async fn tracker() -> (SocketAddr, Arc<Mutex<Vec<u32>>>) {
                     out.extend_from_slice(tid);
                     out.extend_from_slice(&7u64.to_be_bytes());
                 }
-                (1, 98) => {
+                // Anything past 98 bytes is BEP 41 URL data.
+                (1, n) if n >= 98 => {
                     let hash: [u8; 20] = b[16..36].try_into().unwrap();
                     let event = u32::from_be_bytes(b[80..84].try_into().unwrap());
                     seen.lock().unwrap().push(event);
