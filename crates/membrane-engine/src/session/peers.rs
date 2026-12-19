@@ -119,8 +119,25 @@ impl Session {
             None
         } else {
             self.dht.as_ref().map(|dht| {
-                dht.get_peers(info_hash, if announce { self.announce_port } else { None })
-                    .map(stamp(PeerSource::Dht))
+                // Announces say whether we seed (BEP 33), so DHT scrapes count us right.
+                let session = Arc::downgrade(self);
+                let seed: crate::dht::IsSeed = Arc::new(move || {
+                    session.upgrade().is_some_and(|s| {
+                        let stats = crate::tracker::TorrentStatsProvider::get(&PeerRxTorrentInfo {
+                            info_hash,
+                            session: s,
+                        });
+                        stats.torrent_state == crate::tracker::TrackerStatsState::Live
+                            && stats.total_bytes > 0
+                            && stats.is_completed()
+                    })
+                });
+                dht.get_peers(
+                    info_hash,
+                    if announce { self.announce_port } else { None },
+                    Some(seed),
+                )
+                .map(stamp(PeerSource::Dht))
             })
         };
 
