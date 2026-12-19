@@ -58,16 +58,6 @@ impl AsyncReadVectored for tokio::net::tcp::OwnedReadHalf {
     }
 }
 
-impl AsyncReadVectored for librqbit_utp::UtpStreamReadHalf {
-    fn poll_read_vectored(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &mut [IoSliceMut<'_>],
-    ) -> Poll<io::Result<usize>> {
-        librqbit_utp::UtpStreamReadHalf::poll_read_vectored(self, cx, bufs)
-    }
-}
-
 /// `read_vectored(...).await`.
 #[allow(async_fn_in_trait)]
 pub trait AsyncReadVectoredExt {

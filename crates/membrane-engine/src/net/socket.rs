@@ -129,6 +129,12 @@ impl UdpSocket {
         self.inner.send_to(buf, self.target(addr)).await
     }
 
+    /// A datagram if one is waiting, else `WouldBlock`.
+    pub fn try_recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        let (len, addr) = self.inner.try_recv_from(buf)?;
+        Ok((len, plain(addr)))
+    }
+
     /// Sends now or not at all: a full send buffer drops the datagram, as the network might.
     pub fn try_send_to(&self, buf: &[u8], addr: SocketAddr) -> io::Result<usize> {
         self.inner.try_send_to(buf, self.target(addr))

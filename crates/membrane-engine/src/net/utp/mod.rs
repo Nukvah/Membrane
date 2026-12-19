@@ -1,0 +1,559 @@
+//! Membrane's own uTP (BEP 29): connections over one UDP socket, which the DHT shares.
+//!
+//! One task reads the socket. A uTP packet goes to its connection (`conn.rs` holds each
+//! connection's state and congestion control); a DHT message (they start with `d`, which
+//! no uTP packet does) goes to the DHT, if it took its channel with [`UtpSocket::dht`].
+//! Sharing the port means one mapping in the router for both, and for hole punching the
+//! DHT's traffic keeps it open.
+//!
+//! Acks for a burst of packets go out together once the socket has nothing more waiting.
+//! A second task ticks every 20 ms for timeouts, SYN retries and keep-alives.
+
+mod conn;
+mod packet;
+
+use std::collections::{HashMap, HashSet};
+use std::future::poll_fn;
+use std::io::{self, IoSliceMut};
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Weak};
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use tracing::debug;
+
+use self::conn::{Conn, State};
+use self::packet::Kind;
+use super::socket::UdpSocket;
+use crate::wire::io::AsyncReadVectored;
+
+const TICK: Duration = Duration::from_millis(20);
+/// Incoming connections not accepted yet; more SYNs are refused.
+const BACKLOG: usize = 64;
+/// DHT messages waiting for the DHT.
+const DHT_QUEUE: usize = 1024;
+
+pub type DhtPackets = mpsc::Receiver<(Vec<u8>, SocketAddr)>;
+type DhtSender = mpsc::Sender<(Vec<u8>, SocketAddr)>;
+
+type Key = (SocketAddr, u16);
+
+struct Inner {
+    udp: Arc<UdpSocket>,
+    conns: Mutex<HashMap<Key, Arc<Shared>>>,
+    accept_tx: mpsc::Sender<UtpStream>,
+    accept_rx: tokio::sync::Mutex<mpsc::Receiver<UtpStream>>,
+    dht: Mutex<Option<DhtSender>>,
+}
+
+struct Shared {
+    addr: SocketAddr,
+    key: Key,
+    udp: Arc<UdpSocket>,
+    inner: Weak<Inner>,
+    st: Mutex<ConnBox>,
+}
+
+struct ConnBox {
+    conn: Conn,
+    read_waker: Option<Waker>,
+    write_waker: Option<Waker>,
+    connect_waker: Option<Waker>,
+    reader: bool,
+    writer: bool,
+}
+
+impl ConnBox {
+    fn wake(&mut self) {
+        if self.conn.readable()
+            && let Some(w) = self.read_waker.take()
+        {
+            w.wake();
+        }
+        if (self.conn.can_write() || self.conn.error.is_some())
+            && let Some(w) = self.write_waker.take()
+        {
+            w.wake();
+        }
+        if self.conn.state != State::SynSent
+            && let Some(w) = self.connect_waker.take()
+        {
+            w.wake();
+        }
+    }
+}
+
+impl Shared {
+    fn send(&self, out: Vec<Vec<u8>>) {
+        for p in out {
+            if let Err(e) = self.udp.try_send_to(&p, self.addr) {
+                debug!(addr = ?self.addr, "uTP send: {e}");
+            }
+        }
+    }
+
+    /// Runs `f` on the connection, then sends what it queued and wakes who can go on.
+    fn with<R>(&self, f: impl FnOnce(&mut ConnBox, Instant, &mut Vec<Vec<u8>>) -> R) -> R {
+        let mut out = Vec::new();
+        let r = {
+            let mut st = self.st.lock();
+            let r = f(&mut st, Instant::now(), &mut out);
+            st.wake();
+            r
+        };
+        self.send(out);
+        r
+    }
+
+    fn forget(&self) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.conns.lock().remove(&self.key);
+        }
+    }
+}
+
+/// A UDP socket that carries uTP connections (and the DHT's messages).
+#[derive(Clone)]
+pub struct UtpSocket {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for UtpSocket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "UtpSocket({})", self.inner.udp.local_addr())
+    }
+}
+
+impl UtpSocket {
+    /// Binds `addr` (on IPv6, IPv4 too when `dual` is set) until `cancel`.
+    pub fn bind(addr: SocketAddr, dual: bool, cancel: CancellationToken) -> io::Result<Self> {
+        let udp = Arc::new(UdpSocket::bind(addr, dual)?);
+        let (accept_tx, accept_rx) = mpsc::channel(BACKLOG);
+        let inner = Arc::new(Inner {
+            udp,
+            conns: Mutex::default(),
+            accept_tx,
+            accept_rx: tokio::sync::Mutex::new(accept_rx),
+            dht: Mutex::default(),
+        });
+        tokio::spawn(recv_loop(Arc::downgrade(&inner), cancel.clone()));
+        tokio::spawn(tick_loop(Arc::downgrade(&inner), cancel));
+        Ok(Self { inner })
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.inner.udp.local_addr()
+    }
+
+    /// The socket and the DHT messages that arrive on it, for the DHT to share the port.
+    pub fn dht(&self) -> (Arc<UdpSocket>, DhtPackets) {
+        let (tx, rx) = mpsc::channel(DHT_QUEUE);
+        *self.inner.dht.lock() = Some(tx);
+        (self.inner.udp.clone(), rx)
+    }
+
+    pub async fn accept(&self) -> io::Result<UtpStream> {
+        self.inner
+            .accept_rx
+            .lock()
+            .await
+            .recv()
+            .await
+            .ok_or_else(|| io::Error::other("uTP socket closed"))
+    }
+
+    /// Dials `addr`: sends a SYN (again at 1 and 3 s) and waits for the answer.
+    pub async fn connect(&self, addr: SocketAddr) -> io::Result<UtpStream> {
+        let sh = {
+            let mut conns = self.inner.conns.lock();
+            let mut id: u16 = rand::random();
+            while conns.contains_key(&(addr, id)) {
+                id = id.wrapping_add(2);
+            }
+            let mut out = Vec::new();
+            let conn = Conn::outgoing(id, Instant::now(), &mut out);
+            let sh = Arc::new(Shared {
+                addr,
+                key: (addr, id),
+                udp: self.inner.udp.clone(),
+                inner: Arc::downgrade(&self.inner),
+                st: Mutex::new(ConnBox {
+                    conn,
+                    read_waker: None,
+                    write_waker: None,
+                    connect_waker: None,
+                    reader: true,
+                    writer: true,
+                }),
+            });
+            conns.insert((addr, id), sh.clone());
+            sh.send(out);
+            sh
+        };
+        // Dropped before it connects (the TCP dial won, or a timeout): forget it.
+        struct Abandon(Option<Arc<Shared>>);
+        impl Drop for Abandon {
+            fn drop(&mut self) {
+                if let Some(sh) = self.0.take() {
+                    sh.with(|st, _, out| {
+                        if st.conn.state == State::Connected {
+                            // Tell the peer, which already counts us connected.
+                            st.conn.finish(Instant::now(), out);
+                        }
+                        st.conn.state = State::Closed;
+                    });
+                    sh.forget();
+                }
+            }
+        }
+        let mut guard = Abandon(Some(sh.clone()));
+        poll_fn(|cx| {
+            let mut st = sh.st.lock();
+            match st.conn.state {
+                State::Connected => Poll::Ready(Ok(())),
+                State::Closed => Poll::Ready(Err(io::Error::from(
+                    st.conn.error.unwrap_or(io::ErrorKind::ConnectionAborted),
+                ))),
+                State::SynSent => {
+                    st.connect_waker = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await?;
+        guard.0 = None;
+        Ok(UtpStream::new(sh))
+    }
+}
+
+fn handle(inner: &Arc<Inner>, pkt: &[u8], from: SocketAddr, acks: &mut HashSet<Key>) {
+    let Some(p) = packet::parse(pkt) else {
+        if pkt.first() == Some(&b'd')
+            && let Some(tx) = &*inner.dht.lock()
+        {
+            let _ = tx.try_send((pkt.to_vec(), from));
+        }
+        return;
+    };
+    let now = Instant::now();
+    let key = if p.kind == Kind::Syn {
+        (from, p.h.conn_id.wrapping_add(1))
+    } else {
+        (from, p.h.conn_id)
+    };
+    let found = inner.conns.lock().get(&key).cloned();
+    let sh = match found {
+        Some(sh) => sh,
+        None if p.kind == Kind::Syn => {
+            if inner.accept_tx.capacity() == 0 {
+                return;
+            }
+            let mut out = Vec::new();
+            let conn = Conn::incoming(&p, now, &mut out);
+            let sh = Arc::new(Shared {
+                addr: from,
+                key,
+                udp: inner.udp.clone(),
+                inner: Arc::downgrade(inner),
+                st: Mutex::new(ConnBox {
+                    conn,
+                    read_waker: None,
+                    write_waker: None,
+                    connect_waker: None,
+                    reader: true,
+                    writer: true,
+                }),
+            });
+            inner.conns.lock().insert(key, sh.clone());
+            sh.send(out);
+            if inner
+                .accept_tx
+                .try_send(UtpStream::new(sh.clone()))
+                .is_err()
+            {
+                sh.forget();
+            }
+            return;
+        }
+        None => return,
+    };
+    let mut out = Vec::new();
+    {
+        let mut st = sh.st.lock();
+        st.conn.on_packet(&p, now, &mut out);
+        if st.conn.need_ack {
+            acks.insert(key);
+        }
+        st.wake();
+    }
+    sh.send(out);
+}
+
+async fn recv_loop(inner: Weak<Inner>, cancel: CancellationToken) {
+    let mut buf = vec![0u8; 65536];
+    let mut acks = HashSet::new();
+    loop {
+        let Some(i) = inner.upgrade() else { return };
+        let udp = i.udp.clone();
+        drop(i);
+        let r = tokio::select! {
+            _ = cancel.cancelled() => return,
+            r = udp.recv_from(&mut buf) => r,
+        };
+        let Some(inner) = inner.upgrade() else { return };
+        match r {
+            Ok((n, from)) => handle(&inner, &buf[..n], from, &mut acks),
+            // Windows reports an ICMP "port unreachable" from an earlier send here.
+            Err(e) => debug!("uTP recv: {e}"),
+        }
+        // Whatever else already arrived, then one ack per connection for all of it.
+        for _ in 0..32 {
+            match udp.try_recv_from(&mut buf) {
+                Ok((n, from)) => handle(&inner, &buf[..n], from, &mut acks),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => debug!("uTP recv: {e}"),
+            }
+        }
+        for key in acks.drain() {
+            let sh = inner.conns.lock().get(&key).cloned();
+            if let Some(sh) = sh {
+                sh.with(|st, now, out| st.conn.send_ack(now, out));
+            }
+        }
+    }
+}
+
+async fn tick_loop(inner: Weak<Inner>, cancel: CancellationToken) {
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => return,
+            _ = tick.tick() => {}
+        }
+        let Some(inner) = inner.upgrade() else { return };
+        let all: Vec<Arc<Shared>> = inner.conns.lock().values().cloned().collect();
+        for sh in all {
+            let closed = sh.with(|st, now, out| {
+                st.conn.tick(now, out);
+                st.conn.state == State::Closed
+            });
+            if closed {
+                sh.forget();
+            }
+        }
+    }
+}
+
+/// A uTP connection.
+pub struct UtpStream {
+    /// `None` once split.
+    sh: Option<Arc<Shared>>,
+}
+
+impl UtpStream {
+    fn new(sh: Arc<Shared>) -> Self {
+        Self { sh: Some(sh) }
+    }
+
+    pub fn remote_addr(&self) -> SocketAddr {
+        self.sh.as_ref().expect("not split").addr
+    }
+
+    pub fn split(mut self) -> (UtpReadHalf, UtpWriteHalf) {
+        let sh = self.sh.take().expect("not split");
+        (UtpReadHalf { sh: sh.clone() }, UtpWriteHalf { sh })
+    }
+}
+
+impl Drop for UtpStream {
+    fn drop(&mut self) {
+        if let Some(sh) = self.sh.take() {
+            close_reader(&sh);
+            close_writer(&sh);
+        }
+    }
+}
+
+fn close_reader(sh: &Shared) {
+    sh.with(|st, _, _| {
+        st.reader = false;
+        st.conn.stop_reading();
+    });
+}
+
+fn close_writer(sh: &Shared) {
+    // The FIN goes out once the data is; the tick forgets the connection when it's acked.
+    let gone = sh.with(|st, now, out| {
+        st.writer = false;
+        st.conn.finish(now, out);
+        st.conn.state == State::Closed
+    });
+    if gone {
+        sh.forget();
+    }
+}
+
+pub struct UtpReadHalf {
+    sh: Arc<Shared>,
+}
+
+pub struct UtpWriteHalf {
+    sh: Arc<Shared>,
+}
+
+impl Drop for UtpReadHalf {
+    fn drop(&mut self) {
+        close_reader(&self.sh);
+    }
+}
+
+impl Drop for UtpWriteHalf {
+    fn drop(&mut self) {
+        close_writer(&self.sh);
+    }
+}
+
+impl AsyncReadVectored for UtpReadHalf {
+    fn poll_read_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &mut [IoSliceMut<'_>],
+    ) -> Poll<io::Result<usize>> {
+        self.sh.with(|st, now, out| {
+            let n = st.conn.read(bufs);
+            if st.conn.need_ack {
+                st.conn.send_ack(now, out);
+            }
+            if n > 0 || st.conn.eof || bufs.iter().all(|b| b.is_empty()) {
+                return Poll::Ready(Ok(n));
+            }
+            if let Some(e) = st.conn.error {
+                return Poll::Ready(Err(e.into()));
+            }
+            st.read_waker = Some(cx.waker().clone());
+            Poll::Pending
+        })
+    }
+}
+
+impl AsyncRead for UtpReadHalf {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let dst = buf.initialize_unfilled();
+        let mut bufs = [IoSliceMut::new(dst)];
+        match self.poll_read_vectored(cx, &mut bufs) {
+            Poll::Ready(Ok(n)) => {
+                buf.advance(n);
+                Poll::Ready(Ok(()))
+            }
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl AsyncWrite for UtpWriteHalf {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.sh.with(|st, now, out| {
+            if let Some(e) = st.conn.error {
+                return Poll::Ready(Err(e.into()));
+            }
+            if st.conn.state == State::Closed {
+                return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+            }
+            let n = st.conn.write(data, now, out);
+            if n > 0 || data.is_empty() {
+                return Poll::Ready(Ok(n));
+            }
+            st.write_waker = Some(cx.waker().clone());
+            Poll::Pending
+        })
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.sh.with(|st, now, out| st.conn.finish(now, out));
+        Poll::Ready(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn sock() -> UtpSocket {
+        UtpSocket::bind(
+            (Ipv4Addr::LOCALHOST, 0).into(),
+            false,
+            CancellationToken::new(),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_connection_carries_data_both_ways_and_ends() {
+        let (a, b) = (sock(), sock());
+        let to = b.local_addr();
+        let server = tokio::spawn(async move {
+            let s = b.accept().await.unwrap();
+            let (mut r, mut w) = s.split();
+            let mut got = Vec::new();
+            r.read_to_end(&mut got).await.unwrap();
+            w.write_all(&got[..1000]).await.unwrap();
+            w.shutdown().await.unwrap();
+            got
+        });
+        let s = a.connect(to).await.unwrap();
+        let (mut r, mut w) = s.split();
+        let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();
+        w.write_all(&data).await.unwrap();
+        w.shutdown().await.unwrap();
+        let mut back = Vec::new();
+        r.read_to_end(&mut back).await.unwrap();
+        assert_eq!(back, data[..1000]);
+        assert!(server.await.unwrap() == data);
+    }
+
+    #[tokio::test]
+    async fn a_dial_to_nobody_fails() {
+        let a = sock();
+        // A port with nothing behind it.
+        let dead = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let to = dead.local_addr().unwrap();
+        drop(dead);
+        let r = tokio::time::timeout(Duration::from_secs(10), a.connect(to)).await;
+        assert!(matches!(r, Ok(Err(_))));
+    }
+
+    #[tokio::test]
+    async fn dht_messages_go_to_the_dht() {
+        let a = sock();
+        let (_udp, mut rx) = a.dht();
+        let other = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        other.send_to(b"d1:y1:qe", a.local_addr()).unwrap();
+        let (pkt, from) = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pkt, b"d1:y1:qe");
+        assert_eq!(from, other.local_addr().unwrap());
+    }
+}

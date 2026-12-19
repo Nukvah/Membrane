@@ -6,13 +6,13 @@ use std::{
 };
 
 use anyhow::Context;
-use librqbit_utp::{UtpSocketUdp, UtpSocketUdpOpts};
 use tokio::io::AsyncWrite;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use super::connect::ConnectionKind;
 use super::socket::{TcpListener, small_send_queue};
+use super::utp::UtpSocket;
 use crate::wire::io::AsyncReadVectored;
 
 /// Which transports take incoming peers.
@@ -33,10 +33,6 @@ impl ListenerMode {
     }
 }
 
-/// How long a uTP connection may go without a packet from the peer: past the 2 minutes
-/// between keep-alives that BEP 3 allows.
-const UTP_INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(150);
-
 /// Incoming connections still in their handshake, at most, before the listener waits.
 pub const DEFAULT_MAX_PENDING_INCOMING_HANDSHAKE_CHECKS: usize = 256;
 
@@ -46,7 +42,6 @@ pub struct ListenerOptions {
     /// `[::]` listens on IPv6 and IPv4 both; port 0 lets the system pick.
     pub listen_addr: SocketAddr,
     pub enable_upnp_port_forwarding: bool,
-    pub utp_opts: Option<librqbit_utp::SocketOpts>,
     /// The port told to trackers and peers, when it isn't the one listened on (a port
     /// forwarded to another).
     pub announce_port: Option<u16>,
@@ -60,7 +55,6 @@ impl Default for ListenerOptions {
             mode: ListenerMode::TcpOnly,
             listen_addr: (Ipv6Addr::UNSPECIFIED, 0).into(),
             enable_upnp_port_forwarding: false,
-            utp_opts: None,
             announce_port: None,
             ipv4_only: false,
             max_pending_incoming_handshake_checks: DEFAULT_MAX_PENDING_INCOMING_HANDSHAKE_CHECKS,
@@ -71,7 +65,7 @@ impl Default for ListenerOptions {
 /// What [`ListenerOptions::start`] opened.
 pub(crate) struct ListenResult {
     pub tcp_socket: Option<TcpListener>,
-    pub utp_socket: Option<Arc<UtpSocketUdp>>,
+    pub utp_socket: Option<Arc<UtpSocket>>,
     pub enable_upnp_port_forwarding: bool,
     /// The address listened on, with the port the system picked.
     pub addr: SocketAddr,
@@ -85,7 +79,7 @@ impl ListenerOptions {
     /// start; with it, uTP is only logged as missing.
     pub(crate) async fn start(
         self,
-        parent_span: Option<tracing::Id>,
+        _parent_span: Option<tracing::Id>,
         cancel: CancellationToken,
     ) -> anyhow::Result<ListenResult> {
         let mut addr = self.listen_addr;
@@ -104,27 +98,14 @@ impl ListenerOptions {
 
         let mut utp_socket = None;
         if self.mode.utp_enabled() {
-            let mut opts = self.utp_opts.unwrap_or_default();
-            opts.cancellation_token = cancel;
-            opts.parent_span = parent_span;
-            opts.dont_wait_for_lastack = true;
-            // librqbit_utp drops a connection the peer sent nothing on for 10 s. A quiet
-            // connection is normal (both sides choked or done), and peers send keep-alives
-            // only every minute or two: such a uTP connection, a relay for hole punching
-            // among them, was lost after 10 s. Stalls are the wire's read timeout's job.
-            opts.remote_inactivity_timeout
-                .get_or_insert(UTP_INACTIVITY_TIMEOUT);
-            match UtpSocketUdp::new_udp_with_opts(
-                addr,
-                opts,
-                UtpSocketUdpOpts { bind_device: None },
-            )
-            .await
-            {
+            // A quiet uTP connection is normal (both sides choked or done): it stays until
+            // a peer closes it or packets go unanswered. Stalls are the wire's read
+            // timeout's job.
+            match UtpSocket::bind(addr, !self.ipv4_only, cancel) {
                 Ok(sock) => {
-                    addr = sock.bind_addr();
+                    addr = sock.local_addr();
                     info!("Listening on UDP {addr} for incoming uTP peer connections");
-                    utp_socket = Some(sock);
+                    utp_socket = Some(Arc::new(sock));
                 }
                 Err(e) if tcp_socket.is_some() => error!("error listening on UDP {addr}: {e:#}"),
                 Err(e) => return Err(e).context("error starting uTP listener"),
@@ -182,7 +163,7 @@ impl Accept for TcpListener {
     }
 }
 
-impl Accept for Arc<UtpSocketUdp> {
+impl Accept for Arc<UtpSocket> {
     const KIND: ConnectionKind = ConnectionKind::Utp;
 
     async fn accept(
@@ -194,7 +175,7 @@ impl Accept for Arc<UtpSocketUdp> {
             impl AsyncWrite + Unpin + Send + 'static,
         ),
     )> {
-        let stream = UtpSocketUdp::accept(self)
+        let stream = UtpSocket::accept(self)
             .await
             .context("error accepting uTP")?;
         let addr = stream.remote_addr();

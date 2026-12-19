@@ -161,7 +161,8 @@ pub struct Session {
 pub struct DhtSessionConfig {
     /// Bootstrap nodes (host:port or ip:port). Uses built-in defaults if None.
     pub bootstrap_addrs: Option<Vec<String>>,
-    /// The DHT listen port. Priority: this explicit port -> persisted port
+    /// The DHT listen port, when there is no uTP listener to share a port with.
+    /// Priority: this explicit port -> persisted port
     /// (when persistence is enabled) -> random. The bind IP is derived from
     /// `SessionOptions::ipv4_only` (`0.0.0.0` if true, `[::]` otherwise).
     pub port: Option<u16>,

@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use librqbit_utp::UtpSocketUdp;
+use super::utp::UtpSocket;
 use serde::Serialize;
 use tokio::sync::Notify;
 use tracing::debug;
@@ -80,14 +80,14 @@ type Halves = (BoxAsyncReadVectored, BoxAsyncWrite);
 pub(crate) struct Connector {
     tcp: bool,
     /// The listening uTP socket: uTP dials go out from the port peers know.
-    utp: Option<Arc<UtpSocketUdp>>,
+    utp: Option<Arc<UtpSocket>>,
     ipv4_only: bool,
     /// A peer on the internet connected to our TCP port: we are reachable.
     reached: AtomicBool,
 }
 
 impl Connector {
-    pub fn new(tcp: bool, utp: Option<Arc<UtpSocketUdp>>, ipv4_only: bool) -> anyhow::Result<Self> {
+    pub fn new(tcp: bool, utp: Option<Arc<UtpSocket>>, ipv4_only: bool) -> anyhow::Result<Self> {
         anyhow::ensure!(
             tcp || utp.is_some(),
             "no way to connect to peers, enable TCP or uTP"
@@ -171,13 +171,13 @@ impl Connector {
             let stream = sock.connect(addr).await?;
             debug!(?addr, "connected over uTP");
             let (r, w) = stream.split();
-            Ok::<Option<Halves>, librqbit_utp::Error>(Some((Box::new(r), Box::new(w))))
+            Ok::<Option<Halves>, std::io::Error>(Some((Box::new(r), Box::new(w))))
         };
         tokio::pin!(tcp, utp);
 
         // `Some(None)`: that transport is off; `Some(Some(e))`: it failed.
         let mut tcp_end: Option<Option<std::io::Error>> = None;
-        let mut utp_end: Option<Option<librqbit_utp::Error>> = None;
+        let mut utp_end: Option<Option<std::io::Error>> = None;
         loop {
             tokio::select! {
                 r = &mut tcp, if tcp_end.is_none() => match r {
@@ -295,10 +295,10 @@ mod tests {
         assert_eq!(kind, ConnectionKind::Tcp);
     }
 
-    async fn utp_socket() -> Arc<UtpSocketUdp> {
-        let s = UtpSocketUdp::new_udp((Ipv4Addr::LOCALHOST, 0).into())
-            .await
-            .unwrap();
+    async fn utp_socket() -> Arc<UtpSocket> {
+        let s = Arc::new(
+            UtpSocket::bind((Ipv4Addr::LOCALHOST, 0).into(), false, Default::default()).unwrap(),
+        );
         // Whatever reaches it is taken, as the session's uTP listener does.
         let accepting = s.clone();
         tokio::spawn(async move { while accepting.accept().await.is_ok() {} });
@@ -314,7 +314,7 @@ mod tests {
     #[tokio::test]
     async fn both_sides_punch_at_once() {
         let (a, b) = (utp_socket().await, utp_socket().await);
-        let (a_addr, b_addr) = (a.bind_addr(), b.bind_addr());
+        let (a_addr, b_addr) = (a.local_addr(), b.local_addr());
         let ca = Connector::new(false, Some(a), false).unwrap();
         let cb = Connector::new(false, Some(b), false).unwrap();
         let limit = Duration::from_secs(10);
@@ -328,10 +328,7 @@ mod tests {
 
     #[tokio::test]
     async fn utp_goes_first_only_to_the_internet_while_unreached() {
-        let sock = UtpSocketUdp::new_udp((Ipv4Addr::LOCALHOST, 0).into())
-            .await
-            .unwrap();
-        let c = Connector::new(true, Some(sock), false).unwrap();
+        let c = Connector::new(true, Some(utp_socket().await), false).unwrap();
         let internet: SocketAddr = "198.51.100.7:6881".parse().unwrap();
         assert!(c.utp_first(internet));
         assert!(!c.utp_first("192.168.1.9:6881".parse().unwrap()));

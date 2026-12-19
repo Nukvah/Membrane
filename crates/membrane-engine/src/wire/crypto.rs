@@ -77,7 +77,7 @@ impl AsyncReadVectored for DecryptRead {
         vec: &mut [IoSliceMut<'_>],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
-        // The inner reader gets slices of its own: librqbit_utp moves the slices it is given
+        // The inner reader gets slices of its own: a reader may move the slices it is given
         // past the bytes it wrote, and the cipher must then run over those bytes, not the
         // space after them.
         let n = {
@@ -196,7 +196,7 @@ mod tests {
         }
     }
 
-    /// Hands out its bytes a few at a time and, like librqbit_utp, moves the caller's slices
+    /// Hands out its bytes a few at a time and, as a reader may, moves the caller's slices
     /// past what it wrote.
     struct Advancing {
         data: Vec<u8>,

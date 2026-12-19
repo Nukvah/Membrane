@@ -52,7 +52,8 @@ its `mod.rs`) says what it does in detail; this is the map.
 - **`tracker`**: HTTP and UDP announces, each tracker on its own schedule.
 - **`exchange`**: what peers swap besides pieces: a magnet link's metadata (BEP 9) and peer
   lists (BEP 11), with each peer's flags (seed, uTP, hole punching, reachable).
-- **`net`**: dual-stack TCP and UDP sockets, the TCP and uTP listeners, dialling (TCP, then
+- **`net`**: dual-stack TCP and UDP sockets, uTP (`net/utp/`, one UDP port with the DHT),
+  the TCP and uTP listeners, dialling (TCP, then
   uTP; uTP first to internet peers while nobody from the internet has reached our TCP port;
   uTP only, with repeated SYNs, to punch a hole), local service discovery (BEP 14) and UPnP
   port mapping.
@@ -100,9 +101,10 @@ piece map (atomics, no lock).
 
 The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. Left:
 
-- **Crates used as they are**: `librqbit-utp` (uTP, which also pulls in
-  `librqbit-dualstack-sockets`). Its own version is the next milestone; the DHT is already
-  Membrane's own (`dht/`: read-only per BEP 43, IPv4 and IPv6, BEP 42 ids preferred).
+- **No librqbit crates any more.** The DHT (`dht/`: read-only per BEP 43, IPv4 and IPv6,
+  BEP 42 ids preferred) and uTP (`net/utp/`: BEP 29 with LEDBAT, on the one UDP port it
+  shares with the DHT) are Membrane's own. The bench (`tools/swarmbench`) still uses
+  `librqbit-utp` for its made-up peers, as another client's uTP to talk to.
 - **Files derived from librqbit** (they say so in their first lines): the tracker announces
   (`tracker/announce.rs`, `http.rs`, `udp.rs`), metadata and peer exchange
   (`exchange/metadata.rs`, `pex.rs`), the connection (`wire/conn.rs`, `read_buf.rs`) and the
