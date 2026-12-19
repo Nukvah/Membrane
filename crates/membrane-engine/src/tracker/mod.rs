@@ -1,6 +1,6 @@
 //! Tracker announces: HTTP ([`http`]) and UDP ([`udp`]) trackers, each
 //! announced on its own schedule ([`announce`]), and what each one last answered for the
-//! Trackers tab. The session sees them through [`seam`]'s traits.
+//! Trackers tab. Torrents that aren't running get their counts from scrapes. The session sees them through [`seam`]'s traits.
 
 mod announce;
 mod http;
@@ -13,6 +13,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Context;
+use url::Url;
+
+use crate::meta::Id20;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
@@ -57,5 +60,14 @@ impl Trackers for SessionTrackers {
             self.udp.clone(),
             self.public_ips.clone(),
         )
+    }
+
+    fn scrape(
+        &self,
+        url: Url,
+        hashes: Vec<Id20>,
+    ) -> BoxFuture<'static, anyhow::Result<Vec<(Id20, ScrapeCounts)>>> {
+        let (http, udp) = (self.http.clone(), self.udp.clone());
+        Box::pin(async move { announce::scrape(&http, &udp, &url, &hashes).await })
     }
 }

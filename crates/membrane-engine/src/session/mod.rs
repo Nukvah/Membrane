@@ -15,6 +15,7 @@ mod add;
 mod incoming;
 mod peers;
 mod remove;
+mod scrape;
 mod start;
 mod torrents;
 

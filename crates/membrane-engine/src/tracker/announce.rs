@@ -240,6 +240,47 @@ fn udp_host_port(url: &Url) -> anyhow::Result<(url::Host<&str>, u16)> {
     ))
 }
 
+/// Scrapes one tracker (BEP 48 over HTTP, BEP 15 over UDP), in as many requests as it
+/// takes. Torrents it didn't answer for are left out.
+pub(super) async fn scrape(
+    http_client: &reqwest::Client,
+    udp_client: &UdpTrackerClient,
+    url: &Url,
+    hashes: &[Id20],
+) -> anyhow::Result<Vec<(Id20, crate::tracker::ScrapeCounts)>> {
+    let mut out = Vec::new();
+    match url.scheme() {
+        "udp" => {
+            let (host, port) = udp_host_port(url)?;
+            let addr = match udp_tracker_to_socket_addrs(host, port).await? {
+                UdpTrackerResolveResult::One(a) => a,
+                UdpTrackerResolveResult::Two(v4, _) => v4.into(),
+            };
+            for chunk in hashes.chunks(udp::MAX_SCRAPE) {
+                out.extend(udp_client.scrape(addr, chunk).await?);
+            }
+        }
+        "http" | "https" => {
+            let scrape =
+                http::scrape_url(url).context("this tracker's address can't be scraped")?;
+            // Long URLs are refused by some servers: 50 torrents a request.
+            for chunk in hashes.chunks(50) {
+                let query = http::scrape_query(&scrape, chunk);
+                let mut u = scrape.clone();
+                u.set_query(Some(&query));
+                let response = http_client.get(u).send().await?;
+                if !response.status().is_success() {
+                    bail!("tracker responded with {:?}", response.status());
+                }
+                let got = http::parse_scrape(&response.bytes().await?)?;
+                out.extend(got.into_iter().filter(|(h, _)| chunk.contains(h)));
+            }
+        }
+        other => bail!("{other} trackers are not supported"),
+    }
+    Ok(out)
+}
+
 /// Sends "stopped" to the trackers that were started, when the announce stream is dropped.
 struct StopAnnounce {
     comms: Arc<TrackerComms>,

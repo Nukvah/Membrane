@@ -207,6 +207,11 @@ impl Session {
                 lsd,
             });
 
+            session.spawn(debug_span!(parent: session.rs(), "scrape"), "scrape", {
+                let this = session.clone();
+                async move { this.task_scrape().await }
+            });
+
             if let Some(mut listen) = listen_result {
                 let upnp_protos: Vec<_> = [
                     listen.tcp_socket.as_ref().map(|_| Proto::Tcp),
