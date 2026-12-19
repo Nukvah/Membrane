@@ -155,7 +155,10 @@ impl UtpSocket {
         match udp.set_recv_buffer(SOCKET_RECV_BUF) {
             // Linux reports twice what was set, so a full grant reads as more than asked.
             Ok(got) if got < SOCKET_RECV_BUF => {
-                debug!(got, "uTP socket buffer smaller than asked; bursts may drop packets")
+                debug!(
+                    got,
+                    "uTP socket buffer smaller than asked; bursts may drop packets"
+                )
             }
             Ok(_) => {}
             Err(e) => debug!("uTP socket buffer: {e}"),
@@ -715,7 +718,10 @@ mod tests {
         let ra = Arc::new(std::net::UdpSocket::bind(pub_a).unwrap());
         let rb = Arc::new(std::net::UdpSocket::bind(pub_b).unwrap());
         // Whether a's side sent to b's router (so a's router lets b in), and the other way.
-        let (a_out, b_out) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (a_out, b_out) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
         // A packet `inside` sent to `far` router's address: out through `near` router, in
         // through `far` if `far`'s side opened it; delivered from `near`'s address.
         let run = move |far: Arc<std::net::UdpSocket>,

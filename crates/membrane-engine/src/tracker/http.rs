@@ -156,7 +156,13 @@ mod tests {
             key: None,
             trackerid: None,
         };
-        dbg!(request.as_querystring());
+        assert_eq!(
+            request.as_querystring(),
+            "info_hash=%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14\
+             &peer_id=%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14\
+             &event=started&port=6881&uploaded=0&downloaded=0&left=1048576\
+             &compact=1&no_peer_id=0&ip=127.0.0.1"
+        );
     }
 
     #[test]

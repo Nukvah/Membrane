@@ -422,6 +422,11 @@ mod tests {
     fn test_parse_announce() {
         let b = include_bytes!("udp-announce-response.bin");
         let (tid, response) = Response::parse(b, false).unwrap();
-        dbg!(tid, response);
+        assert_eq!(tid, 3851738388);
+        let Response::Announce(r) = response else {
+            panic!("not an announce: {response:?}");
+        };
+        assert_eq!((r.interval, r.leechers, r.seeders), (1652, 257, 3341));
+        assert_eq!(r.addrs.len(), 200);
     }
 }

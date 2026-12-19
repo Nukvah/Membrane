@@ -1,3 +1,13 @@
+membrane (0.3.0-1) unstable; urgency=medium
+
+  * Membrane's own DHT (IPv4 and IPv6) and uTP, in place of librqbit's.
+  * Magnet links without trackers find peers within seconds.
+  * uTP is faster and lighter, and keeps the line responsive (LEDBAT).
+  * Hole punching to peers behind routers works more reliably.
+  * File-type icons in the torrent list, Files page and Add torrent.
+
+ -- Membrane contributors <noreply@github.com>  Sat, 19 Dec 2026 14:00:00 +0000
+
 membrane (0.2.1-1) unstable; urgency=medium
 
   * What's new opens in the app after an update, not on GitHub.
