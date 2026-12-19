@@ -66,6 +66,11 @@ its `mod.rs`) says what it does in detail; this is the map.
 - **`store`**: what is kept between runs in the state folder: `torrents.json`, each torrent's
   `.torrent` file and its finished pieces (`.bitv`). Every write is atomic.
 - **`meta`**, **`bencode`**: info hashes, .torrent files, magnet links, and their encoding.
+- **`webseed`**: web seeds (BEP 19 `url-list`, BEP 17 `httpseeds`, `ws=` in magnets). Each
+  joins the torrent as a peer that has every piece and never chokes, at a made-up address in
+  the discard-only IPv6 block that peer exchange leaves out; dialing it opens an in-memory
+  pipe to a task that speaks the peer protocol on one side and HTTP range requests on the
+  other. Nothing in the download loop knows about HTTP.
 - **`record`**: swarm recording, a hidden mode that writes down how a real swarm behaves
   (anonymised), for fitting bench scenarios.
 
@@ -131,6 +136,8 @@ The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. 
   In the `utp-*` scenarios the peers speak only uTP, behind a relay with delay, loss and a
   queue in front of the line (`tools/swarmbench/src/utp.rs`); `utp-seed` shows how long the
   client's own uTP packets wait in its line's queue.
+  `webseed` has a web mirror (HTTP, served by the swarm) beside a few slow peers, nobody able
+  to connect to the client.
   `seed12` is the private-tracker race behind CGNAT: nobody can connect to the client, so it
   dials what the tracker hands out (every 30 s), downloads, then seeds until it has uploaded
   1.2 times what it got, while two rival uploaders serve the same leechers and most leechers

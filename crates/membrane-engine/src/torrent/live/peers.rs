@@ -351,6 +351,10 @@ impl Peer {
     /// listens.
     fn pex_entry(&self, total_pieces: usize) -> Option<(SocketAddr, u8)> {
         use crate::wire::msg::ext::pex_flags as f;
+        // A web seed's address is made up: nobody else can dial it.
+        if crate::webseed::is_web_seed(self.addr) {
+            return None;
+        }
         let live = self.get_live()?;
         let utp = live.connection_kind == ConnectionKind::Utp;
         let mut flags = 0;

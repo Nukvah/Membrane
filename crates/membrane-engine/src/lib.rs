@@ -34,6 +34,7 @@ pub mod tasks;
 pub mod torrent;
 pub mod tracker;
 pub mod traffic;
+pub mod webseed;
 pub mod wire;
 
 pub mod dht;

@@ -104,6 +104,7 @@ pub fn torrent(
     size: u64,
     piece_len: u32,
     announce: &str,
+    url_list: Option<&str>,
 ) -> (Vec<u8>, Vec<u8>, [u8; 20]) {
     let pieces = size.div_ceil(u64::from(piece_len));
     let mut hashes = Vec::with_capacity(pieces as usize * 20);
@@ -122,7 +123,11 @@ pub fn torrent(
     ]);
     let info_bytes = info.to_vec();
     let hash = sha1_smol::Sha1::from(&info_bytes).digest().bytes();
-    let meta = B::Dict(vec![("announce", B::str(announce)), ("info", info)]);
+    let mut top = vec![("announce", B::str(announce)), ("info", info)];
+    if let Some(u) = url_list {
+        top.push(("url-list", B::str(u)));
+    }
+    let meta = B::Dict(top);
     (meta.to_vec(), info_bytes, hash)
 }
 

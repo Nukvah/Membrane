@@ -227,6 +227,7 @@ impl LiveTorrent {
             format!("[{}]upload", state.shared.id),
             upload::run(state.clone(), upload_rx),
         );
+        state.add_web_seeds();
         Ok(state)
     }
 
@@ -366,6 +367,23 @@ impl LiveTorrent {
             })
             .map_err(|_| Error::TorrentIsNotLive)?;
         Ok(true)
+    }
+
+    /// Dials the torrent's web seeds, unless it has every wanted piece already: each is a
+    /// peer at a made-up address (see `crate::webseed`).
+    pub(crate) fn add_web_seeds(&self) {
+        if self.is_finished() {
+            return;
+        }
+        let n = self
+            .shared
+            .web_seeds
+            .read()
+            .len()
+            .min(crate::webseed::MAX_WEB_SEEDS);
+        for i in 0..n {
+            let _ = self.add_peer_if_not_seen(crate::webseed::addr(i), PeerSource::Other);
+        }
     }
 
     pub async fn wait_until_completed(&self) {

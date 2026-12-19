@@ -94,7 +94,7 @@ pub struct Session {
     listen_addr: Option<SocketAddr>,
     dht: Option<Dht>,
     pub(crate) connector: Arc<Connector>,
-    reqwest_client: reqwest::Client,
+    pub(crate) reqwest_client: reqwest::Client,
     membrane_trackers: Arc<dyn Trackers>,
     disable_trackers: bool,
 

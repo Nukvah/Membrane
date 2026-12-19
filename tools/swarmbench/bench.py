@@ -553,6 +553,7 @@ EXTRA = {
     "utp-seed": ["copy_s", "peers_all_done_s", "utp_up_queue_p50_ms", "utp_up_queue_p95_ms", "utp_up_queue_drops"],
     "rough": ["t90_s", "bad_mib", "bad_mib_after_first"],
     "many": ["t50_s", "swarms_done"],
+    "webseed": ["t90_s", "first_piece_s"],
     "seed12": ["ratio_s", "ratio_1_s", "best_ratio_s", "client_up_mib", "client_share_pct"],
     "seeder": ["copy_s", "client_up_at_copy_mib", "peers_median_done_s", "peers_all_done_s", "gap_all_pct",
                "client_up_mib"],

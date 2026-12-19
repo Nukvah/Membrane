@@ -886,7 +886,9 @@ impl DownloadLoop {
             return;
         };
         while let Some(&addr) = self.dial.front() {
-            if (session.ipv4_only && addr.is_ipv6()) || addr.port() == 0 {
+            // A web seed's made-up IPv6 address is no network address (see `crate::webseed`).
+            let v6 = addr.is_ipv6() && !crate::webseed::is_web_seed(addr);
+            if (session.ipv4_only && v6) || addr.port() == 0 {
                 trace!(?addr, "not dialing");
                 self.dial.pop_front();
                 continue;
