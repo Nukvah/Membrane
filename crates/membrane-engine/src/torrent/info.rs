@@ -74,6 +74,9 @@ pub struct MembraneTorrentInfo {
     pub(crate) changing_files: AtomicBool,
     /// Its metadata was fetched from peers (a magnet link) in this run.
     pub(crate) from_magnet: AtomicBool,
+    /// The DHT's last estimate of its swarm (BEP 33) while it wasn't running, and when it
+    /// was last asked (`None` counts: no node knew it yet).
+    pub dht_scrape: parking_lot::Mutex<Option<(Option<crate::dht::DhtScrape>, std::time::Instant)>>,
 }
 
 impl MembraneTorrentInfo {
@@ -96,6 +99,7 @@ impl MembraneTorrentInfo {
             renamed: Default::default(),
             changing_files: Default::default(),
             from_magnet: Default::default(),
+            dht_scrape: Default::default(),
         }
     }
 

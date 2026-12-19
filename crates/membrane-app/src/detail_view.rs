@@ -628,8 +628,12 @@ impl DetailView {
             .dht_nodes
             .map(|n| format!("{} nodes", thousands(n.min(u32::MAX as usize) as u32)))
             .unwrap_or_default();
+        let mut dht = card("DHT", s.dht, nodes);
+        if let Some((seeds, peers)) = s.dht_scrape {
+            dht.scrape = dht_scrape_line(seeds, peers);
+        }
         let cards = vec![
-            card("DHT", s.dht, nodes),
+            dht,
             card("Peer exchange", s.pex, String::new()),
             card("Local network", s.lsd, String::new()),
         ];
@@ -1091,6 +1095,18 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
         peers: if scraped { String::new() } else { num(t.peers) },
         next,
     }
+}
+
+/// The DHT line's scrape counts (BEP 33), estimates: "~16 seeds · ~60 peers".
+fn dht_scrape_line(seeds: u32, peers: u32) -> String {
+    let n = |n: u32, one: &str, many: &str| {
+        format!("~{} {}", thousands(n), if n == 1 { one } else { many })
+    };
+    format!(
+        "{} · {}",
+        n(seeds, "seed", "seeds"),
+        n(peers, "peer", "peers")
+    )
 }
 
 /// A web seed's row on the Trackers page.
@@ -1833,6 +1849,12 @@ mod tests {
             next_announce: next.map(Duration::from_secs),
             scraped: None,
         }
+    }
+
+    #[test]
+    fn dht_scrape_lines() {
+        assert_eq!(dht_scrape_line(16, 60), "~16 seeds · ~60 peers");
+        assert_eq!(dht_scrape_line(1, 1200), "~1 seed · ~1,200 peers");
     }
 
     #[test]
