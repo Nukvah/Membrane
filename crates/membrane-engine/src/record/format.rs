@@ -39,6 +39,19 @@ pub const PEER_FAST: u8 = 8;
 pub const PEER_EXTENDED: u8 = 16;
 /// It offered the DHT (BEP 5).
 pub const PEER_DHT: u8 = 32;
+/// We reached it by punching a hole (BEP 55).
+pub const PEER_PUNCHED: u8 = 64;
+
+/// Hole punching steps in [`Record::Punch`].
+pub const PUNCH: [&str; 4] = ["asked", "relayed", "connected", "failed"];
+/// We asked a peer to set up a rendezvous with one we couldn't reach.
+pub const PUNCH_ASKED: u8 = 0;
+/// We set one up for two of our peers.
+pub const PUNCH_RELAYED: u8 = 1;
+/// A punch dial connected (`ms`: how long it took).
+pub const PUNCH_CONNECTED: u8 = 2;
+/// A punch dial failed.
+pub const PUNCH_FAILED: u8 = 3;
 
 /// Why a peer left.
 pub const LEFT: [&str; 6] = ["unknown", "them", "us", "timeout", "error", "ban"];
@@ -351,6 +364,11 @@ pub enum Record {
         peers_torrent: u32,
         peers_total: u32,
     },
+    /// A hole punching step ([`PUNCH`]); `ms` for a dial that connected.
+    Punch {
+        what: u8,
+        ms: u32,
+    },
     /// We have every piece we want.
     Finished,
     /// From here on the recording is lean: speeds every 5 s, round trips every 30 s, and
@@ -387,6 +405,7 @@ const K_FINISHED: u8 = 30;
 const K_LEAN: u8 = 31;
 const K_END: u8 = 32;
 const K_PEER_CLIENT: u8 = 33;
+const K_PUNCH: u8 = 34;
 
 /// The longest client name kept, in characters.
 pub const CLIENT_MAX: usize = 40;
@@ -518,6 +537,11 @@ impl Record {
                     put(out, u64::from(*v));
                 }
             }
+            Record::Punch { what, ms } => {
+                out.push(K_PUNCH);
+                out.push(*what);
+                put(out, u64::from(*ms));
+            }
             Record::Finished => out.push(K_FINISHED),
             Record::Lean => out.push(K_LEAN),
             Record::End { why, incoming } => {
@@ -626,6 +650,10 @@ impl Record {
                 up: get32(r)?,
                 peers_torrent: get32(r)?,
                 peers_total: get32(r)?,
+            },
+            K_PUNCH => Record::Punch {
+                what: byte(r)?,
+                ms: get32(r)?,
             },
             K_FINISHED => Record::Finished,
             K_LEAN => Record::Lean,
@@ -876,6 +904,10 @@ mod tests {
                 peer: 1,
                 min_ms: 40,
                 median_ms: 380,
+            },
+            Record::Punch {
+                what: PUNCH_CONNECTED,
+                ms: 505,
             },
             Record::PeerLeft {
                 peer: 1,

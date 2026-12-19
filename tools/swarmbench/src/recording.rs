@@ -224,6 +224,7 @@ fn line(r: &Record, pieces: u32) -> String {
                 (format::PEER_FAST, "fast"),
                 (format::PEER_EXTENDED, "extensions"),
                 (format::PEER_DHT, "dht"),
+                (format::PEER_PUNCHED, "punched"),
             ] {
                 if flags & bit != 0 {
                     what.push(n);
@@ -293,6 +294,10 @@ fn line(r: &Record, pieces: u32) -> String {
         Record::DialFailed { why, count } => {
             format!("{count} dial(s) failed: {}", name(&format::DIAL, *why))
         }
+        Record::Punch { what, ms } => match *what {
+            format::PUNCH_CONNECTED => format!("hole punch connected in {ms} ms"),
+            w => format!("hole punch {}", name(&format::PUNCH, w)),
+        },
         Record::Tracker {
             tracker,
             seeds,
