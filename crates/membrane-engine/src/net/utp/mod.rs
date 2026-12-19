@@ -37,6 +37,10 @@ const TICK: Duration = Duration::from_millis(20);
 const BACKLOG: usize = 64;
 /// DHT messages waiting for the DHT.
 const DHT_QUEUE: usize = 1024;
+/// Datagrams the kernel may hold for us: a fast sender's burst arrives faster than one
+/// task reads, and the 200 KiB default drops packets on localhost and fast links alike.
+/// The memory is only taken while datagrams wait.
+const SOCKET_RECV_BUF: usize = 4 * 1024 * 1024;
 
 pub type DhtPackets = mpsc::Receiver<(Vec<u8>, SocketAddr)>;
 type DhtSender = mpsc::Sender<(Vec<u8>, SocketAddr)>;
@@ -133,6 +137,14 @@ impl UtpSocket {
     /// Binds `addr` (on IPv6, IPv4 too when `dual` is set) until `cancel`.
     pub fn bind(addr: SocketAddr, dual: bool, cancel: CancellationToken) -> io::Result<Self> {
         let udp = Arc::new(UdpSocket::bind(addr, dual)?);
+        match udp.set_recv_buffer(SOCKET_RECV_BUF) {
+            // Linux reports twice what was set, so a full grant reads as more than asked.
+            Ok(got) if got < SOCKET_RECV_BUF => {
+                debug!(got, "uTP socket buffer smaller than asked; bursts may drop packets")
+            }
+            Ok(_) => {}
+            Err(e) => debug!("uTP socket buffer: {e}"),
+        }
         let (accept_tx, accept_rx) = mpsc::channel(BACKLOG);
         let inner = Arc::new(Inner {
             udp,
@@ -246,7 +258,18 @@ fn handle(inner: &Arc<Inner>, pkt: &[u8], from: SocketAddr, acks: &mut HashSet<K
     } else {
         (from, p.h.conn_id)
     };
-    let found = inner.conns.lock().get(&key).cloned();
+    let mut found = inner.conns.lock().get(&key).cloned();
+    if found.is_none() && p.kind == Kind::Reset {
+        // libutp answers a packet it doesn't know with a reset carrying that packet's
+        // connection id, which is our send id: one off from the id we file it under.
+        let id = p.h.conn_id;
+        let conns = inner.conns.lock();
+        found = [id.wrapping_add(1), id.wrapping_sub(1)]
+            .into_iter()
+            .filter_map(|r| conns.get(&(from, r)))
+            .find(|sh| sh.st.lock().conn.send_id == id)
+            .cloned();
+    }
     let sh = match found {
         Some(sh) => sh,
         None if p.kind == Kind::Syn => {

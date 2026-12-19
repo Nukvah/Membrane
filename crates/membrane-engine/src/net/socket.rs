@@ -120,6 +120,14 @@ impl UdpSocket {
         self.addr
     }
 
+    /// Asks the kernel to hold up to `bytes` of datagrams we haven't read yet; it may give
+    /// less (Linux caps it at `net.core.rmem_max`). Returns what it gave.
+    pub fn set_recv_buffer(&self, bytes: usize) -> io::Result<usize> {
+        let sock = socket2::SockRef::from(&self.inner);
+        sock.set_recv_buffer_size(bytes)?;
+        sock.recv_buffer_size()
+    }
+
     pub async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
         let (len, addr) = self.inner.recv_from(buf).await?;
         Ok((len, plain(addr)))

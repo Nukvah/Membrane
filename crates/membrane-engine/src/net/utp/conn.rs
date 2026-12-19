@@ -100,7 +100,7 @@ impl BaseDelay {
 pub struct Conn {
     pub state: State,
     pub recv_id: u16,
-    send_id: u16,
+    pub send_id: u16,
     /// The next sequence number to use.
     seq_nr: u16,
     /// The last packet received in order.
@@ -138,6 +138,8 @@ pub struct Conn {
     pub eof: bool,
     /// Our receive time minus the peer's send time, of the last packet: echoed back.
     reply_micro: u32,
+    /// The window we last told the peer about.
+    adv_wnd: usize,
     pub need_ack: bool,
     /// Our side is done writing: FIN once the data is out.
     want_fin: bool,
@@ -184,6 +186,7 @@ impl Conn {
             fin_at: None,
             eof: false,
             reply_micro: 0,
+            adv_wnd: RECV_BUF,
             need_ack: false,
             want_fin: false,
             fin_sent: false,
@@ -260,6 +263,7 @@ impl Conn {
     }
 
     fn emit(&mut self, kind: Kind, seq: u16, payload: &[u8], now: Instant, out: &mut Vec<Vec<u8>>) {
+        self.adv_wnd = self.recv_window();
         let h = Header {
             conn_id: if kind == Kind::Syn {
                 self.recv_id
@@ -268,7 +272,7 @@ impl Conn {
             },
             ts: ts(now),
             ts_diff: self.reply_micro,
-            wnd: self.recv_window() as u32,
+            wnd: self.adv_wnd as u32,
             seq,
             ack: self.ack_nr,
         };
@@ -342,6 +346,11 @@ impl Conn {
         let next = self.ack_nr.wrapping_add(1);
         let is_fin = p.kind == Kind::Fin;
         if p.h.seq == next {
+            // Past the window we gave: drop it unacked, the peer sends it again. Without
+            // this a peer that ignores our window could fill memory.
+            if p.payload.len() > self.recv_window() && !self.discard {
+                return;
+            }
             self.deliver(p.h.seq, p.payload.to_vec(), is_fin);
             while let Some(d) = self.ooo.remove(&self.ack_nr.wrapping_add(1)) {
                 self.ooo_bytes -= d.len();
@@ -689,7 +698,6 @@ impl Conn {
     }
 
     pub fn read(&mut self, bufs: &mut [IoSliceMut<'_>]) -> usize {
-        let before_wnd = self.recv_window();
         let mut n = 0;
         for b in bufs.iter_mut() {
             let mut at = 0;
@@ -713,8 +721,10 @@ impl Conn {
             }
         }
         self.recv_len -= n;
-        // The window had closed down: tell the peer it's open again.
-        if before_wnd < 4 * MSS && self.recv_window() >= RECV_BUF / 2 {
+        // The peer may be waiting on the small window we last gave it: once a good part of
+        // the buffer has been read since, say so. Reads come in small steps, so this is
+        // measured against what we advertised, not against the window before this read.
+        if self.recv_window() >= self.adv_wnd + RECV_BUF / 8 {
             self.need_ack = true;
         }
         n
@@ -745,6 +755,9 @@ mod tests {
         sent: usize,
         drop_every: usize,
         got: Vec<u8>,
+        /// Bytes the reader takes each step, and nothing before this time.
+        read_chunk: usize,
+        read_from: Instant,
     }
 
     impl Net {
@@ -764,6 +777,8 @@ mod tests {
                 sent: 0,
                 drop_every,
                 got: Vec::new(),
+                read_chunk: 64 * 1024,
+                read_from: now,
             };
             n.put(false, back);
             n
@@ -803,9 +818,14 @@ mod tests {
             let mut out = Vec::new();
             self.b.tick(now, &mut out);
             self.put(false, out);
-            let mut buf = vec![0u8; 64 * 1024];
-            let n = self.b.read(&mut [IoSliceMut::new(&mut buf)]);
-            self.got.extend_from_slice(&buf[..n]);
+            if now >= self.read_from {
+                let mut buf = vec![0u8; self.read_chunk];
+                let n = self.b.read(&mut [IoSliceMut::new(&mut buf)]);
+                self.got.extend_from_slice(&buf[..n]);
+                let mut out = Vec::new();
+                self.b.send_ack(now, &mut out);
+                self.put(false, out);
+            }
         }
 
         /// Sends `data` from a to b; returns the simulated time it took.
@@ -858,6 +878,36 @@ mod tests {
         let d = data(512 * 1024);
         n.transfer(&d);
         assert!(n.got == d);
+    }
+
+    #[test]
+    fn a_full_window_reopens_with_small_reads() {
+        // libutp sends nothing while our window is under a packet: once the reader frees
+        // room, in however small steps, we must say so ourselves.
+        let mut n = Net::new(Duration::from_millis(10), 0);
+        n.read_from = n.now + Duration::from_secs(3600);
+        let d = data(2 * RECV_BUF);
+        let mut at = 0;
+        for _ in 0..3000 {
+            let mut out = Vec::new();
+            at += n.a.write(&d[at..], n.now, &mut out);
+            n.put(true, out);
+            n.step(Duration::from_millis(1));
+        }
+        assert!(n.b.recv_window() < MSS, "window {}", n.b.recv_window());
+        let mut out = Vec::new();
+        n.b.need_ack = true;
+        n.b.send_ack(n.now, &mut out);
+        assert!(!n.b.need_ack);
+        let mut buf = vec![0u8; 16 * 1024];
+        let mut read = 0;
+        while !n.b.need_ack {
+            read += n.b.read(&mut [IoSliceMut::new(&mut buf)]);
+            assert!(read <= RECV_BUF / 4, "no window update after {read} bytes read: wnd {} adv {} len {} ooo {}", n.b.recv_window(), n.b.adv_wnd, n.b.recv_len, n.b.ooo_bytes);
+        }
+        n.b.send_ack(n.now, &mut out);
+        let p = packet::parse(&out[1]).unwrap();
+        assert!(p.h.wnd as usize >= RECV_BUF / 8, "wnd {}", p.h.wnd);
     }
 
     #[test]
