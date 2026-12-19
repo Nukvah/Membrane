@@ -62,11 +62,19 @@ impl SettingsView {
         d.set_sched_days(ModelRc::from(v.sched_days.clone()));
         d.set_hits(ModelRc::from(v.hits.clone()));
         d.set_version(env!("CARGO_PKG_VERSION").into());
+        // As in the approved About page: the engine first, with its major.minor version.
+        let version = env!("CARGO_PKG_VERSION");
+        let engine = format!(
+            "Membrane engine {}",
+            version
+                .rsplit_once('.')
+                .map_or(version, |(major_minor, _)| major_minor)
+        );
         let lines = [
             (
-                "librqbit 9.1",
+                engine.as_str(),
                 "Apache-2.0",
-                "The torrent engine, with Membrane's changes",
+                "The torrent engine, grown out of librqbit",
             ),
             ("Tauri 2", "MIT or Apache-2.0", "The window"),
             ("Svelte 5", "MIT", "The window's interface"),

@@ -365,8 +365,8 @@ impl DetailView {
         let (big, line) = head_text(row, chrono::Local::now());
         d.set_head_progress(row.progress());
         d.set_head_tone(crate::row_tone(row));
-        d.set_head_big(big.into());
-        d.set_head_line(line.into());
+        d.set_head_big(big);
+        d.set_head_line(line);
     }
 
     // ---- Info page ----

@@ -931,7 +931,14 @@ mod tests {
         let mut read = 0;
         while !n.b.need_ack {
             read += n.b.read(&mut [IoSliceMut::new(&mut buf)]);
-            assert!(read <= RECV_BUF / 4, "no window update after {read} bytes read: wnd {} adv {} len {} ooo {}", n.b.recv_window(), n.b.adv_wnd, n.b.recv_len, n.b.ooo_bytes);
+            assert!(
+                read <= RECV_BUF / 4,
+                "no window update after {read} bytes read: wnd {} adv {} len {} ooo {}",
+                n.b.recv_window(),
+                n.b.adv_wnd,
+                n.b.recv_len,
+                n.b.ooo_bytes
+            );
         }
         n.b.send_ack(n.now, &mut out);
         let p = packet::parse(&out[1]).unwrap();

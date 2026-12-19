@@ -1,10 +1,10 @@
 [package]
 name = "membrane-engine"
-version = "0.2.1"
+version = "0.3.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Membrane's own torrent engine (roadmap M7), grown out of librqbit"
+description = "Membrane's own torrent engine, grown out of librqbit"
 
 [dependencies]
 anyhow = "1"
