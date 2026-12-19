@@ -114,12 +114,14 @@ impl Session {
                 .context("error creating peer connector")?,
             );
 
+            let public_ips = Arc::new(crate::tracker::PublicIps::default());
             let membrane_trackers = opts
                 .membrane_trackers
                 .context("no trackers: set SessionOptions::membrane_trackers")?
                 .create(TrackerContext {
                     http: reqwest_client.clone(),
                     cancel: token.clone(),
+                    public_ips: public_ips.clone(),
                 })
                 .await
                 .context("error starting trackers")?;
@@ -197,12 +199,17 @@ impl Session {
                 membrane_incoming_public: AtomicU64::new(0),
                 membrane_fetching: Default::default(),
                 membrane_restoring: Default::default(),
-                membrane_my_public_ips: Default::default(),
+                membrane_my_public_ips: public_ips,
                 membrane_checker: opts
                     .membrane_checker
                     .context("no checker: set SessionOptions::membrane_checker")?,
 
                 lsd,
+            });
+
+            session.spawn(debug_span!(parent: session.rs(), "scrape"), "scrape", {
+                let this = session.clone();
+                async move { this.task_scrape().await }
             });
 
             if let Some(mut listen) = listen_result {

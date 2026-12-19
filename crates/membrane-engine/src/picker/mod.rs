@@ -84,6 +84,10 @@ impl PieceAvailability for Availability {
     fn add_one(&self, piece: u32) {
         self.change(piece as usize, true);
     }
+
+    fn remove_one(&self, piece: u32) {
+        self.change(piece as usize, false);
+    }
 }
 
 #[derive(Debug)]

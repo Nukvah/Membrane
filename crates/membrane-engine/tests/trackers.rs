@@ -57,7 +57,8 @@ struct Announce {
 }
 
 /// An HTTP tracker on localhost. Sends each announce's query string to `tx`; answers with
-/// `status`, and on 200 with 7 seeders, 3 leechers and [`PEER`].
+/// `status`, and on 200 with 7 seeders, 3 leechers and [`PEER`]. Its scrape (at "/scrape")
+/// counts 7 seeders, 42 downloads and 3 leechers for [`INFO_HASH`].
 async fn http_tracker(status: u16) -> (SocketAddr, mpsc::UnboundedReceiver<String>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -79,10 +80,18 @@ async fn http_tracker(status: u16) -> (SocketAddr, mpsc::UnboundedReceiver<Strin
                 let head = String::from_utf8_lossy(&buf).to_string();
                 let path = head.split(' ').nth(1).unwrap().to_owned();
                 let _ = tx.send(path.split_once('?').map(|q| q.1).unwrap_or("").to_owned());
-                let mut body = b"d8:completei7e10:incompletei3e8:intervali1800e5:peers6:".to_vec();
-                body.extend_from_slice(&PEER.0);
-                body.extend_from_slice(&PEER.1.to_be_bytes());
-                body.push(b'e');
+                let body = if path.starts_with("/scrape") {
+                    let mut b = b"d5:filesd20:".to_vec();
+                    b.extend_from_slice(&INFO_HASH);
+                    b.extend_from_slice(b"d8:completei7e10:downloadedi42e10:incompletei3eeee");
+                    b
+                } else {
+                    let mut b = b"d8:completei7e10:incompletei3e8:intervali1800e5:peers6:".to_vec();
+                    b.extend_from_slice(&PEER.0);
+                    b.extend_from_slice(&PEER.1.to_be_bytes());
+                    b.push(b'e');
+                    b
+                };
                 let reason = if status == 200 { "OK" } else { "Oops" };
                 let head = format!(
                     "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -119,8 +128,9 @@ fn http_announce(q: &str) -> Announce {
     }
 }
 
-/// A UDP tracker on localhost (BEP 15). Sends each announce to `tx` and answers with 7
-/// seeders, 3 leechers and [`PEER`].
+/// A UDP tracker on localhost (BEP 15), at "/announce". Sends each announce to `tx` and answers with 7
+/// seeders, 3 leechers and [`PEER`]. A scrape counts 7 seeders, 42 downloads and 3
+/// leechers for each torrent asked.
 async fn udp_tracker() -> (SocketAddr, mpsc::UnboundedReceiver<Announce>) {
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let addr = sock.local_addr().unwrap();
@@ -139,7 +149,9 @@ async fn udp_tracker() -> (SocketAddr, mpsc::UnboundedReceiver<Announce>) {
                 out.extend_from_slice(&0u32.to_be_bytes());
                 out.extend_from_slice(&tid.to_be_bytes());
                 out.extend_from_slice(&CONN_ID.to_be_bytes());
-            } else if n == 98 && u64_at(0) == CONN_ID && u32_at(8) == 1 {
+            } else if n >= 98 && u64_at(0) == CONN_ID && u32_at(8) == 1 {
+                // The URL's path as URL data (BEP 41).
+                assert_eq!(&b[98..], b"\x02\x09/announce\x00");
                 assert_eq!(&b[16..36], &INFO_HASH);
                 assert_eq!(&b[36..56], &PEER_ID);
                 let _ = tx.send(Announce {
@@ -160,6 +172,14 @@ async fn udp_tracker() -> (SocketAddr, mpsc::UnboundedReceiver<Announce>) {
                 out.extend_from_slice(&7u32.to_be_bytes()); // seeders
                 out.extend_from_slice(&PEER.0);
                 out.extend_from_slice(&PEER.1.to_be_bytes());
+            } else if n >= 36 && (n - 16) % 20 == 0 && u64_at(0) == CONN_ID && u32_at(8) == 2 {
+                out.extend_from_slice(&2u32.to_be_bytes());
+                out.extend_from_slice(&tid.to_be_bytes());
+                for _ in 0..(n - 16) / 20 {
+                    for v in [7u32, 42, 3] {
+                        out.extend_from_slice(&v.to_be_bytes());
+                    }
+                }
             } else {
                 panic!("unexpected UDP request of {n} bytes");
             }
@@ -174,6 +194,7 @@ async fn trackers() -> Arc<dyn Trackers> {
         .create(TrackerContext {
             http: reqwest::Client::new(),
             cancel: Default::default(),
+            public_ips: Default::default(),
         })
         .await
         .unwrap()
@@ -415,4 +436,58 @@ async fn nothing_to_announce_to() {
     });
     assert!(none.is_none());
     assert_eq!(report.snapshot().len(), 1);
+}
+
+#[tokio::test]
+async fn scrape_over_http_and_udp() {
+    use membrane_engine::tracker::ScrapeCounts;
+    let want = ScrapeCounts {
+        seeders: 7,
+        completed: 42,
+        leechers: 3,
+    };
+    let t = trackers().await;
+    let (http_addr, mut queries) = http_tracker(200).await;
+    let url = Url::parse(&format!("http://{http_addr}/announce?k=1")).unwrap();
+    let got = t.scrape(url, vec![Id20::new(INFO_HASH)]).await.unwrap();
+    assert_eq!(got, [(Id20::new(INFO_HASH), want)]);
+    let q = queries.recv().await.unwrap();
+    assert!(q.starts_with("info_hash=starfall-moonforge%21%21"), "{q}");
+    assert!(q.ends_with("&k=1"), "{q}");
+
+    let (udp_addr, _announces) = udp_tracker().await;
+    let url = Url::parse(&format!("udp://{udp_addr}/announce")).unwrap();
+    let other = Id20::new([9; 20]);
+    let got = t
+        .scrape(url, vec![Id20::new(INFO_HASH), other])
+        .await
+        .unwrap();
+    assert_eq!(got, [(Id20::new(INFO_HASH), want), (other, want)]);
+}
+
+#[test]
+fn scraped_counts_go_into_the_report_until_an_announce() {
+    use membrane_engine::tracker::ScrapeCounts;
+    let report = TrackerReport::default();
+    let url = "udp://t.test:1/announce";
+    report.scraped(
+        url,
+        ScrapeCounts {
+            seeders: 4,
+            completed: 0,
+            leechers: 9,
+        },
+    );
+    let t = &report.snapshot()[0];
+    assert_eq!(
+        (t.state.clone(), t.seeders, t.leechers),
+        (TrackerState::Stopped, Some(4), Some(9))
+    );
+    assert!(report.scraped_at(url).is_some());
+    report.ok(url, 5, 6, 0, Duration::from_secs(60));
+    assert!(report.scraped_at(url).is_none());
+    // A removed tracker isn't brought back by a scrape.
+    report.remove(url);
+    report.scraped(url, ScrapeCounts::default());
+    assert!(report.snapshot().is_empty());
 }

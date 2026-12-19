@@ -2399,6 +2399,26 @@ fn context(r: &TorrentRow, key: SortKey, now: chrono::DateTime<chrono::Local>) -
     }
 }
 
+/// A paused or queued row's status with the swarm's counts from its trackers (last answer
+/// or scrape): "Paused · 14 seeds · 52 peers".
+fn with_swarm(status: &str, swarm: Option<(u32, u32)>) -> String {
+    let n = |n: u32, one: &str, many: &str| {
+        format!(
+            "{} {}",
+            crate::detail_view::thousands(n),
+            if n == 1 { one } else { many }
+        )
+    };
+    match swarm {
+        Some((seeds, peers)) => format!(
+            "{status} · {} · {}",
+            n(seeds, "seed", "seeds"),
+            n(peers, "peer", "peers")
+        ),
+        None => status.to_owned(),
+    }
+}
+
 /// The list row's second line, after the percentage: "8.4 MB/s · 3 min left",
 /// "Seeding · ↑ 1.1 MB/s", "Paused", "Completed"...
 fn row_line(r: &TorrentRow) -> String {
@@ -2419,8 +2439,8 @@ fn row_line(r: &TorrentRow) -> String {
             None => format!("Seeding · ↑ {}", format::speed(r.up_speed)),
         },
         Status::Paused if finished(r) => "Completed".into(),
-        Status::Paused => "Paused".into(),
-        Status::Queued => "Waiting in queue".into(),
+        Status::Paused => with_swarm("Paused", r.swarm),
+        Status::Queued => with_swarm("Waiting in queue", r.swarm),
         Status::Stalled => "No peers available".into(),
         Status::Checking => "Checking files".into(),
         Status::Fetching => "Fetching file list".into(),
@@ -4741,5 +4761,23 @@ fn raise_open_file_limit() {
                 tracing::info!("could not raise the open file limit");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod row_line_tests {
+    use super::with_swarm;
+
+    #[test]
+    fn paused_rows_carry_the_swarm_counts() {
+        assert_eq!(with_swarm("Paused", None), "Paused");
+        assert_eq!(
+            with_swarm("Paused", Some((14, 1052))),
+            "Paused · 14 seeds · 1,052 peers"
+        );
+        assert_eq!(
+            with_swarm("Waiting in queue", Some((1, 1))),
+            "Waiting in queue · 1 seed · 1 peer"
+        );
     }
 }

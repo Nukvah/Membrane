@@ -250,6 +250,9 @@ pub(crate) struct LivePeerState {
     /// Its extension handshake named hole punching (BEP 55), and we speak it with this
     /// torrent: it can be a relay for us, and we for it.
     pub holepunch: bool,
+    /// Its extension handshake said it only uploads (BEP 21): a partial seed, or a seed
+    /// of the files it picked. It counts as a seed in peer exchange.
+    pub upload_only: bool,
 }
 
 impl LivePeerState {
@@ -263,6 +266,7 @@ impl LivePeerState {
             fast: false,
             connection_kind,
             holepunch: false,
+            upload_only: false,
         }
     }
 
@@ -361,7 +365,10 @@ impl Peer {
         for (on, flag) in [
             (live.holepunch, f::HOLEPUNCH),
             (utp, f::UTP),
-            (live.has_full_torrent(total_pieces), f::SEED),
+            (
+                live.upload_only || live.has_full_torrent(total_pieces),
+                f::SEED,
+            ),
             (live.crypto != WireCrypto::Plain, f::ENCRYPTION),
         ] {
             if on {

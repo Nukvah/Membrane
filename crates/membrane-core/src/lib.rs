@@ -194,6 +194,9 @@ pub struct TorrentRow {
     /// While seeding with some files skipped (a partial seed): files it has, and files in
     /// the torrent. `None` otherwise.
     pub partial: Option<(usize, usize)>,
+    /// Paused or queued: the swarm's seeders and leechers, the most any tracker counted in
+    /// its last answer or scrape. `None` otherwise, or if none counted.
+    pub swarm: Option<(u32, u32)>,
 }
 
 /// Single file or a folder of files; unknown until a magnet link has its file list.
@@ -1388,6 +1391,7 @@ impl Engine {
                 trackers: Vec::new(),
                 private: false,
                 partial: None,
+                swarm: None,
             });
         }
         rows
@@ -1603,6 +1607,20 @@ fn row(id: usize, t: &Torrent) -> TorrentRow {
         partial: (status == Status::Seeding)
             .then(|| partial_seed(t))
             .flatten(),
+        swarm: matches!(status, Status::Paused | Status::Queued)
+            .then(|| swarm_counts(t))
+            .flatten(),
+    }
+}
+
+/// The most seeders and leechers any tracker counted (last answer or scrape).
+fn swarm_counts(t: &Torrent) -> Option<(u32, u32)> {
+    let report = t.shared().membrane.tracker_report.snapshot();
+    let seeds = report.iter().filter_map(|r| r.seeders).max();
+    let leeches = report.iter().filter_map(|r| r.leechers).max();
+    match (seeds, leeches) {
+        (None, None) => None,
+        (s, l) => Some((s.unwrap_or(0), l.unwrap_or(0))),
     }
 }
 

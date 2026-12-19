@@ -1,5 +1,7 @@
-//! UDP announces (BEP 15), from librqbit's `tracker_comms_udp.rs`: one socket per session
-//! shared by every torrent, with each tracker's connection id kept for a minute.
+//! UDP announces and scrapes (BEP 15), from librqbit's `tracker_comms_udp.rs`: one socket
+//! per session shared by every torrent, with each tracker's connection id kept for a
+//! minute. The tracker URL's path goes along as URL data (BEP 41). A request that gets no
+//! answer is sent again, twice, waiting longer each time.
 
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -19,7 +21,7 @@ use tracing::{debug, debug_span, trace, warn};
 
 const ACTION_CONNECT: u32 = 0;
 const ACTION_ANNOUNCE: u32 = 1;
-// const ACTION_SCRAPE: u32 = 2;
+const ACTION_SCRAPE: u32 = 2;
 const ACTION_ERROR: u32 = 3;
 
 pub const EVENT_NONE: u32 = 0;
@@ -46,13 +48,48 @@ pub struct AnnounceFields {
     pub event: u32,
     pub key: u32,
     pub port: u16,
+    /// The tracker URL's path and query, sent as BEP 41 URL data ("/announce?key=…").
+    pub url_data: Vec<u8>,
+}
+
+/// BEP 41 option types.
+const OPTION_END: u8 = 0;
+const OPTION_URL_DATA: u8 = 2;
+/// URL data longer than this is cut: the request has to fit in one small datagram.
+const MAX_URL_DATA: usize = 512;
+
+/// A request is sent this many times, waiting this long for each answer (BEP 15 asks for
+/// 15 s doubling, far too slow for a lost packet on a working tracker).
+const ATTEMPTS: [Duration; 3] = [
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(12),
+];
+
+/// The URL data a tracker URL sends (BEP 41): its path and query, none for a bare "/".
+pub fn url_data(url: &url::Url) -> Vec<u8> {
+    let mut s = url.path().to_owned();
+    if let Some(q) = url.query() {
+        s.push('?');
+        s.push_str(q);
+    }
+    if s == "/" || s.is_empty() {
+        return Vec::new();
+    }
+    let mut b = s.into_bytes();
+    b.truncate(MAX_URL_DATA);
+    b
 }
 
 #[derive(Debug)]
 pub enum Request {
     Connect,
     Announce(ConnectionId, AnnounceFields),
+    Scrape(ConnectionId, Vec<Id20>),
 }
+
+/// Torrents one UDP scrape asks for at most (BEP 15).
+pub const MAX_SCRAPE: usize = 74;
 
 impl Request {
     pub fn serialize(
@@ -97,6 +134,21 @@ impl Request {
                 w.extend_from_slice(&fields.key.to_be_bytes())?;
                 w.extend_from_slice(&(-1i32).to_be_bytes())?; // num want -1
                 w.extend_from_slice(&fields.port.to_be_bytes())?;
+                if !fields.url_data.is_empty() {
+                    for chunk in fields.url_data.chunks(255) {
+                        w.extend_from_slice(&[OPTION_URL_DATA, chunk.len() as u8])?;
+                        w.extend_from_slice(chunk)?;
+                    }
+                    w.extend_from_slice(&[OPTION_END])?;
+                }
+            }
+            Request::Scrape(connection_id, hashes) => {
+                w.extend_from_slice(&connection_id.to_be_bytes())?;
+                w.extend_from_slice(&ACTION_SCRAPE.to_be_bytes())?;
+                w.extend_from_slice(&transaction_id.to_be_bytes())?;
+                for h in hashes.iter().take(MAX_SCRAPE) {
+                    w.extend_from_slice(&h.0)?;
+                }
             }
         }
         Ok(w.offset)
@@ -115,6 +167,8 @@ pub struct AnnounceResponse {
 pub enum Response {
     Connect(ConnectionId),
     Announce(AnnounceResponse),
+    /// Counts in the order the torrents were asked.
+    Scrape(Vec<super::ScrapeCounts>),
     #[allow(dead_code)]
     Error(String),
     Unknown,
@@ -208,6 +262,21 @@ impl Response {
                     seeders,
                     addrs,
                 })
+            }
+            ACTION_SCRAPE => {
+                let mut counts = Vec::new();
+                while !buf.is_empty() {
+                    let (seeders, b) = u32::parse_num(buf)?;
+                    let (completed, b) = u32::parse_num(b)?;
+                    let (leechers, b) = u32::parse_num(b)?;
+                    buf = b;
+                    counts.push(super::ScrapeCounts {
+                        seeders,
+                        completed,
+                        leechers,
+                    });
+                }
+                Response::Scrape(counts)
             }
             ACTION_ERROR => {
                 let msg = CStr::from_bytes_with_nul(buf)
@@ -351,21 +420,25 @@ impl UdpTrackerClient {
     }
 
     async fn request(&self, addr: SocketAddr, request: Request) -> anyhow::Result<Response> {
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
         let tid_g = self.reserve_transaction_id(tx)?;
 
         let mut write_buf = [0u8; 1024];
         let len = request.serialize(tid_g.tid, &mut write_buf)?;
-        self.state
-            .sock
-            .send_to(&write_buf[..len], addr)
-            .await
-            .with_context(|| format!("error sending to {addr:?}"))?;
-
-        let response = tokio::time::timeout(Duration::from_secs(10), rx)
-            .await
-            .context("timeout connecting")?
-            .context("sender dead")?;
+        let mut response = None;
+        for wait in ATTEMPTS {
+            self.state
+                .sock
+                .send_to(&write_buf[..len], addr)
+                .await
+                .with_context(|| format!("error sending to {addr:?}"))?;
+            if let Ok(r) = tokio::time::timeout(wait, &mut rx).await {
+                response = Some(r.context("sender dead")?);
+                break;
+            }
+            trace!(?addr, ?wait, "no answer, sending again");
+        }
+        let response = response.context("timed out")?;
         match &response {
             Response::Error(e) => {
                 anyhow::bail!("remote errored: {e}")
@@ -414,9 +487,96 @@ impl UdpTrackerClient {
     }
 }
 
+impl UdpTrackerClient {
+    /// The counts of up to [`MAX_SCRAPE`] torrents, in the order asked.
+    pub async fn scrape(
+        &self,
+        tracker: SocketAddr,
+        hashes: &[Id20],
+    ) -> anyhow::Result<Vec<(Id20, super::ScrapeCounts)>> {
+        let hashes = &hashes[..hashes.len().min(MAX_SCRAPE)];
+        let connection_id = self.get_connection_id(tracker).await?;
+        let response = self
+            .request(tracker, Request::Scrape(connection_id, hashes.to_vec()))
+            .await?;
+        match response {
+            Response::Scrape(counts) => Ok(hashes.iter().copied().zip(counts).collect()),
+            other => bail!("unexpected response {other:?}, expected scrape"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Response;
+    use super::*;
+
+    #[test]
+    fn scrape_request_and_answer() {
+        let mut buf = [0u8; 1024];
+        let n = Request::Scrape(7, vec![Id20::new([1; 20]), Id20::new([2; 20])])
+            .serialize(9, &mut buf)
+            .unwrap();
+        assert_eq!(n, 16 + 40);
+        assert_eq!(buf[8..12], ACTION_SCRAPE.to_be_bytes());
+        let mut answer = Vec::new();
+        for v in [2u32, 9, 5, 1, 2, 3, 0, 0] {
+            answer.extend_from_slice(&v.to_be_bytes());
+        }
+        let (tid, r) = Response::parse(&answer, false).unwrap();
+        assert_eq!(tid, 9);
+        let Response::Scrape(c) = r else { panic!() };
+        assert_eq!(
+            c,
+            [
+                crate::tracker::ScrapeCounts {
+                    seeders: 5,
+                    completed: 1,
+                    leechers: 2
+                },
+                crate::tracker::ScrapeCounts {
+                    seeders: 3,
+                    completed: 0,
+                    leechers: 0
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn url_data_goes_after_the_announce() {
+        let url = |s| url_data(&url::Url::parse(s).unwrap());
+        assert_eq!(url("udp://t.test:1"), b"");
+        assert_eq!(url("udp://t.test:1/"), b"");
+        assert_eq!(url("udp://t.test:1/announce?k=v"), b"/announce?k=v");
+        let fields = |url_data: Vec<u8>| AnnounceFields {
+            info_hash: Id20::new([1; 20]),
+            peer_id: Id20::new([2; 20]),
+            downloaded: 0,
+            left: 0,
+            uploaded: 0,
+            event: EVENT_NONE,
+            key: 0,
+            port: 1,
+            url_data,
+        };
+        let mut buf = [0u8; 1024];
+        let bare = Request::Announce(7, fields(Vec::new()))
+            .serialize(1, &mut buf)
+            .unwrap();
+        assert_eq!(bare, 98);
+        let n = Request::Announce(7, fields(b"/announce".to_vec()))
+            .serialize(1, &mut buf)
+            .unwrap();
+        assert_eq!(&buf[98..n], b"\x02\x09/announce\x00");
+        // Longer than 255 bytes: in two options.
+        let long = vec![b'a'; 300];
+        let n = Request::Announce(7, fields(long))
+            .serialize(1, &mut buf)
+            .unwrap();
+        assert_eq!(n, 98 + 2 + 255 + 2 + 45 + 1);
+        assert_eq!(buf[98..100], [2, 255]);
+        assert_eq!(buf[355..357], [2, 45]);
+    }
 
     #[test]
     fn test_parse_announce() {

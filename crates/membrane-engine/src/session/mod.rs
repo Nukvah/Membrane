@@ -15,6 +15,7 @@ mod add;
 mod incoming;
 mod peers;
 mod remove;
+mod scrape;
 mod start;
 mod torrents;
 
@@ -151,7 +152,7 @@ pub struct Session {
     pub(crate) membrane_restoring: std::sync::atomic::AtomicBool,
     /// Our address on the internet, as peers on it say they see us (`yourip`): peer exchange
     /// names it back to us, and dialing it would reach ourselves.
-    pub(crate) membrane_my_public_ips: parking_lot::Mutex<Vec<std::net::IpAddr>>,
+    pub(crate) membrane_my_public_ips: Arc<crate::tracker::PublicIps>,
     /// Checks a torrent's files when it starts.
     pub(crate) membrane_checker: Arc<dyn crate::storage::check::TorrentChecker>,
 }
@@ -445,23 +446,35 @@ impl Session {
     /// A peer on the internet says it sees us at `ip`. A few are kept (a peer may be wrong,
     /// and we may have more than one, IPv4 and IPv6).
     pub(crate) fn seen_as(&self, ip: std::net::IpAddr) {
-        if !crate::torrent::info::is_public_ip(ip) {
-            return;
-        }
-        let mut mine = self.membrane_my_public_ips.lock();
-        if !mine.contains(&ip) {
-            if mine.len() >= 4 {
-                mine.remove(0);
-            }
-            mine.push(ip);
-        }
+        self.membrane_my_public_ips.seen(ip);
+    }
+
+    /// Our public address in `peer`'s family, as others see it: the DHT's view first (many
+    /// nodes agree on it), then what peers said. For canonical peer priority (BEP 40).
+    pub(crate) fn my_public_addr_for(&self, peer: SocketAddr) -> Option<SocketAddr> {
+        let v4 = match peer.ip() {
+            std::net::IpAddr::V4(_) => true,
+            std::net::IpAddr::V6(a) => a.to_ipv4_mapped().is_some(),
+        };
+        let port = self.announce_port.or(self.listen_addr.map(|a| a.port()))?;
+        let from_dht = self
+            .dht
+            .as_ref()
+            .map(|d| d.public_ips())
+            .unwrap_or_default();
+        let from_peers = self.membrane_my_public_ips.list();
+        from_dht
+            .into_iter()
+            .chain(from_peers.into_iter().rev())
+            .find(|ip| ip.is_ipv4() == v4)
+            .map(|ip| SocketAddr::new(ip, port))
     }
 
     /// `addr` is us: our public address with our port.
     pub(crate) fn is_me(&self, addr: SocketAddr) -> bool {
         let port = self.announce_port.or(self.listen_addr.map(|a| a.port()));
         Some(addr.port()) == port
-            && (self.membrane_my_public_ips.lock().contains(&addr.ip())
+            && (self.membrane_my_public_ips.contains(&addr.ip())
                 || self
                     .dht
                     .as_ref()

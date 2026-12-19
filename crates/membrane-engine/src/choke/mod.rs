@@ -22,7 +22,9 @@
 //! - When a peer becomes interested between rounds it is unchoked at once if a slot is free.
 //! - Dropping slow peers, moderately: only when the torrent is at its peer limit and other
 //!   peers wait for a connection, at most one a minute, a peer connected for 2 minutes that
-//!   neither gave nor took a byte in the last minute. It is tried again later.
+//!   neither gave nor took a byte in the last minute. It is tried again later. Of several
+//!   such peers, the one with the lowest canonical priority goes (BEP 40), so both ends of
+//!   a link agree on which links to keep; without one, the one idle longest.
 
 pub mod seam;
 pub use seam::*;
@@ -186,12 +188,13 @@ impl TitForTat {
         let addr = peers
             .iter()
             .filter(|p| !p.unchoked)
-            .filter_map(|p| Some((p.addr, *self.seen.get(&p.addr)?)))
-            .filter(|(_, (first, last))| {
+            .filter_map(|p| Some((p.addr, p.priority, *self.seen.get(&p.addr)?)))
+            .filter(|(_, _, (first, last))| {
                 now.saturating_duration_since(*first) >= DROP_MIN_AGE
                     && now.saturating_duration_since(*last) >= DROP_IDLE
             })
-            .min_by_key(|(a, (_, last))| (*last, *a))?
+            // `None` (priority unknown) comes first.
+            .min_by_key(|(a, priority, (_, last))| (*priority, *last, *a))?
             .0;
         self.last_drop = Some(now);
         Some(addr)
@@ -356,6 +359,7 @@ mod tests {
                     unchoked: false,
                     downloaded: 0,
                     uploaded: 0,
+                    priority: None,
                 })
                 .collect();
             Self {
@@ -524,6 +528,28 @@ mod tests {
         // Not before 2 minutes connected, and a minute apart.
         assert!(dropped[0].0 - start >= DROP_MIN_AGE);
         assert!(dropped[1].0 - dropped[0].0 >= DROP_EVERY);
+    }
+
+    #[test]
+    fn of_idle_peers_the_lowest_priority_goes_first() {
+        let mut s = Swarm::new(8);
+        for (i, p) in s.peers.iter_mut().enumerate() {
+            p.priority = Some(100 - i as u32);
+        }
+        // Both idle the same time: never unchoked, as they want nothing.
+        s.peers[6].interested = false;
+        s.peers[7].interested = false;
+        let trade = [5, 5, 5, 5, 5, 5, 0, 0];
+        s.decide(true, false, true);
+        let mut dropped = vec![];
+        for _ in 0..30 {
+            s.pass(&trade, &trade);
+            if let Some(a) = s.decide(true, false, true).drop {
+                dropped.push(id(a));
+                s.peers.retain(|p| p.addr != a);
+            }
+        }
+        assert_eq!(dropped, [8, 7]);
     }
 
     /// 10 s pass; each unchoked peer takes `each` bytes a second from us, all of them

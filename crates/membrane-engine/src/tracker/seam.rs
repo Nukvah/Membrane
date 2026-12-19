@@ -70,10 +70,30 @@ pub struct TrackerStart {
     pub report: Arc<TrackerReport>,
 }
 
+/// A tracker's counts for one torrent, from a scrape (BEP 48, BEP 15).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ScrapeCounts {
+    pub seeders: u32,
+    /// Finished downloads it has seen.
+    pub completed: u32,
+    pub leechers: u32,
+}
+
 pub trait Trackers: Send + Sync + Debug {
     /// Starts announcing; the stream yields the peers trackers return and stops the
     /// announces when dropped. None if no tracker is usable.
     fn start(&self, start: TrackerStart) -> Option<BoxStream<'static, SocketAddr>>;
+
+    /// Asks one tracker for the counts of these torrents without announcing (for torrents
+    /// that aren't running). The torrents it answered for, with their counts.
+    fn scrape(
+        &self,
+        url: Url,
+        hashes: Vec<Id20>,
+    ) -> BoxFuture<'static, anyhow::Result<Vec<(Id20, ScrapeCounts)>>> {
+        let _ = (url, hashes);
+        Box::pin(async { anyhow::bail!("scrape is not supported") })
+    }
 }
 
 /// What a session gives its trackers.
@@ -81,6 +101,36 @@ pub struct TrackerContext {
     /// The session's HTTP client.
     pub http: reqwest::Client,
     pub cancel: tokio_util::sync::CancellationToken,
+    /// Where trackers say they see us ("external ip", BEP 24).
+    pub public_ips: Arc<PublicIps>,
+}
+
+/// Our public addresses as others see us: peers (`yourip`) and trackers (BEP 24). A few are
+/// kept, newest last (one may be wrong, and we may have IPv4 and IPv6).
+#[derive(Debug, Default)]
+pub struct PublicIps(Mutex<Vec<std::net::IpAddr>>);
+
+impl PublicIps {
+    pub fn seen(&self, ip: std::net::IpAddr) {
+        if !crate::torrent::info::is_public_ip(ip) {
+            return;
+        }
+        let mut mine = self.0.lock().unwrap();
+        if let Some(i) = mine.iter().position(|&m| m == ip) {
+            mine.remove(i);
+        } else if mine.len() >= 4 {
+            mine.remove(0);
+        }
+        mine.push(ip);
+    }
+
+    pub fn list(&self) -> Vec<std::net::IpAddr> {
+        self.0.lock().unwrap().clone()
+    }
+
+    pub fn contains(&self, ip: &std::net::IpAddr) -> bool {
+        self.0.lock().unwrap().contains(ip)
+    }
 }
 
 pub trait TrackersFactory: Send + Sync + Debug {
@@ -113,6 +163,8 @@ pub struct TrackerStatus {
     pub interval: Duration,
     /// When it will be asked again.
     pub next_announce: Option<Instant>,
+    /// When the seeders and leechers came from a scrape (the torrent wasn't running).
+    pub scraped: Option<Instant>,
 }
 
 /// Status of every tracker of one torrent. Shared between the announce tasks and
@@ -131,8 +183,8 @@ pub struct TrackerReport {
 }
 
 impl TrackerReport {
-    /// Ask every tracker again now instead of at its next turn. Trackers that are
-    /// backing off after an error are asked at their next retry.
+    /// Ask every tracker again now instead of at its next turn, also one waiting to retry
+    /// after an error.
     pub fn reannounce(&self) {
         self.kick.notify_waiters();
     }
@@ -142,8 +194,7 @@ impl TrackerReport {
         self.kick.notified().await
     }
 
-    /// Ask one tracker again now. Like [`TrackerReport::reannounce`], a tracker backing off
-    /// after an error is asked at its next retry.
+    /// Ask one tracker again now, like [`TrackerReport::reannounce`].
     pub fn reannounce_one(&self, url: &str) {
         self.asked.lock().unwrap().insert(url.to_owned());
         self.ask.notify_waiters();
@@ -211,6 +262,7 @@ impl TrackerReport {
                 answers: 0,
                 interval: Duration::ZERO,
                 next_announce: None,
+                scraped: None,
             }),
         }
     }
@@ -236,7 +288,34 @@ impl TrackerReport {
             t.answers = t.answers.wrapping_add(1);
             t.interval = next;
             t.next_announce = Some(Instant::now() + next);
+            t.scraped = None;
         })
+    }
+
+    /// A scrape's counts, for a torrent that isn't running. Registers the tracker (stopped)
+    /// if it isn't listed yet; a tracker the user removed stays off the list.
+    pub fn scraped(&self, url: &str, counts: ScrapeCounts) {
+        if self.removed.lock().unwrap().contains(url) {
+            return;
+        }
+        if !self.trackers.lock().unwrap().iter().any(|t| t.url == url) {
+            self.register(url, TrackerState::Stopped);
+        }
+        self.update(url, |t| {
+            t.seeders = Some(counts.seeders);
+            t.leechers = Some(counts.leechers);
+            t.scraped = Some(Instant::now());
+        })
+    }
+
+    /// When this tracker was last scraped, if its counts come from one.
+    pub fn scraped_at(&self, url: &str) -> Option<Instant> {
+        self.trackers
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|t| t.url == url)
+            .and_then(|t| t.scraped)
     }
 
     pub fn failed(&self, url: &str, error: &anyhow::Error, retry_in: Option<Duration>) {

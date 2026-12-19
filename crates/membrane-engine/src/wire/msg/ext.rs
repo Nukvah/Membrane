@@ -1,5 +1,6 @@
 //! Extended messages (BEP 10): the extended handshake, magnet metadata (BEP 9, `ut_metadata`),
-//! peer exchange (BEP 11, `ut_pex`) and hole punching (BEP 55, `ut_holepunch`).
+//! peer exchange (BEP 11, `ut_pex`), hole punching (BEP 55, `ut_holepunch`) and pieces a
+//! peer no longer has (BEP 54, `lt_donthave`).
 //!
 //! Each side names the extensions it speaks in its extended handshake, with the id it wants
 //! to receive them under. We receive under [`PeerExtendedMessageIds::MINE`] and send under the
@@ -16,6 +17,7 @@ use crate::bencode::{self, Encoder, SliceEncoder, Value};
 const MY_UT_METADATA: u8 = 3;
 const MY_UT_PEX: u8 = 1;
 const MY_UT_HOLEPUNCH: u8 = 4;
+const MY_LT_DONTHAVE: u8 = 7;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExtError {
@@ -37,6 +39,8 @@ pub enum ExtError {
     },
     #[error("ut_holepunch: {0}")]
     Holepunch(&'static str),
+    #[error("lt_donthave: {0} bytes, expected 4")]
+    DontHave(usize),
 }
 
 /// The ids a side receives extensions under; `None` for one it doesn't speak.
@@ -45,6 +49,7 @@ pub struct PeerExtendedMessageIds {
     pub ut_metadata: Option<u8>,
     pub ut_pex: Option<u8>,
     pub ut_holepunch: Option<u8>,
+    pub lt_donthave: Option<u8>,
 }
 
 impl PeerExtendedMessageIds {
@@ -52,6 +57,7 @@ impl PeerExtendedMessageIds {
         ut_metadata: Some(MY_UT_METADATA),
         ut_pex: Some(MY_UT_PEX),
         ut_holepunch: Some(MY_UT_HOLEPUNCH),
+        lt_donthave: Some(MY_LT_DONTHAVE),
     };
 
     pub fn my() -> Self {
@@ -117,6 +123,7 @@ impl<'a> ExtendedHandshake<'a> {
                 ut_metadata: ext_id("ut_metadata"),
                 ut_pex: ext_id("ut_pex"),
                 ut_holepunch: ext_id("ut_holepunch"),
+                lt_donthave: ext_id("lt_donthave"),
             },
             p: v.int_of("p"),
             v: v.bytes_of("v"),
@@ -152,6 +159,10 @@ impl<'a> ExtendedHandshake<'a> {
         }
         e.key("m")?;
         e.dict()?;
+        if let Some(id) = self.m.lt_donthave {
+            e.key("lt_donthave")?;
+            e.int(id.into())?;
+        }
         if let Some(id) = self.m.ut_holepunch {
             e.key("ut_holepunch")?;
             e.int(id.into())?;
@@ -670,6 +681,8 @@ pub enum ExtendedMessage<'a> {
     /// To send only.
     PexOut(&'a PexOut),
     UtHolepunch(Holepunch),
+    /// The peer no longer has this piece (BEP 54).
+    DontHave(u32),
     /// One we don't speak, by the id it came under.
     Other(u8),
 }
@@ -693,6 +706,13 @@ impl<'a> ExtendedMessage<'a> {
                     .ok_or(super::DecodeError::NeedContiguous)?;
                 ExtendedMessage::UtHolepunch(Holepunch::decode(b)?)
             }
+            MY_LT_DONTHAVE => {
+                let piece = r.u32().ok_or(ExtError::DontHave(r.len()))?;
+                if !r.is_empty() {
+                    return Err(ExtError::DontHave(4 + r.len()).into());
+                }
+                ExtendedMessage::DontHave(piece)
+            }
             other => ExtendedMessage::Other(other),
         })
     }
@@ -714,6 +734,9 @@ impl<'a> ExtendedMessage<'a> {
             ExtendedMessage::UtHolepunch(_) => peer_ext()
                 .ut_holepunch
                 .ok_or(EncodeError::PeerLacks("ut_holepunch"))?,
+            ExtendedMessage::DontHave(_) => peer_ext()
+                .lt_donthave
+                .ok_or(EncodeError::PeerLacks("lt_donthave"))?,
             ExtendedMessage::Other(id) => *id,
         };
         let (head, body) = out.split_first_mut().ok_or(EncodeError::Full)?;
@@ -730,6 +753,11 @@ impl<'a> ExtendedMessage<'a> {
             }
             ExtendedMessage::MetadataOut(m) => m.encode(body)?,
             ExtendedMessage::UtHolepunch(h) => h.encode(body)?,
+            ExtendedMessage::DontHave(piece) => {
+                let b = body.get_mut(..4).ok_or(EncodeError::Full)?;
+                b.copy_from_slice(&piece.to_be_bytes());
+                4
+            }
             ExtendedMessage::UtMetadata(m) => {
                 let owned = match *m {
                     UtMetadata::Request(p) => MetadataOut::Request(p),
@@ -787,6 +815,39 @@ mod tests {
     }
 
     #[test]
+    fn upload_only_and_lt_donthave_round_trip() {
+        let mut h = ExtendedHandshake::new();
+        h.upload_only = Some(1);
+        let buf = write(ExtendedMessage::Handshake(h.clone()));
+        let (m, _) = Message::deserialize(&buf, &[]).unwrap();
+        let Message::Extended(ExtendedMessage::Handshake(back)) = m else {
+            panic!("{m:?}")
+        };
+        assert_eq!(back.upload_only, Some(1));
+        assert_eq!(back.m.lt_donthave, Some(MY_LT_DONTHAVE));
+
+        let buf = write(ExtendedMessage::DontHave(1234));
+        // length 6, id 20, extended id, then the piece
+        assert_eq!(&buf[4..], &[20, MY_LT_DONTHAVE, 0, 0, 0x04, 0xd2]);
+        let (m, _) = Message::deserialize(&buf, &[]).unwrap();
+        assert!(
+            matches!(m, Message::Extended(ExtendedMessage::DontHave(1234))),
+            "{m:?}"
+        );
+    }
+
+    #[test]
+    fn lt_donthave_of_the_wrong_length_is_an_error() {
+        for payload in [&[0u8, 0, 1][..], &[0, 0, 0, 1, 9]] {
+            let mut buf = Vec::new();
+            buf.extend_from_slice(&(2 + payload.len() as u32).to_be_bytes());
+            buf.extend_from_slice(&[20, MY_LT_DONTHAVE]);
+            buf.extend_from_slice(payload);
+            assert!(Message::deserialize(&buf, &[]).is_err());
+        }
+    }
+
+    #[test]
     fn handshake_without_m_or_with_zero_ids() {
         fn parse(payload: &[u8]) -> ExtendedHandshake<'_> {
             ExtendedHandshake::decode(&bencode::decode(payload).unwrap())
@@ -801,6 +862,7 @@ mod tests {
                 ut_metadata: None,
                 ut_pex: Some(7),
                 ut_holepunch: None,
+                lt_donthave: None,
             }
         );
     }
