@@ -457,6 +457,23 @@ impl Session {
         }
     }
 
+    /// Our public address in `peer`'s family, as others see it: the DHT's view first (many
+    /// nodes agree on it), then what peers said. For canonical peer priority (BEP 40).
+    pub(crate) fn my_public_addr_for(&self, peer: SocketAddr) -> Option<SocketAddr> {
+        let v4 = match peer.ip() {
+            std::net::IpAddr::V4(_) => true,
+            std::net::IpAddr::V6(a) => a.to_ipv4_mapped().is_some(),
+        };
+        let port = self.announce_port.or(self.listen_addr.map(|a| a.port()))?;
+        let from_dht = self.dht.as_ref().map(|d| d.public_ips()).unwrap_or_default();
+        let from_peers = self.membrane_my_public_ips.lock().clone();
+        from_dht
+            .into_iter()
+            .chain(from_peers.into_iter().rev())
+            .find(|ip| ip.is_ipv4() == v4)
+            .map(|ip| SocketAddr::new(ip, port))
+    }
+
     /// `addr` is us: our public address with our port.
     pub(crate) fn is_me(&self, addr: SocketAddr) -> bool {
         let port = self.announce_port.or(self.listen_addr.map(|a| a.port()));

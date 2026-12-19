@@ -16,6 +16,8 @@ pub struct ChokePeer {
     pub downloaded: u64,
     /// Piece bytes sent to it so far.
     pub uploaded: u64,
+    /// The link's canonical priority (BEP 40), if we know our own address.
+    pub priority: Option<u32>,
 }
 
 /// What the torrent is doing, for a round.

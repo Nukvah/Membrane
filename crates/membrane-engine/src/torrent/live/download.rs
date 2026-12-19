@@ -1150,10 +1150,30 @@ impl DownloadLoop {
     /// Who we upload to: the choker decides, we send the chokes and unchokes.
     fn choke_round(&mut self, full: bool) {
         use crate::choke::{ChokePeer, ChokeRound};
+        let crowded = self.state.is_crowded();
+        // Our address as peers see it, for canonical priority (BEP 40): only a crowded
+        // torrent's full round may drop a peer, the one place it is used.
+        let me = match self.state.shared.session.upgrade() {
+            Some(s) if crowded && full => {
+                let v4: SocketAddr = (std::net::Ipv4Addr::UNSPECIFIED, 0).into();
+                let v6: SocketAddr = (std::net::Ipv6Addr::UNSPECIFIED, 0).into();
+                [s.my_public_addr_for(v4), s.my_public_addr_for(v6)]
+            }
+            _ => [None, None],
+        };
+        let priority = |addr: SocketAddr| {
+            let v4 = match addr.ip() {
+                std::net::IpAddr::V4(_) => true,
+                std::net::IpAddr::V6(a) => a.to_ipv4_mapped().is_some(),
+            };
+            let mine = if v4 { me[0] } else { me[1] }?;
+            crate::net::priority::peer_priority(mine, addr)
+        };
         let peers: Vec<ChokePeer> = self
             .peers
             .iter()
             .map(|(addr, p)| ChokePeer {
+                priority: priority(*addr),
                 addr: *addr,
                 interested: p.peer_interested,
                 unchoked: p.unchoked,
@@ -1165,7 +1185,7 @@ impl DownloadLoop {
             now: Instant::now(),
             full,
             seeding: self.finished,
-            crowded: self.state.is_crowded(),
+            crowded,
         };
         let decision = self.choker.round(round, &peers);
         if let Some(addr) = decision.drop
