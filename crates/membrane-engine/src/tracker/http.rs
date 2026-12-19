@@ -39,18 +39,41 @@ pub struct TrackerResponse {
     pub complete: u64,
     pub incomplete: u64,
     pub peers: Vec<SocketAddr>,
+    /// Where the tracker sees us (BEP 24).
+    pub external_ip: Option<IpAddr>,
+}
+
+/// When a tracker that refused us wants to be asked again (BEP 31).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryIn {
+    Minutes(u64),
+    Never,
+}
+
+/// A tracker's "failure reason", and its "retry in" if it gave one (BEP 31).
+#[derive(Debug, thiserror::Error)]
+#[error("tracker returned failure. Failure reason: {reason}")]
+pub struct TrackerFailure {
+    pub reason: String,
+    pub retry_in: Option<RetryIn>,
 }
 
 /// Reads a tracker's answer: peers in compact form (BEP 23, and BEP 7 for IPv6) or as a list
-/// of dictionaries. A "failure reason" becomes the error. Bytes after the answer are ignored,
-/// as some trackers add them.
+/// of dictionaries. A "failure reason" becomes the error, a [`TrackerFailure`]. Bytes after
+/// the answer are ignored, as some trackers add them.
 pub fn parse_response(b: &[u8]) -> anyhow::Result<TrackerResponse> {
     let (v, _) = bencode::decode_prefix(b)?;
     if let Some(reason) = v.bytes_of("failure reason") {
-        anyhow::bail!(
-            "tracker returned failure. Failure reason: {}",
-            String::from_utf8_lossy(reason)
-        );
+        let retry_in = match v.get("retry in") {
+            Some(Value::Bytes(b"never")) => Some(RetryIn::Never),
+            Some(Value::Int(n)) => u64::try_from(*n).ok().map(RetryIn::Minutes),
+            _ => None,
+        };
+        return Err(TrackerFailure {
+            reason: String::from_utf8_lossy(reason).into_owned(),
+            retry_in,
+        }
+        .into());
     }
     let num = |k| v.int_of::<u64>(k);
     let mut peers = Vec::new();
@@ -68,7 +91,17 @@ pub fn parse_response(b: &[u8]) -> anyhow::Result<TrackerResponse> {
         complete: num("complete").unwrap_or(0),
         incomplete: num("incomplete").unwrap_or(0),
         peers,
+        external_ip: v.bytes_of("external ip").and_then(ip_of),
     })
+}
+
+/// An address in 4 or 16 bytes.
+pub(super) fn ip_of(b: &[u8]) -> Option<IpAddr> {
+    match b.len() {
+        4 => Some(IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(b).ok()?))),
+        16 => Some(IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(b).ok()?))),
+        _ => None,
+    }
 }
 
 /// Compact peers: an address of `ip_len` bytes and a port, back to back.
@@ -205,5 +238,27 @@ mod tests {
         let e = parse_response(b"d14:failure reason11:not allowede").unwrap_err();
         assert!(e.to_string().contains("not allowed"), "{e}");
         assert!(parse_response(b"d5:peers0:e").is_err());
+    }
+
+    #[test]
+    fn retry_in_and_external_ip() {
+        let retry = |b: &[u8]| {
+            parse_response(b)
+                .unwrap_err()
+                .downcast::<TrackerFailure>()
+                .unwrap()
+                .retry_in
+        };
+        assert_eq!(
+            retry(b"d14:failure reason4:busy8:retry ini30ee"),
+            Some(RetryIn::Minutes(30))
+        );
+        assert_eq!(
+            retry(b"d14:failure reason4:gone8:retry in5:nevere"),
+            Some(RetryIn::Never)
+        );
+        assert_eq!(retry(b"d14:failure reason4:busye"), None);
+        let r = parse_response(b"d11:external ip4:\x01\x02\x03\x048:intervali60ee").unwrap();
+        assert_eq!(r.external_ip, Some("1.2.3.4".parse().unwrap()));
     }
 }

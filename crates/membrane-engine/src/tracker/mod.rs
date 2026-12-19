@@ -30,6 +30,7 @@ impl TrackersFactory for SessionTrackersFactory {
             Ok(Arc::new(SessionTrackers {
                 http: ctx.http,
                 udp,
+                public_ips: ctx.public_ips,
             }) as Arc<dyn Trackers>)
         })
     }
@@ -39,6 +40,7 @@ impl TrackersFactory for SessionTrackersFactory {
 pub struct SessionTrackers {
     http: reqwest::Client,
     udp: udp::UdpTrackerClient,
+    public_ips: Arc<PublicIps>,
 }
 
 impl std::fmt::Debug for SessionTrackers {
@@ -49,6 +51,11 @@ impl std::fmt::Debug for SessionTrackers {
 
 impl Trackers for SessionTrackers {
     fn start(&self, start: TrackerStart) -> Option<BoxStream<'static, SocketAddr>> {
-        announce::TrackerComms::start(start, self.http.clone(), self.udp.clone())
+        announce::TrackerComms::start(
+            start,
+            self.http.clone(),
+            self.udp.clone(),
+            self.public_ips.clone(),
+        )
     }
 }

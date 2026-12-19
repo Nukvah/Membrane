@@ -81,6 +81,36 @@ pub struct TrackerContext {
     /// The session's HTTP client.
     pub http: reqwest::Client,
     pub cancel: tokio_util::sync::CancellationToken,
+    /// Where trackers say they see us ("external ip", BEP 24).
+    pub public_ips: Arc<PublicIps>,
+}
+
+/// Our public addresses as others see us: peers (`yourip`) and trackers (BEP 24). A few are
+/// kept, newest last (one may be wrong, and we may have IPv4 and IPv6).
+#[derive(Debug, Default)]
+pub struct PublicIps(Mutex<Vec<std::net::IpAddr>>);
+
+impl PublicIps {
+    pub fn seen(&self, ip: std::net::IpAddr) {
+        if !crate::torrent::info::is_public_ip(ip) {
+            return;
+        }
+        let mut mine = self.0.lock().unwrap();
+        if let Some(i) = mine.iter().position(|&m| m == ip) {
+            mine.remove(i);
+        } else if mine.len() >= 4 {
+            mine.remove(0);
+        }
+        mine.push(ip);
+    }
+
+    pub fn list(&self) -> Vec<std::net::IpAddr> {
+        self.0.lock().unwrap().clone()
+    }
+
+    pub fn contains(&self, ip: &std::net::IpAddr) -> bool {
+        self.0.lock().unwrap().contains(ip)
+    }
 }
 
 pub trait TrackersFactory: Send + Sync + Debug {
@@ -131,8 +161,8 @@ pub struct TrackerReport {
 }
 
 impl TrackerReport {
-    /// Ask every tracker again now instead of at its next turn. Trackers that are
-    /// backing off after an error are asked at their next retry.
+    /// Ask every tracker again now instead of at its next turn, also one waiting to retry
+    /// after an error.
     pub fn reannounce(&self) {
         self.kick.notify_waiters();
     }
@@ -142,8 +172,7 @@ impl TrackerReport {
         self.kick.notified().await
     }
 
-    /// Ask one tracker again now. Like [`TrackerReport::reannounce`], a tracker backing off
-    /// after an error is asked at its next retry.
+    /// Ask one tracker again now, like [`TrackerReport::reannounce`].
     pub fn reannounce_one(&self, url: &str) {
         self.asked.lock().unwrap().insert(url.to_owned());
         self.ask.notify_waiters();

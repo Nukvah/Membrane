@@ -119,7 +119,7 @@ fn http_announce(q: &str) -> Announce {
     }
 }
 
-/// A UDP tracker on localhost (BEP 15). Sends each announce to `tx` and answers with 7
+/// A UDP tracker on localhost (BEP 15), at "/announce". Sends each announce to `tx` and answers with 7
 /// seeders, 3 leechers and [`PEER`].
 async fn udp_tracker() -> (SocketAddr, mpsc::UnboundedReceiver<Announce>) {
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -139,7 +139,9 @@ async fn udp_tracker() -> (SocketAddr, mpsc::UnboundedReceiver<Announce>) {
                 out.extend_from_slice(&0u32.to_be_bytes());
                 out.extend_from_slice(&tid.to_be_bytes());
                 out.extend_from_slice(&CONN_ID.to_be_bytes());
-            } else if n == 98 && u64_at(0) == CONN_ID && u32_at(8) == 1 {
+            } else if n >= 98 && u64_at(0) == CONN_ID && u32_at(8) == 1 {
+                // The URL's path as URL data (BEP 41).
+                assert_eq!(&b[98..], b"\x02\x09/announce\x00");
                 assert_eq!(&b[16..36], &INFO_HASH);
                 assert_eq!(&b[36..56], &PEER_ID);
                 let _ = tx.send(Announce {
@@ -174,6 +176,7 @@ async fn trackers() -> Arc<dyn Trackers> {
         .create(TrackerContext {
             http: reqwest::Client::new(),
             cancel: Default::default(),
+            public_ips: Default::default(),
         })
         .await
         .unwrap()

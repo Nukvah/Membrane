@@ -1064,9 +1064,7 @@ impl DownloadLoop {
         }
         let total = self.state.lengths.total_pieces() as usize;
         for (addr, p) in &self.peers {
-            if !p.peer_interested
-                && p.known
-                && (p.upload_only || p.bitfield.count_ones() == total)
+            if !p.peer_interested && p.known && (p.upload_only || p.bitfield.count_ones() == total)
             {
                 debug!(?addr, "nothing left to do, neither of us is interested");
                 if let Some(rec) = &mut self.rec {

@@ -42,7 +42,10 @@ fn sorted_crc(a: &[u8], b: &[u8]) -> u32 {
 pub fn peer_priority(me: SocketAddr, peer: SocketAddr) -> Option<u32> {
     let (a, b) = (canonical(me.ip()), canonical(peer.ip()));
     if a == b {
-        return Some(sorted_crc(&me.port().to_be_bytes(), &peer.port().to_be_bytes()));
+        return Some(sorted_crc(
+            &me.port().to_be_bytes(),
+            &peer.port().to_be_bytes(),
+        ));
     }
     match (a, b) {
         (IpAddr::V4(a), IpAddr::V4(b)) => {
@@ -83,7 +86,10 @@ mod tests {
     fn bep40_examples() {
         let me = at("123.213.32.10:6881");
         assert_eq!(peer_priority(me, at("98.76.54.32:6881")), Some(0xec2d_7224));
-        assert_eq!(peer_priority(me, at("123.213.32.234:6881")), Some(0x9956_8189));
+        assert_eq!(
+            peer_priority(me, at("123.213.32.234:6881")),
+            Some(0x9956_8189)
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! One torrent's announces, from librqbit's `tracker_comms.rs`: a task per tracker that
 //! announces, waits what the tracker asks (or until a forced re-announce), and repeats,
-//! retrying with backoff on errors. The peers they return come out as one stream, and each
+//! retrying with backoff on errors, or when a tracker that refused us says (BEP 31). The peers they return come out as one stream, and each
 //! answer goes into the torrent's [`TrackerReport`] for the Trackers tab.
 //!
 //! Each tracker gets "started" on its first announce, "completed" once when the download
@@ -14,14 +14,15 @@ use std::time::Duration;
 
 use crate::meta::Id20;
 use crate::tracker::{
-    StopOnDrop, TorrentStatsProvider, TrackerReport, TrackerStart, TrackerState, TrackerStats,
-    TrackerStatsState,
+    PublicIps, StopOnDrop, TorrentStatsProvider, TrackerReport, TrackerStart, TrackerState,
+    TrackerStats, TrackerStatsState,
 };
 use anyhow::{Context, bail};
 use backon::{ExponentialBuilder, Retryable};
 use futures::StreamExt;
 use futures::stream::{BoxStream, FuturesUnordered};
 use parking_lot::Mutex;
+use rand::RngExt;
 use tracing::{Instrument, debug, debug_span, trace, trace_span};
 use url::Url;
 
@@ -33,6 +34,46 @@ const STOPPED_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The shortest wait between two announces to one tracker, whatever it asks.
 const MIN_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Waits after failed announces: 10 s, doubling up to 10 minutes, each up to a quarter
+/// longer at random so that many torrents on one tracker spread out.
+#[derive(Debug, Default)]
+struct Backoff {
+    failures: u32,
+}
+
+impl Backoff {
+    const MIN: Duration = Duration::from_secs(10);
+    const MAX: Duration = Duration::from_secs(600);
+
+    fn next(&mut self) -> Duration {
+        let base = Self::MIN
+            .saturating_mul(1 << self.failures.min(10))
+            .min(Self::MAX);
+        self.failures = self.failures.saturating_add(1);
+        base.mul_f64(1.0 + rand::rng().random_range(0.0..0.25))
+    }
+
+    fn reset(&mut self) {
+        self.failures = 0;
+    }
+}
+
+/// How long to wait after a failed announce: what the tracker asked (BEP 31), else the
+/// backoff. `None`: it asked never to be asked again.
+fn retry_after(e: &anyhow::Error, backoff: &mut Backoff) -> Option<Duration> {
+    match e
+        .downcast_ref::<http::TrackerFailure>()
+        .and_then(|f| f.retry_in)
+    {
+        Some(http::RetryIn::Never) => None,
+        Some(http::RetryIn::Minutes(m)) => {
+            backoff.reset();
+            Some(Duration::from_secs(m.saturating_mul(60)).max(MIN_INTERVAL))
+        }
+        None => Some(backoff.next()),
+    }
+}
 
 /// The event an announce carries (BEP 3, BEP 15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +148,8 @@ struct Answer {
     seeders: u32,
     leechers: u32,
     peers: Vec<SocketAddr>,
+    /// Where the tracker sees us (BEP 24; HTTP trackers only).
+    external_ip: Option<std::net::IpAddr>,
 }
 
 pub(super) struct TrackerComms {
@@ -123,6 +166,7 @@ pub(super) struct TrackerComms {
     report: Arc<TrackerReport>,
     /// Trackers that answered "started": they get "stopped" when the torrent stops.
     started: Mutex<HashSet<Url>>,
+    public_ips: Arc<PublicIps>,
 }
 
 #[derive(Clone)]
@@ -239,6 +283,7 @@ impl TrackerComms {
         start: TrackerStart,
         reqwest_client: reqwest::Client,
         udp_client: UdpTrackerClient,
+        public_ips: Arc<PublicIps>,
     ) -> Option<BoxStream<'static, SocketAddr>> {
         let TrackerStart {
             info_hash,
@@ -291,6 +336,7 @@ impl TrackerComms {
                 key: rand::random(),
                 report,
                 started: Default::default(),
+                public_ips,
             });
             let _stopped = StopAnnounce { comms: comms.clone() };
             let mut futures = FuturesUnordered::new();
@@ -373,6 +419,9 @@ impl TrackerComms {
             answer.peers.len(),
             interval,
         );
+        if let Some(ip) = answer.external_ip {
+            self.public_ips.seen(ip);
+        }
         for peer in answer.peers {
             self.tx.send(peer).await.context("rx closed")?;
         }
@@ -385,36 +434,36 @@ impl TrackerComms {
 
     async fn task_single_tracker_monitor_http(&self, tracker_url: Url) -> anyhow::Result<()> {
         trace!(url=%tracker_url, "starting monitor");
-        let events = Mutex::new(Events::default());
-
+        let url = tracker_url.as_str();
+        let mut events = Events::default();
+        let mut backoff = Backoff::default();
         loop {
-            let answer = (|| async {
-                let stats = self.stats.get();
-                let event = events.lock().next(&stats);
-                let answer = self.announce_http(&tracker_url, event, &stats).await?;
-                events.lock().sent(event, &stats);
-                Ok::<_, anyhow::Error>(answer)
-            })
-            .retry(
-                ExponentialBuilder::new()
-                    .without_max_times()
-                    .with_jitter()
-                    .with_factor(2.)
-                    .with_min_delay(Duration::from_secs(10))
-                    .with_max_delay(Duration::from_secs(600)),
-            )
-            .notify(|err, retry_in| {
-                debug!(?retry_in, "error calling tracker: {err:#}");
-                self.report
-                    .failed(tracker_url.as_str(), err, Some(retry_in));
-            })
-            .await
-            .context("this shouldn't fail")?;
-            self.mark_started(&tracker_url);
+            let stats = self.stats.get();
+            let event = events.next(&stats);
+            match self.announce_http(&tracker_url, event, &stats).await {
+                Ok(answer) => {
+                    events.sent(event, &stats);
+                    backoff.reset();
+                    self.mark_started(&tracker_url);
+                    let interval = self.answered(&tracker_url, answer).await?;
+                    debug!("sleeping for {:?} after calling tracker", interval);
+                    self.wait(url, interval).await;
+                }
+                Err(e) => self.after_failure(url, &e, &mut backoff).await,
+            }
+        }
+    }
 
-            let interval = self.answered(&tracker_url, answer).await?;
-            debug!("sleeping for {:?} after calling tracker", interval);
-            self.wait(tracker_url.as_str(), interval).await;
+    /// Records a failed announce and waits for the retry: what the tracker asked (BEP 31)
+    /// or the backoff; for a tracker that asked never to be asked again, until the user
+    /// asks it (Announce). Either way Announce cuts the wait short.
+    async fn after_failure(&self, url: &str, e: &anyhow::Error, backoff: &mut Backoff) {
+        let retry = retry_after(e, backoff);
+        debug!(?retry, "error calling tracker: {e:#}");
+        self.report.failed(url, e, retry);
+        match retry {
+            Some(d) => self.wait(url, d).await,
+            None => self.report.kicked_for(url).await,
         }
     }
 
@@ -462,6 +511,7 @@ impl TrackerComms {
             seeders: response.complete.min(u32::MAX as u64) as u32,
             leechers: response.incomplete.min(u32::MAX as u64) as u32,
             peers: response.peers,
+            external_ip: response.external_ip,
         })
     }
 
@@ -469,15 +519,11 @@ impl TrackerComms {
         let (host, port) = udp_host_port(&url)?;
 
         let report_url = url.to_string();
+        let url_data = udp::url_data(&url);
         let mut events = Events::default();
-        let mut sleep_interval: Option<Duration> = None;
+        let mut backoff = Backoff::default();
         let mut prev_addrs: Option<UdpTrackerResolveResult> = None;
         loop {
-            if let Some(i) = sleep_interval {
-                trace!(interval=?sleep_interval, "sleeping");
-                self.wait(&report_url, i).await;
-            }
-
             // This should retry forever until the addrs are resolved.
             let addrs = (async || {
                 udp_tracker_to_socket_addrs(host.clone(), port)
@@ -504,15 +550,15 @@ impl TrackerComms {
             let event = events.next(&stats);
             let result = match addrs {
                 UdpTrackerResolveResult::One(addr) => {
-                    self.announce_udp(addr, event, &stats)
+                    self.announce_udp(addr, event, &stats, &url_data)
                         .instrument(trace_span!("udp request", ?addr))
                         .await
                 }
                 UdpTrackerResolveResult::Two(v4, v6) => {
                     let (r4, r6) = tokio::join!(
-                        self.announce_udp(v4.into(), event, &stats)
+                        self.announce_udp(v4.into(), event, &stats, &url_data)
                             .instrument(trace_span!("udp request", addr=?v4)),
-                        self.announce_udp(v6.into(), event, &stats)
+                        self.announce_udp(v6.into(), event, &stats, &url_data)
                             .instrument(trace_span!("udp request", addr=?v6))
                     );
                     match (r4, r6) {
@@ -528,14 +574,13 @@ impl TrackerComms {
             match result {
                 Ok(answer) => {
                     events.sent(event, &stats);
+                    backoff.reset();
                     self.mark_started(&url);
-                    sleep_interval = Some(self.answered(&url, answer).await?);
+                    let interval = self.answered(&url, answer).await?;
+                    trace!(?interval, "sleeping");
+                    self.wait(&report_url, interval).await;
                 }
-                Err(e) => {
-                    let retry = sleep_interval.unwrap_or(Duration::from_secs(60));
-                    sleep_interval = Some(retry);
-                    self.report.failed(&report_url, &e, Some(retry));
-                }
+                Err(e) => self.after_failure(&report_url, &e, &mut backoff).await,
             }
         }
     }
@@ -545,6 +590,7 @@ impl TrackerComms {
         addr: SocketAddr,
         event: Event,
         stats: &TrackerStats,
+        url_data: &[u8],
     ) -> anyhow::Result<Answer> {
         let request = udp::AnnounceFields {
             info_hash: self.info_hash,
@@ -555,6 +601,7 @@ impl TrackerComms {
             event: event.udp(),
             key: self.key,
             port: self.announce_port,
+            url_data: url_data.to_vec(),
         };
 
         match self.udp_client.announce(addr, request).await {
@@ -565,6 +612,7 @@ impl TrackerComms {
                     seeders: response.seeders,
                     leechers: response.leechers,
                     peers: response.addrs,
+                    external_ip: None,
                 })
             }
             Err(e) => {
@@ -583,7 +631,8 @@ impl TrackerComms {
                     UdpTrackerResolveResult::One(a) => a,
                     UdpTrackerResolveResult::Two(v4, _) => v4.into(),
                 };
-                self.announce_udp(addr, Event::Stopped, stats).await?;
+                self.announce_udp(addr, Event::Stopped, stats, &udp::url_data(url))
+                    .await?;
             }
             _ => {
                 self.announce_http(url, Event::Stopped, stats).await?;

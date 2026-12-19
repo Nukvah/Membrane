@@ -830,7 +830,10 @@ mod tests {
         // length 6, id 20, extended id, then the piece
         assert_eq!(&buf[4..], &[20, MY_LT_DONTHAVE, 0, 0, 0x04, 0xd2]);
         let (m, _) = Message::deserialize(&buf, &[]).unwrap();
-        assert!(matches!(m, Message::Extended(ExtendedMessage::DontHave(1234))), "{m:?}");
+        assert!(
+            matches!(m, Message::Extended(ExtendedMessage::DontHave(1234))),
+            "{m:?}"
+        );
     }
 
     #[test]
