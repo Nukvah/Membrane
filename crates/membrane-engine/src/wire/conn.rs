@@ -1,8 +1,12 @@
-//! One peer connection, from connecting to its end, from librqbit's
-//! `peer_connection.rs`: the encrypted handshake if any (see [`super::mse`]), the
-//! BitTorrent handshake and extension handshake, then a reader that hands each message to
-//! the torrent ([`WireHandler`]) and a writer that sends what the torrent asks for, with
-//! keep-alives and timeouts. Buffers come from the shared pool (see [`super::bufpool`]).
+//! One peer connection from start to end.
+//!
+//! 1. Outgoing: dial, then the encrypted handshake if the Encryption setting asks for one
+//!    (see [`super::mse`]), and the BitTorrent handshake. Incoming: the session has read the
+//!    peer's handshake already ([`super::accept`]); ours answers it.
+//! 2. What we have (bitfield, "have all" or "have none") and our extended handshake.
+//! 3. A reader that hands every message to the torrent ([`WireHandler`]) and a writer that
+//!    sends what the torrent asks for, side by side until either ends. Buffers come from
+//!    the shared pool (see [`super::bufpool`]).
 
 use std::{
     collections::VecDeque,
@@ -10,40 +14,47 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::msg::{
-    ExtendedHandshake, ExtendedMessage, Handshake, Message, PeerExtendedMessageIds, piece_preamble,
-};
-use crate::meta::{ChunkInfo, Id20, ValidPieceIndex, describe_peer_id};
-use crate::wire::{
-    Accepted, BoxAsyncReadVectored, BoxAsyncWrite, ConnectionKind, PeerConnectionOptions,
-    WireConnect, WireCrypto, WireHandler, WirePeerInfo, WriterRequest,
-};
-use crate::wire::{Error, Result};
-use futures::TryFutureExt;
-use parking_lot::RwLock;
-use tokio::time::timeout;
-use tracing::{Instrument, debug, trace, trace_span};
+use parking_lot::Mutex;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::{broadcast, mpsc};
+use tracing::{Instrument, trace, trace_span};
 
+use super::bufpool::PooledBuf;
+use super::crypto::{DecryptRead, EncryptWrite, Encryption};
+use super::msg::{
+    ExtendedHandshake, ExtendedMessage, HANDSHAKE_LEN, Handshake, Message, PeerExtendedMessageIds,
+    piece_preamble,
+};
+use super::reader::MsgReader;
 use super::{
-    bufpool::PooledBuf,
-    client,
-    crypto::{DecryptRead, EncryptWrite, Encryption},
-    mse,
-    read_buf::ReadBuf,
+    Accepted, BoxAsyncReadVectored, BoxAsyncWrite, ConnectionKind, Error, PeerConnectionOptions,
+    Result, WireConnect, WireCrypto, WireHandler, WirePeerInfo, WriterRequest, client, mse,
     with_timeout,
 };
+use crate::meta::{ChunkInfo, Id20, ValidPieceIndex};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Between keep-alives on a quiet TCP connection: half of BEP 3's two minutes, as some
+/// clients close a connection quiet for that long (and with choking, quiet is normal).
+const TCP_KEEP_ALIVE: Duration = Duration::from_secs(60);
+/// Between keep-alives on a quiet uTP connection: a home router forgets a quiet UDP flow
+/// after 30 s or so, and then drops what the peer sends us.
+const UTP_KEEP_ALIVE: Duration = Duration::from_secs(20);
+
+type Outgoing = mpsc::UnboundedReceiver<WriterRequest>;
+type Haves = broadcast::Receiver<ValidPieceIndex>;
 
 /// Our handshake: extension protocol (BEP 10) and fast extension (BEP 6).
-fn my_handshake(info_hash: Id20, peer_id: Id20) -> Handshake {
+fn our_handshake(info_hash: Id20, peer_id: Id20) -> [u8; HANDSHAKE_LEN] {
     let mut h = Handshake::new(info_hash, peer_id);
     h.reserved |= Handshake::FAST;
-    h
+    let mut buf = [0u8; HANDSHAKE_LEN];
+    let _ = h.serialize_unchecked_len(&mut buf);
+    buf
 }
 
-/// Room for our handshake (68 bytes).
-const HANDSHAKE_BUF: usize = 128;
-
-pub(super) struct PeerConnection<'a> {
+pub(super) struct Conn<'a> {
     pub handler: &'a dyn WireHandler,
     pub addr: SocketAddr,
     pub info_hash: Id20,
@@ -52,518 +63,467 @@ pub(super) struct PeerConnection<'a> {
     pub encryption: Encryption,
 }
 
-/// Between keep-alives on a quiet uTP connection.
-const UTP_KEEP_ALIVE: Duration = Duration::from_secs(20);
-
-struct ManagePeerArgs {
+/// A connection past both BitTorrent handshakes.
+struct Open {
     kind: ConnectionKind,
-    handshake_supports_extended: bool,
-    /// Both handshakes offer the fast extension (BEP 6).
-    fast: bool,
-    /// For the Peers tab: the client from the peer id, and the encryption.
-    info: WirePeerInfo,
-    read_buf: ReadBuf,
+    peer: Handshake,
+    crypto: WireCrypto,
+    reader: MsgReader,
     read: BoxAsyncReadVectored,
     write: BoxAsyncWrite,
-    outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
-    have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
 }
 
-impl PeerConnection<'_> {
-    // `read_buf` starts after the handshake, which was already read from it.
-    pub async fn manage_peer_incoming(
-        &self,
-        outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
-        kind: ConnectionKind,
-        mut incoming: Accepted,
-        have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
-    ) -> Result<()> {
-        use tokio::io::AsyncWriteExt;
-
-        let rwtimeout = self
-            .options
+impl Conn<'_> {
+    fn rw_timeout(&self) -> Duration {
+        self.options
             .read_write_timeout
-            .unwrap_or_else(|| Duration::from_secs(10));
-
-        if incoming.handshake.info_hash != self.info_hash {
-            return Err(Error::WrongInfoHash);
-        }
-
-        if incoming.handshake.peer_id == self.peer_id {
-            return Err(Error::ConnectingToOurselves);
-        }
-
-        trace!(
-            "incoming connection: id={:?}",
-            describe_peer_id(&incoming.handshake.peer_id)
-        );
-
-        let mut write_buf = [0u8; HANDSHAKE_BUF];
-        let my_handshake = my_handshake(self.info_hash, self.peer_id);
-        let hlen = my_handshake.serialize_unchecked_len(&mut write_buf);
-        with_timeout(
-            "writing handshake",
-            rwtimeout,
-            incoming
-                .writer
-                .write_all(&write_buf[..hlen])
-                .map_err(Error::WriteHandshake),
-        )
-        .await?;
-
-        // What the peer supports is in the peer's handshake, not in ours.
-        let handshake_supports_extended = incoming.handshake.supports_extended();
-        let fast = incoming.handshake.supports_fast();
-        let info = WirePeerInfo {
-            client: client::from_peer_id(&incoming.handshake.peer_id.0),
-            crypto: incoming.crypto,
-        };
-
-        self.handler
-            .on_handshake(incoming.handshake, kind)
-            .map_err(Error::Anyhow)?;
-
-        self.manage_peer(ManagePeerArgs {
-            kind,
-            handshake_supports_extended,
-            fast,
-            info,
-            read_buf: ReadBuf::with_leftover(&incoming.leftover)?,
-            read: incoming.reader,
-            write: incoming.writer,
-            outgoing_chan,
-            have_broadcast,
-        })
-        .await
+            .unwrap_or(READ_WRITE_TIMEOUT)
     }
 
-    pub async fn manage_peer_outgoing(
+    fn connect_timeout(&self) -> Duration {
+        self.options.connect_timeout.unwrap_or(CONNECT_TIMEOUT)
+    }
+
+    fn keep_alive(&self, kind: ConnectionKind) -> Duration {
+        self.options.keep_alive_interval.unwrap_or(match kind {
+            ConnectionKind::Tcp => TCP_KEEP_ALIVE,
+            ConnectionKind::Utp => UTP_KEEP_ALIVE,
+        })
+    }
+
+    /// The peer's handshake is for our torrent and isn't our own.
+    fn check(&self, h: &Handshake) -> Result<()> {
+        if h.info_hash != self.info_hash {
+            return Err(Error::WrongInfoHash);
+        }
+        if h.peer_id == self.peer_id {
+            return Err(Error::ConnectingToOurselves);
+        }
+        Ok(())
+    }
+
+    /// Runs a connection the peer made, whose handshake the session has read.
+    pub async fn incoming(
+        &self,
+        outgoing: Outgoing,
+        kind: ConnectionKind,
+        mut accepted: Accepted,
+        haves: Haves,
+    ) -> Result<()> {
+        self.check(&accepted.handshake)?;
+        let ours = our_handshake(self.info_hash, self.peer_id);
+        with_timeout("writing handshake", self.rw_timeout(), async {
+            accepted
+                .writer
+                .write_all(&ours)
+                .await
+                .map_err(Error::WriteHandshake)
+        })
+        .await?;
+        let open = Open {
+            kind,
+            peer: accepted.handshake,
+            crypto: accepted.crypto,
+            reader: MsgReader::with_leftover(&accepted.leftover)?,
+            read: accepted.reader,
+            write: accepted.writer,
+        };
+        self.run(open, outgoing, haves).await
+    }
+
+    /// Dials the peer and runs the connection.
+    pub async fn outgoing(
         &self,
         connector: &dyn WireConnect,
-        outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
-        have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
+        outgoing: Outgoing,
+        haves: Haves,
     ) -> Result<()> {
-        use tokio::io::AsyncWriteExt;
-        let rwtimeout = self
-            .options
-            .read_write_timeout
-            .unwrap_or_else(|| Duration::from_secs(10));
-
-        let connect_timeout = self
-            .options
-            .connect_timeout
-            .unwrap_or_else(|| Duration::from_secs(10));
-
-        let now = Instant::now();
-        let (ckind, mut read, mut write, answer) = with_timeout(
+        let started = Instant::now();
+        let (kind, read, write, answer) = with_timeout(
             "connecting",
-            connect_timeout,
+            self.connect_timeout(),
             connector.connect_or_answer(self.addr),
         )
         .await?;
+        self.handler.on_connected(started.elapsed());
         if answer {
-            // A punched connection the peer dialed: it speaks first, we answer as to any
-            // incoming peer (encrypted or not, by its choice and our policy).
-            self.handler.on_connected(now.elapsed());
+            // A punched connection the peer dialed: it speaks first, and we answer as we
+            // would any incoming peer.
             let accepted = super::accept(
                 self.encryption,
                 read,
                 write,
                 vec![self.info_hash],
-                rwtimeout,
+                self.rw_timeout(),
             )
             .await
             .map_err(Error::Anyhow)?;
-            return self
-                .manage_peer_incoming(outgoing_chan, ckind, accepted, have_broadcast)
-                .await;
+            return self.incoming(outgoing, kind, accepted, haves).await;
         }
-
-        async move {
-            self.handler.on_connected(now.elapsed());
-
-            let mut write_buf = [0u8; HANDSHAKE_BUF];
-            let handshake = my_handshake(self.info_hash, self.peer_id);
-            let hsz = handshake.serialize_unchecked_len(&mut write_buf);
-
-            // Encrypted first unless Encryption is off; with it allowed, a peer that doesn't
-            // answer the encrypted handshake is tried again in plaintext. Our handshake
-            // travels inside the encrypted one.
-            let mut sent = false;
-            let mut first = Vec::new();
-            let mut crypto = WireCrypto::Plain;
-            let policy = self.encryption;
-            if policy != Encryption::Off {
-                let tried = with_timeout("encrypted handshake", rwtimeout, async {
-                    mse::initiate(
-                        &mut read,
-                        &mut write,
-                        self.info_hash.0,
-                        &write_buf[..hsz],
-                        mse::provide(policy),
-                    )
-                    .await
-                    .map_err(Error::Anyhow)
-                })
-                .await;
-                match tried {
-                    Ok(enc) => {
-                        crypto = WireCrypto::Handshake;
-                        if let Some(c) = enc.cipher {
-                            crypto = WireCrypto::Rc4;
-                            read = Box::new(DecryptRead::new(read, c.decrypt));
-                            write = Box::new(EncryptWrite::new(write, c.encrypt));
-                        }
-                        first = enc.leftover;
-                        sent = true;
-                    }
-                    Err(e) if policy == Encryption::Allowed => {
-                        trace!("encrypted handshake failed, trying plaintext: {e:#}");
-                        (_, read, write) = with_timeout(
-                            "connecting",
-                            connect_timeout,
-                            connector.connect(self.addr),
-                        )
-                        .await?;
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            if !sent {
-                with_timeout(
-                    "writing",
-                    rwtimeout,
-                    write
-                        .write_all(&write_buf[..hsz])
-                        .map_err(Error::WriteHandshake),
-                )
-                .await?;
-            }
-
-            let mut read_buf = ReadBuf::new();
-            let h = read_buf
-                .read_handshake(&mut read, &first, rwtimeout)
-                .await?;
-            let handshake_supports_extended = h.supports_extended();
-            let fast = h.supports_fast();
-            let info = WirePeerInfo {
-                client: client::from_peer_id(&h.peer_id.0),
-                crypto,
-            };
-            trace!(
-                peer_id=?h.peer_id,
-                decoded_id=?describe_peer_id(&h.peer_id),
-                "connected",
-            );
-            if h.info_hash != self.info_hash {
-                return Err(Error::WrongInfoHash);
-            }
-
-            if h.peer_id == self.peer_id {
-                return Err(Error::ConnectingToOurselves);
-            }
-
-            self.handler.on_handshake(h, ckind).map_err(Error::Anyhow)?;
-
-            self.manage_peer(ManagePeerArgs {
-                kind: ckind,
-                handshake_supports_extended,
-                fast,
-                info,
-                read_buf,
-                read,
-                write,
-                outgoing_chan,
-                have_broadcast,
-            })
-            .await
+        async {
+            let open = self.dial_handshake(connector, kind, read, write).await?;
+            self.run(open, outgoing, haves).await
         }
-        .instrument(trace_span!("", kind=%ckind))
+        .instrument(trace_span!("", %kind))
         .await
     }
 
-    async fn manage_peer(&self, args: ManagePeerArgs) -> Result<()> {
-        let ManagePeerArgs {
-            kind,
-            handshake_supports_extended,
-            fast,
-            info,
-            mut read_buf,
-            mut read,
-            mut write,
-            mut outgoing_chan,
-            mut have_broadcast,
-        } = args;
-
-        use tokio::io::AsyncWriteExt;
-
-        let rwtimeout = self
-            .options
-            .read_write_timeout
-            .unwrap_or_else(|| Duration::from_secs(10));
-
-        let crypto = info.crypto;
-        self.handler.membrane_peer_info(info);
-
-        let extended_handshake: RwLock<Option<PeerExtendedMessageIds>> = RwLock::new(None);
-        let extended_handshake_ref = &extended_handshake;
-        let supports_extended = handshake_supports_extended;
-
-        // What we have comes first: the bitfield, or with the fast extension "have all" or
-        // "have none" (then one of the three is required). Nothing if we have nothing.
-        {
-            let mut write_buf = PooledBuf::take();
-            let len = if fast && self.handler.membrane_have_all() {
-                Message::HaveAll.serialize(&mut *write_buf, &Default::default)?
-            } else if self.handler.should_send_bitfield() {
-                self.handler
-                    .serialize_bitfield_message_to_buf(&mut *write_buf)
-                    .map_err(Error::Anyhow)?
-            } else if fast {
-                Message::HaveNone.serialize(&mut *write_buf, &Default::default)?
-            } else {
-                0
-            };
-            if len > 0 {
-                with_timeout(
-                    "writing bitfield",
-                    rwtimeout,
-                    write.write_all(&write_buf[..len]).map_err(Error::Write),
+    /// Our handshake first, encrypted unless Encryption is off (it then travels inside the
+    /// encrypted one), and the peer's answer. With Encryption "allowed", a peer that fails
+    /// the encrypted handshake is dialed again in plaintext.
+    async fn dial_handshake(
+        &self,
+        connector: &dyn WireConnect,
+        kind: ConnectionKind,
+        mut read: BoxAsyncReadVectored,
+        mut write: BoxAsyncWrite,
+    ) -> Result<Open> {
+        let rw = self.rw_timeout();
+        let ours = our_handshake(self.info_hash, self.peer_id);
+        let mut crypto = WireCrypto::Plain;
+        let mut first = Vec::new();
+        let mut sent = false;
+        if self.encryption != Encryption::Off {
+            let tried = with_timeout("encrypted handshake", rw, async {
+                mse::initiate(
+                    &mut read,
+                    &mut write,
+                    self.info_hash.0,
+                    &ours,
+                    mse::provide(self.encryption),
                 )
-                .await?;
-                trace!(len, "sent what we have");
+                .await
+                .map_err(Error::Anyhow)
+            })
+            .await;
+            match tried {
+                Ok(done) => {
+                    crypto = WireCrypto::Handshake;
+                    if let Some(c) = done.cipher {
+                        crypto = WireCrypto::Rc4;
+                        read = Box::new(DecryptRead::new(read, c.decrypt));
+                        write = Box::new(EncryptWrite::new(write, c.encrypt));
+                    }
+                    first = done.leftover;
+                    sent = true;
+                }
+                Err(e) if self.encryption == Encryption::Allowed => {
+                    trace!("encrypted handshake failed, dialing again in plaintext: {e:#}");
+                    (_, read, write) = with_timeout(
+                        "connecting",
+                        self.connect_timeout(),
+                        connector.connect(self.addr),
+                    )
+                    .await?;
+                }
+                Err(e) => return Err(e),
             }
         }
-
-        if supports_extended {
-            let mut my_extended = ExtendedHandshake::new();
-            my_extended.v = Some(self.handler.client_name_and_version().as_bytes());
-            my_extended.yourip = Some(self.addr.ip());
-            self.handler
-                .update_my_extended_handshake(&mut my_extended)
-                .map_err(Error::Anyhow)?;
-            let my_extended = Message::Extended(ExtendedMessage::Handshake(my_extended));
-            trace!("sending extended handshake: {:?}", &my_extended);
-            let mut write_buf = PooledBuf::take();
-            let esz = my_extended.serialize(&mut *write_buf, &Default::default)?;
-            with_timeout(
-                "writing extended handshake",
-                rwtimeout,
-                write.write_all(&write_buf[..esz]).map_err(Error::Write),
-            )
+        if !sent {
+            with_timeout("writing handshake", rw, async {
+                write.write_all(&ours).await.map_err(Error::WriteHandshake)
+            })
             .await?;
         }
+        let mut reader = MsgReader::new();
+        let peer = reader.read_handshake(&mut read, &first, rw).await?;
+        trace!(peer_id = ?peer.peer_id, "connected");
+        self.check(&peer)?;
+        Ok(Open {
+            kind,
+            peer,
+            crypto,
+            reader,
+            read,
+            write,
+        })
+    }
 
-        let writer = async move {
-            let keep_alive_interval = self
-                .options
-                .keep_alive_interval
-                // 60 s instead of 120 s. With choking, quiet connections are
-                // normal, and some clients close one that has been quiet for 2 minutes.
-                // Over uTP 20 s: a home router forgets a quiet UDP flow after 30 s or so,
-                // and then drops what the peer sends us (a relay for hole punching lost its
-                // peers behind routers that way).
-                .unwrap_or_else(|| match kind {
-                    ConnectionKind::Tcp => Duration::from_secs(60),
-                    ConnectionKind::Utp => UTP_KEEP_ALIVE,
-                });
+    async fn run(&self, open: Open, mut outgoing: Outgoing, mut haves: Haves) -> Result<()> {
+        let Open {
+            kind,
+            peer,
+            crypto,
+            mut reader,
+            mut read,
+            mut write,
+        } = open;
+        let rw = self.rw_timeout();
+        let extended = peer.supports_extended();
+        let fast = peer.supports_fast();
+        let client = client::from_peer_id(&peer.peer_id.0);
+        self.handler
+            .on_handshake(peer, kind)
+            .map_err(Error::Anyhow)?;
+        self.handler
+            .membrane_peer_info(WirePeerInfo { client, crypto });
 
-            // No unchoke here: the choker sends it (see crate::choke).
+        self.send_what_we_have(&mut write, fast).await?;
+        if extended {
+            self.send_extended_handshake(&mut write).await?;
+        }
 
-            let mut broadcast_closed = false;
-            // Messages wait here so that small ones ("request", "have", "choke"...) go out
-            // before queued piece data: a request stuck behind uploads costs download time.
-            let mut small: VecDeque<WriterRequest> = VecDeque::new();
-            let mut chunks: VecDeque<ChunkInfo> = VecDeque::new();
+        // The ids the peer gave extended messages, once its extended handshake came.
+        let peer_ids = Mutex::new(PeerExtendedMessageIds::default());
+        let peer_ids = &peer_ids;
 
+        let writing = async {
+            let keep_alive = self.keep_alive(kind);
+            let mut outbox = Outbox::default();
+            let mut haves_open = true;
             loop {
-                while let Ok(msg) = outgoing_chan.try_recv() {
-                    match msg {
-                        WriterRequest::ReadChunkRequest(c) => chunks.push_back(c),
-                        other => small.push_back(other),
-                    }
+                while let Ok(req) = outgoing.try_recv() {
+                    outbox.push(req);
                 }
                 // New pieces too, so a busy upload doesn't hold them back (or let the
-                // broadcast run over and lose some).
-                while !broadcast_closed {
-                    match have_broadcast.try_recv() {
-                        Ok(id) => {
-                            if self.handler.should_transmit_have(id) {
-                                small.push_back(WriterRequest::Message(Message::Have(id.get())));
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
-                            broadcast_closed = true;
-                        }
-                        Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
-                        Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                // broadcast run past them).
+                while haves_open {
+                    match haves.try_recv() {
+                        Ok(piece) => self.push_have(&mut outbox, piece),
+                        Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                        Err(broadcast::error::TryRecvError::Empty) => break,
+                        Err(broadcast::error::TryRecvError::Closed) => haves_open = false,
                     }
                 }
-                // "choke" and "unchoke" wait for the blocks asked for before them, as they
-                // would in one queue: a peer keeps the blocks of a piece it was getting.
-                let queued = match small.iter().position(|m| !is_choke_or_unchoke(m)) {
-                    Some(i) => small.remove(i),
-                    None if !chunks.is_empty() => {
-                        chunks.pop_front().map(WriterRequest::ReadChunkRequest)
-                    }
-                    None => small.pop_front(),
-                };
-                let req = if let Some(req) = queued {
-                    req
-                } else {
-                    loop {
-                        break tokio::select! {
-                            r = have_broadcast.recv(), if !broadcast_closed => match r {
-                                Ok(id) => {
-                                    if self.handler.should_transmit_have(id) {
-                                         WriterRequest::Message(Message::Have(id.get()))
-                                    } else {
-                                        continue
-                                    }
-                                },
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                    broadcast_closed = true;
-                                    debug!("broadcast channel closed, will not poll it anymore");
-                                    continue
-                                },
-                                _ => continue
-                            },
-                            r = timeout(keep_alive_interval, outgoing_chan.recv()) => match r {
-                                Ok(Some(msg)) => msg,
-                                Ok(None) => {
-                                    return Err(Error::TorrentIsNotLive);
-                                }
-                                Err(_) => WriterRequest::Message(Message::KeepAlive),
+                let req = match outbox.next() {
+                    Some(req) => req,
+                    None => tokio::select! {
+                        r = haves.recv(), if haves_open => {
+                            match r {
+                                Ok(piece) => self.push_have(&mut outbox, piece),
+                                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                                Err(broadcast::error::RecvError::Closed) => haves_open = false,
                             }
-                        };
-                    }
+                            continue;
+                        }
+                        r = tokio::time::timeout(keep_alive, outgoing.recv()) => match r {
+                            Ok(Some(req)) => req,
+                            Ok(None) => return Err(Error::TorrentIsNotLive),
+                            Err(_) => WriterRequest::Message(Message::KeepAlive),
+                        },
+                    },
                 };
-
                 tokio::task::yield_now().await;
-
-                let mut uploaded_add = None;
-                // a shared buffer, only while this message is written.
-                let mut write_buf = PooledBuf::take();
-
-                trace!("about to send: {:?}", &req);
-                let ext_msg_ids = &|| {
-                    extended_handshake_ref
-                        .read()
-                        .as_ref()
-                        .map(|e| *e)
-                        .unwrap_or_default()
-                };
-
-                let len = match req {
-                    WriterRequest::Message(msg) => msg.serialize(&mut *write_buf, ext_msg_ids)?,
-                    WriterRequest::UtMetadata(utm) => {
-                        Message::Extended(ExtendedMessage::MetadataOut(&utm))
-                            .serialize(&mut *write_buf, ext_msg_ids)?
-                    }
-                    WriterRequest::UtPex(ut_pex) => {
-                        Message::Extended(ExtendedMessage::PexOut(&ut_pex))
-                            .serialize(&mut *write_buf, ext_msg_ids)?
-                    }
-                    WriterRequest::ReadChunkRequest(chunk) => {
-                        // The block is read from disk straight into the write buffer.
-                        let preamble_len = piece_preamble(
-                            chunk.piece_index.get(),
-                            chunk.offset,
-                            chunk.size,
-                            &mut *write_buf,
-                        );
-                        let full_len = preamble_len + chunk.size as usize;
-                        self.handler
-                            .read_chunk(&chunk, &mut write_buf[preamble_len..full_len])
-                            .await
-                            .map_err(Error::ReadChunk)?;
-
-                        uploaded_add = Some(chunk);
-                        full_len
-                    }
-                    WriterRequest::Disconnect(res) => {
-                        trace!("disconnect requested, closing writer");
-                        match res {
-                            Ok(()) => return Err(Error::Disconnect),
-                            Err(e) => return Err(Error::DisconnectWithSource(e)),
-                        }
-                    }
-                };
-
-                with_timeout(
-                    "writing",
-                    rwtimeout,
-                    write.write_all(&write_buf[..len]).map_err(Error::Write),
-                )
-                .await?;
-
-                if let Some(chunk) = uploaded_add {
-                    self.handler.on_uploaded_bytes(chunk.size);
-                    self.handler.on_block_sent(&chunk);
-                }
+                let ids = *peer_ids.lock();
+                self.send(&mut write, req, ids).await?;
             }
-
-            // For type inference.
-            #[allow(unreachable_code)]
-            Ok::<_, Error>(())
         };
 
-        let reader = async move {
+        let reading = async {
             loop {
                 let quiet_ok = || !self.handler.membrane_awaiting_data();
-                let message = read_buf
-                    .read_message(&mut read, rwtimeout, quiet_ok)
-                    .await?;
-                trace!("received: {:?}", &message);
-
+                let msg = reader.read_message(&mut read, rw, quiet_ok).await?;
+                trace!("received: {msg:?}");
                 tokio::task::yield_now().await;
-
-                if let Message::Extended(ExtendedMessage::Handshake(h)) = &message {
-                    *extended_handshake_ref.write() = Some(h.peer_extended_messages());
-                    // The name it gives itself beats the one guessed from its peer id.
-                    if let Some(name) = h.v.and_then(client::from_handshake) {
-                        self.handler.membrane_peer_info(WirePeerInfo {
-                            client: Some(name),
-                            crypto,
-                        });
+                match msg {
+                    Message::Extended(ExtendedMessage::Handshake(h)) => {
+                        *peer_ids.lock() = h.peer_extended_messages();
+                        // The name it gives itself beats the one guessed from its peer id.
+                        if let Some(name) = h.v.and_then(client::from_handshake) {
+                            self.handler.membrane_peer_info(WirePeerInfo {
+                                client: Some(name),
+                                crypto,
+                            });
+                        }
+                        self.handler
+                            .on_extended_handshake(&h)
+                            .map_err(Error::Anyhow)?;
                     }
-                    self.handler
-                        .on_extended_handshake(h)
-                        .map_err(Error::Anyhow)?;
-                } else {
-                    self.handler
-                        .on_received_message(message)
+                    msg => self
+                        .handler
+                        .on_received_message(msg)
                         .await
-                        .map_err(Error::Anyhow)?;
+                        .map_err(Error::Anyhow)?,
                 }
             }
-
-            // For type inference.
-            #[allow(unreachable_code)]
-            Ok::<_, Error>(())
         };
 
-        tokio::select! {
-            r = reader => {
-                if let Err(e) = r.as_ref() {
-                    trace!("reader finished with error: {e:#}");
-                } else {
-                    trace!("reader finished without error");
-                }
-                r
-            }
-            r = writer => {
-                if let Err(e) = r.as_ref() {
-                    trace!("writer finished with error: {e:#}");
-                } else {
-                    trace!("writer finished without error");
-                }
-                r
-            }
+        let (side, r): (&str, Result<()>) = tokio::select! {
+            r = reading => ("reader", r),
+            r = writing => ("writer", r),
+        };
+        if let Err(e) = &r {
+            trace!("{side} ended: {e:#}");
         }
+        r
+    }
+
+    fn push_have(&self, outbox: &mut Outbox, piece: ValidPieceIndex) {
+        if self.handler.should_transmit_have(piece) {
+            outbox.push(WriterRequest::Message(Message::Have(piece.get())));
+        }
+    }
+
+    /// What we have: the bitfield, or with the fast extension "have all" or "have none"
+    /// (then one of the three must come first). Without it, nothing when we have nothing.
+    async fn send_what_we_have(&self, write: &mut BoxAsyncWrite, fast: bool) -> Result<()> {
+        let mut buf = PooledBuf::take();
+        let none = &PeerExtendedMessageIds::default;
+        let len = if fast && self.handler.membrane_have_all() {
+            Message::HaveAll.serialize(&mut *buf, none)?
+        } else if self.handler.should_send_bitfield() {
+            self.handler
+                .serialize_bitfield_message_to_buf(&mut *buf)
+                .map_err(Error::Anyhow)?
+        } else if fast {
+            Message::HaveNone.serialize(&mut *buf, none)?
+        } else {
+            return Ok(());
+        };
+        self.write(write, "writing bitfield", &buf[..len]).await
+    }
+
+    async fn send_extended_handshake(&self, write: &mut BoxAsyncWrite) -> Result<()> {
+        let mut ours = ExtendedHandshake::new();
+        ours.v = Some(self.handler.client_name_and_version().as_bytes());
+        ours.yourip = Some(self.addr.ip());
+        self.handler
+            .update_my_extended_handshake(&mut ours)
+            .map_err(Error::Anyhow)?;
+        trace!("sending extended handshake: {ours:?}");
+        let mut buf = PooledBuf::take();
+        let len = Message::Extended(ExtendedMessage::Handshake(ours))
+            .serialize(&mut *buf, &PeerExtendedMessageIds::default)?;
+        self.write(write, "writing extended handshake", &buf[..len])
+            .await
+    }
+
+    /// Sends one request. A block is read from disk straight behind its piece header.
+    async fn send(
+        &self,
+        write: &mut BoxAsyncWrite,
+        req: WriterRequest,
+        ids: PeerExtendedMessageIds,
+    ) -> Result<()> {
+        trace!("sending: {req:?}");
+        let ids = &move || ids;
+        let mut buf = PooledBuf::take();
+        let (len, block) = match req {
+            WriterRequest::Message(msg) => (msg.serialize(&mut *buf, ids)?, None),
+            WriterRequest::UtMetadata(m) => (
+                Message::Extended(ExtendedMessage::MetadataOut(&m)).serialize(&mut *buf, ids)?,
+                None,
+            ),
+            WriterRequest::UtPex(p) => (
+                Message::Extended(ExtendedMessage::PexOut(&p)).serialize(&mut *buf, ids)?,
+                None,
+            ),
+            WriterRequest::ReadChunkRequest(chunk) => {
+                let at =
+                    piece_preamble(chunk.piece_index.get(), chunk.offset, chunk.size, &mut *buf);
+                let len = at + chunk.size as usize;
+                self.handler
+                    .read_chunk(&chunk, &mut buf[at..len])
+                    .await
+                    .map_err(Error::ReadChunk)?;
+                (len, Some(chunk))
+            }
+            WriterRequest::Disconnect(Ok(())) => return Err(Error::Disconnect),
+            WriterRequest::Disconnect(Err(e)) => return Err(Error::DisconnectWithSource(e)),
+        };
+        self.write(write, "writing", &buf[..len]).await?;
+        if let Some(chunk) = block {
+            self.handler.on_uploaded_bytes(chunk.size);
+            self.handler.on_block_sent(&chunk);
+        }
+        Ok(())
+    }
+
+    async fn write(
+        &self,
+        write: &mut BoxAsyncWrite,
+        what: &'static str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        with_timeout(what, self.rw_timeout(), async {
+            write.write_all(bytes).await.map_err(Error::Write)
+        })
+        .await
     }
 }
 
-fn is_choke_or_unchoke(m: &WriterRequest) -> bool {
-    matches!(m, WriterRequest::Message(Message::Choke | Message::Unchoke))
+/// What waits to be sent. Small messages ("request", "have", "interested"…) go before
+/// blocks: a request stuck behind uploads costs download time. "choke" and "unchoke" wait
+/// for the blocks queued before them, as in one queue: a peer keeps the blocks of a piece
+/// it was getting.
+#[derive(Default)]
+struct Outbox {
+    small: VecDeque<WriterRequest>,
+    blocks: VecDeque<ChunkInfo>,
+}
+
+impl Outbox {
+    fn push(&mut self, req: WriterRequest) {
+        match req {
+            WriterRequest::ReadChunkRequest(c) => self.blocks.push_back(c),
+            other => self.small.push_back(other),
+        }
+    }
+
+    fn next(&mut self) -> Option<WriterRequest> {
+        let is_choke = |r: &WriterRequest| {
+            matches!(r, WriterRequest::Message(Message::Choke | Message::Unchoke))
+        };
+        if let Some(i) = self.small.iter().position(|r| !is_choke(r)) {
+            return self.small.remove(i);
+        }
+        if let Some(c) = self.blocks.pop_front() {
+            return Some(WriterRequest::ReadChunkRequest(c));
+        }
+        self.small.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(piece: u32) -> WriterRequest {
+        let lengths = crate::meta::Lengths::new(1 << 20, 16384).unwrap();
+        let index = lengths.validate_piece_index(piece).unwrap();
+        WriterRequest::ReadChunkRequest(lengths.iter_chunk_infos(index).next().unwrap())
+    }
+
+    fn name(r: &WriterRequest) -> String {
+        match r {
+            WriterRequest::ReadChunkRequest(c) => format!("block{}", c.piece_index.get()),
+            WriterRequest::Message(Message::Have(n)) => format!("have{n}"),
+            WriterRequest::Message(Message::Choke) => "choke".into(),
+            WriterRequest::Message(Message::Unchoke) => "unchoke".into(),
+            WriterRequest::Message(Message::Interested) => "interested".into(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    fn drain(o: &mut Outbox) -> Vec<String> {
+        std::iter::from_fn(|| o.next()).map(|r| name(&r)).collect()
+    }
+
+    #[test]
+    fn small_messages_go_before_blocks() {
+        let mut o = Outbox::default();
+        o.push(block(1));
+        o.push(block(2));
+        o.push(WriterRequest::Message(Message::Have(5)));
+        o.push(WriterRequest::Message(Message::Interested));
+        assert_eq!(drain(&mut o), ["have5", "interested", "block1", "block2"]);
+    }
+
+    #[test]
+    fn choke_waits_for_the_blocks_before_it() {
+        let mut o = Outbox::default();
+        o.push(block(1));
+        o.push(WriterRequest::Message(Message::Choke));
+        o.push(WriterRequest::Message(Message::Have(5)));
+        o.push(block(2));
+        assert_eq!(drain(&mut o), ["have5", "block1", "block2", "choke"]);
+    }
+
+    #[test]
+    fn choke_then_unchoke_keep_their_order() {
+        let mut o = Outbox::default();
+        o.push(WriterRequest::Message(Message::Choke));
+        o.push(WriterRequest::Message(Message::Unchoke));
+        assert_eq!(drain(&mut o), ["choke", "unchoke"]);
+    }
 }

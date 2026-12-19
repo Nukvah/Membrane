@@ -805,7 +805,7 @@ fn why_left(error: Option<&crate::wire::Error>) -> u8 {
         None | Some(E::Disconnect | E::DisconnectWithSource(_)) => LEFT_US,
         Some(E::Timeout(_)) => LEFT_TIMEOUT,
         Some(E::PeerDisconnected | E::PeerDisconnectedReadingHandshake) => LEFT_THEM,
-        Some(E::Write(e)) if io_closed(e) => LEFT_THEM,
+        Some(E::Read(e) | E::Write(e)) if io_closed(e) => LEFT_THEM,
         Some(_) => LEFT_ERROR,
     }
 }
