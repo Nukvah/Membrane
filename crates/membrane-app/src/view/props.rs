@@ -327,6 +327,8 @@ pub struct SourceCard {
     pub connected: SharedString,
     /// "312 nodes" for DHT.
     pub extra: SharedString,
+    /// The DHT's scrape while the torrent is paused or queued: "~16 seeds · ~60 peers".
+    pub scrape: SharedString,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

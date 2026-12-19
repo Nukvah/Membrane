@@ -195,7 +195,7 @@ pub struct TorrentRow {
     /// the torrent. `None` otherwise.
     pub partial: Option<(usize, usize)>,
     /// Paused or queued: the swarm's seeders and leechers, the most any tracker counted in
-    /// its last answer or scrape. `None` otherwise, or if none counted.
+    /// its last answer or scrape, or the DHT's scrape. `None` otherwise, or if none counted.
     pub swarm: Option<(u32, u32)>,
 }
 
@@ -1613,11 +1613,21 @@ fn row(id: usize, t: &Torrent) -> TorrentRow {
     }
 }
 
-/// The most seeders and leechers any tracker counted (last answer or scrape).
+/// The most seeders and leechers any tracker counted (last answer or scrape), or the DHT's
+/// scrape estimated (BEP 33).
 fn swarm_counts(t: &Torrent) -> Option<(u32, u32)> {
     let report = t.shared().membrane.tracker_report.snapshot();
-    let seeds = report.iter().filter_map(|r| r.seeders).max();
-    let leeches = report.iter().filter_map(|r| r.leechers).max();
+    let dht = detail::dht_scrape(t);
+    let seeds = report
+        .iter()
+        .filter_map(|r| r.seeders)
+        .chain(dht.map(|d| d.0))
+        .max();
+    let leeches = report
+        .iter()
+        .filter_map(|r| r.leechers)
+        .chain(dht.map(|d| d.1))
+        .max();
     match (seeds, leeches) {
         (None, None) => None,
         (s, l) => Some((s.unwrap_or(0), l.unwrap_or(0))),

@@ -19,6 +19,7 @@
 //! One task owns the socket and all the state; the rest of the engine talks to it through
 //! a channel.
 
+mod bloom;
 mod krpc;
 mod store;
 mod table;
@@ -96,11 +97,26 @@ pub struct DhtConfig {
     pub shared: Option<(Arc<UdpSocket>, crate::net::utp::DhtPackets)>,
 }
 
+/// Whether we seed the torrent now: announces then say so (BEP 33).
+pub type IsSeed = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// A DHT scrape's estimate of a swarm (BEP 33): seeds and peers the closest nodes know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DhtScrape {
+    pub seeds: u32,
+    pub peers: u32,
+}
+
 enum Cmd {
     GetPeers {
         info_hash: Id20,
         announce_port: Option<u16>,
+        seed: Option<IsSeed>,
         tx: mpsc::UnboundedSender<SocketAddr>,
+    },
+    Scrape {
+        info_hash: Id20,
+        tx: tokio::sync::oneshot::Sender<Option<DhtScrape>>,
     },
     Seeds(Vec<SocketAddr>),
 }
@@ -210,14 +226,24 @@ impl Dht {
         &self,
         info_hash: Id20,
         announce_port: Option<u16>,
+        seed: Option<IsSeed>,
     ) -> UnboundedReceiverStream<SocketAddr> {
         let (tx, rx) = mpsc::unbounded_channel();
         let _ = self.tx.send(Cmd::GetPeers {
             info_hash,
             announce_port,
+            seed,
             tx,
         });
         UnboundedReceiverStream::new(rx)
+    }
+
+    /// Asks the nodes closest to `info_hash` how many seeds and peers they know (BEP 33),
+    /// without announcing. `None` if no node answered with a count.
+    pub async fn scrape(&self, info_hash: Id20) -> Option<DhtScrape> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.tx.send(Cmd::Scrape { info_hash, tx }).ok()?;
+        rx.await.ok().flatten()
     }
 
     /// Nodes in the routing tables, IPv4 and IPv6.
@@ -304,10 +330,43 @@ impl Lookup {
     }
 }
 
+/// A scrape's filters so far (BEP 33).
+#[derive(Default)]
+struct Scrape {
+    seeds: bloom::Bloom,
+    peers: bloom::Bloom,
+    /// Peers from nodes that sent no filters, counted as peers unless a seed filter has them.
+    plain: HashSet<IpAddr>,
+    reply: Option<tokio::sync::oneshot::Sender<Option<DhtScrape>>>,
+}
+
+impl Scrape {
+    fn result(&self) -> Option<DhtScrape> {
+        let mut peers = self.peers.clone();
+        for &ip in &self.plain {
+            if !self.seeds.contains(ip) {
+                peers.insert(ip);
+            }
+        }
+        if self.seeds.is_empty() && peers.is_empty() {
+            return None;
+        }
+        let n = |b: &bloom::Bloom| b.estimate().round() as u32;
+        Some(DhtScrape {
+            seeds: n(&self.seeds),
+            peers: n(&peers),
+        })
+    }
+}
+
 struct Search {
     info_hash: Id20,
     announce_port: Option<u16>,
-    tx: mpsc::UnboundedSender<SocketAddr>,
+    seed: Option<IsSeed>,
+    /// Where found peers go; `None` for a scrape.
+    tx: Option<mpsc::UnboundedSender<SocketAddr>>,
+    /// A scrape (one run, then it ends).
+    scrape: Option<Scrape>,
     found: HashSet<SocketAddr>,
     /// The running lookup on each table.
     lookup: [Option<u64>; 2],
@@ -319,6 +378,15 @@ struct Search {
 impl Search {
     fn idle(&self) -> bool {
         self.lookup.iter().all(Option::is_none)
+    }
+
+    /// Nobody waits for it any more.
+    fn closed(&self) -> bool {
+        match (&self.tx, &self.scrape) {
+            (Some(tx), _) => tx.is_closed(),
+            (None, Some(sc)) => sc.reply.as_ref().is_none_or(|r| r.is_closed()),
+            (None, None) => true,
+        }
     }
 }
 
@@ -426,6 +494,7 @@ impl Worker {
             Cmd::GetPeers {
                 info_hash,
                 announce_port,
+                seed,
                 tx,
             } => {
                 let id = self.id();
@@ -434,7 +503,30 @@ impl Worker {
                     Search {
                         info_hash,
                         announce_port,
-                        tx,
+                        seed,
+                        tx: Some(tx),
+                        scrape: None,
+                        found: HashSet::new(),
+                        lookup: [None; 2],
+                        answers: 0,
+                        next_run: Instant::now(),
+                    },
+                );
+                self.run_search(id);
+            }
+            Cmd::Scrape { info_hash, tx } => {
+                let id = self.id();
+                self.searches.insert(
+                    id,
+                    Search {
+                        info_hash,
+                        announce_port: None,
+                        seed: None,
+                        tx: None,
+                        scrape: Some(Scrape {
+                            reply: Some(tx),
+                            ..Default::default()
+                        }),
                         found: HashSet::new(),
                         lookup: [None; 2],
                         answers: 0,
@@ -593,10 +685,12 @@ impl Worker {
 
     fn send_query(&mut self, l: &Lookup, addr: SocketAddr, lid: u64, seed: bool) -> bool {
         let target = l.target;
-        let q = if l.search.is_some() {
-            Query::GetPeers(&target)
-        } else {
-            Query::FindNode(&target)
+        let q = match l.search {
+            Some(sid) => Query::GetPeers {
+                info_hash: &target,
+                scrape: self.searches.get(&sid).is_some_and(|s| s.scrape.is_some()),
+            },
+            None => Query::FindNode(&target),
         };
         self.send(addr, &q, Some(lid), seed)
     }
@@ -618,6 +712,16 @@ impl Worker {
         };
         s.lookup[l.fam] = None;
         s.answers += l.answers;
+        // A scrape ends with its one run: the counts go back, and the search with them.
+        if s.idle() && s.scrape.is_some() {
+            if let Some(mut s) = self.searches.remove(&sid)
+                && let Some(sc) = s.scrape.as_mut()
+                && let Some(reply) = sc.reply.take()
+            {
+                let _ = reply.send(sc.result());
+            }
+            return;
+        }
         if s.idle() {
             s.next_run = now
                 + if s.answers == 0 {
@@ -629,6 +733,7 @@ impl Worker {
                 };
         }
         let (info_hash, port) = (s.info_hash, s.announce_port);
+        let seed = s.seed.as_ref().is_some_and(|f| f());
         if let Some(port) = port {
             for c in l.cands.iter().filter(|c| c.state == State::Done).take(K) {
                 if let Some(token) = &c.token {
@@ -636,6 +741,7 @@ impl Worker {
                         info_hash: &info_hash,
                         port,
                         token,
+                        seed,
                     };
                     self.send(c.addr, &q, None, false);
                 }
@@ -695,9 +801,24 @@ impl Worker {
                     }
                 }
                 if let Some(s) = l.search.and_then(|sid| self.searches.get_mut(&sid)) {
+                    if let Some(sc) = &mut s.scrape {
+                        match (&r.bf_seeds, &r.bf_peers) {
+                            (None, None) => sc.plain.extend(r.values.iter().map(|v| v.ip())),
+                            (seeds, peers) => {
+                                if let Some(b) = seeds {
+                                    sc.seeds.union(b);
+                                }
+                                if let Some(b) = peers {
+                                    sc.peers.union(b);
+                                }
+                            }
+                        }
+                    }
                     for v in r.values {
-                        if s.found.insert(v) {
-                            let _ = s.tx.send(v);
+                        if s.found.insert(v)
+                            && let Some(tx) = &s.tx
+                        {
+                            let _ = tx.send(v);
                         }
                     }
                 }
@@ -823,7 +944,7 @@ impl Worker {
         let closed: Vec<u64> = self
             .searches
             .iter()
-            .filter(|(_, s)| s.tx.is_closed())
+            .filter(|(_, s)| s.closed())
             .map(|(&id, _)| id)
             .collect();
         for sid in closed {
@@ -941,12 +1062,94 @@ mod tests {
         })
         .await
         .unwrap();
-        let mut peers = dht.get_peers(Id20([1; 20]), Some(4000));
+        let mut peers = dht.get_peers(Id20([1; 20]), Some(4000), None);
         let got = tokio::time::timeout(Duration::from_secs(3), peers.next()).await;
         assert_eq!(got.ok().flatten(), Some(peer));
         // The table took the node in, and enough answers named our address.
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(dht.node_count(), 1);
+    }
+
+    /// A one-node DHT whose get_peers answers carry bloom filters of 10 seeds and 30 peers
+    /// (BEP 33), and say whether the query asked for a scrape.
+    async fn scraped_node(asked: mpsc::UnboundedSender<bool>) -> SocketAddr {
+        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = sock.local_addr().unwrap();
+        let (mut seeds, mut peers) = (bloom::Bloom::default(), bloom::Bloom::default());
+        (0..10).for_each(|i| seeds.insert(IpAddr::from([198, 51, 100, i])));
+        (0..30).for_each(|i| peers.insert(IpAddr::from([203, 0, 113, i])));
+        tokio::spawn(async move {
+            let mut buf = [0u8; 1500];
+            while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+                let Some(Message::Query(q)) = krpc::parse(&buf[..n]) else {
+                    continue;
+                };
+                let mut r = vec![(&b"id"[..], Value::Bytes(&[9u8; 20]))];
+                if q.method == b"get_peers" {
+                    let v = bencode::decode(&buf[..n]).unwrap();
+                    let scrape = v.get("a").and_then(|a| a.int_of::<i64>("scrape")) == Some(1);
+                    let _ = asked.send(scrape);
+                    r.push((b"BFpe", Value::Bytes(&peers.0)));
+                    r.push((b"BFsd", Value::Bytes(&seeds.0)));
+                    r.push((b"token", Value::Bytes(b"tk")));
+                }
+                let pkt = bencode::encode(&Value::Dict(vec![
+                    (b"t", Value::Bytes(q.tid)),
+                    (b"y", Value::Bytes(b"r")),
+                    (b"r", Value::Dict(r)),
+                ]));
+                let _ = sock.send_to(&pkt, from).await;
+            }
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn scrape_estimates_seeds_and_peers() {
+        let (tx, mut asked) = mpsc::unbounded_channel();
+        let node = scraped_node(tx).await;
+        let dht = Dht::start(DhtConfig {
+            bootstrap: Some(vec![node.to_string()]),
+            port: None,
+            ipv4_only: true,
+            persistence: None,
+            cancel: CancellationToken::new(),
+            shared: None,
+        })
+        .await
+        .unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(5), dht.scrape(Id20([1; 20])))
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            Some(DhtScrape {
+                seeds: 10,
+                peers: 30
+            })
+        );
+        assert_eq!(asked.recv().await, Some(true));
+        // A plain search doesn't ask for the filters.
+        let _peers = dht.get_peers(Id20([2; 20]), None, None);
+        while let Ok(Some(scrape)) =
+            tokio::time::timeout(Duration::from_secs(2), asked.recv()).await
+        {
+            if !scrape {
+                return;
+            }
+        }
+        panic!("no plain get_peers");
+    }
+
+    #[test]
+    fn scrape_counts_plain_values_as_peers_unless_seeds() {
+        let mut sc = Scrape::default();
+        assert_eq!(sc.result(), None);
+        let seed = IpAddr::from([198, 51, 100, 1]);
+        sc.seeds.insert(seed);
+        sc.plain.insert(seed);
+        sc.plain.insert(IpAddr::from([203, 0, 113, 1]));
+        assert_eq!(sc.result(), Some(DhtScrape { seeds: 1, peers: 1 }));
     }
 
     #[tokio::test]
@@ -979,7 +1182,7 @@ mod tests {
         .unwrap();
         // Three lookups, three answers from the node.
         let _keep: Vec<_> = (1..=3u8)
-            .map(|i| dht.get_peers(Id20([i; 20]), None))
+            .map(|i| dht.get_peers(Id20([i; 20]), None, None))
             .collect();
         for _ in 0..30 {
             if !dht.public_ips().is_empty() {

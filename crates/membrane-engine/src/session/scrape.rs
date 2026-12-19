@@ -1,6 +1,7 @@
-//! Scrapes (BEP 48, BEP 15) for torrents that aren't running: a paused or queued torrent
-//! announces to nobody, so its trackers are asked for the swarm's counts instead, every
-//! 30 minutes, all of a tracker's torrents in one request where it takes them.
+//! Scrapes for torrents that aren't running: a paused or queued torrent announces to
+//! nobody, so its trackers (BEP 48, BEP 15) and the DHT (BEP 33) are asked for the swarm's
+//! counts instead, every 30 minutes, all of a tracker's torrents in one request where it
+//! takes them.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,6 +26,10 @@ const FRESH: Duration = Duration::from_secs(30 * 60);
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// Trackers scraped at once.
 const AT_ONCE: usize = 8;
+/// DHT scrapes at once (each is a lookup of a few dozen queries).
+const DHT_AT_ONCE: usize = 4;
+/// One DHT scrape may take this long.
+const DHT_TIMEOUT: Duration = Duration::from_secs(30);
 
 type Due = HashMap<Url, Vec<(Id20, Arc<TrackerReport>)>>;
 
@@ -42,6 +47,7 @@ impl Session {
             for url in self.scrape(due).await {
                 failed.insert(url, Instant::now());
             }
+            self.scrape_dht().await;
             tokio::time::sleep(LOOK).await;
         }
     }
@@ -70,6 +76,42 @@ impl Session {
             }
             due
         })
+    }
+
+    /// Asks the DHT for the swarm of each public torrent that isn't running and wasn't
+    /// scraped in the last [`FRESH`]. A torrent the DHT knows nothing of is asked again after
+    /// [`FRESH`] too (its time is kept, its counts cleared).
+    async fn scrape_dht(&self) {
+        let Some(dht) = &self.dht else {
+            return;
+        };
+        let due: Vec<crate::torrent::TorrentHandle> = self.with_torrents(|torrents| {
+            torrents
+                .filter(|(_, t)| t.live().is_none())
+                .filter(|(_, t)| !t.with_metadata(|m| m.info.private()).unwrap_or(false))
+                .filter(|(_, t)| {
+                    t.shared()
+                        .membrane
+                        .dht_scrape
+                        .lock()
+                        .is_none_or(|(_, at)| at.elapsed() >= FRESH)
+                })
+                .map(|(_, t)| t.clone())
+                .collect()
+        });
+        futures::stream::iter(due)
+            .for_each_concurrent(DHT_AT_ONCE, |t| async move {
+                let got = tokio::time::timeout(DHT_TIMEOUT, dht.scrape(t.info_hash()))
+                    .await
+                    .ok()
+                    .flatten();
+                debug!(info_hash = ?t.info_hash(), ?got, "DHT scrape");
+                let mut slot = t.shared().membrane.dht_scrape.lock();
+                // Nothing this time: the old counts stay, timed now, so it waits its turn.
+                let old = slot.take().and_then(|(c, _)| c);
+                *slot = Some((got.or(old), Instant::now()));
+            })
+            .await;
     }
 
     /// Scrapes each tracker and files the counts; returns the trackers that failed.

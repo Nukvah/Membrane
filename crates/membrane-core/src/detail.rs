@@ -232,6 +232,9 @@ pub struct Sources {
     pub lsd: Option<SourceCount>,
     /// DHT routing table size.
     pub dht_nodes: Option<usize>,
+    /// While the torrent isn't running: the DHT's estimate of its seeds and peers
+    /// (BEP 33 scrape), if it has one.
+    pub dht_scrape: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -486,6 +489,9 @@ pub(crate) fn build(
             pex: public.then(|| count(PeerSource::Pex)),
             lsd: public.then(|| count(PeerSource::Lsd)),
             dht_nodes: dht.map(|d| d.node_count()),
+            dht_scrape: (public && t.live().is_none())
+                .then(|| dht_scrape(t))
+                .flatten(),
         };
     }
 
@@ -662,6 +668,16 @@ fn piece_files(t: &Torrent) -> Vec<PieceFile> {
             .collect()
     })
     .unwrap_or_default()
+}
+
+/// The DHT's estimate of the swarm from its last scrape (BEP 33): seeds, peers.
+pub(crate) fn dht_scrape(t: &Torrent) -> Option<(u32, u32)> {
+    t.shared()
+        .membrane
+        .dht_scrape
+        .lock()
+        .and_then(|(c, _)| c)
+        .map(|c| (c.seeds, c.peers))
 }
 
 fn save_path(t: &Torrent) -> PathBuf {

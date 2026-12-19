@@ -12,11 +12,17 @@ use crate::meta::Id20;
 /// A query we send.
 pub enum Query<'a> {
     FindNode(&'a Id20),
-    GetPeers(&'a Id20),
+    /// With `scrape`, the node also sends its bloom filters of seeds and peers (BEP 33).
+    GetPeers {
+        info_hash: &'a Id20,
+        scrape: bool,
+    },
     AnnouncePeer {
         info_hash: &'a Id20,
         port: u16,
         token: &'a [u8],
+        /// We have the whole torrent (BEP 33), so scrapes count us as a seed.
+        seed: bool,
     },
 }
 
@@ -28,19 +34,26 @@ pub fn query(tid: u16, me: &Id20, q: &Query<'_>) -> Vec<u8> {
             a.push((b"target", Value::Bytes(&t.0)));
             b"find_node"
         }
-        Query::GetPeers(ih) => {
-            a.push((b"info_hash", Value::Bytes(&ih.0)));
+        Query::GetPeers { info_hash, scrape } => {
+            a.push((b"info_hash", Value::Bytes(&info_hash.0)));
+            if *scrape {
+                a.push((b"scrape", Value::Int(1)));
+            }
             b"get_peers"
         }
         Query::AnnouncePeer {
             info_hash,
             port,
             token,
+            seed,
         } => {
             a.push((b"info_hash", Value::Bytes(&info_hash.0)));
             // implied_port: the port the query came from, which is what a NAT shows others.
             a.push((b"implied_port", Value::Int(1)));
             a.push((b"port", Value::Int(i64::from(*port))));
+            if *seed {
+                a.push((b"seed", Value::Int(1)));
+            }
             a.push((b"token", Value::Bytes(token)));
             b"announce_peer"
         }
@@ -63,7 +76,13 @@ pub struct Response {
     pub token: Option<Vec<u8>>,
     /// Where the node sees us from (BEP 42).
     pub ip: Option<SocketAddr>,
+    /// Bloom filters of the seeds and the peers it knows for the torrent (BEP 33).
+    pub bf_seeds: Option<Box<[u8; BLOOM_BYTES]>>,
+    pub bf_peers: Option<Box<[u8; BLOOM_BYTES]>>,
 }
+
+/// A BEP 33 bloom filter: 2048 bits.
+pub const BLOOM_BYTES: usize = 256;
 
 /// A query another node sent us.
 pub struct Incoming<'a> {
@@ -158,6 +177,11 @@ pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
                 .collect();
             let token = r.bytes_of("token").map(<[u8]>::to_vec);
             let ip = v.bytes_of("ip").and_then(compact);
+            let bloom = |k| {
+                r.bytes_of(k)
+                    .and_then(|b| <[u8; BLOOM_BYTES]>::try_from(b).ok())
+                    .map(Box::new)
+            };
             Some(Message::Response(
                 tid,
                 Response {
@@ -166,6 +190,8 @@ pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
                     values,
                     token,
                     ip,
+                    bf_seeds: bloom("BFsd"),
+                    bf_peers: bloom("BFpe"),
                 },
             ))
         }
@@ -257,7 +283,14 @@ mod tests {
     fn a_query_reads_back() {
         let me = Id20([3; 20]);
         let ih = Id20([4; 20]);
-        let pkt = query(9, &me, &Query::GetPeers(&ih));
+        let pkt = query(
+            9,
+            &me,
+            &Query::GetPeers {
+                info_hash: &ih,
+                scrape: false,
+            },
+        );
         let Some(Message::Query(q)) = parse(&pkt) else {
             panic!("not a query")
         };
