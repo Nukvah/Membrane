@@ -36,7 +36,13 @@ its `mod.rs`) says what it does in detail; this is the map.
   both. As relay we tell each of two of our peers to connect to the other; when a dial fails
   to a peer whose exchange flag says it can be punched, we ask the peer that named it for a
   rendezvous; told to connect, we dial over uTP at once while the other side dials us, so
-  both routers open. Off with peer exchange (and for private torrents).
+  both routers open. The dial sends a quick burst of SYNs (0, 0.25, 0.5, 1, 2, 4, 8 s),
+  each under its own connection id (libtorrent opens a second connection for a repeated
+  SYN); the first answered wins. The two sides' SYNs usually cross, and both keep the same
+  connection by libtorrent's rule: the lower port keeps the one it dialed and leaves the
+  peer's SYN unanswered, the higher port takes the one it was dialed on (answering the
+  handshake there) and answers no other SYN of that peer for a while. Off with peer
+  exchange (and for private torrents).
 - **`wire`**: a peer connection from the first byte to its end: handshakes (plain or
   encrypted, MSE), messages, keep-alives, timeouts. It doesn't decide anything; what the
   peer says goes to the torrent.
@@ -55,7 +61,7 @@ its `mod.rs`) says what it does in detail; this is the map.
 - **`net`**: dual-stack TCP and UDP sockets, uTP (`net/utp/`, one UDP port with the DHT),
   the TCP and uTP listeners, dialling (TCP, then
   uTP; uTP first to internet peers while nobody from the internet has reached our TCP port;
-  uTP only, with repeated SYNs, to punch a hole), local service discovery (BEP 14) and UPnP
+  uTP only, with a burst of SYNs, to punch a hole), local service discovery (BEP 14) and UPnP
   port mapping.
 - **`store`**: what is kept between runs in the state folder: `torrents.json`, each torrent's
   `.torrent` file and its finished pieces (`.bitv`). Every write is atomic.

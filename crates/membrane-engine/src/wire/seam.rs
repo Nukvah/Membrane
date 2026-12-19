@@ -100,6 +100,21 @@ pub trait WireConnect: Send + Sync {
         &self,
         addr: SocketAddr,
     ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>;
+
+    /// Like `connect`, with whether the peer dialed the connection we got (a hole punch
+    /// keeps the peer's when its port is the lower): then the peer starts the handshake.
+    fn connect_or_answer(
+        &self,
+        addr: SocketAddr,
+    ) -> BoxFuture<
+        '_,
+        crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite, bool)>,
+    > {
+        Box::pin(async move {
+            let (k, r, w) = self.connect(addr).await?;
+            Ok((k, r, w, false))
+        })
+    }
 }
 
 impl WireConnect for crate::net::connect::Connector {
@@ -118,6 +133,19 @@ impl WireConnect for crate::net::connect::Punch<'_> {
         addr: SocketAddr,
     ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>
     {
+        Box::pin(async move {
+            let (k, r, w, _) = self.0.punch(addr).await?;
+            Ok((k, r, w))
+        })
+    }
+
+    fn connect_or_answer(
+        &self,
+        addr: SocketAddr,
+    ) -> BoxFuture<
+        '_,
+        crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite, bool)>,
+    > {
         Box::pin(self.0.punch(addr))
     }
 }
