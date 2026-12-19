@@ -262,6 +262,8 @@ pub struct File {
     pub len: u64,
     pub done: u64,
     pub priority: Priority,
+    /// The torrent this file was taken from when it was added (BEP 38), if any.
+    pub from: Option<String>,
 }
 
 /// Remembers byte counters between calls, to turn them into per-peer speeds.
@@ -807,6 +809,7 @@ fn files(
     let only = t.only_files().map(|o| mark(&o));
     let high = mark(high);
     let max = mark(max);
+    let reused = t.shared().membrane.reused_files();
     t.with_metadata(|m| {
         m.info
             .iter_file_details()
@@ -837,6 +840,7 @@ fn files(
                     } else {
                         Priority::Normal
                     },
+                    from: reused.get(&index).cloned(),
                 }
             })
             .collect()

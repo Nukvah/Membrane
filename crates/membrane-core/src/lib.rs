@@ -115,6 +115,7 @@ impl EngineOptions {
     }
 }
 
+pub use membrane_engine::session::ReuseFile;
 pub use membrane_engine::wire::Encryption;
 
 /// `MEMBRANE_ENCRYPTION` (off, allowed or required), for the examples and test swarms.
@@ -323,6 +324,9 @@ pub struct Preview {
     pub has_root_folder: bool,
     /// Every file in the torrent, padding files left out.
     pub files: Vec<PreviewFile>,
+    /// Files other torrents in the list already have on disk (BEP 38), to give to
+    /// [`AddRequest::reuse`].
+    pub reuse: Vec<ReuseFile>,
     torrent: bytes::Bytes,
 }
 
@@ -373,6 +377,8 @@ pub struct AddRequest {
     pub have_pieces: Option<Vec<u8>>,
     /// Files saved under another path inside the torrent's folder (file index → path).
     pub renamed: HashMap<usize, PathBuf>,
+    /// Files to take from torrents already in the list ([`Preview::reuse`]).
+    pub reuse: Vec<ReuseFile>,
 }
 
 impl AddRequest {
@@ -388,6 +394,7 @@ impl AddRequest {
             sequential: false,
             have_pieces: None,
             renamed: HashMap::new(),
+            reuse: Vec::new(),
         }
     }
 }
@@ -666,6 +673,7 @@ impl Engine {
                     membrane_high_priority: req.high_files,
                     membrane_max_priority: req.max_files,
                     membrane_renamed: req.renamed,
+                    membrane_reuse: req.reuse,
                     ..Default::default()
                 };
                 session.add_torrent(add, Some(opts)).await
@@ -809,7 +817,17 @@ impl Engine {
                             .name()
                             .map(|n| n.into_owned())
                             .unwrap_or_else(|| "torrent-content".into());
+                        let reuse = if already_added {
+                            Vec::new()
+                        } else {
+                            let collections = file
+                                .as_ref()
+                                .map(|f| f.collections.clone())
+                                .unwrap_or_default();
+                            session.membrane_find_reusable(&r.info, &collections)
+                        };
                         Ok(Preview {
+                            reuse,
                             has_root_folder: r.info.iter_file_details().count() > 1,
                             name,
                             info_hash: r.info_hash.as_string(),
@@ -1207,6 +1225,13 @@ impl Engine {
                     private: req.private,
                     comment: req.comment.as_deref(),
                     web_seeds: req.web_seeds.clone(),
+                    // Torrents already sharing these files (BEP 38), so others who have
+                    // one of them can reuse its files.
+                    similar: if req.private {
+                        Vec::new()
+                    } else {
+                        session.membrane_similar_for(&req.path)
+                    },
                     progress: Some(&progress),
                 };
                 let made = membrane_engine::meta::create_torrent(&req.path, opts, &spawner).await?;

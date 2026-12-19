@@ -1237,6 +1237,7 @@ fn tree_item(l: &Line, icons: &SharedIcons, hit_ink: Color) -> TreeItem {
         selected: l.selected,
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
+        from: l.from.as_deref().unwrap_or_default().into(),
     }
 }
 

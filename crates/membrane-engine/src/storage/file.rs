@@ -181,6 +181,13 @@ impl TorrentFile {
         self.for_writing()
     }
 
+    /// The file was replaced while closed, by the engine: remember it as it is now.
+    pub fn accept_replaced(&self) {
+        let mut g = self.handle.write();
+        g.close();
+        g.closed_as = g.path.as_deref().and_then(stamp);
+    }
+
     /// Close the handle now. Waits for a read or write in progress on this file.
     pub fn release(&self) {
         self.handle.write().close();

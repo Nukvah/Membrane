@@ -29,6 +29,8 @@
     selected: boolean;
     icon: string;
     "has-icon": boolean;
+    /** BEP 38: the torrent this file was taken from when it was added (checked before use). */
+    from?: string;
   };
 
   // detail_view.rs tree_item: 0 high, 1 normal, 2 skip, 3 mixed (a folder), 4 max.
@@ -186,6 +188,7 @@
           </button>
           <span class="ficon"><FileIcon name={l.name} folder={l.folder} size={18} /></span>
           <span class="text" title={l.name}>{l.name}</span>
+          {#if l.from}<span class="from" title="Taken from {l.from} when this torrent was added, and checked piece by piece"><Icon name="copy" size={11} />from {l.from}</span>{/if}
         </span>
         <span class="size">{l.size}</span>
         <span class="pct">{l.priority === 2 ? "–" : l.percent}</span>
@@ -340,6 +343,8 @@
   .row.sel { background: var(--row-selected); }
   .row.ctx { box-shadow: inset 3px 0 0 var(--accent); }
   .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .from { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; overflow: hidden; padding: 1px 7px; border-radius: 99px; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-faint); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+  .from :global(svg) { flex: none; }
   .text { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
   .folder .text { font-weight: 500; }
   .skip .text, .skip .size { color: var(--ink-faint); }

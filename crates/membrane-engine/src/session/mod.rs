@@ -15,11 +15,14 @@ mod add;
 mod incoming;
 mod peers;
 mod remove;
+mod reuse;
 mod scrape;
 mod start;
 mod torrents;
 
 pub use add::{AddTorrent, AddTorrentOptions, AddTorrentResponse, ListOnlyResponse};
+pub use reuse::ReuseFile;
+pub(crate) use reuse::place as reuse_place;
 
 use crate::torrent::PeerStream;
 use std::{

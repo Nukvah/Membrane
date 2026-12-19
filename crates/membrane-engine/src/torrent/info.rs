@@ -77,6 +77,9 @@ pub struct MembraneTorrentInfo {
     /// The DHT's last estimate of its swarm (BEP 33) while it wasn't running, and when it
     /// was last asked (`None` counts: no node knew it yet).
     pub dht_scrape: parking_lot::Mutex<Option<(Option<crate::dht::DhtScrape>, std::time::Instant)>>,
+    /// Files taken from another torrent when it was added (BEP 38): file index → that
+    /// torrent's name. Kept only for files the first check found whole.
+    pub(crate) reused: parking_lot::Mutex<std::collections::HashMap<usize, String>>,
 }
 
 impl MembraneTorrentInfo {
@@ -100,6 +103,7 @@ impl MembraneTorrentInfo {
             changing_files: Default::default(),
             from_magnet: Default::default(),
             dht_scrape: Default::default(),
+            reused: Default::default(),
         }
     }
 
@@ -113,6 +117,11 @@ impl MembraneTorrentInfo {
 
     pub fn high_priority_files(&self) -> Vec<usize> {
         self.high_priority_files.lock().clone()
+    }
+
+    /// Files taken from another torrent when it was added: file index → its name.
+    pub fn reused_files(&self) -> std::collections::HashMap<usize, String> {
+        self.reused.lock().clone()
     }
 
     pub fn max_priority_files(&self) -> Vec<usize> {

@@ -45,6 +45,8 @@ pub struct CheckingTorrent {
     kind: CheckKind,
     /// The peers of a start asked for while the check ran, used when it ends.
     pub(crate) pending_peer_rx: Mutex<Option<PeerStream>>,
+    /// Files to take from other torrents before checking (BEP 38), for a new torrent.
+    reuse: Mutex<Vec<crate::session::ReuseFile>>,
 }
 
 impl CheckingTorrent {
@@ -65,7 +67,13 @@ impl CheckingTorrent {
             running: AtomicBool::new(false),
             kind,
             pending_peer_rx: Mutex::new(None),
+            reuse: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Files to put in place from other torrents before the check (BEP 38).
+    pub(crate) fn set_reuse(&self, reuse: Vec<crate::session::ReuseFile>) {
+        *self.reuse.lock() = reuse;
     }
 
     pub(crate) fn request_pause(&self) {
@@ -122,6 +130,31 @@ impl CheckingTorrent {
         drop(session);
         let renamed = self.shared.membrane_renamed_files();
         let folder = self.shared.output_folder();
+        let reuse = std::mem::take(&mut *self.reuse.lock());
+        let mut placed = Vec::new();
+        if !reuse.is_empty() {
+            let files = &self.metadata.file_infos;
+            placed = self
+                .shared
+                .spawner
+                .block_in_place_with_semaphore(|| {
+                    crate::session::reuse_place(
+                        &folder,
+                        &renamed,
+                        files,
+                        |i| self.wanted(i),
+                        &reuse,
+                    )
+                })
+                .await;
+            for &i in &placed {
+                self.files.accept_replaced_file(i);
+            }
+            let mut map = self.shared.membrane.reused.lock();
+            for r in reuse.iter().filter(|r| placed.contains(&r.file)) {
+                map.insert(r.file, r.from_name.clone());
+            }
+        }
         let cx = self.context(&folder, &renamed);
 
         let mut have = match self.kind {
@@ -148,7 +181,6 @@ impl CheckingTorrent {
             forget(&*saved, self, "files gone").await;
             have = None;
         }
-
         let have = match have {
             Some(h) => self.trust_saved(&*checker, &cx, &*saved, h).await,
             None => None,
@@ -173,6 +205,17 @@ impl CheckingTorrent {
         let selected = selected_pieces(&lengths, &self.metadata.file_infos, |i| self.wanted(i));
         let pieces = PieceMap::new(have, selected, lengths, &self.metadata.file_infos)
             .context("error creating the piece map")?;
+        if !placed.is_empty() {
+            // Only files the check found whole count as reused.
+            let per_file = pieces.per_file();
+            let files = &self.metadata.file_infos;
+            self.shared.membrane.reused.lock().retain(|&i, _| {
+                !placed.contains(&i) || per_file.get(i) == files.get(i).map(|f| &f.len)
+            });
+            if let Some(s) = self.shared.session.upgrade() {
+                s.membrane_save_id(self.shared.id).await;
+            }
+        }
         let t = pieces.totals();
         info!(
             torrent = ?self.shared.id,

@@ -73,6 +73,10 @@ pub trait TorrentStorage: Send + Sync {
     /// completes and when the torrent pauses.
     fn release_file_handles(&self, _file_id: Option<usize>) {}
 
+    /// The engine itself replaced a closed file (a file reused from another torrent,
+    /// BEP 38): take it as it is now rather than as changed by another program.
+    fn accept_replaced_file(&self, _file_id: usize) {}
+
     /// Closes the handles of files nobody read or wrote for `idle`.
     fn release_idle_file_handles(&self, _idle: Duration) {}
 
@@ -118,6 +122,9 @@ impl<S: TorrentStorage + ?Sized> TorrentStorage for Box<S> {
     }
     fn release_file_handles(&self, file_id: Option<usize>) {
         (**self).release_file_handles(file_id)
+    }
+    fn accept_replaced_file(&self, file_id: usize) {
+        (**self).accept_replaced_file(file_id)
     }
     fn release_idle_file_handles(&self, idle: Duration) {
         (**self).release_idle_file_handles(idle)

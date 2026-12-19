@@ -76,6 +76,9 @@ struct Entry {
     /// system.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     renamed: BTreeMap<usize, String>,
+    /// Files taken from another torrent when it was added: index → that torrent's name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reused: BTreeMap<usize, String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -108,6 +111,7 @@ impl Entry {
             high_priority: t.high_priority.clone(),
             max_priority: t.max_priority.clone(),
             renamed: t.renamed.iter().map(|(&i, p)| (i, slash_path(p))).collect(),
+            reused: t.reused.iter().map(|(&i, n)| (i, n.clone())).collect(),
         }
     }
 
@@ -140,6 +144,7 @@ impl Entry {
                 .filter(|(_, p)| !p.is_empty())
                 .map(|(i, p)| (i, p.split('/').collect()))
                 .collect(),
+            reused: self.reused.into_iter().collect(),
         }
     }
 }

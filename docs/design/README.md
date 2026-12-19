@@ -96,7 +96,10 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   has none. Priority is a quiet button with a chevron that opens Max, High, Normal, Skip: Max
   red with a bolt (the file comes before anything else; the other files wait until every Max
   file is done, and its progress line turns red), High amber, Normal grey, Skip faint, Mixed
-  for a folder whose files differ. Click, Ctrl-click and Shift-click (range) select. The
+  for a folder whose files differ. A file taken from another torrent when it was added
+  (approved Dec 2026, design round B) has a quiet outlined chip after its name: copy icon and
+  "from Starfall Atlas", tooltip "Taken from … when this torrent was added, and checked piece
+  by piece". Click, Ctrl-click and Shift-click (range) select. The
   bottom bar shows for a selected file: its name and size, then Open and Show in folder pills.
   Keys: Enter opens, F2 renames, Ctrl C copies the paths.
 - **Peers page** replaces the main area like Files, with the same 36 px rows and glass top
@@ -251,7 +254,14 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   "Asking 4 peers for the file list" with a quiet bar; Add works already. A torrent already
   in the list shows a banner with Show in list, Add trackers and Add web seeds instead. Under
   the disk bar, a quiet line names the torrent's web seeds when it has some ("3 trackers and
-  2 web seeds: mirror.example, …"). Glass bottom bar:
+  2 web seeds: mirror.example, …"). Files the torrent shares with one already in the list
+  (BEP 38, approved Dec 2026, design round B) get a card under the disk bar: copy icon in a
+  blue tile, "2 files are already on disk from Starfall Atlas", "They're linked or copied
+  into this folder and every piece is checked first: 4.0 GB less to download", and a Use
+  them toggle pill, on by default (off: grey tile, "all 4.0 GB of them are downloaded
+  again"). Those files carry a small blue "On disk" tag in the tree, faint and struck
+  through while Use them is off. Same piece hashes: hard linked (copied on another drive);
+  a guess by size and name, `similar` or a shared collection: copied. Glass bottom bar:
   Start right away, Cancel and Add torrent. Other dialogs follow its style.
 - **Settings** (approved Dec 2026) replaces the main area like Statistics; the sidebar stays.
   The glass top bar holds one pill with the pages (Speed & data, General, Remote, Import,
