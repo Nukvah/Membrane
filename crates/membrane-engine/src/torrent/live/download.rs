@@ -81,6 +81,11 @@ pub(crate) enum DlEvent {
         addr: SocketAddr,
         piece: u32,
     },
+    /// It no longer has a piece it had (BEP 54).
+    DontHave {
+        addr: SocketAddr,
+        piece: u32,
+    },
     Choked {
         addr: SocketAddr,
     },
@@ -112,6 +117,10 @@ pub(crate) enum DlEvent {
     Client {
         addr: SocketAddr,
         name: String,
+    },
+    /// Its extension handshake said it only uploads (BEP 21).
+    UploadOnly {
+        addr: SocketAddr,
     },
     /// Its extension handshake said how many requests it takes.
     MaxWindow {
@@ -304,6 +313,8 @@ struct DlPeer {
     interested: bool,
     /// It told us it is interested.
     peer_interested: bool,
+    /// It said it only uploads (BEP 21): once we are finished, there is nothing to trade.
+    upload_only: bool,
     /// We let it download from us (published in `counters.unchoked` for the upload side).
     unchoked: bool,
     /// Blocks asked of it, not yet come.
@@ -546,6 +557,7 @@ impl DownloadLoop {
                         fast,
                         interested: false,
                         peer_interested: false,
+                        upload_only: false,
                         unchoked: false,
                         requests: HashSet::new(),
                         late: 0,
@@ -700,6 +712,12 @@ impl DownloadLoop {
             DlEvent::Client { addr, name } => {
                 if let Some(rec) = &mut self.rec {
                     rec.client(addr, &name);
+                }
+            }
+            DlEvent::DontHave { addr, piece } => self.on_dont_have(addr, piece)?,
+            DlEvent::UploadOnly { addr } => {
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    p.upload_only = true;
                 }
             }
             DlEvent::MaxWindow { addr, max } => {
@@ -1035,7 +1053,8 @@ impl DownloadLoop {
         self.inflight_published = Instant::now();
     }
 
-    /// Finished: drop peers that neither need us nor have anything for us.
+    /// Finished: drop peers that neither need us nor have anything for us: seeds, and
+    /// peers that said they only upload (BEP 21).
     fn on_housekeeping(&mut self) {
         if let Err(e) = self.self_check() {
             debug!("self-check skipped: {e:#}");
@@ -1045,7 +1064,10 @@ impl DownloadLoop {
         }
         let total = self.state.lengths.total_pieces() as usize;
         for (addr, p) in &self.peers {
-            if !p.peer_interested && p.known && p.bitfield.count_ones() == total {
+            if !p.peer_interested
+                && p.known
+                && (p.upload_only || p.bitfield.count_ones() == total)
+            {
                 debug!(?addr, "nothing left to do, neither of us is interested");
                 if let Some(rec) = &mut self.rec {
                     rec.dropping(*addr, false);
@@ -1282,6 +1304,30 @@ impl DownloadLoop {
     /// The peer won't send a block we asked for. The piece goes back to the queue, with
     /// the rest of its requests to this peer cancelled, so that any peer can fetch what is
     /// missing.
+    /// A peer lost a piece (BEP 54): our requests for it won't be answered, so the piece
+    /// goes back to the queue (or to a helper) now rather than when they time out.
+    fn on_dont_have(&mut self, addr: SocketAddr, piece: u32) -> crate::wire::Result<()> {
+        let Some(index) = self.state.lengths.validate_piece_index(piece) else {
+            return Ok(());
+        };
+        let Some(p) = self.peers.get_mut(&addr) else {
+            return Ok(());
+        };
+        if let Some(mut bit) = p.bitfield.get_mut(piece as usize) {
+            *bit = false;
+        }
+        let asked = p.requests.iter().any(|c| c.piece_index == index);
+        if !asked && p.cursor.as_ref().is_none_or(|c| c.piece != index) {
+            return Ok(());
+        }
+        p.cancel_piece(index);
+        p.set_requests_count();
+        if self.release(addr, &[index])? {
+            self.wake_idle();
+        }
+        self.fill(addr)
+    }
+
     fn on_reject(&mut self, addr: SocketAddr, chunk: ChunkInfo) -> crate::wire::Result<()> {
         let Some(p) = self.peers.get_mut(&addr) else {
             return Ok(());

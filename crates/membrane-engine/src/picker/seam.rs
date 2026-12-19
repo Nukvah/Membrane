@@ -73,6 +73,8 @@ pub trait PieceAvailability: Send + Sync {
     fn remove(&self, pieces: &BS);
     /// A peer has one more piece.
     fn add_one(&self, piece: u32);
+    /// A peer no longer has a piece (BEP 54, `lt_donthave`).
+    fn remove_one(&self, piece: u32);
 }
 
 /// Picks pieces for one torrent while it runs. A new one is made on every resume.

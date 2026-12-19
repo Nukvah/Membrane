@@ -259,6 +259,34 @@ impl PeerHandler {
         });
     }
 
+    /// It no longer has a piece (BEP 54): gone from its bitfield and the rarity counts.
+    fn on_dont_have(&self, piece: u32) {
+        let total = self.total_pieces();
+        let had = self
+            .state
+            .peers
+            .with_live_mut(self.addr, "dont have", |live| {
+                let Some(mut bit) = live.bitfield.get_mut(piece as usize) else {
+                    return false;
+                };
+                let had = *bit;
+                *bit = false;
+                drop(bit);
+                if had && let Some(a) = &self.state.peers.availability {
+                    a.remove_one(piece);
+                }
+                self.state.peers.update_seeder_flag(live, total);
+                had
+            })
+            .unwrap_or(false);
+        if had {
+            self.dl(DlEvent::DontHave {
+                addr: self.addr,
+                piece,
+            });
+        }
+    }
+
     fn set_bitfield(&self, bitfield: BF) {
         self.dl(DlEvent::Bitfield {
             addr: self.addr,
@@ -482,6 +510,7 @@ impl PeerHandler {
                     self.on_pex(&pex);
                 }
             }
+            Message::Extended(ExtendedMessage::DontHave(piece)) => self.on_dont_have(piece),
             // Only from a peer that named it in its extension handshake: one that didn't
             // couldn't be answered.
             Message::Extended(ExtendedMessage::UtHolepunch(h)) => {
@@ -576,6 +605,13 @@ impl WireHandler for PeerHandler {
                 addr: self.addr,
                 max,
             });
+        }
+        // It only uploads (BEP 21): a seed of what it picked.
+        if hs.upload_only.is_some_and(|n| n != 0) {
+            self.state
+                .peers
+                .with_live_mut(self.addr, "upload only", |l| l.upload_only = true);
+            self.dl(DlEvent::UploadOnly { addr: self.addr });
         }
         // Send it peer lists, if it takes them.
         if hs.m.ut_pex.is_some()
@@ -686,6 +722,12 @@ impl WireHandler for PeerHandler {
         }
         if !self.state.holepunch_allowed() {
             hs.m.ut_holepunch = None;
+        }
+        // We only upload now (BEP 21): every piece we want is here. A peer that also only
+        // uploads can then let us go at once, and others need not wait on us for pieces.
+        // Not while super-seeding, which hides that we have every piece.
+        if self.state.is_finished() && !self.state.is_super_seeding() {
+            hs.upload_only = Some(1);
         }
         // Where we listen, for the peer's exchange. Not on a uTP connection we opened: it
         // comes from our listening port already, and the port a router gave it is the one
