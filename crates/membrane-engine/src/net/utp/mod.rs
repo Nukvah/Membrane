@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-use self::conn::{Conn, DIAL_SYNS, PUNCH_SYNS, State};
+use self::conn::{Conn, DIAL_SYNS, ONE_SYN, PUNCH_SYNS, State};
 use self::packet::Kind;
 use super::socket::UdpSocket;
 use crate::wire::io::AsyncReadVectored;
@@ -55,12 +55,18 @@ struct Inner {
     dht: Mutex<Option<DhtSender>>,
     /// Hole punching dials in progress, by the address dialed.
     punching: Mutex<HashMap<SocketAddr, Punching>>,
+    /// Peers whose connection a punch took, until when their other new SYNs go unanswered.
+    settled: Mutex<HashMap<SocketAddr, Instant>>,
 }
 
-/// A hole punching dial: our outgoing connection, and where the peer's crossing one goes if
-/// we are the side that keeps it (see [`UtpSocket::punch`]).
+/// How long after a punch took the peer's connection its other SYNs go unanswered: as long
+/// as the peer's dial sends them.
+const SETTLED: Duration = Duration::from_secs(16);
+
+/// A hole punching dial: how to have it send a SYN at once, and where the peer's crossing
+/// connection goes if we are the side that keeps it (see [`UtpSocket::punch`]).
 struct Punching {
-    out: Arc<Shared>,
+    again: Arc<tokio::sync::Notify>,
     take: Option<tokio::sync::oneshot::Sender<UtpStream>>,
 }
 
@@ -162,6 +168,7 @@ impl UtpSocket {
             accept_rx: tokio::sync::Mutex::new(accept_rx),
             dht: Mutex::default(),
             punching: Mutex::default(),
+            settled: Mutex::default(),
         });
         tokio::spawn(recv_loop(Arc::downgrade(&inner), cancel.clone()));
         tokio::spawn(tick_loop(Arc::downgrade(&inner), cancel));
@@ -197,25 +204,34 @@ impl UtpSocket {
         Ok(UtpStream::new(sh))
     }
 
-    /// Dials `addr` to punch a hole (BEP 55): the peer dials us at the same moment. SYNs go
-    /// out on [`PUNCH_SYNS`]' schedule. Both SYNs usually cross, so each side ends up with
-    /// two connections, and both must keep the same one: as libtorrent decides, the side
-    /// with the lower port keeps the connection it dialed, the other the one it was dialed
-    /// on. So when the peer's SYN comes in during the dial and our port is the higher, that
-    /// connection is the dial's result; otherwise it goes to [`Self::accept`] as usual
-    /// (where a dial in progress turns it away), and our SYN goes again at once, since the
-    /// peer's router now lets it through. Equal ports: no rule both sides share, so the
-    /// first connection to finish wins, as before.
+    /// Dials `addr` to punch a hole (BEP 55): the peer dials us at the same moment. A SYN
+    /// goes out at each step of [`PUNCH_SYNS`], each under a connection id of its own; the
+    /// first answered wins and the others are closed. Never the same SYN twice: libtorrent
+    /// files a connection under an id one off from the SYN's, so a repeated SYN reaches no
+    /// connection and opens a second one, answered with another sequence number (a
+    /// qBittorrent seed then sat on our handshake for 7.5 s).
+    ///
+    /// Both sides' SYNs usually cross, so each could end up with two connections, and both
+    /// must keep the same one: as libtorrent decides, the side with the lower port keeps
+    /// the connection it dialed, the other the one it was dialed on. So when the peer's SYN
+    /// comes in during the dial: with our port the higher, that connection is the dial's
+    /// result; with it the lower, it goes unanswered (our answer would finish the peer's
+    /// dial on the other connection) and one more SYN of ours goes at once, since the
+    /// peer's router lets it through now. Equal ports: no rule both sides share, so it goes
+    /// to [`Self::accept`] and the first connection to finish wins, as before.
     ///
     /// Also returns whether the connection is the one the peer dialed: then the peer
     /// starts the BitTorrent handshake (and the encrypted one), and we answer.
     pub async fn punch(&self, addr: SocketAddr) -> io::Result<(UtpStream, bool)> {
-        let (sh, mut guard) = self.dial(addr, PUNCH_SYNS);
+        /// SYNs sent at once because the peer's came in, at most.
+        const AGAIN: usize = 2;
+        let again = Arc::new(tokio::sync::Notify::new());
         let (tx, mut rx) = tokio::sync::oneshot::channel();
+        // Before the first SYN: the peer's may cross it at once.
         self.inner.punching.lock().insert(
             addr,
             Punching {
-                out: sh.clone(),
+                again: again.clone(),
                 take: Some(tx),
             },
         );
@@ -226,14 +242,48 @@ impl UtpSocket {
             }
         }
         let _done = Done(&self.inner, addr);
-        tokio::select! {
-            r = connected(&sh) => {
-                r?;
-                guard.0 = None;
-                Ok((UtpStream::new(sh), false))
+        let start = tokio::time::Instant::now();
+        let mut at = start;
+        let mut steps = PUNCH_SYNS.iter();
+        let mut extra = 0;
+        let mut theirs_open = true;
+        let mut attempts = futures::stream::FuturesUnordered::new();
+        let attempt = |(sh, guard): (Arc<Shared>, Abandon)| async move {
+            let r = connected(&sh).await;
+            (sh, guard, r)
+        };
+        attempts.push(attempt(self.dial(addr, ONE_SYN)));
+        let mut next = steps.next().map(|d| {
+            at += *d;
+            at
+        });
+        loop {
+            tokio::select! {
+                Some((sh, mut guard, r)) = futures::StreamExt::next(&mut attempts) => match r {
+                    Ok(()) => {
+                        guard.0.take();
+                        // The other attempts drop here: closed, or told to go if answered.
+                        return Ok((UtpStream::new(sh), false));
+                    }
+                    Err(e) if attempts.is_empty() && next.is_none() => return Err(e),
+                    Err(_) => {}
+                },
+                _ = async { tokio::time::sleep_until(next.unwrap()).await }, if next.is_some() => {
+                    attempts.push(attempt(self.dial(addr, ONE_SYN)));
+                    next = steps.next().map(|d| {
+                        at += *d;
+                        at
+                    });
+                }
+                _ = again.notified(), if extra < AGAIN => {
+                    extra += 1;
+                    attempts.push(attempt(self.dial(addr, ONE_SYN)));
+                }
+                r = &mut rx, if theirs_open => match r {
+                    Ok(theirs) => return Ok((theirs, true)),
+                    Err(_) => theirs_open = false,
+                },
             }
-            // Dropping `guard` gives up our own dial.
-            Ok(theirs) = &mut rx => Ok((theirs, true)),
         }
     }
 
@@ -336,19 +386,30 @@ fn handle(inner: &Arc<Inner>, pkt: &[u8], from: SocketAddr, acks: &mut HashSet<K
     let sh = match found {
         Some(sh) => sh,
         None if p.kind == Kind::Syn => {
+            // We took one of this peer's punch SYNs: an answer to another could finish its
+            // dial on that one instead.
+            {
+                let mut settled = inner.settled.lock();
+                settled.retain(|_, until| *until > now);
+                if settled.contains_key(&from) {
+                    return;
+                }
+            }
             // The SYN of a peer we are punching to: the holes are open both ways.
             let punch = {
                 let mut punching = inner.punching.lock();
                 punching.get_mut(&from).map(|d| {
                     let (ours, theirs) = (inner.udp.local_addr().port(), from.port());
-                    (d.out.clone(), ours.cmp(&theirs), d.take.take())
+                    let order = ours.cmp(&theirs);
+                    let take = if order.is_gt() { d.take.take() } else { None };
+                    (d.again.clone(), order, take)
                 })
             };
             let take = match punch {
                 // Ours is the connection both keep: theirs goes unanswered, or our answer
                 // would finish their dial on the other one. Ours goes again at once.
-                Some((out, std::cmp::Ordering::Less, _)) => {
-                    out.with(|st, now, o| st.conn.syn_again(now, o));
+                Some((again, std::cmp::Ordering::Less, _)) => {
+                    again.notify_one();
                     return;
                 }
                 Some((_, std::cmp::Ordering::Greater, take)) => take,
@@ -378,7 +439,10 @@ fn handle(inner: &Arc<Inner>, pkt: &[u8], from: SocketAddr, acks: &mut HashSet<K
             let mut stream = UtpStream::new(sh.clone());
             if let Some(tx) = take {
                 match tx.send(stream) {
-                    Ok(()) => return,
+                    Ok(()) => {
+                        inner.settled.lock().insert(from, now + SETTLED);
+                        return;
+                    }
                     Err(s) => stream = s,
                 }
             }
@@ -643,7 +707,8 @@ mod tests {
     /// and lets a packet in only once its own side has sent one to that address. Returns
     /// the routers' public addresses (where `b` and `a` dial). Each router is a socket on
     /// another loopback address with its side's port.
-    fn routers(a: SocketAddr, b: SocketAddr) -> (SocketAddr, SocketAddr) {
+    /// `delay`: each way, on the made-up internet between them.
+    fn routers(a: SocketAddr, b: SocketAddr, delay: Duration) -> (SocketAddr, SocketAddr) {
         use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
         let pub_a = SocketAddr::from(([127, 0, 0, 3], a.port()));
         let pub_b = SocketAddr::from(([127, 0, 0, 4], b.port()));
@@ -667,7 +732,15 @@ mod tests {
                     }
                     mine.store(true, Relaxed);
                     if theirs.load(Relaxed) {
-                        let _ = near.send_to(&buf[..n], to);
+                        if delay.is_zero() {
+                            let _ = near.send_to(&buf[..n], to);
+                        } else {
+                            let (near, pkt) = (near.clone(), buf[..n].to_vec());
+                            std::thread::spawn(move || {
+                                std::thread::sleep(delay);
+                                let _ = near.send_to(&pkt, to);
+                            });
+                        }
                     }
                 }
             });
@@ -684,9 +757,12 @@ mod tests {
 
     #[tokio::test]
     async fn both_sides_punching_keep_the_same_connection() {
-        for b_late in [0, 300] {
+        // A round trip of 400 ms is longer than the first steps of the SYN schedule: SYNs
+        // still under way when the first is answered.
+        for (b_late, delay) in [(0, 0), (300, 0), (300, 200)] {
+            let delay = Duration::from_millis(delay);
             let (a, b) = (sock_at([127, 0, 0, 1]), sock_at([127, 0, 0, 2]));
-            let (pub_a, pub_b) = routers(a.local_addr(), b.local_addr());
+            let (pub_a, pub_b) = routers(a.local_addr(), b.local_addr(), delay);
             let started = Instant::now();
             let (ra, rb) = tokio::join!(
                 tokio::time::timeout(Duration::from_secs(5), a.punch(pub_b)),
@@ -697,11 +773,17 @@ mod tests {
             );
             let ((sa, a_answers), (sb, b_answers)) = (ra.unwrap().unwrap(), rb.unwrap().unwrap());
             // One side dialed the connection both keep, the other answers on it.
+            eprintln!(
+                "case {b_late} {delay:?}: a port {} answers {a_answers}, b port {} answers {b_answers}",
+                a.local_addr().port(),
+                b.local_addr().port()
+            );
             assert_ne!(a_answers, b_answers);
             // Soon after the later side starts: its first SYN opens its router, and the
             // other side's next SYN (or its answer) comes straight through.
             let took = started.elapsed();
-            assert!(took < Duration::from_millis(b_late + 700), "{b_late}: {took:?}");
+            let limit = Duration::from_millis(b_late + 700) + delay * 4;
+            assert!(took < limit, "{b_late} {delay:?}: {took:?}");
             // The same connection at both ends: what one writes, the other reads.
             let (mut ar, mut aw) = sa.split();
             let (mut br, mut bw) = sb.split();

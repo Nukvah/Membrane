@@ -43,10 +43,11 @@ pub const DIAL_SYNS: &[Duration] = &[
     Duration::from_secs(2),
     Duration::from_secs(4),
 ];
-/// A hole punching dial's (BEP 55): a quick burst, then backing off. The peer's router only
-/// lets our SYN in once the peer's own SYN went out, and the two sides start at slightly
-/// different moments, so the first few are usually lost; the burst gets one through soon
-/// after the peer starts. SYNs at 0, 0.25, 0.5, 1, 2, 4 and 8 s, given up at 16 s.
+/// A hole punching dial's (BEP 55) SYNs: when each goes, after the one before, every one a
+/// connection of its own (see `UtpSocket::punch`). A quick burst, then backing off: the
+/// peer's router lets our SYN in only once the peer's own SYN went out, and the two sides
+/// start at slightly different moments, so the first few are usually lost. At 0, 0.25,
+/// 0.5, 1, 2, 4 and 8 s.
 pub const PUNCH_SYNS: &[Duration] = &[
     Duration::from_millis(250),
     Duration::from_millis(250),
@@ -54,8 +55,9 @@ pub const PUNCH_SYNS: &[Duration] = &[
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(4),
-    Duration::from_secs(8),
 ];
+/// One SYN, never repeated, answered within 16 s or given up (each step of a punch).
+pub const ONE_SYN: &[Duration] = &[Duration::from_secs(16)];
 /// An idle connection sends an ack this often, so routers keep its mapping.
 const KEEPALIVE: Duration = Duration::from_secs(20);
 /// Packets after a gap kept for later.
@@ -229,17 +231,6 @@ impl Conn {
         c.syn_plan = syns;
         c.send_syn(now, out);
         c
-    }
-
-    /// The peer's router lets us in now (its own SYN reached us): our SYN again at once,
-    /// not at the next step of the schedule.
-    pub fn syn_again(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) {
-        if self.state == State::SynSent {
-            let seq = self.seq_nr.wrapping_sub(1);
-            self.emit(Kind::Syn, seq, &[], now, out);
-            // This one is likelier to be answered than the first: time the RTT from it.
-            self.syn_sent = now;
-        }
     }
 
     /// A peer's SYN: we answer with a state packet and are connected.

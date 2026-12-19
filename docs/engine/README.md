@@ -36,11 +36,13 @@ its `mod.rs`) says what it does in detail; this is the map.
   both. As relay we tell each of two of our peers to connect to the other; when a dial fails
   to a peer whose exchange flag says it can be punched, we ask the peer that named it for a
   rendezvous; told to connect, we dial over uTP at once while the other side dials us, so
-  both routers open. The dial is one uTP connection with a quick burst of SYNs (0, 0.25,
-  0.5, 1, 2, 4, 8 s). The two SYNs usually cross, and both sides keep the same connection
-  by libtorrent's rule: the lower port keeps the one it dialed, the higher port answers on
-  the one it was dialed on (and answers the handshake there). Off with peer exchange (and
-  for private torrents).
+  both routers open. The dial sends a quick burst of SYNs (0, 0.25, 0.5, 1, 2, 4, 8 s),
+  each under its own connection id (libtorrent opens a second connection for a repeated
+  SYN); the first answered wins. The two sides' SYNs usually cross, and both keep the same
+  connection by libtorrent's rule: the lower port keeps the one it dialed and leaves the
+  peer's SYN unanswered, the higher port takes the one it was dialed on (answering the
+  handshake there) and answers no other SYN of that peer for a while. Off with peer
+  exchange (and for private torrents).
 - **`wire`**: a peer connection from the first byte to its end: handshakes (plain or
   encrypted, MSE), messages, keep-alives, timeouts. It doesn't decide anything; what the
   peer says goes to the torrent.

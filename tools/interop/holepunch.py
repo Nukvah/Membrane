@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Hole punching through two home NATs (BEP 55), in Docker, without any internet traffic.
 
-    python3 tools/interop/holepunch.py [--roles R,A,B] [--no-punch] [--a-delay S] [--keep] [--work DIR]
+    python3 tools/interop/holepunch.py [--roles R,A,B] [--ports R,A,B] [--no-punch] [--a-delay S]
+                                       [--keep] [--work DIR]
 
 A made-up internet, `hp-wan` (198.51.100.0/24: not a private range, on purpose, since
 clients treat private addresses as LAN), and two home networks behind it:
@@ -65,6 +66,9 @@ NETS = {WAN: "198.51.100", LAN_A: "10.77.1", LAN_B: "10.77.2"}
 HOST_WAN = "198.51.100.1"
 TRACKER_PORT = 16970
 PEER_PORT = 6881
+# Each peer's listening port (--ports). Equal ports leave nothing to settle which of two
+# crossing punched connections both sides keep (libtorrent: the lower port keeps its own).
+PORTS = {"R": PEER_PORT, "A": PEER_PORT, "B": PEER_PORT}
 QBIT_WEB = 8080
 # R's upload and download, bytes per second. Slow enough that B cannot finish through R
 # in time, and that R stays a downloader all along (a seed would drop its connection to
@@ -227,7 +231,7 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
         with self.server.lock:
             self.server.announces[who] = self.server.announces.get(who, 0) + 1
         r = ip(*PEERS["R"][:2])
-        peers = b"" if who == r else bytes(int(x) for x in r.split(".")) + PEER_PORT.to_bytes(2, "big")
+        peers = b"" if who == r else bytes(int(x) for x in r.split(".")) + PORTS["R"].to_bytes(2, "big")
         body = bencode({"interval": 15, "min interval": 5, "peers": peers})
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
@@ -254,7 +258,7 @@ class Qbit:
         self.downloads.mkdir(parents=True, exist_ok=True)
         (conf / "qBittorrent.conf").write_text(
             f"""[BitTorrent]
-Session\\Port={PEER_PORT}
+Session\\Port={PORTS[peer]}
 Session\\DHTEnabled=false
 Session\\PeXEnabled=true
 Session\\LSDEnabled=false
@@ -291,7 +295,7 @@ WebUI\\CSRFProtection=false
         self.addr = ip(net, last)
         docker("create", *peer_create_args(peer),
                "-e", f"PUID={os.getuid()}", "-e", f"PGID={os.getgid()}", "-e", "TZ=Etc/UTC",
-               "-e", f"WEBUI_PORT={QBIT_WEB}", "-e", f"TORRENTING_PORT={PEER_PORT}",
+               "-e", f"WEBUI_PORT={QBIT_WEB}", "-e", f"TORRENTING_PORT={PORTS[self.peer]}",
                "-v", f"{self.home / 'config'}:/config", "-v", f"{self.downloads}:/downloads",
                QBIT_IMAGE)
         docker("start", cname(peer))
@@ -320,7 +324,7 @@ WebUI\\CSRFProtection=false
 
     def ready(self):
         wait_for(f"qBittorrent {self.peer}", lambda: self.api("app/version"))
-        prefs = {"dht": False, "pex": True, "lsd": False, "upnp": False, "listen_port": PEER_PORT,
+        prefs = {"dht": False, "pex": True, "lsd": False, "upnp": False, "listen_port": PORTS[self.peer],
                  "bittorrent_protocol": 0, "encryption": 0, "up_limit": self.up_cap or 0,
                  "dl_limit": self.down_cap or 0,
                  "limit_utp_rate": True, "limit_lan_peers": True, "utp_tcp_mixed_mode": 1}
@@ -380,7 +384,7 @@ class Membrane:
         envargs = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
         # Waits for the route, and for its turn to start the torrent (/ctl/go).
         cmd = ("until [ -e /ctl/go ]; do sleep 0.1; done; "
-               f"exec /membrane/interop_peer /downloads {PEER_PORT} /ctl/hp.torrent 2>/ctl/membrane.log")
+               f"exec /membrane/interop_peer /downloads {PORTS[peer]} /ctl/hp.torrent 2>/ctl/membrane.log")
         self.ctl = ctl
         shutil.copy(torrent, ctl / "hp.torrent")
         self.proc = subprocess.Popen(
@@ -475,6 +479,7 @@ def sha256(p: Path) -> str:
 
 def run(a) -> bool:
     roles = dict(zip("RAB", a.roles.split(",")))
+    PORTS.update(zip("RAB", (int(x) for x in a.ports.split(","))))
     if len(roles) != 3 or set(roles.values()) - {"qbit", "membrane"}:
         sys.exit("--roles takes three of qbit|membrane, for R,A,B")
     exe = build_membrane() if "membrane" in roles.values() else None
@@ -580,6 +585,9 @@ def main():
     ap.add_argument("--roles", default="qbit,qbit,qbit", help="clients for R,A,B: qbit or membrane each")
     ap.add_argument("--no-punch", action="store_true", help="drop everything between the two routers")
     ap.add_argument("--a-delay", type=int, default=0, help="start A this many seconds after B")
+    ap.add_argument("--ports", default=f"{PEER_PORT},{PEER_PORT},{PEER_PORT}",
+                    help="listening ports of R,A,B (different ones for A and B exercise how a "
+                         "punch settles crossing connections)")
     ap.add_argument("--size-mb", type=int, default=20)
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "membrane-holepunch")
