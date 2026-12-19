@@ -6,6 +6,8 @@
   import SpeedPopover from "./SpeedPopover.svelte";
   import SpacePopover from "./SpacePopover.svelte";
   import UpdateCard from "./UpdateCard.svelte";
+  import SpeedGraph from "./SpeedGraph.svelte";
+  import SpeedGraphPopover from "./SpeedGraphPopover.svelte";
   // The app's logo, dark on the light theme and light on the dark one.
   import logoDark from "../assets/logo-dark-ink.png";
   import logoLight from "../assets/logo-light-ink.png";
@@ -13,8 +15,14 @@
   let { onopen, onlist }: { onopen: (id: number) => void; onlist: () => void } = $props();
 
   // The quick popovers at the foot: speed limits (Download and Upload) and disk space.
-  let pop: "speed" | "space" | null = $state(null);
-  function toggle(p: "speed" | "space") {
+  let pop: "speed" | "space" | "graph" | null = $state(null);
+  let graphBottom = $state(0);
+  function openGraph(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    graphBottom = Math.max(8, window.innerHeight - r.bottom);
+    toggle("graph");
+  }
+  function toggle(p: "speed" | "space" | "graph") {
     pop = pop === p ? null : p;
   }
   function outside(e: PointerEvent) {
@@ -100,6 +108,8 @@
 
   <div class="grow"></div>
 
+  <div data-pop><SpeedGraph open={pop === "graph"} onclick={openGraph} /></div>
+
   <UpdateCard />
 
   <dl class="totals">
@@ -126,7 +136,9 @@
 
 <svelte:window onpointerdown={outside} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
 
-{#if pop === "speed"}
+{#if pop === "graph"}
+  <div data-pop><SpeedGraphPopover bottom={graphBottom} onstats={() => { pop = null; show(3); }} onlimits={() => (pop = "speed")} /></div>
+{:else if pop === "speed"}
   <div data-pop><SpeedPopover onclose={() => (pop = null)} /></div>
 {:else if pop === "space"}
   <div data-pop>
