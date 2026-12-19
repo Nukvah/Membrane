@@ -183,6 +183,8 @@ pub struct PeerItem {
     pub response_ms: i32,
     /// "38 ms", or "–" until it has answered one.
     pub response: SharedString,
+    /// A web seed (an HTTP server), shown with a globe in place of a flag.
+    pub web: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -248,6 +250,13 @@ pub struct SaveFolder {
     pub free: SharedString,
     /// How full its disk is, 0 to 1.
     pub used: f32,
+    /// 0 for a favourite; a subfolder inside one (not a favourite) is 1 or deeper.
+    pub depth: i32,
+    /// It has subfolders (a chevron); `open` while they show.
+    pub kids: bool,
+    pub open: bool,
+    /// The "New folder in …" row at the end of an opened folder; `path` is that folder.
+    pub make: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -377,6 +386,23 @@ pub struct TorrentItem {
     pub selected: bool,
 }
 
+/// A web seed on the Trackers page.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct WebSeedItem {
+    pub url: SharedString,
+    /// The address in three parts: "https://", the host, and the port and path.
+    pub scheme: SharedString,
+    pub host: SharedString,
+    pub rest: SharedString,
+    /// As for trackers: 0 connecting, 1 working, 3 failed, 4 stopped or not needed.
+    pub status: i32,
+    pub label: SharedString,
+    /// What it sent since it connected ("2.4 GB"), and its speed; empty for none.
+    pub got: SharedString,
+    pub speed: SharedString,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default)]
 pub struct TrackerItem {
@@ -492,6 +518,9 @@ pub struct RootProps {
     pub add_dupe: Slot<bool>,
     pub add_dupe_note: Slot<SharedString>,
     pub add_new_trackers: Slot<i32>,
+    pub add_web_seeds: Slot<ModelRc<SharedString>>,
+    pub add_tracker_count: Slot<i32>,
+    pub add_new_web_seeds: Slot<i32>,
     pub add_seed_ratio: Slot<SharedString>,
     pub add_seed_days: Slot<SharedString>,
     pub add_down_limit: Slot<SharedString>,
@@ -581,6 +610,9 @@ impl RootProps {
         self.add_dupe.collect("add-dupe", out);
         self.add_dupe_note.collect("add-dupe-note", out);
         self.add_new_trackers.collect("add-new-trackers", out);
+        self.add_web_seeds.collect("add-web-seeds", out);
+        self.add_tracker_count.collect("add-tracker-count", out);
+        self.add_new_web_seeds.collect("add-new-web-seeds", out);
         self.add_seed_ratio.collect("add-seed-ratio", out);
         self.add_seed_days.collect("add-seed-days", out);
         self.add_down_limit.collect("add-down-limit", out);
@@ -669,6 +701,9 @@ impl RootProps {
             "add-dupe" => self.add_dupe.apply(value),
             "add-dupe-note" => self.add_dupe_note.apply(value),
             "add-new-trackers" => self.add_new_trackers.apply(value),
+            "add-web-seeds" => self.add_web_seeds.apply(value),
+            "add-tracker-count" => self.add_tracker_count.apply(value),
+            "add-new-web-seeds" => self.add_new_web_seeds.apply(value),
             "add-seed-ratio" => self.add_seed_ratio.apply(value),
             "add-seed-days" => self.add_seed_days.apply(value),
             "add-down-limit" => self.add_down_limit.apply(value),
@@ -696,6 +731,7 @@ pub struct CreateDataProps {
     pub source_info: Slot<SharedString>,
     pub name: Slot<SharedString>,
     pub trackers: Slot<SharedString>,
+    pub web_seeds: Slot<SharedString>,
     pub comment: Slot<SharedString>,
     pub private: Slot<bool>,
     pub piece_size: Slot<i32>,
@@ -726,6 +762,7 @@ impl CreateDataProps {
         self.source_info.collect("CreateData.source-info", out);
         self.name.collect("CreateData.name", out);
         self.trackers.collect("CreateData.trackers", out);
+        self.web_seeds.collect("CreateData.web-seeds", out);
         self.comment.collect("CreateData.comment", out);
         self.private.collect("CreateData.private", out);
         self.piece_size.collect("CreateData.piece-size", out);
@@ -757,6 +794,7 @@ impl CreateDataProps {
             "CreateData.source-info" => self.source_info.apply(value),
             "CreateData.name" => self.name.apply(value),
             "CreateData.trackers" => self.trackers.apply(value),
+            "CreateData.web-seeds" => self.web_seeds.apply(value),
             "CreateData.comment" => self.comment.apply(value),
             "CreateData.private" => self.private.apply(value),
             "CreateData.piece-size" => self.piece_size.apply(value),
@@ -826,6 +864,7 @@ pub struct DetailDataProps {
     pub tracker_sort: Slot<i32>,
     pub tracker_desc: Slot<bool>,
     pub trackers: Slot<ModelRc<TrackerItem>>,
+    pub web_seeds: Slot<ModelRc<WebSeedItem>>,
     pub sources: Slot<ModelRc<SourceCard>>,
     pub adding_tracker: Slot<bool>,
     pub new_tracker: Slot<SharedString>,
@@ -900,6 +939,7 @@ impl DetailDataProps {
         self.tracker_sort.collect("DetailData.tracker-sort", out);
         self.tracker_desc.collect("DetailData.tracker-desc", out);
         self.trackers.collect("DetailData.trackers", out);
+        self.web_seeds.collect("DetailData.web-seeds", out);
         self.sources.collect("DetailData.sources", out);
         self.adding_tracker
             .collect("DetailData.adding-tracker", out);
@@ -972,6 +1012,7 @@ impl DetailDataProps {
             "DetailData.tracker-sort" => self.tracker_sort.apply(value),
             "DetailData.tracker-desc" => self.tracker_desc.apply(value),
             "DetailData.trackers" => self.trackers.apply(value),
+            "DetailData.web-seeds" => self.web_seeds.apply(value),
             "DetailData.sources" => self.sources.apply(value),
             "DetailData.adding-tracker" => self.adding_tracker.apply(value),
             "DetailData.new-tracker" => self.new_tracker.apply(value),
@@ -2369,6 +2410,24 @@ impl View {
     pub fn get_add_new_trackers(&self) -> i32 {
         self.props().root.add_new_trackers.get()
     }
+    pub fn set_add_web_seeds(&self, v: ModelRc<SharedString>) {
+        self.props().root.add_web_seeds.set(v)
+    }
+    pub fn get_add_web_seeds(&self) -> ModelRc<SharedString> {
+        self.props().root.add_web_seeds.get()
+    }
+    pub fn set_add_tracker_count(&self, v: i32) {
+        self.props().root.add_tracker_count.set(v)
+    }
+    pub fn get_add_tracker_count(&self) -> i32 {
+        self.props().root.add_tracker_count.get()
+    }
+    pub fn set_add_new_web_seeds(&self, v: i32) {
+        self.props().root.add_new_web_seeds.set(v)
+    }
+    pub fn get_add_new_web_seeds(&self) -> i32 {
+        self.props().root.add_new_web_seeds.get()
+    }
     pub fn set_add_seed_ratio(&self, v: SharedString) {
         self.props().root.add_seed_ratio.set(v)
     }
@@ -2944,6 +3003,43 @@ impl View {
     pub fn invoke_add_search_files(&self, a0: SharedString) {
         self.props().callbacks.call_typed("add-search-files", (a0,))
     }
+    pub fn on_add_expand_folder(&self, f: impl Fn(i32) + 'static) {
+        self.props()
+            .callbacks
+            .register("add-expand-folder", move |v| {
+                let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_add_make_folder(&self, f: impl Fn(i32, SharedString) + 'static) {
+        self.props()
+            .callbacks
+            .register("add-make-folder", move |v| {
+                let (a0, a1): (i32, SharedString) =
+                    serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0, a1);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_add_favorite_folder(&self, f: impl Fn(i32) + 'static) {
+        self.props()
+            .callbacks
+            .register("add-favorite-folder", move |v| {
+                let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
     pub fn on_add_pick_favorite(&self, f: impl Fn(i32) + 'static) {
         self.props()
             .callbacks
@@ -3136,6 +3232,18 @@ impl View {
                 .map_err(|e| e.to_string())
             });
     }
+    pub fn on_add_add_web_seeds(&self, f: impl Fn() + 'static) {
+        self.props()
+            .callbacks
+            .register("add-add-web-seeds", move |v| {
+                let (): () = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f();
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
     pub fn on_add_add_trackers(&self, f: impl Fn() + 'static) {
         self.props()
             .callbacks
@@ -3232,6 +3340,12 @@ impl CreateData<'_> {
     }
     pub fn get_trackers(&self) -> SharedString {
         self.0.props().create_data.trackers.get()
+    }
+    pub fn set_web_seeds(&self, v: SharedString) {
+        self.0.props().create_data.web_seeds.set(v)
+    }
+    pub fn get_web_seeds(&self) -> SharedString {
+        self.0.props().create_data.web_seeds.get()
     }
     pub fn set_comment(&self, v: SharedString) {
         self.0.props().create_data.comment.set(v)
@@ -3699,6 +3813,12 @@ impl DetailData<'_> {
     pub fn get_trackers(&self) -> ModelRc<TrackerItem> {
         self.0.props().detail_data.trackers.get()
     }
+    pub fn set_web_seeds(&self, v: ModelRc<WebSeedItem>) {
+        self.0.props().detail_data.web_seeds.set(v)
+    }
+    pub fn get_web_seeds(&self) -> ModelRc<WebSeedItem> {
+        self.0.props().detail_data.web_seeds.get()
+    }
     pub fn set_sources(&self, v: ModelRc<SourceCard>) {
         self.0.props().detail_data.sources.set(v)
     }
@@ -3915,6 +4035,34 @@ impl DetailData<'_> {
             .props()
             .callbacks
             .register("DetailData.announce-tracker", move |v| {
+                let (a0,): (SharedString,) =
+                    serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_add_web_seed(&self, f: impl Fn(SharedString) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("DetailData.add-web-seed", move |v| {
+                let (a0,): (SharedString,) =
+                    serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_remove_web_seed(&self, f: impl Fn(SharedString) + 'static) {
+        self.0
+            .props()
+            .callbacks
+            .register("DetailData.remove-web-seed", move |v| {
                 let (a0,): (SharedString,) =
                     serde_json::from_value(v).map_err(|e| e.to_string())?;
                 {

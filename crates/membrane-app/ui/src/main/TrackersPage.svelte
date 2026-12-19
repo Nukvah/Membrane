@@ -25,7 +25,13 @@
     peers: string;
     next: string;
   };
-  type Source = { title: string; state: string; on: boolean; found: string; connected: string; extra: string };
+  /** A web seed (BEP 19/17): an HTTP server with the torrent's files. */
+  type WebSeed = { url: string; scheme: string; host: string; rest: string; status: number; label: string; got: string; speed: string };
+  type Source = {
+    title: string; state: string; on: boolean; found: string; connected: string; extra: string;
+    /** DHT scrape (BEP 33) while paused or queued: "~16 seeds · ~60 peers". */
+    scrape?: string;
+  };
 
   // Sort keys as detail_view.rs numbers them.
   const columns: { label: string; key: number; right?: boolean; hint?: string }[] = [
@@ -41,6 +47,7 @@
   const sourceIcons: Record<string, IconName> = { "DHT": "globe", "Peer exchange": "people", "Local network": "monitor" };
 
   const trackers = $derived((view["DetailData.trackers"] ?? []) as Tracker[]);
+  const seeds = $derived((view["DetailData.web-seeds"] ?? []) as WebSeed[]);
   const sources = $derived((view["DetailData.sources"] ?? []) as Source[]);
   const sortKey = $derived((view["DetailData.tracker-sort"] ?? 0) as number);
   const desc = $derived(!!view["DetailData.tracker-desc"]);
@@ -48,12 +55,15 @@
 
   let picked: string | null = $state(null);
   const chosen = $derived(trackers.find((t) => t.url === picked));
+  const chosenSeed = $derived(seeds.find((w) => w.url === picked));
   $effect(() => {
-    if (picked && !chosen) picked = null;
+    if (picked && !chosen && !chosenSeed) picked = null;
   });
 
   // The add field; `editing` is the address being replaced.
   let adding = $state(false);
+  /** What the add field adds: a tracker (top of the list) or a web seed (in its section). */
+  let kind: "tracker" | "seed" = $state("tracker");
   let editing: string | null = $state(null);
   let text = $state("");
   let field: HTMLTextAreaElement | undefined = $state();
@@ -65,8 +75,9 @@
     else call("DetailData.tracker-sort-pick", key);
   }
 
-  async function openAdd(value = "", replaces: string | null = null) {
+  async function openAdd(value = "", replaces: string | null = null, what: "tracker" | "seed" = "tracker") {
     adding = true;
+    kind = what;
     editing = replaces;
     text = value;
     await tick();
@@ -83,8 +94,9 @@
   function commit() {
     const value = text.trim();
     if (!value) return closeAdd();
-    if (editing && value !== editing) call("DetailData.remove-tracker", editing);
-    if (value !== editing) call("DetailData.add-tracker", value);
+    const what = kind === "seed" ? "web-seed" : "tracker";
+    if (editing && value !== editing) call(`DetailData.remove-${what}`, editing);
+    if (value !== editing) call(`DetailData.add-${what}`, value);
     closeAdd();
   }
 
@@ -108,15 +120,15 @@
     setTimeout(() => (copied = false), 1400);
   }
 
-  function remove(url: string) {
-    call("DetailData.remove-tracker", url);
+  function remove(url: string, what = "tracker") {
+    call(`DetailData.remove-${what}`, url);
     picked = null;
   }
 </script>
 
 <section class="page">
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scroll" class:picked={!!chosen} onclick={(e) => { if (!(e.target as Element).closest(".row, .add, .head")) picked = null; }}>
+  <div class="scroll" class:picked={!!chosen || !!chosenSeed} onclick={(e) => { if (!(e.target as Element).closest(".row, .add, .head")) picked = null; }}>
     {#if trackers.length}
       <div class="sum">
         <b>{view["DetailData.tracker-head"] ?? ""}</b>
@@ -132,7 +144,7 @@
       </div>
     {/if}
 
-    {#if adding}{@render addRow()}{/if}
+    {#if adding && kind === "tracker"}{@render addRow()}{/if}
 
     {#each trackers as t (t.url)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -146,13 +158,31 @@
       </div>
     {/each}
 
-    {#if !trackers.length && !adding}
+    {#if !trackers.length && !(adding && kind === "tracker")}
       <div class="empty">
         <span class="tile"><Icon name="link" size={22} /></span>
         <h2>No trackers</h2>
         <p>This torrent finds peers through DHT, peer exchange and the local network only. Add a tracker to reach more of the swarm.</p>
         <PillButton icon="plus" label="Add tracker" onclick={() => openAdd()} />
       </div>
+    {/if}
+
+    <div class="label">
+      <span>Web seeds</span>
+      <button class="lnk" onclick={() => openAdd("", null, "seed")}><Icon name="plus" size={13} />Add web seed</button>
+    </div>
+    {#if adding && kind === "seed"}{@render addRow()}{/if}
+    {#each seeds as w (w.url)}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="row grid ws" class:sel={w.url === picked} title={w.url} onclick={() => (picked = picked === w.url ? null : w.url)}>
+        <span class="url"><Icon name="globe" size={15} /><span class="faint">{w.scheme}</span>{w.host}<span class="faint">{w.rest}</span></span>
+        <span class="st {tones[w.status] ?? 'off'}"><i class="dot"></i><span>{w.label}</span></span>
+        <span class="r num got" class:z={!w.got}>{w.got ? `${w.got} got` : "–"}</span>
+        <span class="r spd" class:on={!!w.speed}>{w.speed ? `↓ ${w.speed}` : "–"}</span>
+      </div>
+    {/each}
+    {#if !seeds.length && !(adding && kind === "seed")}
+      <p class="wnote">None. A web seed is a web server that has the same files; Membrane fetches pieces from it when peers are slow or missing.</p>
     {/if}
 
     {#if sources.length}
@@ -163,7 +193,7 @@
           <span class="st" class:ok={s.on} class:off={!s.on}>
             {#if s.state.startsWith("Off for")}<Icon name="lock" size={13} />{:else}<i class="dot"></i>{/if}<span>{s.state}</span>
           </span>
-          <span class="found">{#if s.found}<b>{s.found}</b> found{#if s.connected && s.connected !== "0"}{" · "}{s.connected} connected{/if}{/if}</span>
+          <span class="found">{#if s.scrape}{s.scrape}{:else if s.found}<b>{s.found}</b> found{#if s.connected && s.connected !== "0"}{" · "}{s.connected} connected{/if}{/if}</span>
           <span class="r extra">{s.extra}</span>
         </div>
       {/each}
@@ -193,6 +223,13 @@
       <PillButton icon="edit" label="Edit" onclick={() => openAdd(chosen.url, chosen.url)} />
       <PillButton round icon="trash" label="Remove tracker" onclick={() => remove(chosen.url)} />
     </footer>
+  {:else if chosenSeed}
+    <footer class="glass bottom">
+      <span class="who"><Icon name="globe" size={15} /><span class="nm">{chosenSeed.host}</span> <span class="sub">Web seed · {chosenSeed.label}</span></span>
+      <PillButton icon={copied ? "check" : "copy"} label={copied ? "Copied" : "Copy address"} onclick={() => copy(chosenSeed.url)} />
+      <PillButton icon="edit" label="Edit" onclick={() => openAdd(chosenSeed.url, chosenSeed.url, "seed")} />
+      <PillButton round icon="trash" label="Remove web seed" onclick={() => remove(chosenSeed.url, "web-seed")} />
+    </footer>
   {/if}
 </section>
 
@@ -205,14 +242,18 @@
         class:multi
         rows="1"
         spellcheck="false"
-        placeholder="Tracker address, or paste a list"
+        placeholder={kind === "seed" ? "Web seed address, or paste a list" : "Tracker address, or paste a list"}
         oninput={(e) => grow(e.currentTarget)}
         onkeydown={keys}
       ></textarea>
       <button class="ghost" onclick={closeAdd}><Icon name="close" size={14} />Cancel</button>
       <PillButton accent icon={editing ? "check" : "plus"} label={editing ? "Save" : "Add"} onclick={commit} />
     </div>
-    <p class="hint">udp://, http:// or https://. A pasted list adds one tracker per line; ones already here are skipped.</p>
+    {#if kind === "seed"}
+      <p class="hint">http:// or https://, the folder or file the torrent's files are in. A pasted list adds one per line.</p>
+    {:else}
+      <p class="hint">udp://, http:// or https://. A pasted list adds one tracker per line; ones already here are skipped.</p>
+    {/if}
   </div>
 {/snippet}
 
@@ -321,6 +362,15 @@
     align-items: center;
     padding: 0 24px;
   }
+  .ws .url { display: flex; align-items: center; }
+  .ws .url :global(svg) { flex: none; margin-right: 9px; color: var(--accent); }
+  .ws .got { grid-column: 3 / 5; }
+  .ws .spd { grid-column: 5 / 7; color: var(--ink-faint); font-size: 12.5px; }
+  .ws .spd.on { color: var(--down, var(--accent)); font-weight: 500; }
+  .wnote { margin: 0; padding: 11px 24px 4px; color: var(--ink-faint); font-size: 12.5px; line-height: 1.5; }
+  .lnk { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 500; }
+  .lnk:hover { text-decoration: underline; }
+  .who :global(svg) { flex: none; align-self: center; color: var(--accent); }
   .name { display: flex; align-items: center; gap: 10px; }
   .name :global(svg) { color: var(--ink-faint); }
   .found { color: var(--ink-dim); font-size: 12.5px; }

@@ -43,6 +43,7 @@ mod open;
 mod paths;
 mod remote;
 mod rules;
+mod save_folders;
 mod scale;
 mod settings;
 mod settings_view;
@@ -690,11 +691,36 @@ fn wire(ui: &AppWindow) {
     ui.on_add_browse_folder(|| with_app(|app, ui| app.browse_folder(ui)));
     ui.on_add_pick_favorite(|i| {
         with_app(move |app, ui| {
-            if let Some(p) = usize::try_from(i)
-                .ok()
-                .and_then(|i| app.favorites.list.get(i))
-            {
-                ui.set_add_save_dir(p.display().to_string());
+            if let Some(r) = app.folder_row(i).filter(|r| !r.make) {
+                ui.set_add_save_dir(r.path.display().to_string());
+                app.push_add(ui);
+            }
+        })
+    });
+    ui.on_add_expand_folder(|i| {
+        with_app(move |app, ui| {
+            if let Some(r) = app.folder_row(i) {
+                app.add.browse.toggle(&r.path);
+                app.push_add(ui);
+            }
+        })
+    });
+    ui.on_add_make_folder(|i, name| {
+        with_app(move |app, ui| {
+            let Some(r) = app.folder_row(i) else {
+                return;
+            };
+            match app.add.browse.make(&r.path, &name) {
+                Ok(dir) => ui.set_add_save_dir(dir.display().to_string()),
+                Err(e) => app.notice(ui, format!("Could not make the folder: {e}")),
+            }
+            app.push_add(ui);
+        })
+    });
+    ui.on_add_favorite_folder(|i| {
+        with_app(move |app, ui| {
+            if let Some(r) = app.folder_row(i).filter(|r| !r.make) {
+                app.favorites.toggle(&r.path);
                 app.push_add(ui);
             }
         })
@@ -710,17 +736,15 @@ fn wire(ui: &AppWindow) {
     });
     ui.on_add_unfavorite(|i| {
         with_app(move |app, ui| {
-            if let Some(p) = usize::try_from(i)
-                .ok()
-                .and_then(|i| app.favorites.list.get(i).cloned())
-            {
-                app.favorites.toggle(&p);
+            if let Some(r) = app.folder_row(i).filter(|r| r.depth == 0 && !r.make) {
+                app.favorites.toggle(&r.path);
                 app.push_add(ui);
             }
         })
     });
     ui.on_add_show_existing(|| with_app(|app, ui| app.show_existing(ui)));
     ui.on_add_add_trackers(|| with_app(|app, ui| app.add_existing_trackers(ui)));
+    ui.on_add_add_web_seeds(|| with_app(|app, ui| app.add_existing_web_seeds(ui)));
     ui.on_add_confirm(|| with_app(|app, ui| app.confirm_add(ui)));
     ui.on_add_cancel(|| with_app(|app, ui| app.close_add(ui)));
 
@@ -829,6 +853,28 @@ fn wire_detail(ui: &AppWindow) {
             app.engine().remove_tracker(id, &url);
             after(Duration::from_millis(200), |app, ui| app.refresh(ui));
             let _ = ui;
+        })
+    });
+    d.on_add_web_seed(|url| {
+        with_app(move |app, _| {
+            let Some(id) = app.list.focused().map(|r| r.id) else {
+                return;
+            };
+            // One address, or a pasted list with one per line.
+            let urls: Vec<&str> = url.split_whitespace().collect();
+            let list = urls.len() > 1;
+            for u in urls {
+                app.engine().add_web_seed(id, u, !list);
+            }
+            after(Duration::from_millis(400), |app, ui| app.refresh(ui));
+        })
+    });
+    d.on_remove_web_seed(|url| {
+        with_app(move |app, _| {
+            if let Some(id) = app.list.focused().map(|r| r.id) {
+                app.engine().remove_web_seed(id, &url);
+                after(Duration::from_millis(200), |app, ui| app.refresh(ui));
+            }
         })
     });
     d.on_file_expand(|line| {
@@ -967,6 +1013,9 @@ struct AddState {
     error: Option<String>,
     /// Bumped on every edit so late answers for old text are ignored.
     generation: u64,
+    /// Subfolders opened under the favourites, and the Save to rows as last shown.
+    browse: save_folders::Browse,
+    folder_rows: Vec<save_folders::Row>,
 }
 
 /// This torrent's own speed caps and seeding goal, from the Add torrent window.
@@ -1752,7 +1801,8 @@ impl App {
         ui.set_add_file_matches(SharedString::new());
     }
 
-    fn push_add(&self, ui: &AppWindow) {
+    fn push_add(&mut self, ui: &AppWindow) {
+        self.add.folder_rows = self.add.browse.rows(&self.favorites.list);
         let a = &self.add;
         let (hint, is_error) = match (&a.error, &a.preview, &a.source) {
             (Some(e), _, _) => (e.clone(), true),
@@ -1808,28 +1858,51 @@ impl App {
         ui.set_add_source_ok(a.preview.is_some() && a.error.is_none());
         let save_dir = PathBuf::from(ui.get_add_save_dir().trim());
         let labels = paths::favorite_labels(&self.favorites.list);
-        let favorites: Vec<SaveFolder> = self
-            .favorites
-            .list
+        let rows = &self.add.folder_rows;
+        let favorites: Vec<SaveFolder> = rows
             .iter()
-            .zip(labels)
-            .map(|(p, label)| {
-                let disk = paths::disk_space(p);
+            .map(|r| {
+                let name = || {
+                    r.path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| r.path.display().to_string())
+                };
+                let label = if r.depth == 0 && !r.make {
+                    let i = self.favorites.list.iter().position(|f| *f == r.path);
+                    i.and_then(|i| labels.get(i).cloned()).unwrap_or_else(name)
+                } else {
+                    name()
+                };
+                // A subfolder is on its favourite's disk: only favourites show the space.
+                let disk = (r.depth == 0 && !r.make)
+                    .then(|| paths::disk_space(&r.path))
+                    .flatten();
                 SaveFolder {
                     label,
-                    path: p.display().to_string(),
-                    current: paths::same_folder(p, &save_dir),
+                    path: r.path.display().to_string(),
+                    current: !r.make && paths::same_folder(&r.path, &save_dir),
                     free: disk
                         .map(|d| format!("{} free", format::size(d.0)))
                         .unwrap_or_default(),
                     used: disk_used(disk),
+                    depth: r.depth as i32,
+                    kids: r.kids,
+                    open: r.open,
+                    make: r.make,
                 }
             })
             .collect();
         sync_model(&self.favorites_model, favorites);
         ui.set_add_save_dir_starred(self.favorites.contains(&save_dir));
         let disk = paths::disk_space(&save_dir);
-        ui.set_add_other(!save_dir.as_os_str().is_empty() && !self.favorites.contains(&save_dir));
+        // A subfolder picked from the list isn't "Other folder".
+        let listed = self
+            .add
+            .folder_rows
+            .iter()
+            .any(|r| !r.make && paths::same_folder(&r.path, &save_dir));
+        ui.set_add_other(!save_dir.as_os_str().is_empty() && !listed);
         ui.set_add_other_free(
             disk.map(|d| format!("{} free", format::size(d.0)))
                 .unwrap_or_default(),
@@ -1848,6 +1921,24 @@ impl App {
         let dupe = a.preview.as_ref().filter(|p| p.already_added);
         ui.set_add_dupe(dupe.is_some());
         ui.set_add_new_trackers(dupe.map_or(0, |p| p.new_trackers.len() as i32));
+        ui.set_add_new_web_seeds(dupe.map_or(0, |p| p.new_web_seeds.len() as i32));
+        ui.set_add_tracker_count(a.preview.as_ref().map_or(0, |p| p.tracker_count as i32));
+        let seeds: Vec<SharedString> = a
+            .preview
+            .as_ref()
+            .map(|p| {
+                p.web_seeds
+                    .iter()
+                    .map(|u| {
+                        // The host only: "mirror.example" of "https://mirror.example/pub/".
+                        let rest = u.split_once("://").map_or(u.as_str(), |(_, r)| r);
+                        let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+                        SharedString::from(host)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        ui.set_add_web_seeds(ModelRc::new(VecModel::from(seeds)));
         ui.set_add_dupe_note(dupe.map(|p| self.dupe_note(p)).unwrap_or_default());
         ui.set_add_free_space(
             disk.map(|d| format::size(d.0))
@@ -1927,6 +2018,51 @@ impl App {
     }
 
     /// Gives the torrent already in the list the trackers it was missing.
+    /// A row of Save to, by its place in the list the window shows.
+    fn folder_row(&self, i: i32) -> Option<save_folders::Row> {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| self.add.folder_rows.get(i).cloned())
+    }
+
+    /// The torrent already in the list that the Add window's preview is.
+    fn existing_id(&self) -> Option<usize> {
+        let p = self.add.preview.as_ref()?;
+        self.local()
+            .all()
+            .iter()
+            .find(|r| r.info_hash == p.info_hash)
+            .map(|r| r.id)
+    }
+
+    /// Already in the list: the link's new web seeds go to that torrent. The window stays
+    /// while the link still has new trackers to add.
+    fn add_existing_web_seeds(&mut self, ui: &AppWindow) {
+        let Some(id) = self.existing_id() else {
+            return;
+        };
+        let Some(p) = self.add.preview.as_mut() else {
+            return;
+        };
+        let seeds = std::mem::take(&mut p.new_web_seeds);
+        let more = !p.new_trackers.is_empty();
+        for url in &seeds {
+            self.engine().add_web_seed(id, url, false);
+        }
+        let n = seeds.len();
+        let text = if n == 1 {
+            "Added 1 web seed.".to_owned()
+        } else {
+            format!("Added {n} web seeds.")
+        };
+        if more {
+            self.push_add(ui);
+        } else {
+            self.close_add(ui);
+        }
+        self.notice(ui, text);
+    }
+
     fn add_existing_trackers(&mut self, ui: &AppWindow) {
         let Some(p) = self.add.preview.clone() else {
             return;
@@ -1944,7 +2080,15 @@ impl App {
             self.engine().add_tracker(id, url, false);
         }
         let n = p.new_trackers.len();
-        self.close_add(ui);
+        // The link's new web seeds can still be added.
+        if let Some(q) = self.add.preview.as_mut()
+            && !q.new_web_seeds.is_empty()
+        {
+            q.new_trackers.clear();
+            self.push_add(ui);
+        } else {
+            self.close_add(ui);
+        }
         self.notice(
             ui,
             if n == 1 {
@@ -2266,7 +2410,14 @@ fn row_line(r: &TorrentRow) -> String {
             Some(d) => format!("{} · {} left", format::speed(r.down_speed), format::eta(d)),
             None => format::speed(r.down_speed),
         },
-        Status::Seeding => format!("Seeding · ↑ {}", format::speed(r.up_speed)),
+        Status::Seeding => match r.partial {
+            // A partial seed: some files skipped, the others shared.
+            Some((have, all)) => format!(
+                "Seeding {have} of {all} files · ↑ {}",
+                format::speed(r.up_speed)
+            ),
+            None => format!("Seeding · ↑ {}", format::speed(r.up_speed)),
+        },
         Status::Paused if finished(r) => "Completed".into(),
         Status::Paused => "Paused".into(),
         Status::Queued => "Waiting in queue".into(),

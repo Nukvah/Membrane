@@ -708,6 +708,7 @@ mod tests {
             shape: Default::default(),
             trackers: Vec::new(),
             private: false,
+            partial: None,
         }
     }
 

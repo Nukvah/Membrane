@@ -18,7 +18,7 @@ use membrane_core::{
 
 use crate::{
     AppWindow, CountryChip, DetailData, InfoCard, PeerItem, PieceDot, PieceFileItem, SourceCard,
-    Tokens, TrackerItem, TreeItem,
+    Tokens, TrackerItem, TreeItem, WebSeedItem,
     file_icons::SharedIcons,
     format,
     geo::{self, Country},
@@ -164,6 +164,7 @@ struct Models {
     dots: Rc<VecModel<PieceDot>>,
     fastest: Rc<VecModel<PeerItem>>,
     trackers: Rc<VecModel<TrackerItem>>,
+    web_seeds: Rc<VecModel<WebSeedItem>>,
     sources: Rc<VecModel<SourceCard>>,
     countries: Rc<VecModel<CountryChip>>,
     more_countries: Rc<VecModel<CountryChip>>,
@@ -181,6 +182,7 @@ impl Models {
             dots: Rc::default(),
             fastest: Rc::default(),
             trackers: Rc::default(),
+            web_seeds: Rc::default(),
             sources: Rc::default(),
             countries: Rc::default(),
             more_countries: Rc::default(),
@@ -210,6 +212,7 @@ impl DetailView {
         d.set_dots(ModelRc::from(m.dots.clone()));
         d.set_fastest(ModelRc::from(m.fastest.clone()));
         d.set_trackers(ModelRc::from(m.trackers.clone()));
+        d.set_web_seeds(ModelRc::from(m.web_seeds.clone()));
         d.set_sources(ModelRc::from(m.sources.clone()));
         d.set_countries(ModelRc::from(m.countries.clone()));
         d.set_more_countries(ModelRc::from(m.more_countries.clone()));
@@ -302,7 +305,7 @@ impl DetailView {
         match self.tab {
             OVERVIEW => self.overview(&detail, &d),
             PIECES => self.piece_map(row, &detail, &d),
-            TRACKERS => self.trackers(&detail, &d),
+            TRACKERS => self.trackers(row, &detail, &d),
             PEERS => self.peers(row, &detail, &d),
             FILES => self.files(row, &detail, &d),
             _ => {}
@@ -317,6 +320,7 @@ impl DetailView {
         m.dots.clear();
         m.fastest.clear();
         m.trackers.clear();
+        m.web_seeds.clear();
         m.sources.clear();
         m.countries.clear();
         m.more_countries.clear();
@@ -513,7 +517,8 @@ impl DetailView {
             .into_iter()
             .map(|p| {
                 let c = geo::country(p.addr.ip());
-                self.peer_item(p, c)
+                let w = detail.web_seeds.iter().find(|w| w.addr == Some(p.addr));
+                self.peer_item(p, c, w)
             })
             .collect();
         sync_model(&self.models.fastest, items);
@@ -564,10 +569,29 @@ impl DetailView {
 
     // ---- Trackers ----
 
-    fn trackers(&mut self, detail: &Detail, d: &DetailData) {
+    fn trackers(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
         let n = detail.trackers.len();
         d.set_tracker_head(format!("{n} tracker{}", if n == 1 { "" } else { "s" }));
-        d.set_tracker_note(tracker_note(&detail.trackers, detail.live));
+        let mut note = tracker_note(&detail.trackers, detail.live);
+        let w = detail.web_seeds.len();
+        if w > 0 {
+            let seeds = format!("{w} web seed{}", if w == 1 { "" } else { "s" });
+            note = if note.is_empty() {
+                seeds
+            } else {
+                format!("{note} · {seeds}")
+            };
+        }
+        d.set_tracker_note(note);
+        // Not needed once every wanted piece is in: a finished torrent doesn't dial them.
+        let done = matches!(row.status, Status::Seeding)
+            || (row.total_bytes > 0 && row.done_bytes >= row.total_bytes);
+        let seeds: Vec<WebSeedItem> = detail
+            .web_seeds
+            .iter()
+            .map(|w| web_seed_item(w, detail.live, done))
+            .collect();
+        sync_model(&self.models.web_seeds, seeds);
         let mut list: Vec<&Tracker> = detail.trackers.iter().collect();
         let by = self.tracker_sort;
         list.sort_by(|a, b| {
@@ -619,12 +643,17 @@ impl DetailView {
 
     // ---- Peers ----
 
-    fn peer_item(&mut self, p: &membrane_core::Peer, c: Option<Country>) -> PeerItem {
+    fn peer_item(
+        &mut self,
+        p: &membrane_core::Peer,
+        c: Option<Country>,
+        web: Option<&membrane_core::WebSeed>,
+    ) -> PeerItem {
         let seed = p.progress >= 1.0;
         // Under 1 B/s reads as nothing.
         let down_idle = p.down_speed < 1.0;
         let up_idle = p.up_speed < 1.0;
-        PeerItem {
+        let mut item = PeerItem {
             flag: c.map(|c| self.flag(c)).unwrap_or_default(),
             country: c.map(geo::code_str).unwrap_or_default(),
             address: address(p.addr.ip()),
@@ -654,7 +683,25 @@ impl DetailView {
             response: p
                 .response_ms
                 .map_or_else(|| "–".to_owned(), |ms| format!("{ms} ms")),
+            web: false,
+        };
+        // A web seed's address is made up: show its server instead.
+        if let Some(w) = web {
+            let (scheme, host, _) = split_url(&w.url);
+            item.flag = Default::default();
+            item.country = String::new();
+            item.address = host.to_owned();
+            item.transport = scheme.trim_end_matches("://").to_uppercase();
+            item.client = "Web seed".to_owned();
+            item.source = if w.script {
+                "Seed script"
+            } else {
+                "Web seed list"
+            }
+            .to_owned();
+            item.web = true;
         }
+        item
     }
 
     fn peers(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
@@ -747,7 +794,10 @@ impl DetailView {
         let items: Vec<PeerItem> = peers
             .iter()
             .filter(|(_, c)| filter.is_none() || *c == filter)
-            .map(|(p, c)| self.peer_item(p, *c))
+            .map(|(p, c)| {
+                let w = detail.web_seeds.iter().find(|w| w.addr == Some(p.addr));
+                self.peer_item(p, *c, w)
+            })
             .collect();
         sync_model(&self.models.peers, items);
     }
@@ -1031,6 +1081,42 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
         leeches: num(t.leeches),
         peers: num(t.peers),
         next,
+    }
+}
+
+/// A web seed's row on the Trackers page.
+fn web_seed_item(w: &membrane_core::WebSeed, live: bool, done: bool) -> WebSeedItem {
+    let (status, label) = if !live {
+        (4, "Paused".to_owned())
+    } else if w.connected && w.down_speed >= 1.0 {
+        (1, "Downloading".to_owned())
+    } else if w.connected {
+        (1, "Connected, idle".to_owned())
+    } else if done {
+        (4, "Not needed, download done".to_owned())
+    } else if let Some(e) = &w.error {
+        (3, e.clone())
+    } else {
+        (0, "Connecting…".to_owned())
+    };
+    let (scheme, host, rest) = split_url(&w.url);
+    WebSeedItem {
+        url: w.url.as_str().into(),
+        scheme: scheme.into(),
+        host: host.into(),
+        rest: rest.into(),
+        status,
+        label,
+        got: if w.fetched > 0 {
+            format::size(w.fetched)
+        } else {
+            String::new()
+        },
+        speed: if w.connected && w.down_speed >= 1.0 {
+            format::speed(w.down_speed)
+        } else {
+            String::new()
+        },
     }
 }
 

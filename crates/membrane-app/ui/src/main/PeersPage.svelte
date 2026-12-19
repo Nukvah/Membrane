@@ -48,6 +48,8 @@
     "down-idle": boolean;
     "up-idle": boolean;
     idle: boolean;
+    /** A web seed (BEP 19/17): an HTTP server, shown with a globe in place of a flag. */
+    web?: boolean;
   };
   type Chip = { code: string; flag: string; count: number };
 
@@ -150,9 +152,13 @@
     onmouseleave={() => hot === p.address && (hot = null)}
     onclick={() => (picked = picked === p.address ? null : p.address)}
   >
-    <span class="cc">{#if p.flag}<img class="flag" src={p.flag} alt="" />{:else}<i class="flag none"></i>{/if}{p.country || "–"}</span>
+    {#if p.web}
+      <span class="cc web"><Icon name="globe" size={15} />Web</span>
+    {:else}
+      <span class="cc">{#if p.flag}<img class="flag" src={p.flag} alt="" />{:else}<i class="flag none"></i>{/if}{p.country || "–"}</span>
+    {/if}
     <span class="addr">{p.address}<small>{p.transport}</small></span>
-    <span class="client">{p.client}</span>
+    <span class="client" class:web={p.web}>{p.client}</span>
     <span class="src" class:in={p.incoming}>
       {#if p.incoming}<Icon name="arrow-in" size={13} />{/if}{p.source}
     </span>
@@ -177,6 +183,9 @@
 {/if}
 
 <style>
+  .cc.web { color: var(--ink-dim); }
+  .cc.web :global(svg) { flex: none; color: var(--accent); }
+  .client.web { color: var(--ink-faint); font-style: normal; }
   /* The rows scroll under the glass top bar, as in the torrent list. */
   .page {
     --swarm-dock: 232px;
