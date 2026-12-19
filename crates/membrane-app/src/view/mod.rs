@@ -1,7 +1,7 @@
 //! The window: a Tauri web view that shows the view model kept here.
 //!
 //! The app reads and writes properties (`ui.set_notice(…)`, `ui.global::<SettingsData>()…`)
-//! and sets up actions (`ui.on_pause_selected(…)`) as it did with Slint. After every action and
+//! and sets up actions (`ui.on_pause_selected(…)`). After every action and
 //! timer, [`flush`] sends the window only the properties that changed (`view` event); a window
 //! that opens asks for all of them (`view_all`). Everything here runs on the main thread.
 //!

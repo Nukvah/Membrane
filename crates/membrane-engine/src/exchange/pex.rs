@@ -3,11 +3,11 @@
 //! at most 50 of each; the lists peers send us give new peers to try.
 //!
 //! Changed from librqbit: addresses on our own network (private, loopback, link-local) are
-//! only sent to peers on our network too (librqbit meant to, but sent them anyway); a
-//! peer's dropped list is no longer taken as peers to try; and from a peer on the internet,
-//! addresses on its own network (which we can't reach) and unusable ones (port 0, multicast)
-//! are skipped. Each peer goes with its flags (BEP 11), the hole punching one included, so
-//! a peer that can't reach one of ours can ask us for a rendezvous (BEP 55).
+//! only sent to peers on our network too; a peer's dropped list isn't taken as peers to
+//! try; and from a peer on the internet, addresses on its own network (which we can't
+//! reach) and unusable ones (port 0, multicast) are skipped. Each peer goes with its flags
+//! (BEP 11), the hole punching one included, so a peer that can't reach one of ours can
+//! ask us for a rendezvous (BEP 55).
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};

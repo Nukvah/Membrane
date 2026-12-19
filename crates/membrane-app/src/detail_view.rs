@@ -1555,7 +1555,7 @@ fn short_duration(d: Duration) -> String {
     }
 }
 
-/// The peer's address in full, as in the mockups. IPv4 peers reached over IPv6 show as
+/// The peer's address in full. IPv4 peers reached over IPv6 show as
 /// plain IPv4.
 fn address(ip: IpAddr) -> String {
     match ip {

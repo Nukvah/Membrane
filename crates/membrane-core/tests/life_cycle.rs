@@ -290,9 +290,8 @@ fn a_disk_that_fails_to_read_stops_the_torrent_with_an_error() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-// A torrent stopped by a passing disk error (a full disk, a drive that came back) used to
-// throw its saved progress away and check every file from scratch when resumed, slow for a
-// big torrent. Now the saved pieces only get the spot check a normal start does.
+// A torrent stopped by a passing disk error (a full disk, a drive that came back) keeps its
+// saved progress: resumed, its saved pieces get only the spot check a normal start does.
 #[test]
 fn resuming_after_a_disk_error_keeps_the_saved_pieces() {
     let base = base("resume-after-error");

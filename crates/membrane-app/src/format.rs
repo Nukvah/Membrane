@@ -1,4 +1,4 @@
-//! Human-readable numbers for the list (decimal units, like the mockups).
+//! Human-readable numbers for the list, in decimal units.
 
 use std::time::Duration;
 

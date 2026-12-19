@@ -21,8 +21,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(150);
 /// messages of an idle peer (have, keep-alive, request) fit.
 const FIRST_READ: usize = 64;
 
-/// A ringbuffer for reading bittorrent messages from socket.
-/// Messages may thus span 2 slices (notably, Piece message and UtMetadata messages), which is reflected in their contents.
+/// A ring buffer for a peer's messages. A message may span its two halves (piece and
+/// metadata messages take that into account).
 pub struct ReadBuf {
     // From the shared pool, and only while a message is not whole yet (see
     // `read_message`). None when nothing is buffered.
@@ -138,12 +138,8 @@ impl ReadBuf {
         self.start + self.len == (self.start + self.len) % BUFLEN
     }
 
-    // In rare cases, we might need to make the buffer contiguous, as the message
-    // parsing code won't work with a split ringbuffer. Only "bitfield" and "extended" messages
-    // need contiguous buffers.
-    // "Bitfield" however is always sent early, so in practice it won't ever happen. For "extended"
-    // in practice, it would rarely happen with UtMetadata::Data messages if the split happens to land
-    // in the middle of bencoded data (as we only can deserialize bencode from a single slice).
+    // "bitfield" and "extended" messages are read from one slice. A bitfield comes first, so
+    // it never wraps; an extended message rarely does (bencode is read from one slice).
     fn make_contiguous(&mut self) -> Result<()> {
         if self.is_contiguous() {
             #[allow(clippy::cast_possible_truncation)]
@@ -153,9 +149,7 @@ impl ReadBuf {
             });
         }
 
-        // This should be so rare that it's not worth writing complex in-place code.
-        // See the source in VecDequeue::make_contiguous to see how involved it would be
-        // otherwise.
+        // Rare enough that a copy beats doing it in place.
         let mut new = [0u8; BUFLEN];
         let (first, second) = as_slices!(self);
         new[..first.len()].copy_from_slice(first);

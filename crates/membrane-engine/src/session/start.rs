@@ -22,15 +22,14 @@ use tracing::{Instrument, debug_span, error, info, warn};
 use super::{AddTorrent, Session, SessionOptions};
 
 impl Session {
-    /// Create a new session with default options.
-    /// The passed in folder will be used as a default unless overridden per torrent.
-    /// It will run a DHT server/client, a TCP listener and .
+    /// A session with the default options, saving torrents to `default_output_folder`
+    /// unless a torrent says otherwise.
     #[inline(never)]
     pub fn new(default_output_folder: PathBuf) -> BoxFuture<'static, anyhow::Result<Arc<Self>>> {
         Self::new_with_opts(default_output_folder, SessionOptions::default())
     }
 
-    /// Create a new session with options.
+    /// A session with these options.
     #[inline(never)]
     pub fn new_with_opts(
         default_output_folder: PathBuf,

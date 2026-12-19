@@ -47,7 +47,7 @@ const TILE_WORDS: [&str; 13] = [
     "remote mode how membrane runs standalone linked web interface webui web ui browser server control another computer",
     "linked pair pairing remote control another computer name code password sign in web interface webui browser server address port network",
     "import qbittorrent transmission move migrate switch bring over other app client torrents fastresume resume",
-    "about version updates update check release notes source code ko-fi kofi support licenses licence tauri svelte librqbit funnel sans roboto mono fonts credits files folder settings data usage",
+    "about version updates update check release notes source code ko-fi kofi support licenses licence tauri svelte funnel sans roboto mono fonts credits files folder settings data usage",
 ];
 
 impl SettingsView {
@@ -62,7 +62,7 @@ impl SettingsView {
         d.set_sched_days(ModelRc::from(v.sched_days.clone()));
         d.set_hits(ModelRc::from(v.hits.clone()));
         d.set_version(env!("CARGO_PKG_VERSION").into());
-        // As in the approved About page: the engine first, with its major.minor version.
+        // The engine shows its major.minor version only.
         let version = env!("CARGO_PKG_VERSION");
         let engine = format!(
             "Membrane engine {}",
@@ -71,11 +71,7 @@ impl SettingsView {
                 .map_or(version, |(major_minor, _)| major_minor)
         );
         let lines = [
-            (
-                engine.as_str(),
-                "Apache-2.0",
-                "The torrent engine, grown out of librqbit",
-            ),
+            (engine.as_str(), "Apache-2.0", "The torrent engine"),
             ("Tauri 2", "MIT or Apache-2.0", "The window"),
             ("Svelte 5", "MIT", "The window's interface"),
             ("Funnel Sans", "SIL OFL 1.1", "The font"),

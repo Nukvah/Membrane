@@ -84,11 +84,7 @@ impl Session {
                 TorrentState::Paused(p) => Some(p.files),
                 TorrentState::Live(l) => l
                     .pause()
-                    // inspect_err not available in 1.75
-                    .map_err(|e| {
-                        warn!(?id, "error pausing torrent: {e:#}");
-                        e
-                    })
+                    .inspect_err(|e| warn!(?id, "error pausing torrent: {e:#}"))
                     .ok()
                     .map(|p| p.files),
                 _ => None,

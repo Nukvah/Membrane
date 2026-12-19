@@ -70,8 +70,7 @@ struct ManagePeerArgs {
 }
 
 impl PeerConnection<'_> {
-    // By the time this is called:
-    // read_buf should start with valuable data. The handshake should be removed from it.
+    // `read_buf` starts after the handshake, which was already read from it.
     pub async fn manage_peer_incoming(
         &self,
         outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
@@ -466,7 +465,7 @@ impl PeerConnection<'_> {
                             .serialize(&mut *write_buf, ext_msg_ids)?
                     }
                     WriterRequest::ReadChunkRequest(chunk) => {
-                        // this whole section is an optimization
+                        // The block is read from disk straight into the write buffer.
                         let preamble_len = piece_preamble(
                             chunk.piece_index.get(),
                             chunk.offset,

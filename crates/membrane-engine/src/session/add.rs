@@ -85,46 +85,42 @@ pub(super) fn compute_only_files(
     Ok(Some(only_files))
 }
 
-/// Options for adding new torrents to the session.
+/// How a torrent is added.
 #[derive(Default)]
 pub struct AddTorrentOptions {
-    /// Start in paused state.
+    /// Added paused.
     pub paused: bool,
-    /// An explicit list of file IDs to download.
-    /// To see the file indices, run with "list_only".
+    /// The files to download, by index (`list_only` lists them). `None`: all.
     pub only_files: Option<Vec<usize>>,
-    /// Allow writing on top of existing files, including when resuming a torrent.
-    /// You probably want to set it, however for safety it's not default.
-    ///
-    /// Even when all the torrent pieces have been written, `overwrite` needs to
-    /// be enabled in order to resume/seed the torrent.
+    /// Use the torrent's files where they already exist on disk (to resume or seed it).
+    /// Off: adding fails if any of them exists, so nothing is written over unasked.
     pub overwrite: bool,
-    /// Only list the files in the torrent without starting it.
+    /// List the torrent's files without adding it.
     pub list_only: bool,
-    /// The output folder for the torrent. If not set, the session's default one will be used.
+    /// Where the torrent is saved. `None`: the session's folder.
     pub output_folder: Option<String>,
-    /// Peer connection options, timeouts etc. If not set, session's defaults will be used.
+    /// Peer connection timeouts. `None`: the session's.
     pub peer_opts: Option<PeerConnectionOptions>,
 
-    /// Force a refresh interval for polling trackers.
+    /// Announce at this interval, whatever the trackers ask.
     pub force_tracker_interval: Option<Duration>,
 
     pub disable_trackers: bool,
 
     pub ratelimits: LimitsConfig,
 
-    /// Initial peers to start of with.
+    /// Peers to try from the start.
     pub initial_peers: Option<Vec<SocketAddr>>,
 
-    /// Max concurrent connected peers.
+    /// Most peers connected at once.
     pub peer_limit: Option<usize>,
 
-    /// This is used to restore the session from serialized state.
+    /// The id a restored torrent had.
     pub preferred_id: Option<usize>,
 
     pub storage_factory: Option<BoxStorageFactory>,
 
-    // Custom trackers
+    /// Trackers to add to the torrent's own (see `membrane_replace_trackers`).
     pub trackers: Option<Vec<String>>,
 
     /// Download pieces in order from the start (see
@@ -255,7 +251,7 @@ impl Session {
                         .as_id20()
                         .context("magnet link didn't contain a BTv1 infohash")?;
                     if let Some(so) = magnet.get_select_only() {
-                        // Only overwrite opts.only_files if user didn't specify
+                        // The magnet's file selection, unless the caller picked files.
                         if opts.only_files.is_none() {
                             opts.only_files = Some(so);
                         }
@@ -377,7 +373,7 @@ impl Session {
             check_valid(&pb)?;
             return Ok(Some(pb));
         }
-        // Let the subfolder name be the longest filename
+        // Otherwise the folder is named after the longest file.
         let longest = files
             .iter()
             .max_by_key(|(_, l)| l)
@@ -454,8 +450,7 @@ impl Session {
                         .resolve_magnet(info_hash, peer_rx, &trackers, &web_seeds, opts.peer_opts)
                         .await?;
 
-                    // Add back seen_peers into the peer stream, as we consumed some peers
-                    // while resolving the magnet.
+                    // The peers seen while fetching the metadata go back into the stream.
                     seen_peers = resolved_magnet.seen_peers.clone();
                     held = resolved_magnet.held;
                     let peer_rx = Some(
