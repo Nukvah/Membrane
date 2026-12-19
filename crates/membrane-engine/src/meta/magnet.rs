@@ -10,6 +10,8 @@ pub struct Magnet {
     id20: Option<Id20>,
     pub trackers: Vec<String>,
     pub name: Option<String>,
+    /// Web seeds ("ws", BEP 19).
+    pub web_seeds: Vec<String>,
     select_only: Option<Vec<usize>>,
 }
 
@@ -19,6 +21,7 @@ impl Magnet {
             id20: Some(id20),
             trackers,
             name: None,
+            web_seeds: Vec::new(),
             select_only,
         }
     }
@@ -45,6 +48,7 @@ impl Magnet {
         }
         let (mut id20, mut v2, mut name, mut trackers, mut files) =
             (None, false, None, Vec::new(), Vec::new());
+        let mut web_seeds = Vec::new();
         for (key, value) in url.query_pairs() {
             match &*key {
                 "xt" => {
@@ -57,6 +61,7 @@ impl Magnet {
                     }
                 }
                 "tr" => trackers.push(value.into_owned()),
+                "ws" if !value.is_empty() => web_seeds.push(value.into_owned()),
                 "dn" if !value.is_empty() => name = Some(value.into_owned()),
                 "so" => {
                     for part in value.split(',').filter(|p| !p.is_empty()) {
@@ -80,6 +85,7 @@ impl Magnet {
             id20,
             trackers,
             name,
+            web_seeds,
             select_only: (!files.is_empty()).then_some(files),
         })
     }
@@ -122,6 +128,15 @@ mod tests {
     use super::*;
 
     const HASH: &str = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
+
+    #[test]
+    fn reads_web_seeds() {
+        let m = Magnet::parse(&format!(
+            "magnet:?xt=urn:btih:{HASH}&ws=https%3A%2F%2Fmirror.example%2FMoonforge%2F&ws="
+        ))
+        .unwrap();
+        assert_eq!(m.web_seeds, ["https://mirror.example/Moonforge/"]);
+    }
 
     #[test]
     fn reads_a_full_link() {

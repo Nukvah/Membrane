@@ -40,7 +40,7 @@ import bench  # noqa: E402
 ROOT = bench.ROOT
 BASELINE = ROOT / "docs/engine/baseline.json"
 SCENARIOS = ("rare,mixed,slowtail,tft,start,startin,rough,many,seeder,real-seeds,real-tft,drops,"
-             "dht-cold,dht-warm,dht-lossy,utp-clean,utp-loss,utp-seed,seed12")
+             "dht-cold,dht-warm,dht-lossy,utp-clean,utp-loss,utp-seed,seed12,webseed")
 # The smallest band, whatever the measured spread, by kind of metric: (percent, seconds).
 FLOORS = {"time": (2.0, 0.3), "start": (10.0, 0.05), "count": (0.0, 0.0), "load": (10.0, 5.0)}
 RAM_SLACK = 1.10

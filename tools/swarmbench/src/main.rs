@@ -339,6 +339,7 @@ async fn tracker(sw: Arc<Swarm>, l: TcpListener) {
             for (i, p) in sw.sc.peers.iter().enumerate() {
                 if !sw.dial
                     && !p.rival
+                    && !p.web
                     && sw.present(p)
                     && let SocketAddr::V4(a) = sw.addr(i)
                 {
@@ -363,6 +364,102 @@ async fn tracker(sw: Arc<Swarm>, l: TcpListener) {
             let _ = s.write_all(&resp).await;
             let _ = s.shutdown().await;
         });
+    }
+}
+
+// ------------------------------------------------------------------ web seed
+
+/// A web seed (BEP 19): an HTTP/1.1 server with the one file at `path`, answering byte
+/// ranges one round trip after each request, at its speed and the line's. What it sends
+/// counts like a peer's blocks (it starts the clock too, if it comes first).
+async fn web_seed(sw: Arc<Swarm>, idx: usize, l: TcpListener, path: String) {
+    loop {
+        let Ok((s, _)) = l.accept().await else {
+            continue;
+        };
+        let (sw, path) = (sw.clone(), path.clone());
+        tokio::spawn(async move {
+            let _ = serve_http(&sw, idx, s, &path).await;
+        });
+    }
+}
+
+async fn serve_http(sw: &Swarm, idx: usize, mut s: TcpStream, path: &str) -> anyhow::Result<()> {
+    s.set_nodelay(true)?;
+    let spec = &sw.sc.peers[idx];
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        // One request (keep-alive: the next follows on the same connection).
+        let end = loop {
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break i + 4;
+            }
+            if buf.len() > 16384 {
+                bail!("request too long");
+            }
+            let n = s.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        };
+        let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+        buf.drain(..end);
+        sw.t0.get_or_init(Instant::now);
+        let mut lines = head.lines();
+        let target = lines.next().and_then(|l| l.split(' ').nth(1)).unwrap_or("");
+        if target != path {
+            s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                .await?;
+            continue;
+        }
+        let size = sw.sc.size;
+        let range = lines
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case("range"))
+            .and_then(|(_, v)| v.trim().strip_prefix("bytes="))
+            .and_then(|r| r.split_once('-'))
+            .and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?)));
+        let (from, to, status) = match range {
+            Some((a, b)) if a <= b && b < size => (a, b + 1, "206 Partial Content"),
+            Some(_) => {
+                s.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\n\r\n")
+                    .await?;
+                continue;
+            }
+            None => (0, size, "200 OK"),
+        };
+        let mut hdr = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n",
+            to - from
+        );
+        if range.is_some() {
+            hdr += &format!("Content-Range: bytes {from}-{}/{size}\r\n", to - 1);
+        }
+        hdr += "\r\n";
+        tokio::time::sleep(spec.rtt).await;
+        s.write_all(hdr.as_bytes()).await?;
+        // Block by block, so the swarm counts what it sent like any peer's blocks.
+        let plen = u64::from(sw.sc.piece_len);
+        let mut off = from;
+        let mut data = vec![0u8; BLOCK as usize];
+        while off < to {
+            let next = ((off / u64::from(BLOCK)) + 1) * u64::from(BLOCK);
+            let len = (next.min(to) - off) as u32;
+            if let Some(b) = &sw.buckets[idx] {
+                b.take(len).await;
+            }
+            if let Some(b) = &sw.line {
+                b.take(len).await;
+            }
+            let d = &mut data[..len as usize];
+            data::fill(sw.seed, off, d);
+            s.write_all(d).await?;
+            let (piece, begin) = ((off / plen) as u32, (off % plen) as u32);
+            sw.record_block(idx, piece, begin, len, false);
+            off += u64::from(len);
+        }
     }
 }
 
@@ -1316,8 +1413,23 @@ async fn run(
         .context("tracker port")?;
     let announce = format!("http://127.0.0.1:{}/announce", tl.local_addr()?.port());
     let file_name = format!("Moonforge-{name}-{seed}.bin");
-    let (torrent, info, info_hash) =
-        data::torrent(seed, &file_name, sc.size, sc.piece_len, &announce);
+    // A web seed listens on a port of its own, named in the torrent.
+    let web = match sc.peers.iter().position(|p| p.web) {
+        Some(i) => Some((i, TcpListener::bind(("127.0.0.1", 0)).await?)),
+        None => None,
+    };
+    let url_list = match &web {
+        Some((_, l)) => Some(format!("http://127.0.0.1:{}/", l.local_addr()?.port())),
+        None => None,
+    };
+    let (torrent, info, info_hash) = data::torrent(
+        seed,
+        &file_name,
+        sc.size,
+        sc.piece_len,
+        &announce,
+        url_list.as_deref(),
+    );
     let torrent_path = dir.join("bench.torrent");
     std::fs::write(&torrent_path, torrent)?;
     if sc.client_seeds {
@@ -1425,6 +1537,9 @@ async fn run(
         }
     }
     tokio::spawn(tracker(sw.clone(), tl));
+    if let Some((i, l)) = web {
+        tokio::spawn(web_seed(sw.clone(), i, l, format!("/{file_name}")));
+    }
     tokio::spawn(trader(sw.clone()));
     let dht = match sw.sc.dht.clone() {
         Some(spec) => {

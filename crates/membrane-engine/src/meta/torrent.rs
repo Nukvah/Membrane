@@ -66,6 +66,9 @@ pub struct TorrentFile {
     pub info: TorrentInfo,
     /// "announce-list" flattened in order, or "announce" when that list is empty.
     pub trackers: Vec<Bytes>,
+    /// Web seeds: "url-list" (BEP 19, a string or a list) and "httpseeds" (BEP 17).
+    pub url_list: Vec<Bytes>,
+    pub httpseeds: Vec<Bytes>,
     pub comment: Option<Bytes>,
     pub created_by: Option<Bytes>,
     pub creation_date: Option<i64>,
@@ -116,10 +119,24 @@ pub fn torrent_from_bytes(bytes: &Bytes) -> Result<TorrentFile, MetaError> {
     if trackers.is_empty() {
         trackers.extend(owned(top.bytes_of("announce")));
     }
+    let strings = |key: &str| -> Vec<Bytes> {
+        match top.get(key) {
+            Some(Value::Bytes(s)) if !s.is_empty() => vec![bytes.slice_ref(s)],
+            Some(Value::List(l)) => l
+                .iter()
+                .filter_map(Value::bytes)
+                .filter(|s| !s.is_empty())
+                .map(|s| bytes.slice_ref(s))
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
     Ok(TorrentFile {
         info_hash: info.info_hash(),
         info,
         trackers,
+        url_list: strings("url-list"),
+        httpseeds: strings("httpseeds"),
         comment: owned(top.bytes_of("comment")),
         created_by: owned(top.bytes_of("created by")),
         creation_date: top.get("creation date").and_then(Value::int),
@@ -262,6 +279,11 @@ impl TorrentInfo {
 
     pub fn info_hash(&self) -> Id20 {
         Id20(sha1(&self.raw))
+    }
+
+    /// The name as written (not decoded), for web seed URLs.
+    pub fn name_bytes(&self) -> Option<&[u8]> {
+        self.name.as_ref().map(|n| self.bytes(n))
     }
 
     pub fn name(&self) -> Option<Cow<'_, str>> {
@@ -447,6 +469,19 @@ mod tests {
         assert_eq!(t.info.lengths().total_pieces(), 2);
         assert_eq!(t.info.compare_hash(1, [7; 20]), Some(true));
         assert_eq!(t.info.compare_hash(2, [7; 20]), None);
+    }
+
+    #[test]
+    fn web_seeds_as_a_string_or_a_list() {
+        let i = info("6:lengthi40000e4:name12:Starfall.iso", 40000);
+        let t = torrent_from_bytes(&file(
+            "9:httpseedsl21:http://seed.example/s0:e8:url-list21:https://m.example/pub",
+            &i,
+            "",
+        ))
+        .unwrap();
+        assert_eq!(t.url_list, [Bytes::from_static(b"https://m.example/pub")]);
+        assert_eq!(t.httpseeds, [Bytes::from_static(b"http://seed.example/s")]);
     }
 
     #[test]

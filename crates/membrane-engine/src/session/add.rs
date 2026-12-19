@@ -182,6 +182,7 @@ impl<'a> AddTorrent<'a> {
 pub(super) fn torrent_file_from_info_bytes(
     info_bytes: &[u8],
     trackers: &[url::Url],
+    web_seeds: &[crate::webseed::WebSeed],
 ) -> anyhow::Result<Bytes> {
     let mut w = Vec::with_capacity(info_bytes.len() + 128);
     w.dict()?;
@@ -198,6 +199,20 @@ pub(super) fn torrent_file_from_info_bytes(
     w.end()?;
     w.key("info")?;
     w.raw(info_bytes)?;
+    // A magnet link's web seeds, kept in the saved torrent ("url-list" sorts after "info").
+    let files: Vec<&str> = web_seeds
+        .iter()
+        .filter(|s| s.kind == crate::webseed::WebSeedKind::Files)
+        .map(|s| s.url.as_str())
+        .collect();
+    if !files.is_empty() {
+        w.key("url-list")?;
+        w.list()?;
+        for u in files {
+            w.bytes(u.as_bytes())?;
+        }
+        w.end()?;
+    }
     w.end()?;
     Ok(w.into())
 }
@@ -206,6 +221,7 @@ pub(super) struct InternalAddResult {
     info_hash: Id20,
     metadata: Option<TorrentMetadata>,
     trackers: Vec<url::Url>,
+    web_seeds: Vec<crate::webseed::WebSeed>,
     name: Option<String>,
 }
 
@@ -237,6 +253,7 @@ impl Session {
 
                     InternalAddResult {
                         info_hash,
+                        web_seeds: crate::webseed::collect::<&[u8]>(&[], &[], &magnet.web_seeds),
                         trackers: magnet
                             .trackers
                             .into_iter()
@@ -282,6 +299,11 @@ impl Session {
                     }
 
                     InternalAddResult {
+                        web_seeds: crate::webseed::collect(
+                            &torrent.meta.url_list,
+                            &torrent.meta.httpseeds,
+                            &[],
+                        ),
                         info_hash: torrent.meta.info_hash,
                         metadata: Some(TorrentMetadata::new(
                             torrent.meta.info,
@@ -354,6 +376,7 @@ impl Session {
             info_hash,
             metadata,
             trackers,
+            web_seeds,
             name,
         } = add_res;
 
@@ -405,7 +428,7 @@ impl Session {
                         "no known way to resolve peers (no DHT, no trackers, no initial_peers)",
                     )?;
                     let resolved_magnet = self
-                        .resolve_magnet(info_hash, peer_rx, &trackers, opts.peer_opts)
+                        .resolve_magnet(info_hash, peer_rx, &trackers, &web_seeds, opts.peer_opts)
                         .await?;
 
                     // Add back seen_peers into the peer stream, as we consumed some peers
@@ -482,6 +505,7 @@ impl Session {
                 span,
                 info_hash,
                 trackers: RwLock::new(trackers.into_iter().collect()),
+                web_seeds: RwLock::new(web_seeds),
                 membrane: membrane_info,
                 spawner: self.spawner.clone(),
                 peer_id: self.peer_id,
@@ -554,6 +578,7 @@ impl Session {
         info_hash: Id20,
         peer_rx: PeerStream,
         trackers: &[url::Url],
+        web_seeds: &[crate::webseed::WebSeed],
         peer_opts: Option<PeerConnectionOptions>,
     ) -> anyhow::Result<ResolveMagnetResult> {
         let (incoming_tx, incoming) = tokio::sync::mpsc::unbounded_channel();
@@ -578,7 +603,8 @@ impl Session {
                 seen,
                 held,
             } => {
-                let torrent = torrent_file_from_info_bytes(info_bytes.as_ref(), trackers)?;
+                let torrent =
+                    torrent_file_from_info_bytes(info_bytes.as_ref(), trackers, web_seeds)?;
                 let info = TorrentInfo::from_bytes(info_bytes)
                     .context("error decoding the metadata from peers")?;
                 trace!(?info, "received metadata from peers");

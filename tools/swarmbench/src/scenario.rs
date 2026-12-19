@@ -56,6 +56,10 @@ pub struct PeerSpec {
     /// A rival uploader: trades its pieces to the other trading peers but never meets the
     /// client (the tracker leaves it out), so it competes with the client for their demand.
     pub rival: bool,
+    /// A web seed (BEP 19): an HTTP server with the file, named in the torrent's `url-list`.
+    /// It serves byte ranges at its speed, one round trip after each request; the tracker
+    /// leaves it out.
+    pub web: bool,
 }
 
 /// A peer's choking of the client (tit for tat aside).
@@ -184,6 +188,10 @@ pub const NAMES: &[(&str, &str)] = &[
         "32 MiB new torrent seeded over uTP: the client dials 12 peers with nothing (20-200 ms), which trade among themselves. 512 KiB/s up with a 1 s queue: does the client's uTP fill it without piling up delay?",
     ),
     (
+        "webseed",
+        "64 MiB. A web mirror (HTTP, 1.5 MiB/s, 60 ms) beside 2 slow seeds and 6 partial peers that come and go. Nobody can connect to the client (CGNAT). 4 MiB/s line.",
+    ),
+    (
         "seed12",
         "64 MiB, then seeding to ratio 1.2. Nobody can connect to the client (CGNAT): it dials what the tracker hands out every 30 s. 3 seeds for its download; 40 leechers (4 at the start, 36 over the first 90 s, 192 KiB/s down each) that trade among themselves; 2 rival uploaders at 1 MiB/s that serve the same leechers. 6 MiB/s down, 1 MiB/s up.",
     ),
@@ -216,6 +224,7 @@ impl PeerSpec {
             asks: 24,
             takes: None,
             rival: false,
+            web: false,
         }
     }
 
@@ -865,6 +874,53 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 }),
             }
         }
+        "webseed" => {
+            // Behind CGNAT the peers are few and slow; the mirror needs no incoming
+            // connection and never leaves.
+            let (size, piece_len) = (64 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers: Vec<PeerSpec> = (0..2)
+                .map(|_| {
+                    PeerSpec::new("slow-seed", n)
+                        .seed()
+                        .rate(rng.log_range(100.0 * KIB, 200.0 * KIB))
+                        .rtt_ms(rng.range(80.0, 250.0))
+                })
+                .collect();
+            for _ in 0..6 {
+                let mut p = PeerSpec::new("partial", n)
+                    .rate(rng.log_range(60.0 * KIB, 300.0 * KIB))
+                    .rtt_ms(rng.log_range(30.0, 300.0))
+                    .cover(&mut rng, 0.5);
+                p.cycle = Some((rng.range(20.0, 40.0), rng.range(5.0, 20.0)));
+                peers.push(p);
+            }
+            let mut mirror = PeerSpec::new("web-seed", n)
+                .seed()
+                .rate(1.5 * MIB)
+                .rtt_ms(60.0);
+            mirror.web = true;
+            peers.push(mirror);
+            peers.push(watcher(n));
+            Scenario {
+                name: "webseed",
+                about: NAMES[18].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(4.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: None,
+                magnet: false,
+                client_seeds: false,
+                client_up_limit: None,
+                client_dials: true,
+                announce_s: 30,
+                ratio: None,
+                dht: None,
+                utp: None,
+            }
+        }
         "seed12" => {
             // The private-tracker race behind CGNAT: download fast, then win the leechers'
             // requests while rivals serve them too, with every connection the client's own.
@@ -900,7 +956,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
             peers.push(watcher(n));
             Scenario {
                 name: "seed12",
-                about: NAMES[18].1,
+                about: NAMES[19].1,
                 size,
                 piece_len: piece_len as u32,
                 line_cap: Some(6.0 * MIB),

@@ -253,15 +253,22 @@ impl LiveTorrent {
         handler.punch = punch;
         let _stop = handler.cancel.clone().drop_guard();
         let punching = Punch(&self.shared.connector);
-        let connector: &dyn WireConnect = if punch {
+        let web_seed = self.web_seed_connect(addr);
+        let connector: &dyn WireConnect = if let Some(w) = &web_seed {
+            w
+        } else if punch {
             &punching
         } else {
             &*self.shared.connector
         };
-        let error = self
-            .shared
-            .membrane
-            .wire
+        // A web seed's pipe carries the plain protocol: there is nothing to hide it from.
+        let plain = crate::wire::Wire(crate::wire::Encryption::Off);
+        let wire: &dyn crate::wire::PeerWire = if web_seed.is_some() {
+            &plain
+        } else {
+            &*self.shared.membrane.wire
+        };
+        let error = wire
             .outgoing(
                 self.wire_peer_with(addr, connect_timeout),
                 &handler,
@@ -273,6 +280,25 @@ impl LiveTorrent {
             .await
             .err();
         Self::peer_ended(&handler, error, permit)
+    }
+}
+
+impl LiveTorrent {
+    /// How to reach the web seed at a made-up address, if it is one.
+    fn web_seed_connect(&self, addr: SocketAddr) -> Option<crate::webseed::WebSeedConnect> {
+        let seed = self
+            .shared
+            .web_seeds
+            .read()
+            .get(crate::webseed::index(addr)?)?
+            .clone();
+        let client = self.shared.session.upgrade()?.reqwest_client.clone();
+        Some(crate::webseed::WebSeedConnect::new(
+            seed,
+            &self.metadata.info,
+            self.shared.info_hash,
+            client,
+        ))
     }
 }
 
