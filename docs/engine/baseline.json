@@ -971,6 +971,49 @@
    "peak_pss_mib": 18.0,
    "self_checks": 0,
    "self_check_first": null
+  },
+  "seed12": {
+   "time_s": 86.01,
+   "per_seed_s": {
+    "1": 86.16,
+    "2": 86.01,
+    "3": 85.74
+   },
+   "band_s": 1.72,
+   "metrics": {
+    "ratio_s": {
+     "value": 86.01,
+     "per_seed": {
+      "1": 86.16,
+      "2": 86.01,
+      "3": 85.74
+     },
+     "band": 1.72
+    },
+    "ratio_1_s": {
+     "value": 73.19,
+     "per_seed": {
+      "1": 73.35,
+      "2": 73.19,
+      "3": 72.92
+     },
+     "band": 1.46
+    },
+    "finish_s": {
+     "value": 25.1,
+     "per_seed": {
+      "1": 25.1,
+      "2": 25.03,
+      "3": 26.44
+     },
+     "band": 0.5
+    }
+   },
+   "gap_pct": 11.8,
+   "best_possible_s": 22.81,
+   "peak_pss_mib": 7.4,
+   "self_checks": 0,
+   "self_check_first": null
   }
  },
  "load_peak_pss_mb": 13.5
