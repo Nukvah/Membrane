@@ -1051,7 +1051,12 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
         TrackerStatus::Working => (1, "Working".to_owned()),
         TrackerStatus::TimedOut => (2, "Timed out".to_owned()),
         TrackerStatus::Error => (3, t.message.clone().unwrap_or_else(|| "Error".to_owned())),
-        TrackerStatus::Stopped => (4, "Stopped".to_owned()),
+        TrackerStatus::Stopped => match t.scraped {
+            // Its counts come from a scrape, as the torrent isn't running.
+            Some(ago) if ago.as_secs() < 60 => (4, "Paused · scraped just now".to_owned()),
+            Some(ago) => (4, format!("Paused · scraped {} ago", short_duration(ago))),
+            None => (4, "Stopped".to_owned()),
+        },
     };
     let next = match (t.status, t.next_announce) {
         (TrackerStatus::Updating, _) => "now".to_owned(),
@@ -1064,9 +1069,12 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
         }
         _ => String::new(),
     };
-    // Numbers only from a tracker that answers now; older ones would mislead.
+    // Numbers only from a tracker that answers now, or a scrape of a paused torrent; older
+    // ones would mislead.
+    let scraped = t.status == TrackerStatus::Stopped && t.scraped.is_some();
     let num = |n: Option<u32>| match (t.status, n) {
         (TrackerStatus::Working, Some(n)) => thousands(n),
+        (TrackerStatus::Stopped, Some(n)) if scraped => thousands(n),
         _ => String::new(),
     };
     let (scheme, host, rest) = split_url(&t.url);
@@ -1079,7 +1087,8 @@ fn tracker_item(t: &Tracker) -> TrackerItem {
         label,
         seeds: num(t.seeds),
         leeches: num(t.leeches),
-        peers: num(t.peers),
+        // A scrape hands out no peers.
+        peers: if scraped { String::new() } else { num(t.peers) },
         next,
     }
 }
@@ -1508,7 +1517,7 @@ fn chart(h: &VecDeque<(f64, f64)>, limits: (Option<f64>, Option<f64>), size: (f6
     }
 }
 
-fn thousands(n: u32) -> String {
+pub(crate) fn thousands(n: u32) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
@@ -1822,7 +1831,27 @@ mod tests {
             leeches: seeds.map(|s| s + 1),
             peers: seeds.map(|s| s * 2),
             next_announce: next.map(Duration::from_secs),
+            scraped: None,
         }
+    }
+
+    #[test]
+    fn a_paused_torrents_scraped_tracker() {
+        let mut t = tracker(
+            "udp://t.test:1/announce",
+            TrackerStatus::Stopped,
+            Some(14),
+            None,
+        );
+        assert_eq!(tracker_item(&t).label.as_str(), "Stopped");
+        assert_eq!(tracker_item(&t).seeds.as_str(), "");
+        t.scraped = Some(Duration::from_secs(12 * 60));
+        let item = tracker_item(&t);
+        assert_eq!(item.label.as_str(), "Paused · scraped 12 min ago");
+        assert_eq!((item.seeds.as_str(), item.leeches.as_str()), ("14", "15"));
+        assert_eq!(item.peers.as_str(), "");
+        t.scraped = Some(Duration::from_secs(5));
+        assert_eq!(tracker_item(&t).label.as_str(), "Paused · scraped just now");
     }
 
     #[test]

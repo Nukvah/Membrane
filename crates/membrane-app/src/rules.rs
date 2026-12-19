@@ -444,6 +444,7 @@ mod tests {
             trackers: Vec::new(),
             private: false,
             partial: None,
+            swarm: None,
         }
     }
 

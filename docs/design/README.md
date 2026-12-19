@@ -75,8 +75,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   no bar: a green check (finished colour) stands where the percentage would be, and the row
   keeps the height of the others with its one line centred. Seeding keeps its green bar.
   A partial seed (some files skipped, the rest done and shared) reads "Seeding 3 of 7 files"
-  after its upload speed; paused and queued rows add the swarm's counts from a scrape
-  ("Paused · 14 seeds · 52 peers", built with the scrape steps). Approved Dec 2026.
+  after its upload speed; paused and queued rows add the swarm's counts, the most any
+  tracker counted in its last answer or scrape ("Paused · 14 seeds · 52 peers"). Approved
+  Dec 2026.
 - **Bottom bar** 56 px, shown while a torrent is selected: its name and percentage, then pill
   buttons Files, Peers, Trackers and Info (each with its count; each opens its own page), then
   round pause, open folder and remove.
@@ -212,7 +213,8 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   Paused or "Not needed, download done" grey), what it sent ("2.4 GB got") and its speed.
   None: a quiet line says what a web seed is. A selected one fills the bottom bar with Copy
   address, Edit and Remove web seed. A paused or queued torrent's Seeds and Leeches come from
-  a scrape, with "Paused · scraped 12 min ago" as the status (built with the scrape steps).
+  a tracker scrape (every 30 minutes), with "Paused · scraped 12 min ago" as the status; the
+  DHT line's scrape counts come with DHT scrape (BEP 33).
 - **Piece map page** opens from the Info page's Piece map card and replaces the main area like
   Peers (round Back pill, "Piece map" over the torrent's name). Summary line ("1,248 of 2,016
   pieces · 2 MB each · 36 arriving now · 85 rare · 1 file skipped") with the legend on the

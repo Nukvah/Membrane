@@ -220,6 +220,8 @@ pub struct Tracker {
     /// Peers it handed out in its last answer.
     pub peers: Option<u32>,
     pub next_announce: Option<Duration>,
+    /// The torrent isn't running and the counts came from a scrape this long ago.
+    pub scraped: Option<Duration>,
 }
 
 /// Known and connected peers by where they were found. `None` when that source is off.
@@ -702,6 +704,10 @@ fn trackers(t: &Torrent) -> Vec<Tracker> {
                     .then_some(r.next_announce)
                     .flatten()
                     .map(|at| at.saturating_duration_since(now)),
+                scraped: (!running)
+                    .then_some(r.scraped)
+                    .flatten()
+                    .map(|at| now.saturating_duration_since(at)),
             }
         })
         .collect();
@@ -723,6 +729,7 @@ fn trackers(t: &Torrent) -> Vec<Tracker> {
                 leeches: None,
                 peers: None,
                 next_announce: None,
+                scraped: None,
             });
         }
     }
