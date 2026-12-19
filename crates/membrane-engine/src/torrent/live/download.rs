@@ -65,6 +65,12 @@ pub(crate) enum DlEvent {
     DialFailed {
         why: u8,
     },
+    /// A hole punching step (`crate::record::format::PUNCH_*`; `ms` for a dial that
+    /// connected). Sent only while the swarm is recorded.
+    PunchStep {
+        what: u8,
+        ms: u32,
+    },
     /// Its pieces: a bitfield, "have all"/"have none", or an empty one when its first
     /// message was something else (BEP 3 lets a peer with nothing send no bitfield).
     Bitfield {
@@ -586,6 +592,11 @@ impl DownloadLoop {
             DlEvent::DialFailed { why } => {
                 if let Some(rec) = &mut self.rec {
                     rec.dial_failed(why);
+                }
+            }
+            DlEvent::PunchStep { what, ms } => {
+                if let Some(rec) = &mut self.rec {
+                    rec.punch(what, ms);
                 }
             }
             DlEvent::Bitfield { addr, bitfield } => {

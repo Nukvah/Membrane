@@ -99,6 +99,7 @@ impl LiveTorrent {
         debug!(%from, target = %target_punch, "relaying a rendezvous");
         if self.send_holepunch(key, Holepunch::Connect(from_punch)) {
             self.send_holepunch(from, Holepunch::Connect(target_punch));
+            self.note_punch(crate::record::format::PUNCH_RELAYED);
         }
     }
 
@@ -107,6 +108,14 @@ impl LiveTorrent {
     pub(super) fn ask_rendezvous(&self, relay: SocketAddr, target: SocketAddr) {
         if self.holepunch_allowed() && self.send_holepunch(relay, Holepunch::Rendezvous(target)) {
             debug!(%relay, %target, "asked for a rendezvous");
+            self.note_punch(crate::record::format::PUNCH_ASKED);
+        }
+    }
+
+    /// A hole punching step, for a swarm recording.
+    fn note_punch(&self, what: u8) {
+        if self.recording.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = self.dl_tx.send(DlEvent::PunchStep { what, ms: 0 });
         }
     }
 

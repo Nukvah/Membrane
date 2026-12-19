@@ -122,6 +122,12 @@ impl PeerHandler {
                     self.dl(DlEvent::DialFailed {
                         why: dial_failure(e),
                     });
+                    if self.punch {
+                        self.dl(DlEvent::PunchStep {
+                            what: crate::record::format::PUNCH_FAILED,
+                            ms: 0,
+                        });
+                    }
                 }
             }
             // Its pieces go back to the queue, or to a helper.
@@ -502,6 +508,12 @@ impl WireHandler for PeerHandler {
             .outgoing_connections
             .fetch_add(1, Ordering::Relaxed);
         let ms = u64::try_from(connection_time.as_millis()).unwrap_or(u64::MAX);
+        if self.punch && self.state.recording.load(Ordering::Relaxed) {
+            self.dl(DlEvent::PunchStep {
+                what: crate::record::format::PUNCH_CONNECTED,
+                ms: u32::try_from(ms).unwrap_or(u32::MAX),
+            });
+        }
         self.counters
             .total_time_connecting_ms
             .fetch_add(ms, Ordering::Relaxed);
@@ -532,6 +544,7 @@ impl WireHandler for PeerHandler {
                 (fast, f::PEER_FAST),
                 (handshake.supports_extended(), f::PEER_EXTENDED),
                 (handshake.reserved & 1 != 0, f::PEER_DHT),
+                (self.punch, f::PEER_PUNCHED),
             ] {
                 if on {
                     flags |= bit;

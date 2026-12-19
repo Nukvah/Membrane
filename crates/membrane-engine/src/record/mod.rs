@@ -387,6 +387,11 @@ impl Recorder {
         }
     }
 
+    /// A hole punching step (`format::PUNCH_*`); `ms` for a dial that connected.
+    pub fn punch(&mut self, what: u8, ms: u32) {
+        self.put(Record::Punch { what, ms });
+    }
+
     pub fn dial_failed(&mut self, why: u8) {
         if let Some(c) = self.dials.get_mut(usize::from(why)) {
             *c += 1;
