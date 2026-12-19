@@ -375,13 +375,24 @@ impl LiveTorrent {
         if self.is_finished() {
             return;
         }
-        let n = self
+        let wanted: Vec<usize> = self
             .shared
             .web_seeds
             .read()
-            .len()
-            .min(crate::webseed::MAX_WEB_SEEDS);
-        for i in 0..n {
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !w.removed())
+            .map(|(i, _)| i)
+            .take(crate::webseed::MAX_WEB_SEEDS)
+            .collect();
+        for i in wanted {
+            let _ = self.add_peer_if_not_seen(crate::webseed::addr(i), PeerSource::Other);
+        }
+    }
+
+    /// Dials one web seed added while the torrent runs.
+    pub(crate) fn add_web_seed(&self, i: usize) {
+        if !self.is_finished() {
             let _ = self.add_peer_if_not_seen(crate::webseed::addr(i), PeerSource::Other);
         }
     }

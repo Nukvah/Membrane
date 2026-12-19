@@ -90,6 +90,16 @@ impl Source {
         }
     }
 
+    /// The web seeds (`ws=`) a magnet link names.
+    pub fn magnet_web_seeds(&self) -> Vec<String> {
+        match self {
+            Self::Link(l) if self.is_magnet() => {
+                Magnet::parse(l).map(|m| m.web_seeds).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The magnet link's display name, which becomes the torrent's folder.
     pub fn magnet_name(&self) -> Option<String> {
         match self {

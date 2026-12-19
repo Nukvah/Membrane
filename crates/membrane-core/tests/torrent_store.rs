@@ -49,6 +49,7 @@ fn seed_album(e: &Engine, base: &Path) -> PathBuf {
         CreateRequest {
             path: album.clone(),
             trackers: vec![],
+            web_seeds: Vec::new(),
             private: false,
             comment: None,
             piece_length: Some(16 * 1024),
@@ -141,6 +142,13 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
     assert_eq!(set[starfall].1, Priority::Max);
     let magnet = e.magnet_link(id).unwrap();
     assert!(magnet.starts_with("magnet:?xt=urn:btih:"), "{magnet}");
+    // A tracker and a web seed added by hand: the .torrent file names neither, so they come
+    // back from the saved list, not from the file.
+    e.add_tracker(id, "http://127.0.0.1:9/announce", true);
+    e.add_web_seed(id, "https://mirror.example/Moonforge/", true);
+    e.add_web_seed(id, "https://old.example/Moonforge/", true);
+    std::thread::sleep(Duration::from_millis(300));
+    e.remove_web_seed(id, "https://old.example/Moonforge/");
     // The saves run on the engine's threads.
     std::thread::sleep(Duration::from_millis(500));
     drop(e);
@@ -153,6 +161,27 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
         "priorities and the renamed file come back"
     );
     assert!(e.sequential(id), "download in order comes back");
+    let d = e
+        .detail(
+            id,
+            Want {
+                trackers: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let urls: Vec<&str> = d.trackers.iter().map(|t| t.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        ["http://127.0.0.1:9/announce"],
+        "the added tracker comes back"
+    );
+    let seeds: Vec<&str> = d.web_seeds.iter().map(|w| w.url.as_str()).collect();
+    assert_eq!(
+        seeds,
+        ["https://mirror.example/Moonforge/"],
+        "the added web seed comes back, the removed one doesn't"
+    );
     for old in [
         "session.json",
         "renames.txt",

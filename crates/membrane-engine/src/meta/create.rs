@@ -24,6 +24,8 @@ pub struct CreateTorrentOptions<'a> {
     /// Only for the trackers listed (no DHT or peer exchange).
     pub private: bool,
     pub comment: Option<&'a str>,
+    /// Web seeds (BEP 19), written as `url-list`.
+    pub web_seeds: Vec<String>,
     /// Bytes hashed so far, for a progress bar.
     pub progress: Option<&'a AtomicU64>,
 }
@@ -212,6 +214,14 @@ pub async fn create_torrent<'a>(
     t.bytes(b"utf-8")?;
     t.key("info")?;
     t.raw(&info)?;
+    if !options.web_seeds.is_empty() {
+        t.key("url-list")?;
+        t.list()?;
+        for w in &options.web_seeds {
+            t.bytes(w.as_bytes())?;
+        }
+        t.end()?;
+    }
     t.end()?;
 
     let bytes = Bytes::from(t);
@@ -260,6 +270,27 @@ mod tests {
         (0..n)
             .flat_map(|i| back.info.get_hash(i).unwrap().to_vec())
             .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn web_seeds_are_written_as_url_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Mirelle.bin");
+        std::fs::write(&file, data(PIECE, 3)).unwrap();
+        let t = create_torrent(
+            &file,
+            CreateTorrentOptions {
+                piece_length: Some(PIECE),
+                web_seeds: vec!["https://mirror.example/Mirelle.bin".into()],
+                ..Default::default()
+            },
+            &BlockingSpawner::new(1),
+        )
+        .await
+        .unwrap();
+        let back = crate::meta::torrent_from_bytes(&t.as_bytes().unwrap()).unwrap();
+        assert_eq!(back.url_list.len(), 1);
+        assert_eq!(&back.url_list[0][..], b"https://mirror.example/Mirelle.bin");
     }
 
     // A file that ends exactly on a piece boundary got the hash of an empty extra piece:

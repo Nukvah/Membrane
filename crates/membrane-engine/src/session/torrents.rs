@@ -237,6 +237,58 @@ impl Session {
         true
     }
 
+    /// Add a web seed (an http or https address) to a torrent. `Ok(false)` when it has it
+    /// already. A running torrent that still needs pieces dials it at once.
+    pub async fn add_web_seed(
+        &self,
+        handle: &TorrentHandle,
+        url: url::Url,
+    ) -> anyhow::Result<bool> {
+        use crate::webseed::{WebSeed, WebSeedEntry, WebSeedKind};
+        let Some(seed) = WebSeed::parse(url.as_str(), WebSeedKind::Files) else {
+            anyhow::bail!("a web seed's address starts with http:// or https://");
+        };
+        let index = {
+            let mut list = handle.shared().web_seeds.write();
+            match list.iter().position(|w| w.seed.url == seed.url) {
+                Some(i) if !list[i].removed() => return Ok(false),
+                // Removed earlier this session: it keeps its place, and so its address.
+                Some(i) => {
+                    list[i].set_removed(false);
+                    i
+                }
+                None => {
+                    list.push(WebSeedEntry::new(seed));
+                    list.len() - 1
+                }
+            }
+        };
+        self.membrane_save(handle).await;
+        if let Some(live) = handle.live()
+            && index < u16::MAX as usize
+        {
+            live.add_web_seed(index);
+        }
+        Ok(true)
+    }
+
+    /// Remove a web seed from a torrent; its connection ends within a second.
+    pub async fn remove_web_seed(&self, handle: &TorrentHandle, url: &url::Url) -> bool {
+        let found = handle
+            .shared()
+            .web_seeds
+            .read()
+            .iter()
+            .find(|w| w.seed.url == *url && !w.removed())
+            .cloned();
+        let Some(entry) = found else {
+            return false;
+        };
+        entry.set_removed(true);
+        self.membrane_save(handle).await;
+        true
+    }
+
     pub async fn update_only_files(
         self: &Arc<Self>,
         handle: &TorrentHandle,

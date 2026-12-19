@@ -41,6 +41,7 @@ fn pieces_arrive_in_order() {
         CreateRequest {
             path: file.clone(),
             trackers: vec![],
+            web_seeds: Vec::new(),
             private: false,
             comment: None,
             piece_length: Some(64 * 1024),

@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream, ReadBuf, R
 use tokio::sync::{Notify, mpsc};
 
 use super::layout::Part;
-use super::{Layout, WebSeed, WebSeedKind};
+use super::{BadStatus, Layout, WebSeedEntry, WebSeedKind};
 use crate::meta::Id20;
 use crate::wire::io::AsyncReadVectored;
 
@@ -36,7 +36,7 @@ const FAST: u8 = 0x04;
 const PEER_ID: &[u8; 20] = b"-WS0001-000000000000";
 
 pub(super) struct Gateway {
-    pub seed: WebSeed,
+    pub seed: Arc<WebSeedEntry>,
     pub layout: Arc<Layout>,
     pub info_hash: Id20,
     pub client: reqwest::Client,
@@ -81,7 +81,7 @@ impl Gateway {
         while let Some(next) = q.front().copied() {
             let follows = self.offset(&next) == end
                 && end - start + u64::from(next.len) <= MAX_RANGE
-                && (self.seed.kind == WebSeedKind::Files || next.piece == first.piece);
+                && (self.seed.seed.kind == WebSeedKind::Files || next.piece == first.piece);
             if !follows {
                 break;
             }
@@ -93,6 +93,10 @@ impl Gateway {
     }
 
     pub async fn run(self, io: DuplexStream) -> anyhow::Result<()> {
+        if self.seed.removed() {
+            // Removed: the pipe closes at once and the connection ends as refused.
+            return Ok(());
+        }
         let (mut rd, mut wr) = tokio::io::split(io);
         let mut hs = [0u8; 68];
         rd.read_exact(&mut hs)
@@ -182,7 +186,12 @@ impl Gateway {
         };
         let fetcher = async {
             let mut running = FuturesUnordered::new();
+            // A removed web seed stops within a second, even with nothing asked of it.
+            let mut check = tokio::time::interval(std::time::Duration::from_secs(1));
             loop {
+                if self.seed.removed() {
+                    return Ok(());
+                }
                 while running.len() < IN_FLIGHT {
                     let Some(b) = self.take_batch(&queue) else {
                         break;
@@ -190,8 +199,12 @@ impl Gateway {
                     running.push(self.fetch(b, tx.clone()));
                 }
                 tokio::select! {
-                    Some(r) = running.next(), if !running.is_empty() => r?,
+                    Some(r) = running.next(), if !running.is_empty() => {
+                        r?;
+                        self.seed.set_error(None);
+                    }
                     () = more.notified() => {}
+                    _ = check.tick() => {}
                 }
             }
         };
@@ -209,9 +222,9 @@ impl Gateway {
             buf: Vec::new(),
             tx,
         };
-        match self.seed.kind {
+        match self.seed.seed.kind {
             WebSeedKind::Files => {
-                for part in self.layout.parts(&self.seed, b.start..b.end) {
+                for part in self.layout.parts(&self.seed.seed, b.start..b.end) {
                     match part {
                         Part::Zeroes(n) => out.push(&vec![0; n as usize])?,
                         Part::Http { url, range } => {
@@ -231,7 +244,8 @@ impl Gateway {
                             let whole_from_start =
                                 status == reqwest::StatusCode::OK && range.start == 0;
                             if status != reqwest::StatusCode::PARTIAL_CONTENT && !whole_from_start {
-                                bail!("GET {url}: {status}");
+                                return Err(anyhow::Error::new(BadStatus(status))
+                                    .context(format!("GET {url}")));
                             }
                             read_body(resp, range.end - range.start, &mut out).await?;
                         }
@@ -241,7 +255,7 @@ impl Gateway {
             WebSeedKind::Pieces => {
                 let piece_start = u64::from(out.reqs[0].piece) * self.layout.piece_len();
                 let (a, z) = (b.start - piece_start, b.end - piece_start - 1);
-                let mut url = self.seed.url.clone();
+                let mut url = self.seed.seed.url.clone();
                 let mut query = url.query().map(str::to_owned).unwrap_or_default();
                 if !query.is_empty() {
                     query.push('&');
@@ -257,11 +271,12 @@ impl Gateway {
                     .get(url.as_str())
                     .send()
                     .await
-                    .with_context(|| format!("GET {}", self.seed.url))?;
+                    .with_context(|| format!("GET {}", self.seed.seed.url))?;
                 let status = resp.status();
                 if !status.is_success() {
                     // 503 asks us to come back later: the backoff does that.
-                    bail!("GET {}: {status}", self.seed.url);
+                    return Err(anyhow::Error::new(BadStatus(status))
+                        .context(format!("GET {}", self.seed.seed.url)));
                 }
                 read_body(resp, b.end - b.start, &mut out).await?;
             }

@@ -76,6 +76,7 @@ fn files_stay_free_for_other_programs() {
         CreateRequest {
             path: folder.clone(),
             trackers: vec![],
+            web_seeds: Vec::new(),
             private: false,
             comment: None,
             piece_length: Some(64 * 1024),
