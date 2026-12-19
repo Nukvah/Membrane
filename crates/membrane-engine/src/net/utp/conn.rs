@@ -36,9 +36,26 @@ const MIN_RTO: Duration = Duration::from_millis(500);
 const MAX_RTO: Duration = Duration::from_secs(30);
 /// Timeouts in a row before the connection is given up (about 1.5 minutes of silence).
 const MAX_TIMEOUTS: u32 = 7;
-/// SYNs sent (at 0, 1 and 3 s) before a dial fails.
-const SYN_TRIES: u32 = 3;
-const SYN_RTO: Duration = Duration::from_secs(1);
+/// A dial's SYN schedule: the wait after each SYN before the next, the last one before the
+/// dial fails. SYNs at 0, 1 and 3 s, given up at 7 s.
+pub const DIAL_SYNS: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+/// A hole punching dial's (BEP 55): a quick burst, then backing off. The peer's router only
+/// lets our SYN in once the peer's own SYN went out, and the two sides start at slightly
+/// different moments, so the first few are usually lost; the burst gets one through soon
+/// after the peer starts. SYNs at 0, 0.25, 0.5, 1, 2, 4 and 8 s, given up at 16 s.
+pub const PUNCH_SYNS: &[Duration] = &[
+    Duration::from_millis(250),
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
 /// An idle connection sends an ack this often, so routers keep its mapping.
 const KEEPALIVE: Duration = Duration::from_secs(20);
 /// Packets after a gap kept for later.
@@ -150,6 +167,7 @@ pub struct Conn {
     last_send: Instant,
     syn_sent: Instant,
     syn_tries: u32,
+    syn_plan: &'static [Duration],
     closing_since: Option<Instant>,
 }
 
@@ -195,15 +213,33 @@ impl Conn {
             last_send: now,
             syn_sent: now,
             syn_tries: 0,
+            syn_plan: DIAL_SYNS,
             closing_since: None,
         }
     }
 
-    /// We dial: a SYN goes out.
-    pub fn outgoing(recv_id: u16, now: Instant, out: &mut Vec<Vec<u8>>) -> Self {
+    /// We dial: a SYN goes out, and again on the schedule of `syns` (see [`DIAL_SYNS`]).
+    pub fn outgoing(
+        recv_id: u16,
+        syns: &'static [Duration],
+        now: Instant,
+        out: &mut Vec<Vec<u8>>,
+    ) -> Self {
         let mut c = Self::new(recv_id, recv_id.wrapping_add(1), State::SynSent, now);
+        c.syn_plan = syns;
         c.send_syn(now, out);
         c
+    }
+
+    /// The peer's router lets us in now (its own SYN reached us): our SYN again at once,
+    /// not at the next step of the schedule.
+    pub fn syn_again(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) {
+        if self.state == State::SynSent {
+            let seq = self.seq_nr.wrapping_sub(1);
+            self.emit(Kind::Syn, seq, &[], now, out);
+            // This one is likelier to be answered than the first: time the RTT from it.
+            self.syn_sent = now;
+        }
     }
 
     /// A peer's SYN: we answer with a state packet and are connected.
@@ -229,8 +265,9 @@ impl Conn {
         }
         let seq = self.seq_nr.wrapping_sub(1);
         self.emit(Kind::Syn, seq, &[], now, out);
+        let wait = self.syn_plan[(self.syn_tries as usize).min(self.syn_plan.len() - 1)];
         self.syn_tries += 1;
-        self.rto_at = Some(now + SYN_RTO * (1 << (self.syn_tries - 1)));
+        self.rto_at = Some(now + wait);
     }
 
     fn recv_window(&self) -> usize {
@@ -624,7 +661,7 @@ impl Conn {
             State::Closed => {}
             State::SynSent => {
                 if self.rto_at.is_some_and(|t| now >= t) {
-                    if self.syn_tries >= SYN_TRIES {
+                    if self.syn_tries as usize >= self.syn_plan.len() {
                         self.close_with(io::ErrorKind::TimedOut);
                     } else {
                         self.send_syn(now, out);
@@ -764,7 +801,7 @@ mod tests {
         fn new(delay: Duration, drop_every: usize) -> Self {
             let now = Instant::now();
             let mut out = Vec::new();
-            let a = Conn::outgoing(100, now, &mut out);
+            let a = Conn::outgoing(100, DIAL_SYNS, now, &mut out);
             let syn = packet::parse(&out[0]).unwrap();
             let mut back = Vec::new();
             let b = Conn::incoming(&syn, now, &mut back);
@@ -930,7 +967,7 @@ mod tests {
     fn a_dial_nobody_answers_times_out() {
         let mut now = Instant::now();
         let mut out = Vec::new();
-        let mut a = Conn::outgoing(1, now, &mut out);
+        let mut a = Conn::outgoing(1, DIAL_SYNS, now, &mut out);
         for _ in 0..100 {
             now += Duration::from_millis(100);
             a.tick(now, &mut out);
@@ -944,7 +981,7 @@ mod tests {
     fn sack_names_the_packets_after_a_gap() {
         let now = Instant::now();
         let mut out = Vec::new();
-        let a = Conn::outgoing(1, now, &mut out);
+        let a = Conn::outgoing(1, DIAL_SYNS, now, &mut out);
         let syn_bytes = out.remove(0);
         let syn = packet::parse(&syn_bytes).unwrap();
         let mut b = Conn::incoming(&syn, now, &mut out);

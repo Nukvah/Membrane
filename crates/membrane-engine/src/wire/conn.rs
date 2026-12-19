@@ -156,8 +156,29 @@ impl PeerConnection<'_> {
             .unwrap_or_else(|| Duration::from_secs(10));
 
         let now = Instant::now();
-        let (ckind, mut read, mut write) =
-            with_timeout("connecting", connect_timeout, connector.connect(self.addr)).await?;
+        let (ckind, mut read, mut write, answer) = with_timeout(
+            "connecting",
+            connect_timeout,
+            connector.connect_or_answer(self.addr),
+        )
+        .await?;
+        if answer {
+            // A punched connection the peer dialed: it speaks first, we answer as to any
+            // incoming peer (encrypted or not, by its choice and our policy).
+            self.handler.on_connected(now.elapsed());
+            let accepted = super::accept(
+                self.encryption,
+                read,
+                write,
+                vec![self.info_hash],
+                rwtimeout,
+            )
+            .await
+            .map_err(Error::Anyhow)?;
+            return self
+                .manage_peer_incoming(outgoing_chan, ckind, accepted, have_broadcast)
+                .await;
+        }
 
         async move {
             self.handler.on_connected(now.elapsed());

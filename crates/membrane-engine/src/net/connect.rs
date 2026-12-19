@@ -60,19 +60,6 @@ impl Default for ConnectionOptions {
 /// it instead while we look unreachable (see the module docs).
 const HEAD_START: Duration = Duration::from_secs(1);
 
-/// A hole punching dial sends a uTP SYN at these times (from the start), each a connection
-/// attempt of its own; the first to be answered wins. The first SYN opens our router for
-/// the peer's packets and is usually lost at the peer's router, which only opens once the
-/// peer's own SYN went out: the later ones get through.
-const PUNCH_SYNS: [Duration; 6] = [
-    Duration::ZERO,
-    Duration::from_millis(500),
-    Duration::from_secs(1),
-    Duration::from_secs(2),
-    Duration::from_secs(4),
-    Duration::from_secs(8),
-];
-
 type Halves = (BoxAsyncReadVectored, BoxAsyncWrite);
 
 /// Dials peers for every torrent of a session.
@@ -211,41 +198,24 @@ impl Connector {
         }
     }
     /// Dials `addr` over uTP only, for hole punching (BEP 55): the peer dials us at the same
-    /// moment. Sends a SYN at each of [`PUNCH_SYNS`], keeping every attempt open; the first
-    /// answered wins. The caller's connect timeout ends it. The peer's own SYN may get
-    /// through first instead: it arrives as an incoming connection.
+    /// moment. One connection with a quick burst of SYNs (see `UtpSocket::punch`, which also
+    /// settles which of the two crossing connections both sides keep). The caller's connect
+    /// timeout ends it. The flag: the peer dialed the connection we keep, so it starts the
+    /// handshake and we answer.
     pub async fn punch(
         &self,
         addr: SocketAddr,
-    ) -> Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)> {
+    ) -> Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite, bool)> {
         self.check_addr(addr)?;
         let Some(sock) = &self.utp else {
             return Err(Error::Anyhow(anyhow::anyhow!(
                 "uTP is off, can't hole punch to {addr}"
             )));
         };
-        let mut attempts: futures::stream::FuturesUnordered<_> = PUNCH_SYNS
-            .iter()
-            .map(|&after| async move {
-                tokio::time::sleep(after).await;
-                sock.connect(addr).await
-            })
-            .collect();
-        let mut last = None;
-        while let Some(r) = futures::StreamExt::next(&mut attempts).await {
-            match r {
-                Ok(stream) => {
-                    debug!(?addr, "hole punched, connected over uTP");
-                    let (r, w) = stream.split();
-                    return Ok((ConnectionKind::Utp, Box::new(r), Box::new(w)));
-                }
-                Err(e) => last = Some(e),
-            }
-        }
-        Err(match last {
-            Some(e) => Error::UtpConnect(e),
-            None => Error::ConnectDisabled,
-        })
+        let (stream, answer) = sock.punch(addr).await.map_err(Error::UtpConnect)?;
+        debug!(?addr, answer, "hole punched, connected over uTP");
+        let (r, w) = stream.split();
+        Ok((ConnectionKind::Utp, Box::new(r), Box::new(w), answer))
     }
 }
 

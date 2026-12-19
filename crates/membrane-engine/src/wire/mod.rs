@@ -74,7 +74,7 @@ impl Wire {
 
 /// A plain handshake starts with "\x13BitTorrent protocol"; anything else may be an
 /// encrypted one.
-async fn accept(
+pub(crate) async fn accept(
     policy: Encryption,
     mut reader: BoxAsyncReadVectored,
     mut writer: BoxAsyncWrite,
