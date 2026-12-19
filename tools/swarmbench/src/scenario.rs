@@ -51,6 +51,11 @@ pub struct PeerSpec {
     pub chokes: Chokes,
     /// Requests it keeps open at the client at most, when it wants pieces.
     pub asks: usize,
+    /// Its download line: what the client and the trading peers together send it at most.
+    pub takes: Option<f64>,
+    /// A rival uploader: trades its pieces to the other trading peers but never meets the
+    /// client (the tracker leaves it out), so it competes with the client for their demand.
+    pub rival: bool,
 }
 
 /// A peer's choking of the client (tit for tat aside).
@@ -89,6 +94,14 @@ pub struct Scenario {
     pub client_seeds: bool,
     /// The client's own upload cap, a setting (bytes a second): bench.py hands it over.
     pub client_up_limit: Option<f64>,
+    /// Nobody can connect to the client, as behind CGNAT: the tracker hands out the peers and
+    /// the client has to dial them (and find late ones by announcing again).
+    pub client_dials: bool,
+    /// The tracker's announce interval, seconds.
+    pub announce_s: i64,
+    /// The run ends when the client has its whole copy and has uploaded this many times what
+    /// the swarm sent it (waste included, as a tracker counts it).
+    pub ratio: Option<f64>,
     /// Peers come only from a made-up DHT (the client gets a magnet link with no tracker, and
     /// no peer connects to it: it has to find them and dial out).
     pub dht: Option<DhtSpec>,
@@ -170,6 +183,10 @@ pub const NAMES: &[(&str, &str)] = &[
         "utp-seed",
         "32 MiB new torrent seeded over uTP: the client dials 12 peers with nothing (20-200 ms), which trade among themselves. 512 KiB/s up with a 1 s queue: does the client's uTP fill it without piling up delay?",
     ),
+    (
+        "seed12",
+        "64 MiB, then seeding to ratio 1.2. Nobody can connect to the client (CGNAT): it dials what the tracker hands out every 30 s. 3 seeds for its download; 40 leechers (4 at the start, 36 over the first 90 s, 192 KiB/s down each) that trade among themselves; 2 rival uploaders at 1 MiB/s that serve the same leechers. 6 MiB/s down, 1 MiB/s up.",
+    ),
 ];
 
 /// The profile behind `real-seeds`, made by `swarmbench fit` from the owner's recordings.
@@ -197,6 +214,8 @@ impl PeerSpec {
             reqq: None,
             chokes: Chokes::Never,
             asks: 24,
+            takes: None,
+            rival: false,
         }
     }
 
@@ -313,6 +332,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -354,6 +376,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -388,6 +413,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -410,6 +438,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -448,6 +479,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -476,6 +510,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: true,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -520,6 +557,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -551,6 +591,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -579,6 +622,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -608,6 +654,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: true,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -685,6 +734,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: Some(600.0 * KIB),
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: None,
             }
@@ -723,6 +775,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: true,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: Some(dht),
                 utp: None,
             }
@@ -763,6 +818,9 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: false,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: Some(UtpSpec {
                     loss: if loss { 0.02 } else { 0.0 },
@@ -796,12 +854,67 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 magnet: false,
                 client_seeds: true,
                 client_up_limit: None,
+                client_dials: false,
+                announce_s: 10,
+                ratio: None,
                 dht: None,
                 utp: Some(UtpSpec {
                     loss: 0.0,
                     down_queue_ms: 100.0,
                     up_queue_ms: 1000.0,
                 }),
+            }
+        }
+        "seed12" => {
+            // The private-tracker race behind CGNAT: download fast, then win the leechers'
+            // requests while rivals serve them too, with every connection the client's own.
+            let (size, piece_len) = (64 * MIB as u64, 256 * 1024);
+            let n = (size / piece_len as u64) as usize;
+            let mut peers = vec![PeerSpec::new("seed", n).seed().rate(2.0 * MIB).rtt_ms(40.0)];
+            for _ in 0..2 {
+                peers.push(
+                    PeerSpec::new("slow-seed", n)
+                        .seed()
+                        .rate(rng.log_range(150.0 * KIB, 400.0 * KIB))
+                        .rtt_ms(rng.range(60.0, 200.0)),
+                );
+            }
+            for _ in 0..2 {
+                let mut r = PeerSpec::new("rival", n).seed().rate(MIB);
+                r.trades = true;
+                r.rival = true;
+                peers.push(r);
+            }
+            for i in 0..40 {
+                let mut p = PeerSpec::new("leecher", n)
+                    .rate(rng.log_range(32.0 * KIB, 128.0 * KIB))
+                    .rtt_ms(rng.log_range(20.0, 250.0));
+                p.wants = true;
+                p.trades = true;
+                p.takes = Some(192.0 * KIB);
+                if i >= 4 {
+                    p.join = rng.range(1.0, 90.0);
+                }
+                peers.push(p);
+            }
+            peers.push(watcher(n));
+            Scenario {
+                name: "seed12",
+                about: NAMES[18].1,
+                size,
+                piece_len: piece_len as u32,
+                line_cap: Some(6.0 * MIB),
+                peers,
+                timeout: 600.0,
+                up_cap: Some(MIB),
+                magnet: false,
+                client_seeds: false,
+                client_up_limit: None,
+                client_dials: true,
+                announce_s: 30,
+                ratio: Some(1.2),
+                dht: None,
+                utp: None,
             }
         }
         _ => return None,
@@ -820,7 +933,7 @@ impl Scenario {
             .filter(|&p| {
                 self.peers
                     .iter()
-                    .filter(|x| !x.watcher && x.join == 0.0 && x.have[p])
+                    .filter(|x| !x.watcher && !x.rival && x.join == 0.0 && x.have[p])
                     .count()
                     <= 2
             })
@@ -829,7 +942,10 @@ impl Scenario {
 
     /// When the last peer with each rare piece at the start leaves (`None`: one stays).
     pub fn rare_gone_at(&self) -> Option<f64> {
-        let holders = self.peers.iter().filter(|x| !x.watcher && x.join == 0.0);
+        let holders = self
+            .peers
+            .iter()
+            .filter(|x| !x.watcher && !x.rival && x.join == 0.0);
         let rare = self.rare();
         if rare.is_empty() {
             return None;

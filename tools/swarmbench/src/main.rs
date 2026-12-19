@@ -31,6 +31,8 @@
 //! a made-up DHT (dht.rs); `ready` then also prints `dht=NODES`, the nodes to start from.
 //! In the `utp-*` scenarios the peers speak only uTP, behind a relay that models the line
 //! (utp.rs).
+//! In `seed12` nobody connects to the client (CGNAT): the tracker hands out the peers and the
+//! client dials them; the run ends when it has its copy and has uploaded 1.2 times what it got.
 //!
 //! Writes DIR/result.json and prints `done`. Nothing leaves the machine (`probe` aside).
 
@@ -110,6 +112,22 @@ impl Bucket {
             tokio::time::sleep(Duration::from_secs_f64(wait)).await;
         }
     }
+
+    /// What a trading peer sends this tick, without waiting: all of `want` while the bucket
+    /// isn't in debt, booked like `take` (so the client's next blocks wait their share), and
+    /// nothing while it is. The line ends up split between the client and the traders by how
+    /// much each offers, as TCP flows share a line.
+    fn grab(&self, want: f64) -> f64 {
+        let mut g = self.st.lock().unwrap();
+        let now = Instant::now();
+        g.0 = (g.0 + now.duration_since(g.1).as_secs_f64() * self.rate).min(self.burst);
+        g.1 = now;
+        if g.0 <= 0.0 {
+            return 0.0;
+        }
+        g.0 -= want;
+        want
+    }
 }
 
 #[derive(Default)]
@@ -149,6 +167,12 @@ struct Stats {
     bad_bytes_after_first: u64,
     tft_checks: u64,
     tft_unchoked: u64,
+    /// Bytes the peers that want pieces got, from the client and from each other.
+    leech_got: u64,
+    /// When the client had its whole copy and had uploaded as much as it got, and the
+    /// scenario's ratio (`Scenario::ratio`).
+    ratio_1_at: Option<f64>,
+    ratio_at: Option<f64>,
 }
 
 struct Swarm {
@@ -167,6 +191,8 @@ struct Swarm {
     /// The uTP scenarios' network (its links take the place of `line` and `up_line`).
     net: Option<Arc<utp::Net>>,
     buckets: Vec<Option<Bucket>>,
+    /// Each peer's download line (`PeerSpec::takes`).
+    takes: Vec<Option<Bucket>>,
     peers: Vec<PeerState>,
     /// How many scenario peers have each piece now.
     counts: Mutex<Vec<u16>>,
@@ -312,6 +338,7 @@ async fn tracker(sw: Arc<Swarm>, l: TcpListener) {
             let mut compact = Vec::new();
             for (i, p) in sw.sc.peers.iter().enumerate() {
                 if !sw.dial
+                    && !p.rival
                     && sw.present(p)
                     && let SocketAddr::V4(a) = sw.addr(i)
                 {
@@ -320,8 +347,8 @@ async fn tracker(sw: Arc<Swarm>, l: TcpListener) {
                 }
             }
             let body = data::B::Dict(vec![
-                ("interval", data::B::Int(10)),
-                ("min interval", data::B::Int(10)),
+                ("interval", data::B::Int(sw.sc.announce_s)),
+                ("min interval", data::B::Int(sw.sc.announce_s)),
                 ("complete", data::B::Int(1)),
                 ("incomplete", data::B::Int(1)),
                 ("peers", data::B::Bytes(compact)),
@@ -429,6 +456,9 @@ impl Swarm {
         }
         if complete {
             s.peer_done[idx] = Some(now);
+        }
+        if self.sc.peers[idx].wants {
+            s.leech_got += u64::from(self.piece_size(piece));
         }
     }
 
@@ -747,6 +777,10 @@ async fn reader(sw: &Swarm, idx: usize, mut rd: Rd, conn: &Conn) -> anyhow::Resu
                 let blen = (len - 9) as u32;
                 if let Some(b) = &sw.up_line {
                     // Reading slower is what limits the client's upload.
+                    b.take(blen).await;
+                }
+                if let Some(b) = &sw.takes[idx] {
+                    // And the peer's own download line, shared with what it trades.
                     b.take(blen).await;
                 }
                 sw.record_upload(idx, blen);
@@ -1137,7 +1171,11 @@ async fn trader(sw: Arc<Swarm>) {
             let Some(job) = jobs.get_mut(&g) else {
                 continue;
             };
-            job.2 += spec.rate.unwrap_or(f64::MAX) * TICK;
+            let offer = spec.rate.unwrap_or(f64::MAX) * TICK;
+            job.2 += match &sw.takes[job.0] {
+                Some(b) => b.grab(offer),
+                None => offer,
+            };
             if job.2 >= f64::from(sw.piece_size(job.1)) {
                 let (r, p, _) = *job;
                 jobs.remove(&g);
@@ -1154,7 +1192,7 @@ async fn trader(sw: Arc<Swarm>) {
 /// go, stall or send many pieces wrong, what they offer over time (`best_over_time`);
 /// otherwise the line, or all peers there from the start together if that is less.
 fn best_speed(sc: &Scenario) -> Option<f64> {
-    let peers = || sc.peers.iter().filter(|p| !p.watcher);
+    let peers = || sc.peers.iter().filter(|p| !p.watcher && !p.rival);
     if sc.client_seeds {
         return sc.up_cap;
     }
@@ -1271,7 +1309,7 @@ async fn run(
     };
     let name = sc.name;
     // On the DHT the client has to find the peers and dial them: none of them knows it.
-    let dial = dial && sc.dht.is_none() && sc.utp.is_none();
+    let dial = dial && sc.dht.is_none() && sc.utp.is_none() && !sc.client_dials;
     std::fs::create_dir_all(&dir)?;
     let tl = TcpListener::bind(("127.0.0.1", tracker_port))
         .await
@@ -1347,6 +1385,7 @@ async fn run(
         up_line: sc.up_cap.filter(|_| net.is_none()).map(Bucket::new),
         net,
         buckets: sc.peers.iter().map(|p| p.rate.map(Bucket::new)).collect(),
+        takes: sc.peers.iter().map(|p| p.takes.map(Bucket::new)).collect(),
         peers,
         counts: Mutex::new(counts),
         info,
@@ -1442,7 +1481,7 @@ async fn run(
                 .map(|d| d.as_secs_f64() - t)
                 .unwrap_or(0.0)
         });
-        let s = sw.stats.lock().unwrap();
+        let mut s = sw.stats.lock().unwrap();
         if last_print.elapsed() >= Duration::from_secs(5) {
             last_print = Instant::now();
             eprintln!(
@@ -1455,7 +1494,19 @@ async fn run(
                 wanting.len(),
             );
         }
-        if sw.sc.client_seeds {
+        if let Some(target) = sw.sc.ratio {
+            // Ratio counts once the whole copy is in: every block sent at least once.
+            if s.completed == n {
+                let ratio = s.client_up as f64 / s.bytes_sent.max(1) as f64;
+                if ratio >= 1.0 && s.ratio_1_at.is_none() {
+                    s.ratio_1_at = Some(t);
+                }
+                if ratio >= target {
+                    s.ratio_at = Some(t);
+                    break "ratio";
+                }
+            }
+        } else if sw.sc.client_seeds {
             if wanting.iter().all(|&i| s.peer_done[i].is_some()) {
                 break "seeded";
             }
@@ -1493,7 +1544,7 @@ async fn run(
     let first_rtt = sc
         .peers
         .iter()
-        .filter(|p| !p.watcher && p.join == 0.0)
+        .filter(|p| !p.watcher && !p.rival && p.join == 0.0)
         .map(|p| p.rtt.as_secs_f64())
         .reduce(f64::min)
         .unwrap_or(0.0);
@@ -1570,6 +1621,19 @@ async fn run(
         } else {
             None
         },
+        "ratio_target": sc.ratio,
+        "ratio_s": s.ratio_at.map(r2),
+        "ratio_1_s": s.ratio_1_at.map(r2),
+        // Uploading the ratio at the full upload line, after the first piece is in (nothing
+        // can go out before it): what no client can beat.
+        "best_ratio_s": match (sc.ratio, sc.up_cap) {
+            (Some(target), Some(up)) => Some(r2(
+                target * size / up + first_rtt + f64::from(sc.piece_len) / sc.line_cap.unwrap_or(f64::INFINITY),
+            )),
+            _ => None,
+        },
+        // The client's share of everything the leechers got.
+        "client_share_pct": if s.leech_got > 0 { Some(r2(s.client_up as f64 / s.leech_got as f64 * 100.0)) } else { None },
         "per_peer": sc.peers.iter().enumerate().map(|(i, p)| json!({
             "label": p.label, "rate": p.rate, "rtt_ms": p.rtt.as_millis() as u64,
             "join": p.join, "leave": p.leave, "pieces": p.have.iter().filter(|h| **h).count(),
