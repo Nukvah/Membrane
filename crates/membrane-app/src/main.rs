@@ -1776,10 +1776,17 @@ impl App {
         self.add.task = None;
         match result {
             Ok(p) => {
-                self.set_add_tree(
-                    ui,
-                    FileTree::new(&p.files, p.has_root_folder.then_some(p.name.as_str())),
+                let mut tree =
+                    FileTree::new(&p.files, p.has_root_folder.then_some(p.name.as_str()));
+                tree.set_from(
+                    p.reuse
+                        .iter()
+                        .map(|r| (r.file, r.from_name.clone()))
+                        .collect(),
                 );
+                self.set_add_tree(ui, tree);
+                // Files already on disk are used unless the user says otherwise.
+                ui.set_add_reuse_on(true);
                 self.add.preview = Some(p);
             }
             Err(e) => {
@@ -1939,6 +1946,19 @@ impl App {
             })
             .unwrap_or_default();
         ui.set_add_web_seeds(ModelRc::new(VecModel::from(seeds)));
+        let reuse = a
+            .preview
+            .as_ref()
+            .map(|p| p.reuse.as_slice())
+            .unwrap_or_default();
+        ui.set_add_reuse_count(reuse.len() as i32);
+        ui.set_add_reuse_size(format::size(reuse.iter().map(|r| r.len).sum()));
+        // One torrent named, or the first of several.
+        ui.set_add_reuse_from(match reuse.first() {
+            Some(r) if reuse.iter().all(|o| o.from == r.from) => r.from_name.as_str().into(),
+            Some(r) => format!("{} and other torrents", r.from_name),
+            None => SharedString::new(),
+        });
         ui.set_add_dupe_note(dupe.map(|p| self.dupe_note(p)).unwrap_or_default());
         ui.set_add_free_space(
             disk.map(|d| format::size(d.0))
@@ -2132,6 +2152,11 @@ impl App {
         };
         req.paused = !ui.get_add_start_now();
         req.sequential = ui.get_add_in_order();
+        if ui.get_add_reuse_on()
+            && let Some(p) = &self.add.preview
+        {
+            req.reuse = p.reuse.clone();
+        }
         let options = AddOptions::read(
             &ui.get_add_seed_ratio(),
             &ui.get_add_seed_days(),
@@ -4730,6 +4755,7 @@ fn file_row(l: &Line, icons: &file_icons::SharedIcons) -> FileRow {
         priority: detail_view::priority_code(l.priority),
         folder: l.folder,
         expanded: l.expanded,
+        reuse: l.from.is_some(),
     }
 }
 

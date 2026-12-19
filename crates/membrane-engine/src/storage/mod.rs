@@ -202,6 +202,12 @@ impl TorrentStorage for FileStorage {
         }))
     }
 
+    fn accept_replaced_file(&self, file_id: usize) {
+        if let Ok(f) = self.file(file_id) {
+            f.accept_replaced();
+        }
+    }
+
     fn release_file_handles(&self, file_id: Option<usize>) {
         match file_id {
             Some(id) => self

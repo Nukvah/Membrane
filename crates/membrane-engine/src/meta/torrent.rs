@@ -57,6 +57,10 @@ pub struct TorrentInfo {
     parts: Vec<Range<u32>>,
     encoding: &'static Encoding,
     lengths: Lengths,
+    /// BEP 38 `similar`: torrents that share files with this one.
+    similar: Vec<Id20>,
+    /// BEP 38 `collections` named inside the info dict, as spans of `raw`.
+    collections: Vec<Range<u32>>,
 }
 
 /// A parsed .torrent file.
@@ -72,6 +76,8 @@ pub struct TorrentFile {
     pub comment: Option<Bytes>,
     pub created_by: Option<Bytes>,
     pub creation_date: Option<i64>,
+    /// BEP 38 `collections` outside the info dict (the info dict's are in `info`).
+    pub collections: Vec<Bytes>,
 }
 
 fn span(raw: &[u8], part: &[u8]) -> Range<u32> {
@@ -140,6 +146,7 @@ pub fn torrent_from_bytes(bytes: &Bytes) -> Result<TorrentFile, MetaError> {
         comment: owned(top.bytes_of("comment")),
         created_by: owned(top.bytes_of("created by")),
         creation_date: top.get("creation date").and_then(Value::int),
+        collections: strings("collections"),
     })
 }
 
@@ -222,6 +229,25 @@ impl TorrentInfo {
         }
         let encoding = detect.guess(None, chardetng::Utf8Detection::Allow);
 
+        // BEP 38. Odd entries (not 20 bytes, empty names) are skipped, not an error.
+        let similar = v
+            .get("similar")
+            .and_then(Value::list)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Value::bytes)
+            .filter_map(|b| <[u8; 20]>::try_from(b).ok().map(Id20))
+            .collect();
+        let collections = v
+            .get("collections")
+            .and_then(Value::list)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Value::bytes)
+            .filter(|b| !b.is_empty())
+            .map(|b| span(&raw, b))
+            .collect();
+
         let info = Self {
             name: name.map(|n| span(&raw, n)),
             pieces: span(&raw, pieces),
@@ -232,6 +258,8 @@ impl TorrentInfo {
             parts,
             encoding,
             lengths,
+            similar,
+            collections,
         };
         info.check_paths()?;
         Ok(info)
@@ -311,6 +339,16 @@ impl TorrentInfo {
     /// Files in a folder ("files"), not one file ("length").
     pub fn is_multi_file(&self) -> bool {
         self.multi_file
+    }
+
+    /// Torrents that share files with this one (BEP 38 `similar`).
+    pub fn similar(&self) -> &[Id20] {
+        &self.similar
+    }
+
+    /// The collections this torrent belongs to, named in its info dict (BEP 38).
+    pub fn collections(&self) -> impl Iterator<Item = &[u8]> + '_ {
+        self.collections.iter().map(|r| self.bytes(r))
     }
 
     /// The SHA-1 piece `piece` must have.

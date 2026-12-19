@@ -51,6 +51,8 @@ pub struct Line {
     /// The start every file beside this one shares: a file's short name is `name[cut..]`.
     /// 0 when there is none (and always for a folder).
     pub cut: usize,
+    /// A file taken from another torrent (BEP 38): that torrent's name.
+    pub from: Option<String>,
 }
 
 /// Order of the Files tab (its sort button).
@@ -99,6 +101,8 @@ pub struct FileTree {
     anchor: Option<usize>,
     /// Nodes selected, so a menu needn't walk every node.
     picked: usize,
+    /// Files taken from another torrent (BEP 38): file index → its name.
+    from: std::collections::HashMap<usize, String>,
 }
 
 #[derive(Default)]
@@ -221,6 +225,7 @@ impl FileTree {
             ids,
             anchor: None,
             picked: 0,
+            from: Default::default(),
         };
         t.recount();
         t.relayout();
@@ -252,8 +257,17 @@ impl FileTree {
         self.ids == theirs
     }
 
+    /// Files taken from another torrent: file index → its name.
+    pub fn set_from(&mut self, from: std::collections::HashMap<usize, String>) {
+        self.from = from;
+    }
+
     /// New progress and priorities, keeping what is expanded.
     pub fn update(&mut self, files: &[File]) {
+        self.from = files
+            .iter()
+            .filter_map(|f| Some((f.index, f.from.clone()?)))
+            .collect();
         // Where each torrent file index sits in `files` (searching would be quadratic).
         let max = files.iter().map(|f| f.index + 1).max().unwrap_or(0);
         let mut at = vec![usize::MAX; max];
@@ -459,6 +473,7 @@ impl FileTree {
             hits: self.hits(&n.name),
             selected: n.selected,
             cut: if n.file.is_some() { n.cut } else { 0 },
+            from: n.file.and_then(|f| self.from.get(&f).cloned()),
         })
     }
 
@@ -1064,6 +1079,7 @@ mod tests {
             len,
             done,
             priority,
+            from: None,
         };
         let files = [
             f(0, "starfall.iso", 100, 50, Priority::High),
@@ -1164,9 +1180,15 @@ mod tests {
                 len: 1,
                 done: 1,
                 priority: Priority::Normal,
+                from: (f.index == 0).then(|| "Moonforge".to_owned()),
             })
             .collect();
         t.update(&full);
+        assert_eq!(
+            t.from.get(&0).map(String::as_str),
+            Some("Moonforge"),
+            "reused file kept"
+        );
         t.search("track 59999");
         let _ = t.line(0);
         // Was minutes (quadratic); now well under a second even in a debug build.

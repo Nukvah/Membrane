@@ -141,6 +141,11 @@ pub struct AddTorrentOptions {
     pub membrane_replace_trackers: bool,
     /// The whole list of web seeds (a restored torrent's), in place of the torrent's own.
     pub membrane_web_seeds: Option<Vec<crate::webseed::WebSeed>>,
+    /// Files to take from torrents already in the list (BEP 38, from
+    /// `Session::membrane_find_reusable`), put in place before the first check.
+    pub membrane_reuse: Vec<super::ReuseFile>,
+    /// A restored torrent's files that came from another torrent: index → its name.
+    pub membrane_reused: HashMap<usize, String>,
 }
 
 pub struct ListOnlyResponse {
@@ -411,6 +416,8 @@ impl Session {
             std::mem::take(&mut opts.membrane_high_priority);
         *membrane_info.max_priority_files.lock() = std::mem::take(&mut opts.membrane_max_priority);
         *membrane_info.renamed.lock() = std::mem::take(&mut opts.membrane_renamed);
+        *membrane_info.reused.lock() = std::mem::take(&mut opts.membrane_reused);
+        let reuse = std::mem::take(&mut opts.membrane_reuse);
 
         let make_peer_rx = || {
             self.make_peer_rx(super::peers::PeerRxFor {
@@ -565,6 +572,7 @@ impl Session {
                 storage,
                 CheckKind::Saved,
             );
+            checking.set_reuse(reuse);
             let handle = Torrent::new(minfo, metadata.clone(), checking, opts.paused, only_files);
 
             g.add_torrent(handle.clone(), id);

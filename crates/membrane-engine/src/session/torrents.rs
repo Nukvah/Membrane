@@ -29,6 +29,14 @@ impl Session {
         }
     }
 
+    /// [`Session::membrane_save`] for the torrent with this id, if it is still listed.
+    pub(crate) async fn membrane_save_id(&self, id: super::TorrentId) {
+        let handle = self.db.read().torrents.get(&id).cloned();
+        if let Some(h) = handle {
+            self.membrane_save(&h).await;
+        }
+    }
+
     /// Change a torrent's files on disk in place (Move, Rename). `work` gets the
     /// folder and the renamed files (file index → path inside the folder) while no file of
     /// the torrent is open, changes the files, and says which folder the torrent uses from

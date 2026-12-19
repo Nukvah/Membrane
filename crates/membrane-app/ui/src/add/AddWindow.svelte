@@ -1,6 +1,7 @@
 <!-- The Add torrent window (docs/design/README.md, Add torrent): a floating window of its own.
      Glass top bar with the title, Pieces in order and Torrent settings; the link row (only
-     when opened from the Add button); Save to as the favourite folders with hearts; the file
+     when opened from the Add button); Save to as the favourite folders with hearts, and the
+     files already on disk from another torrent (BEP 38) with Use them; the file
      tree with checkboxes and Priority; a glass bottom bar with Start right away, Cancel and Add torrent. -->
 <script lang="ts">
   import { onMount, tick } from "svelte";
@@ -21,6 +22,8 @@
     expanded: boolean;
     icon: string;
     "has-icon": boolean;
+    /** BEP 38: this file is already on disk in another torrent and can be reused. */
+    reuse?: boolean;
   };
   /** One row of Save to: a favourite (depth 0, heart), a subfolder inside one (depth 1+, not a
    *  favourite), or the "New folder" row (`make`) at the end of an opened folder. */
@@ -59,6 +62,13 @@
   /** What the torrent or link brings: tracker count and web seed hosts. */
   const trackerCount = $derived((view["add-tracker-count"] ?? 0) as number);
   const webSeeds = $derived((view["add-web-seeds"] ?? []) as string[]);
+  /** BEP 38: files of this torrent already on disk from another torrent (count, size, from). */
+  const reuse = $derived({
+    count: (view["add-reuse-count"] ?? 0) as number,
+    size: (view["add-reuse-size"] ?? "") as string,
+    from: (view["add-reuse-from"] ?? "") as string,
+  });
+  const reuseOn = $derived(!!view["add-reuse-on"]);
   /** The "New folder" row being typed in (its index), and its text. */
   let making: number | null = $state(null);
   let newName = $state("");
@@ -259,6 +269,18 @@
             </div>
           </div>
         {/if}
+        {#if reuse.count}
+          <div class="reuse" class:off={!reuseOn}>
+            <span class="ric"><Icon name="copy" size={16} /></span>
+            <div class="rt">
+              <b>{reuse.count} {reuse.count === 1 ? "file is" : "files are"} already on disk</b> from <span class="from">{reuse.from}</span>
+              <small>{reuseOn ? `They're linked or copied into this folder and every piece is checked first: ${reuse.size} less to download.` : `Turned off: all ${reuse.size} of them are downloaded again.`}</small>
+            </div>
+            <button class="pill tog" class:on={reuseOn} aria-pressed={reuseOn} onclick={() => set("add-reuse-on", !reuseOn)}>
+              <Icon name={reuseOn ? "check" : "copy"} size={15} />Use them
+            </button>
+          </div>
+        {/if}
         {#if webSeeds.length}
           <p class="srcs">
             <Icon name="globe" size={14} />
@@ -293,6 +315,7 @@
                   </button>
                   <span class="fi"><FileIcon name={l.name} folder={l.folder} size={18} /></span>
                   <span class="nm" title={l.name}>{l.name}</span>
+                  {#if l.reuse}<span class="ondisk" class:faint={!reuseOn} title="Already on disk from {reuse.from || 'another torrent'}"><Icon name="copy" size={11} />On disk</span>{/if}
                 </span>
                 <span class="meta">{l.size}</span>
                 <span class="pri">
@@ -548,6 +571,16 @@
   .heart.none { visibility: hidden; }
 
   .disk { margin-top: 14px; }
+  .reuse { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 12px 12px 14px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+  .reuse .ric { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--row-selected); color: var(--accent); }
+  .reuse .rt { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--ink-dim); }
+  .reuse .rt b { color: var(--ink); font-weight: 500; }
+  .reuse .from { color: var(--ink); }
+  .reuse small { display: block; margin-top: 2px; color: var(--ink-faint); font-size: 12px; }
+  .reuse.off .ric { background: transparent; color: var(--ink-faint); box-shadow: inset 0 0 0 1px var(--line); }
+  .reuse .pill { flex: none; }
+  .ondisk { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 99px; background: var(--row-selected); color: var(--accent); font-size: 11px; line-height: 16px; }
+  .ondisk.faint { background: transparent; color: var(--ink-faint); box-shadow: inset 0 0 0 1px var(--line); text-decoration: line-through; }
   .dbar { display: flex; height: 6px; overflow: hidden; border-radius: 3px; background: var(--bar-track); }
   .dbar i { height: 100%; }
   .dbar .used { background: var(--bar-paused); }

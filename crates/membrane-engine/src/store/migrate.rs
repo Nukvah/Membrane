@@ -81,6 +81,7 @@ pub(super) fn read_old(folder: &Path) -> Option<Vec<Entry>> {
                 high_priority: priorities.get(&hash).cloned().unwrap_or_default(),
                 max_priority: Vec::new(),
                 renamed: renames.get(&hash).cloned().unwrap_or_default(),
+                reused: Default::default(),
                 info_hash: hash,
             })
         })

@@ -26,6 +26,9 @@ pub struct CreateTorrentOptions<'a> {
     pub comment: Option<&'a str>,
     /// Web seeds (BEP 19), written as `url-list`.
     pub web_seeds: Vec<String>,
+    /// Torrents that share files with this one (BEP 38 `similar`), so a client that has
+    /// one of them can reuse its files.
+    pub similar: Vec<Id20>,
     /// Bytes hashed so far, for a progress bar.
     pub progress: Option<&'a AtomicU64>,
 }
@@ -182,6 +185,14 @@ pub async fn create_torrent<'a>(
     if options.private {
         info.key("private")?;
         info.int(1)?;
+    }
+    if !options.similar.is_empty() {
+        info.key("similar")?;
+        info.list()?;
+        for h in &options.similar {
+            info.bytes(&h.0)?;
+        }
+        info.end()?;
     }
     info.end()?;
 

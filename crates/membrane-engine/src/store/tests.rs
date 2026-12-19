@@ -42,6 +42,7 @@ fn saved(id: usize, n: u8) -> SavedTorrent {
         high_priority: vec![2, 0],
         max_priority: vec![1],
         renamed: HashMap::from([(2, PathBuf::from("extras").join("Mirelle.txt"))]),
+        reused: HashMap::from([(1, "Starfall Atlas".to_owned())]),
     }
 }
 
@@ -189,6 +190,7 @@ fn an_older_session_is_moved_over() {
                     high_priority: vec![1, 0],
                     max_priority: vec![],
                     renamed: HashMap::from([(1, PathBuf::from("disc 2").join("Moonforge.flac"))]),
+                    reused: HashMap::new(),
                 },
                 SavedTorrent {
                     id: 7,
@@ -204,6 +206,7 @@ fn an_older_session_is_moved_over() {
                     high_priority: vec![],
                     max_priority: vec![],
                     renamed: HashMap::new(),
+                    reused: HashMap::new(),
                 },
             ]
         );

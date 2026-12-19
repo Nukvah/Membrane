@@ -39,6 +39,8 @@ pub struct SavedTorrent {
     pub max_priority: Vec<usize>,
     /// Files the user renamed: file index → path inside `output_folder`.
     pub renamed: HashMap<usize, PathBuf>,
+    /// Files taken from another torrent when it was added: index → that torrent's name.
+    pub reused: HashMap<usize, String>,
 }
 
 impl SavedTorrent {
@@ -81,6 +83,7 @@ impl SavedTorrent {
             high_priority: torrent.shared().membrane.high_priority_files(),
             max_priority: torrent.shared().membrane.max_priority_files(),
             renamed: torrent.shared().membrane_renamed_files(),
+            reused: torrent.shared().membrane.reused_files(),
         }
     }
 
@@ -117,6 +120,7 @@ impl SavedTorrent {
             membrane_replace_trackers: trackers.is_some(),
             trackers,
             membrane_web_seeds: self.web_seeds,
+            membrane_reused: self.reused,
             ..Default::default()
         };
         Ok((add_torrent, opts))

@@ -92,6 +92,8 @@ pub struct FileRow {
     pub expanded: bool,
     pub icon: Image,
     pub has_icon: bool,
+    /// Already on disk from another torrent (BEP 38).
+    pub reuse: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -446,6 +448,8 @@ pub struct TreeItem {
     pub selected: bool,
     pub icon: Image,
     pub has_icon: bool,
+    /// Taken from this torrent when it was added (BEP 38); empty if not.
+    pub from: SharedString,
 }
 
 #[derive(Default)]
@@ -523,6 +527,11 @@ pub struct RootProps {
     pub add_web_seeds: Slot<ModelRc<SharedString>>,
     pub add_tracker_count: Slot<i32>,
     pub add_new_web_seeds: Slot<i32>,
+    /// BEP 38: files of the torrent already on disk from another one.
+    pub add_reuse_count: Slot<i32>,
+    pub add_reuse_size: Slot<SharedString>,
+    pub add_reuse_from: Slot<SharedString>,
+    pub add_reuse_on: Slot<bool>,
     pub add_seed_ratio: Slot<SharedString>,
     pub add_seed_days: Slot<SharedString>,
     pub add_down_limit: Slot<SharedString>,
@@ -615,6 +624,10 @@ impl RootProps {
         self.add_web_seeds.collect("add-web-seeds", out);
         self.add_tracker_count.collect("add-tracker-count", out);
         self.add_new_web_seeds.collect("add-new-web-seeds", out);
+        self.add_reuse_count.collect("add-reuse-count", out);
+        self.add_reuse_size.collect("add-reuse-size", out);
+        self.add_reuse_from.collect("add-reuse-from", out);
+        self.add_reuse_on.collect("add-reuse-on", out);
         self.add_seed_ratio.collect("add-seed-ratio", out);
         self.add_seed_days.collect("add-seed-days", out);
         self.add_down_limit.collect("add-down-limit", out);
@@ -706,6 +719,10 @@ impl RootProps {
             "add-web-seeds" => self.add_web_seeds.apply(value),
             "add-tracker-count" => self.add_tracker_count.apply(value),
             "add-new-web-seeds" => self.add_new_web_seeds.apply(value),
+            "add-reuse-count" => self.add_reuse_count.apply(value),
+            "add-reuse-size" => self.add_reuse_size.apply(value),
+            "add-reuse-from" => self.add_reuse_from.apply(value),
+            "add-reuse-on" => self.add_reuse_on.apply(value),
             "add-seed-ratio" => self.add_seed_ratio.apply(value),
             "add-seed-days" => self.add_seed_days.apply(value),
             "add-down-limit" => self.add_down_limit.apply(value),
@@ -2417,6 +2434,21 @@ impl View {
     }
     pub fn get_add_web_seeds(&self) -> ModelRc<SharedString> {
         self.props().root.add_web_seeds.get()
+    }
+    pub fn set_add_reuse_count(&self, v: i32) {
+        self.props().root.add_reuse_count.set(v)
+    }
+    pub fn set_add_reuse_size(&self, v: SharedString) {
+        self.props().root.add_reuse_size.set(v)
+    }
+    pub fn set_add_reuse_from(&self, v: SharedString) {
+        self.props().root.add_reuse_from.set(v)
+    }
+    pub fn set_add_reuse_on(&self, v: bool) {
+        self.props().root.add_reuse_on.set(v)
+    }
+    pub fn get_add_reuse_on(&self) -> bool {
+        self.props().root.add_reuse_on.get()
     }
     pub fn set_add_tracker_count(&self, v: i32) {
         self.props().root.add_tracker_count.set(v)
