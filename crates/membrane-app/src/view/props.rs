@@ -1,5 +1,5 @@
 //! The window's view model: every property the app sets or reads and every action the window
-//! can ask for. Generated once from the former Slint interface; edited by hand from now on.
+//! can ask for.
 //! Property names are the window's (kebab-case); the frontend reads them from `view.*` updates.
 
 #![allow(dead_code, clippy::too_many_arguments)]

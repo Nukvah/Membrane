@@ -1078,9 +1078,8 @@ impl DownloadLoop {
     /// Looks for states that should never last, and logs each as an error starting with
     /// "self-check failed": a block written for too long, or a peer that has a piece we
     /// want, unchoked us, and gets no request from us. Either one stops a download short of
-    /// 100% for good if it lasts (a block stuck "being written" did, before PR 131). Only
-    /// reports: a fix here would hide the bug. The bench counts these lines and fails a run
-    /// with any.
+    /// 100% for good if it lasts. Only reports: a fix here would hide the bug. The bench
+    /// counts these lines and fails a run with any.
     fn self_check(&mut self) -> crate::wire::Result<()> {
         let now = Instant::now();
         let id = self.state.shared.id;

@@ -4,7 +4,7 @@ version = "0.3.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Membrane's own torrent engine, grown out of librqbit"
+description = "Membrane's torrent engine"
 
 [dependencies]
 anyhow = "1"

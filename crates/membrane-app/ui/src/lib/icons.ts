@@ -1,4 +1,4 @@
-// Stroke icons on a 24×24 grid, ported unchanged from theme.slint. Drawn by Icon.svelte.
+// Stroke icons on a 24×24 grid. Drawn by Icon.svelte.
 
 export const icons = {
   "play": "M8 5.5v13l10.5-6.5z",

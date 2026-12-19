@@ -64,7 +64,7 @@ pub struct TitForTat {
     last_round: Option<Instant>,
     /// Bytes a second, down from and up to each peer, over the last full round.
     rates: HashMap<SocketAddr, (f64, f64)>,
-    /// Regular slots for now (see the module docs).
+    /// Regular slots this round (see the module docs).
     slots: usize,
     /// The optimistic peers, and since when.
     optimistic: Vec<(SocketAddr, Instant)>,

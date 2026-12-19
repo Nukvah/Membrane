@@ -573,7 +573,7 @@ function importBar(){if(S.page!=="import"||S.im==="done")return "";const tr=S.im
  return `<div class="bbar"><span class="sum"><b>${tr?"37 of 38":"205 of 214"}</b> selected · ${tr?"96 GB":"1.84 TB"} · nothing to download again${tr?` · <span style="color:var(--warn)">stop the service first</span>`:""}</span><button class="tbtn">${ic("close",16)}Cancel</button><button class="pill acc" style="${tr?"opacity:.5":""}">${ic("download",16)}Import ${tr?37:205} torrents</button></div>`}
 
 function aboutBody(){const ready=S.ab==="ready";
- const built=[["Membrane engine 0.2","Torrent engine, grown out of librqbit","Apache-2.0"],["Tauri 2.13","Window and system integration","MIT or Apache-2.0"],["Svelte 5.61","User interface","MIT"],["Funnel Sans","Font for everything","SIL OFL"],["Roboto Mono","Font for codes and the info hash","SIL OFL"]];
+ const built=[["Membrane engine 0.2","Torrent engine","Apache-2.0"],["Tauri 2.13","Window and system integration","MIT or Apache-2.0"],["Svelte 5.61","User interface","MIT"],["Funnel Sans","Font for everything","SIL OFL"],["Roboto Mono","Font for codes and the info hash","SIL OFL"]];
  return `<div class="page">
  <div class="abouthero"><img src="../../../../crates/membrane-app/data/icon/app-256.png" alt=""><div class="t"><b>Membrane</b><span>Version 0.2.0</span><small>A light BitTorrent client for Windows and Debian · MIT or Apache-2.0</small></div>
   <div class="r"><button class="btn">${ic("open",15)}Source code</button><button class="btn kofi" title="Opens Membrane's Ko-fi page">${ic("heart",15)}Support on Ko-fi</button></div></div>

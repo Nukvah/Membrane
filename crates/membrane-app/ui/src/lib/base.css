@@ -12,7 +12,7 @@
   /* Funnel Sans's default digits are tabular, so live numbers keep their width. */
   --font: "Funnel Sans", system-ui, sans-serif;
   --mono: "Roboto Mono", ui-monospace, monospace;
-  /* The window's own frame (chrome.slint): the toolbar doubles as the title bar. */
+  /* The window's own frame: the toolbar doubles as the title bar. */
   --bar-height: 52px;
   /* Window buttons with their divider (CaptionButtons.svelte). */
   --caption-width: 124px;

@@ -127,8 +127,7 @@ impl Session {
                         }
                         Err(e) => {
                             warn!("error accepting: {e:#}");
-                            // Whatever is the reason, ensure we are not stuck trying to
-                            // accept indefinitely.
+                            // Whatever went wrong, don't spin on a failing accept.
                             tokio::time::sleep(Duration::from_secs(10)).await;
                             continue
                         }

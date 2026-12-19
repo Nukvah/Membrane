@@ -1,4 +1,4 @@
-//! Timers on the main thread, as the app had them with Slint.
+//! Timers on the main thread.
 //!
 //! The callbacks stay on the main thread (they hold `Rc`s); a small clock thread only knows
 //! when the next one is due and wakes the main thread then.

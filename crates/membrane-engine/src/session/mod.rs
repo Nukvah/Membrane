@@ -1,8 +1,8 @@
 //! Membrane's torrent session: the list of torrents, the listeners, DHT,
-//! local discovery and UPnP, and what the app asks of its torrents. It grew out of
-//! librqbit's `Session` (Apache-2.0, see `LICENSE-librqbit` in this crate); the running torrents themselves are
-//! [`crate::torrent`]'s. Saved torrents come from the store (`crate::store`) through
-//! `SessionOptions::membrane_store`.
+//! local discovery and UPnP, and what the app asks of its torrents. Derived from
+//! librqbit's `Session` (Apache-2.0, see `LICENSE-librqbit` in this crate). The running
+//! torrents themselves are [`crate::torrent`]'s. Saved torrents come from the store
+//! (`crate::store`) through `SessionOptions::membrane_store`.
 //!
 //! - [`start`]: starting a session and bringing back the saved torrents.
 //! - [`add`]: adding torrents (files, URLs, magnet links).
@@ -86,13 +86,11 @@ impl SessionDatabase {
 }
 
 pub struct Session {
-    // Core state and services
     pub(crate) db: RwLock<SessionDatabase>,
     next_id: AtomicUsize,
     pub(crate) have_store: Arc<dyn crate::store::have::HaveStore>,
     spawner: BlockingSpawner,
 
-    // Network
     peer_id: Id20,
     announce_port: Option<u16>,
     listen_addr: Option<SocketAddr>,
@@ -102,11 +100,9 @@ pub struct Session {
     membrane_trackers: Arc<dyn Trackers>,
     disable_trackers: bool,
 
-    // Lifecycle management
     cancellation_token: CancellationToken,
     _cancellation_token_drop_guard: DropGuard,
 
-    // Runtime settings
     output_folder: PathBuf,
     peer_opts: PeerConnectionOptions,
     default_storage_factory: Option<BoxStorageFactory>,
@@ -115,9 +111,8 @@ pub struct Session {
 
     lsd: Option<LocalServiceDiscovery>,
 
-    // Limits and throttling
     pub(crate) concurrent_initialize_semaphore: Arc<tokio::sync::Semaphore>,
-    /// The session's speed caps and byte counts (membrane-engine).
+    /// The session's speed caps and byte counts.
     pub traffic: Arc<dyn Traffic>,
     membrane_traffic: Arc<dyn TrafficFactory>,
     membrane_picker: Arc<dyn crate::picker::PiecePickerFactory>,
@@ -126,7 +121,6 @@ pub struct Session {
     membrane_metadata: Arc<dyn crate::exchange::MetadataFetcher>,
     pub(crate) membrane_pex: Arc<dyn crate::exchange::PeerExchange>,
 
-    // Monitoring / tracing / logging
     root_span: Option<tracing::Span>,
 
     pub ipv4_only: bool,
@@ -160,17 +154,15 @@ pub struct Session {
     pub(crate) membrane_checker: Arc<dyn crate::storage::check::TorrentChecker>,
 }
 
-/// Configuration for the DHT subsystem.
-/// Set to `None` in `SessionOptions::dht` to disable DHT entirely.
+/// The DHT's settings; `SessionOptions::dht` set to `None` turns the DHT off.
 pub struct DhtSessionConfig {
-    /// Bootstrap nodes (host:port or ip:port). Uses built-in defaults if None.
+    /// Bootstrap nodes (host:port or ip:port). `None`: the built-in ones.
     pub bootstrap_addrs: Option<Vec<String>>,
     /// The DHT listen port, when there is no uTP listener to share a port with.
-    /// Priority: this explicit port -> persisted port
-    /// (when persistence is enabled) -> random. The bind IP is derived from
-    /// `SessionOptions::ipv4_only` (`0.0.0.0` if true, `[::]` otherwise).
+    /// This one, else the saved one (when saving is on), else a random one. Bound on
+    /// `0.0.0.0` with `SessionOptions::ipv4_only`, otherwise on `[::]`.
     pub port: Option<u16>,
-    /// Persistence behavior. If None, persistence is disabled.
+    /// Where the DHT's nodes are saved. `None`: not saved.
     pub persistence: Option<DhtPersistenceConfig>,
 }
 
@@ -185,8 +177,8 @@ impl Default for DhtSessionConfig {
 }
 
 pub struct SessionOptions {
-    /// Saves the torrents so they come back on the next start
-    /// (membrane-engine's `store`). `None`: nothing is kept.
+    /// Saves the torrents so they come back on the next start (`crate::store`). `None`:
+    /// nothing is kept.
     pub membrane_store: Option<Arc<dyn SessionStore>>,
 
     /// The folder for each torrent's finished-pieces file (`<info hash>.bitv`),
@@ -194,42 +186,39 @@ pub struct SessionOptions {
     /// start checks the files.
     pub fastresume_folder: Option<PathBuf>,
 
-    /// Checks a torrent's files when it starts (membrane-engine). Required.
+    /// Checks a torrent's files when it starts. Required.
     pub membrane_checker: Option<Arc<dyn crate::storage::check::TorrentChecker>>,
 
-    /// Paces and counts traffic (membrane-engine). Required.
+    /// Paces and counts traffic. Required.
     pub membrane_traffic: Option<Arc<dyn TrafficFactory>>,
 
-    /// Picks the pieces to download (membrane-engine). Required.
+    /// Picks the pieces to download. Required.
     pub membrane_picker: Option<Arc<dyn crate::picker::PiecePickerFactory>>,
 
-    /// Decides which peers we upload to (membrane-engine). Required.
+    /// Decides which peers we upload to. Required.
     pub membrane_choker: Option<Arc<dyn crate::choke::ChokerFactory>>,
-    /// The peer connections themselves, with the Encryption setting
-    /// (membrane-engine's `wire`). Required.
+    /// The peer connections themselves, with the Encryption setting (`crate::wire`).
+    /// Required.
     pub membrane_wire: Option<Arc<dyn crate::wire::PeerWire>>,
-    /// Tracker announces and the Trackers tab report (membrane-engine's
-    /// `tracker`). Required.
+    /// Tracker announces and the Trackers tab report (`crate::tracker`). Required.
     pub membrane_trackers: Option<Arc<dyn crate::tracker::TrackersFactory>>,
-    /// Fetches a magnet link's metadata from peers (membrane-engine's
-    /// `exchange`). Required.
+    /// Fetches a magnet link's metadata from peers (`crate::exchange`). Required.
     pub membrane_metadata: Option<Arc<dyn crate::exchange::MetadataFetcher>>,
-    /// Peer exchange (membrane-engine's `exchange`). Required.
+    /// Peer exchange (`crate::exchange`). Required.
     pub membrane_pex: Option<Arc<dyn crate::exchange::PeerExchange>>,
 
-    /// DHT configuration. Set to None to disable DHT entirely.
-    /// Defaults to DHT enabled with persistence.
+    /// The DHT, on and saving its nodes by default. `None`: no DHT.
     pub dht: Option<DhtSessionConfig>,
 
-    /// Disable tracker communication
+    /// Never announce to trackers.
     pub disable_trackers: bool,
 
-    /// The peer ID to use. If not specified, a random one will be generated.
+    /// Our peer id. `None`: one made from the engine's version.
     pub peer_id: Option<Id20>,
 
-    /// Options for listening on TCP and/or uTP for incoming connections.
+    /// Listening for incoming connections, over TCP, uTP or both.
     pub listen: Option<ListenerOptions>,
-    /// Options for connecting to peers (for outgiong connections).
+    /// Connecting to peers.
     pub connect: Option<ConnectionOptions>,
 
     /// Required: the torrents' files on disk.
@@ -237,19 +226,19 @@ pub struct SessionOptions {
 
     pub cancellation_token: Option<CancellationToken>,
 
-    /// how many concurrent torrent initializations can happen
+    /// Torrents that may start up at once.
     pub concurrent_init_limit: Option<usize>,
 
-    /// How many blocking threads does the tokio runtime have.
-    /// Will limit blocking work to that number to avoid starving the runtime.
+    /// The runtime's worker threads: blocking work is held to that many, so it can't
+    /// starve the runtime.
     pub runtime_worker_threads: Option<usize>,
 
-    /// the root span to use. If not set will be None.
+    /// The span every task of the session runs in.
     pub root_span: Option<tracing::Span>,
 
     pub ratelimits: LimitsConfig,
 
-    // The list of tracker URLs to always use for each torrent.
+    /// Trackers every torrent announces to.
     pub trackers: HashSet<url::Url>,
 
     /// Default peer limit per torrent.
@@ -258,7 +247,7 @@ pub struct SessionOptions {
     /// Most live peer connections across all torrents. None means no session-wide limit.
     pub peer_limit_total: Option<usize>,
 
-    /// Disable LSD multicast
+    /// No local service discovery.
     pub disable_local_service_discovery: bool,
 
     /// Don't swap peer lists with peers (ut_pex).
@@ -413,7 +402,7 @@ impl Session {
             }
         }
         self.cancellation_token.cancel();
-        // this sucks, but hopefully will be enough
+        // Gives the torrents' "stopped" announces and closing connections a moment.
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 

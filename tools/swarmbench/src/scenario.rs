@@ -197,7 +197,7 @@ pub const NAMES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The profile behind `real-seeds`, made by `swarmbench fit` from the owner's recordings.
+/// The profile behind `real-seeds`, made by `swarmbench fit` from real recordings.
 const REAL_SEEDS: &str = include_str!("../real/seeds.json");
 
 impl PeerSpec {
@@ -765,7 +765,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 .collect();
             peers.push(watcher(n));
             let (idx, nm, dht) = match name {
-                // Fitted by `swarmbench probe` from the owner's line (3 runs, Dec 18): 35-48 %
+                // Fitted by `swarmbench probe` on a home line (3 runs): 35-48 %
                 // of nodes never answered, 4-6 % of queries to live ones went unanswered,
                 // round trips 46-52 ms at p10 and 298-318 ms at p90.
                 "dht-cold" => (12, "dht-cold", dht(0.43, (48.0, 305.0), 0.05, 1)),

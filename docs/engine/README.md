@@ -108,11 +108,11 @@ us), so a peer with a deep request queue can't take the whole upload.
 The rest of the engine (the detail view, bitfields, stats) reads a published copy of the
 piece map (atomics, no lock).
 
-## What still comes from librqbit
+## librqbit
 
-The engine started as librqbit 9.1 (Apache-2.0) and was rewritten part by part. Left:
+Some engine files are derived from librqbit 9.1 (Apache-2.0).
 
-- **No librqbit crates any more.** The DHT (`dht/`: read-only per BEP 43, IPv4 and IPv6,
+- **No librqbit crates.** The DHT (`dht/`: read-only per BEP 43, IPv4 and IPv6,
   BEP 42 ids preferred) and uTP (`net/utp/`: BEP 29 with LEDBAT, on the one UDP port it
   shares with the DHT) are Membrane's own. The bench (`tools/swarmbench`) still uses
   `librqbit-utp` for its made-up peers, as another client's uTP to talk to.

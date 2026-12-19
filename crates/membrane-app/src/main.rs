@@ -81,7 +81,6 @@ use view::{Model, ModelRc, SharedString, VecModel};
 mod view;
 use view::*;
 
-/// The window as the app has always called it.
 type AppWindow = View;
 
 /// How long a notice stays at the bottom of the list.
@@ -3241,7 +3240,7 @@ impl App {
     // ---- Controlling another Membrane ----
 
     /// Whether a list action can run: only Pause, Resume, Remove and Add reach another
-    /// Membrane for now.
+    /// Membrane.
     pub(crate) fn local_only(&mut self, ui: &AppWindow) -> bool {
         if self.viewing.is_some() {
             self.notice(
