@@ -64,6 +64,7 @@ fn saved_progress_changed_files_and_missing_files() {
         CreateRequest {
             path: folder.clone(),
             trackers: vec![],
+            web_seeds: Vec::new(),
             private: false,
             comment: None,
             piece_length: Some(PIECE),

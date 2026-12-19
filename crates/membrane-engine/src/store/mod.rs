@@ -56,6 +56,13 @@ struct Entry {
     paused: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     trackers: Vec<String>,
+    /// Web seeds (BEP 19) as the user left them; absent in lists from before they could be
+    /// changed, and then the torrent's own are used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    web_seeds: Option<Vec<String>>,
+    /// BEP 17 web seeds, kept with `web_seeds`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    http_seeds: Vec<String>,
     /// Download pieces in order.
     #[serde(default, skip_serializing_if = "is_false")]
     sequential: bool,
@@ -84,6 +91,19 @@ impl Entry {
             files: t.only_files.clone(),
             paused: t.paused,
             trackers: t.trackers.clone(),
+            web_seeds: t.web_seeds.as_ref().map(|w| {
+                w.iter()
+                    .filter(|s| s.kind == crate::webseed::WebSeedKind::Files)
+                    .map(|s| s.url.to_string())
+                    .collect()
+            }),
+            http_seeds: t
+                .web_seeds
+                .iter()
+                .flatten()
+                .filter(|s| s.kind == crate::webseed::WebSeedKind::Pieces)
+                .map(|s| s.url.to_string())
+                .collect(),
             sequential: t.sequential,
             high_priority: t.high_priority.clone(),
             max_priority: t.max_priority.clone(),
@@ -97,6 +117,17 @@ impl Entry {
             info_hash,
             torrent_bytes,
             trackers: self.trackers,
+            web_seeds: self.web_seeds.map(|w| {
+                crate::webseed::collect::<&[u8]>(
+                    &[],
+                    &self
+                        .http_seeds
+                        .iter()
+                        .map(|s| s.as_bytes())
+                        .collect::<Vec<_>>(),
+                    &w,
+                )
+            }),
             output_folder: self.folder,
             only_files: self.files,
             paused: self.paused,

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::webseed::{WebSeed, WebSeedKind};
 
 fn folder(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
@@ -30,6 +31,10 @@ fn saved(id: usize, n: u8) -> SavedTorrent {
         info_hash: hash(n),
         torrent_bytes: torrent_bytes(),
         trackers: vec!["udp://tracker.example.org:6969/announce".into()],
+        web_seeds: Some(vec![
+            WebSeed::parse("https://mirror.example/Moonforge/", WebSeedKind::Files).unwrap(),
+            WebSeed::parse("http://seed.example/seed.php", WebSeedKind::Pieces).unwrap(),
+        ]),
         output_folder: PathBuf::from("downloads").join("Moonforge"),
         only_files: Some(vec![0, 2]),
         paused: true,
@@ -57,6 +62,8 @@ fn what_is_saved_comes_back_after_a_restart() {
         second.paused = false;
         second.only_files = None;
         second.renamed.clear();
+        // Every web seed removed is not the same as none saved.
+        second.web_seeds = Some(vec![]);
         s.store(second.clone()).await.unwrap();
         // A change after it was added.
         second.sequential = false;
@@ -174,6 +181,7 @@ fn an_older_session_is_moved_over() {
                     info_hash: hash(0xab),
                     torrent_bytes: torrent_bytes(),
                     trackers: vec!["http://tracker.example.org/announce".into()],
+                    web_seeds: None,
                     output_folder: "downloads/Starfall".into(),
                     only_files: Some(vec![1]),
                     paused: true,
@@ -188,6 +196,7 @@ fn an_older_session_is_moved_over() {
                     // Its .torrent file was never written: back from its info hash.
                     torrent_bytes: Default::default(),
                     trackers: vec![],
+                    web_seeds: None,
                     output_folder: "downloads".into(),
                     only_files: None,
                     paused: false,

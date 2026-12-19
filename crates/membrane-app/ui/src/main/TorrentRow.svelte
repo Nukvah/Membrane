@@ -61,7 +61,12 @@
     t.tone === 0 ? (ctx === 6 ? "" : `↓ ${parts[0]}`) : ctx === 7 ? "" : seedUp,
   );
   const rest = $derived(
-    t.tone === 0 ? (ctx === 5 ? "" : parts.slice(1).join(" · ")) : seedUp ? "" : t.line,
+    t.tone === 0
+      ? ctx === 5 ? "" : parts.slice(1).join(" · ")
+      : seedUp
+        ? // A partial seed keeps its words ("Seeding 3 of 7 files"); plain "Seeding" goes.
+          parts[0] !== "Seeding" ? parts[0] : ""
+        : t.line,
   );
   const ratio = $derived(t.status === 2 && ctx !== 8 ? `ratio ${t.ratio}` : "");
   const size = $derived(ctx === 3 || ctx === 4 ? "" : t.size);

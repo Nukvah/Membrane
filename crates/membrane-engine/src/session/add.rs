@@ -136,6 +136,11 @@ pub struct AddTorrentOptions {
     pub membrane_max_priority: Vec<usize>,
     /// Files the user renamed (file index → path inside the folder).
     pub membrane_renamed: HashMap<usize, PathBuf>,
+    /// `trackers` is the whole list (a restored torrent's, with the user's additions and
+    /// removals), not trackers to add to the torrent's own.
+    pub membrane_replace_trackers: bool,
+    /// The whole list of web seeds (a restored torrent's), in place of the torrent's own.
+    pub membrane_web_seeds: Option<Vec<crate::webseed::WebSeed>>,
 }
 
 pub struct ListOnlyResponse {
@@ -235,7 +240,7 @@ impl Session {
     ) -> BoxFuture<'a, anyhow::Result<AddTorrentResponse>> {
         async move {
             let mut opts = opts.unwrap_or_default();
-            let add_res = match add {
+            let mut add_res = match add {
                 AddTorrent::Url(magnet)
                     if magnet.starts_with("magnet:") || is_bare_info_hash(&magnet) =>
                 {
@@ -317,6 +322,17 @@ impl Session {
                     }
                 }
             };
+            if opts.membrane_replace_trackers
+                && let Some(saved) = &opts.trackers
+            {
+                add_res.trackers = saved
+                    .iter()
+                    .filter_map(|t| url::Url::parse(t).ok())
+                    .collect();
+            }
+            if let Some(saved) = opts.membrane_web_seeds.take() {
+                add_res.web_seeds = saved;
+            }
 
             self.add_torrent_internal(add_res, opts).await
         }
@@ -505,7 +521,12 @@ impl Session {
                 span,
                 info_hash,
                 trackers: RwLock::new(trackers.into_iter().collect()),
-                web_seeds: RwLock::new(web_seeds),
+                web_seeds: RwLock::new(
+                    web_seeds
+                        .into_iter()
+                        .map(crate::webseed::WebSeedEntry::new)
+                        .collect(),
+                ),
                 membrane: membrane_info,
                 spawner: self.spawner.clone(),
                 peer_id: self.peer_id,

@@ -29,7 +29,8 @@ pub mod port;
 mod source;
 pub use detail::{
     Cell, Crypto as PeerCrypto, Detail, File, Peer, Piece, PieceFile, PieceMark, Priority,
-    Source as PeerSource, SourceCount, Sources, Tracker, TrackerStatus, Want, tracker_error,
+    Source as PeerSource, SourceCount, Sources, Tracker, TrackerStatus, Want, WebSeed,
+    tracker_error,
 };
 pub use memory::{Memory, give_back_free_memory, process_memory};
 pub use source::Source;
@@ -190,6 +191,9 @@ pub struct TorrentRow {
     pub trackers: Vec<String>,
     /// A private torrent: only its trackers hand out peers.
     pub private: bool,
+    /// While seeding with some files skipped (a partial seed): files it has, and files in
+    /// the torrent. `None` otherwise.
+    pub partial: Option<(usize, usize)>,
 }
 
 /// Single file or a folder of files; unknown until a magnet link has its file list.
@@ -306,6 +310,12 @@ pub struct Preview {
     pub already_added: bool,
     /// For one already in the list: trackers the link or file names that it doesn't have.
     pub new_trackers: Vec<String>,
+    /// For one already in the list: web seeds the link or file names that it doesn't have.
+    pub new_web_seeds: Vec<String>,
+    /// How many trackers the link or file names.
+    pub tracker_count: usize,
+    /// The web seeds it names, as addresses.
+    pub web_seeds: Vec<String>,
     /// Multi-file torrents are saved in a folder named after the torrent.
     pub has_root_folder: bool,
     /// Every file in the torrent, padding files left out.
@@ -708,7 +718,51 @@ impl Engine {
                 };
                 match session.add_torrent(add, Some(opts)).await? {
                     AddTorrentResponse::ListOnly(r) => {
+                        let file = membrane_engine::meta::torrent_from_bytes(&r.torrent_bytes).ok();
+                        let named_seeds = source.magnet_web_seeds();
+                        let web_seeds: Vec<String> = match &file {
+                            Some(f) => membrane_engine::webseed::collect(
+                                &f.url_list,
+                                &f.httpseeds,
+                                &named_seeds,
+                            ),
+                            None => {
+                                membrane_engine::webseed::collect::<&[u8]>(&[], &[], &named_seeds)
+                            }
+                        }
+                        .into_iter()
+                        .map(|w| w.url.to_string())
+                        .collect();
+                        let tracker_count = {
+                            let mut all: Vec<String> = named.clone();
+                            if let Some(f) = &file {
+                                all.extend(
+                                    f.trackers
+                                        .iter()
+                                        .filter_map(|b| std::str::from_utf8(b).ok())
+                                        .map(str::to_owned),
+                                );
+                            }
+                            all.sort();
+                            all.dedup();
+                            all.len()
+                        };
                         let existing = session.get(r.info_hash.into());
+                        let new_web_seeds: Vec<String> = match &existing {
+                            Some(t) => {
+                                let have = t.shared().web_seeds.read();
+                                web_seeds
+                                    .iter()
+                                    .filter(|u| {
+                                        !have.iter().any(|w| {
+                                            !w.removed() && w.seed.url.as_str() == u.as_str()
+                                        })
+                                    })
+                                    .cloned()
+                                    .collect()
+                            }
+                            None => Vec::new(),
+                        };
                         let already_added = existing.is_some();
                         let new_trackers = match &existing {
                             Some(t) => {
@@ -758,6 +812,9 @@ impl Engine {
                             info_hash: r.info_hash.as_string(),
                             already_added,
                             new_trackers,
+                            new_web_seeds,
+                            tracker_count,
+                            web_seeds,
                             files,
                             torrent: r.torrent_bytes,
                         })
@@ -1146,6 +1203,7 @@ impl Engine {
                     piece_length: req.piece_length,
                     private: req.private,
                     comment: req.comment.as_deref(),
+                    web_seeds: req.web_seeds.clone(),
                     progress: Some(&progress),
                 };
                 let made = membrane_engine::meta::create_torrent(&req.path, opts, &spawner).await?;
@@ -1226,6 +1284,53 @@ impl Engine {
         });
     }
 
+    /// Add a web seed to a torrent. Errors end up in [`Engine::take_notices`].
+    pub fn add_web_seed(&self, id: usize, url: &str, say_duplicate: bool) {
+        let Some(t) = self.torrents(&[id]).pop() else {
+            return;
+        };
+        let url = url.trim();
+        let parsed = match url::Url::parse(url) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") && u.host().is_some() => u,
+            _ => {
+                self.notice(format!(
+                    "Not a web seed address: {url}. It starts with http:// or https://."
+                ));
+                return;
+            }
+        };
+        let session = self.session.clone();
+        let notices = self.notices.clone();
+        self.rt.spawn(async move {
+            match session.add_web_seed(&t, parsed).await {
+                Ok(true) => {}
+                Ok(false) if say_duplicate => notices
+                    .lock()
+                    .unwrap()
+                    .push("That web seed is already in the list.".into()),
+                Ok(false) => {}
+                Err(e) => notices.lock().unwrap().push(format!(
+                    "Could not add the web seed: {}",
+                    friendly_error(&format!("{e:#}"))
+                )),
+            }
+        });
+    }
+
+    /// Remove a web seed from a torrent.
+    pub fn remove_web_seed(&self, id: usize, url: &str) {
+        let Some(t) = self.torrents(&[id]).pop() else {
+            return;
+        };
+        let Ok(url) = url::Url::parse(url) else {
+            return;
+        };
+        let session = self.session.clone();
+        self.rt.spawn(async move {
+            session.remove_web_seed(&t, &url).await;
+        });
+    }
+
     fn torrents(&self, ids: &[usize]) -> Vec<Arc<Torrent>> {
         ids.iter()
             .filter(|&&id| id < PENDING_ID_BASE)
@@ -1282,6 +1387,7 @@ impl Engine {
                 shape: Shape::Unknown,
                 trackers: Vec::new(),
                 private: false,
+                partial: None,
             });
         }
         rows
@@ -1344,7 +1450,7 @@ fn file_paths(t: &Torrent) -> anyhow::Result<Vec<(usize, PathBuf)>> {
 }
 
 /// A new file name must be a plain name, not a path, and valid on Windows and Linux.
-fn check_file_name(name: &str) -> anyhow::Result<()> {
+pub fn check_file_name(name: &str) -> anyhow::Result<()> {
     if name.is_empty() || name == "." || name == ".." {
         anyhow::bail!("the name is empty");
     }
@@ -1365,6 +1471,8 @@ pub struct CreateRequest {
     /// The file or folder to share.
     pub path: PathBuf,
     pub trackers: Vec<String>,
+    /// Web seeds (BEP 19): http or https addresses of the same files.
+    pub web_seeds: Vec<String>,
     pub private: bool,
     pub comment: Option<String>,
     /// Bytes per piece; `None` picks one from the size.
@@ -1492,7 +1600,28 @@ fn row(id: usize, t: &Torrent) -> TorrentRow {
             .unwrap_or_default(),
         trackers: tracker_hosts(t.shared().trackers.read().iter()),
         private: t.with_metadata(|m| m.info.private()).unwrap_or(false),
+        partial: (status == Status::Seeding)
+            .then(|| partial_seed(t))
+            .flatten(),
     }
+}
+
+/// A seeding torrent with skipped files: (files it downloads, files in the torrent).
+fn partial_seed(t: &Torrent) -> Option<(usize, usize)> {
+    let only: std::collections::HashSet<usize> = t.only_files()?.into_iter().collect();
+    t.with_metadata(|m| {
+        let real: Vec<usize> = m
+            .info
+            .iter_file_details()
+            .enumerate()
+            .filter(|(_, f)| !f.attrs().padding)
+            .map(|(i, _)| i)
+            .collect();
+        let wanted = real.iter().filter(|i| only.contains(i)).count();
+        (wanted < real.len()).then_some((wanted, real.len()))
+    })
+    .ok()
+    .flatten()
 }
 
 /// Host names of tracker addresses, A to Z, each once.

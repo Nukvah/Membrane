@@ -52,6 +52,8 @@ pub struct Detail {
     pub skipped_files: usize,
     pub peers: Vec<Peer>,
     pub trackers: Vec<Tracker>,
+    /// Its web seeds (with `Want::trackers` or `Want::peers`), in the order they were added.
+    pub web_seeds: Vec<WebSeed>,
     pub sources: Sources,
     pub files: Vec<File>,
     pub private: bool,
@@ -112,6 +114,23 @@ pub struct PieceFile {
     /// At least 1, also for an empty file.
     pub pieces: u32,
     pub skipped: bool,
+}
+
+/// A web seed (BEP 19 or 17) and how it is doing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WebSeed {
+    pub url: String,
+    /// The made-up address its connection has in `Detail::peers`.
+    pub addr: Option<SocketAddr>,
+    /// A BEP 17 script rather than a server with the files.
+    pub script: bool,
+    /// Why the server last failed ("Not found (404)"); `None` once it answers again.
+    pub error: Option<String>,
+    /// Its connection is open.
+    pub connected: bool,
+    /// Bytes per second, and bytes it sent since it connected.
+    pub down_speed: f64,
+    pub fetched: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -321,8 +340,10 @@ pub(crate) fn build(
     }
 
     // One pass over every peer's bitfield: skip it when nothing shown needs it.
+    // The Trackers page lists web seeds, whose speeds are their peers'.
+    let web_seeds = want.trackers && !t.shared().web_seeds.read().is_empty();
     let swarm: Option<SwarmDetail> = (want.cells > 0 || want.peers || want.trackers)
-        .then(|| t.membrane_detail(want.cells.max(1), want.peers))
+        .then(|| t.membrane_detail(want.cells.max(1), want.peers || web_seeds))
         .flatten();
     match &swarm {
         Some(s) => {
@@ -401,6 +422,49 @@ pub(crate) fn build(
             })
             .collect();
         speeds.keep(&d.peers.iter().map(|p| p.addr).collect());
+    }
+
+    if want.trackers || want.peers {
+        let entries = t.shared().web_seeds.read().clone();
+        let now = Instant::now();
+        let mut speeds = speeds.lock().unwrap();
+        d.web_seeds = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !w.removed())
+            .map(|(i, w)| {
+                let addr = membrane_engine::webseed::addr(i);
+                let peer = swarm
+                    .as_ref()
+                    .and_then(|s| s.peers.iter().find(|p| p.addr == addr));
+                let (down_speed, fetched) = match peer {
+                    // The Peers page already took this tick's sample.
+                    Some(p) if want.peers => (
+                        d.peers
+                            .iter()
+                            .find(|q| q.addr == addr)
+                            .map_or(0.0, |q| q.down_speed),
+                        p.fetched_bytes,
+                    ),
+                    Some(p) => (
+                        speeds
+                            .speed(id, addr, p.fetched_bytes, p.uploaded_bytes, now)
+                            .0,
+                        p.fetched_bytes,
+                    ),
+                    None => (0.0, 0),
+                };
+                WebSeed {
+                    url: w.seed.url.to_string(),
+                    addr: Some(addr),
+                    script: w.seed.kind == membrane_engine::webseed::WebSeedKind::Pieces,
+                    error: w.error(),
+                    connected: peer.is_some(),
+                    down_speed,
+                    fetched,
+                }
+            })
+            .collect();
     }
 
     if want.trackers {

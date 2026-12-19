@@ -40,6 +40,7 @@ fn seed(e: &Engine, base: &Path) {
         CreateRequest {
             path: folder,
             trackers: vec![],
+            web_seeds: Vec::new(),
             private: false,
             comment: None,
             piece_length: Some(16 * 1024),

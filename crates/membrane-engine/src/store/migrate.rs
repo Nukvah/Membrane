@@ -75,6 +75,8 @@ pub(super) fn read_old(folder: &Path) -> Option<Vec<Entry>> {
                 files: t.only_files,
                 paused: t.is_paused,
                 trackers,
+                web_seeds: None,
+                http_seeds: Vec::new(),
                 sequential: sequential.contains(&hash),
                 high_priority: priorities.get(&hash).cloned().unwrap_or_default(),
                 max_priority: Vec::new(),

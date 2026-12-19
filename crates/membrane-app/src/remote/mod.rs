@@ -851,6 +851,7 @@ impl Remote {
                 },
                 trackers: Vec::new(),
                 private: false,
+                partial: None,
             })
             .collect()
     }

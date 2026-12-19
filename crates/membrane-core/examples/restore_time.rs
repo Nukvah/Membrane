@@ -67,6 +67,7 @@ fn make_library(out: &Path, count: usize, big_files: usize) -> anyhow::Result<Ve
                 private: false,
                 comment: None,
                 progress: None,
+                web_seeds: Vec::new(),
             },
             &spawner,
         ))?;

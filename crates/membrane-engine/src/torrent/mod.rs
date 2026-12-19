@@ -139,7 +139,7 @@ pub struct TorrentShared {
     /// Behind a lock so trackers can be added while it runs.
     pub trackers: RwLock<HashSet<url::Url>>,
     /// Web seeds (BEP 19 and 17), in the order the torrent and the magnet link named them.
-    pub web_seeds: RwLock<Vec<crate::webseed::WebSeed>>,
+    pub web_seeds: RwLock<Vec<std::sync::Arc<crate::webseed::WebSeedEntry>>>,
     pub peer_id: Id20,
     /// Tracker status, peer sources, file priorities, speed caps.
     pub membrane: Arc<MembraneTorrentInfo>,

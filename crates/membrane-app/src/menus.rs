@@ -681,6 +681,8 @@ impl App {
             CreateData::set_done_file,
             CreateData::set_done_note,
             CreateData::set_magnet,
+            // Web seeds point at these files: the next torrent needs its own.
+            CreateData::set_web_seeds,
         ] {
             set(&c, SharedString::new());
         }
@@ -868,11 +870,26 @@ impl App {
             c.set_hint_is_error(true);
             return;
         }
+        let web_seeds: Vec<String> = c
+            .get_web_seeds()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if let Some(bad) = web_seeds.iter().find(|w| !is_web_seed(w)) {
+            c.set_hint(format!(
+                "Not a web seed address: {bad}. It starts with http:// or https://."
+            ));
+            c.set_hint_is_error(true);
+            return;
+        }
         let comment = c.get_comment().trim().to_owned();
         let name = c.get_name().trim().to_owned();
         let req = CreateRequest {
             path: source.clone(),
             trackers: trackers.clone(),
+            web_seeds,
             private: c.get_private(),
             comment: (!comment.is_empty()).then_some(comment),
             // A single file is seeded under its own name, so only a folder's can change.
@@ -1100,6 +1117,12 @@ fn free_torrent_path(dir: &Path, name: &str) -> PathBuf {
 /// A tracker address Create accepts: udp://, http:// or https:// and something after it.
 fn is_tracker(t: &str) -> bool {
     ["udp://", "http://", "https://"]
+        .iter()
+        .any(|s| t.len() > s.len() && t[..s.len()].eq_ignore_ascii_case(s))
+}
+
+fn is_web_seed(t: &str) -> bool {
+    ["http://", "https://"]
         .iter()
         .any(|s| t.len() > s.len() && t[..s.len()].eq_ignore_ascii_case(s))
 }

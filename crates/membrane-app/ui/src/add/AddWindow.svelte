@@ -22,7 +22,20 @@
     icon: string;
     "has-icon": boolean;
   };
-  type Folder = { label: string; path: string; current: boolean; free: string; used: number };
+  /** One row of Save to: a favourite (depth 0, heart), a subfolder inside one (depth 1+, not a
+   *  favourite), or the "New folder" row (`make`) at the end of an opened folder. */
+  type Folder = {
+    label: string;
+    path: string;
+    current: boolean;
+    free: string;
+    used: number;
+    depth?: number;
+    /** It has subfolders, so it gets a chevron; `open` while they show. */
+    kids?: boolean;
+    open?: boolean;
+    make?: boolean;
+  };
 
   const handoff = $derived(!!view["add-handoff"]);
   const source = $derived((view["add-source"] ?? "") as string);
@@ -42,6 +55,26 @@
   const inOrder = $derived(!!view["add-in-order"]);
   const startNow = $derived(!!view["add-start-now"]);
   const newTrackers = $derived((view["add-new-trackers"] ?? 0) as number);
+  const newSeeds = $derived((view["add-new-web-seeds"] ?? 0) as number);
+  /** What the torrent or link brings: tracker count and web seed hosts. */
+  const trackerCount = $derived((view["add-tracker-count"] ?? 0) as number);
+  const webSeeds = $derived((view["add-web-seeds"] ?? []) as string[]);
+  /** The "New folder" row being typed in (its index), and its text. */
+  let making: number | null = $state(null);
+  let newName = $state("");
+  function makeKey(e: KeyboardEvent, i: number) {
+    if (e.key === "Enter" && newName.trim()) {
+      call("add-make-folder", i, newName.trim());
+      making = null;
+      newName = "";
+      e.preventDefault();
+    } else if (e.key === "Escape") {
+      making = null;
+      newName = "";
+      e.preventDefault();
+    }
+  }
+  const focus = (el: HTMLInputElement) => el.focus();
 
   const settings = [
     { key: "add-seed-ratio", label: "Stop seeding at ratio", hint: () => view["add-ratio-hint"] ?? "" },
@@ -130,12 +163,16 @@
           <span class="bi"><Icon name="info" size={18} /></span>
           <div>
             <b>Already in your list</b>
-            <p>{view["add-dupe-note"] ?? ""}{newTrackers > 0 ? ` This link has ${newTrackers === 1 ? "1 tracker" : `${newTrackers} trackers`} the torrent doesn't have yet.` : ""}</p>
+            <p>{view["add-dupe-note"] ?? ""}{newTrackers + newSeeds > 0 ? ` This link has ${[newTrackers ? (newTrackers === 1 ? "1 tracker" : `${newTrackers} trackers`) : "", newSeeds ? (newSeeds === 1 ? "1 web seed" : `${newSeeds} web seeds`) : ""].filter(Boolean).join(" and ")} the torrent doesn't have yet.` : ""}</p>
             <div class="acts">
               <PillButton icon="arrow-right-long" label="Show in list" onclick={() => call("add-show-existing")} />
               {#if newTrackers > 0}
                 <PillButton icon="plus" label={newTrackers === 1 ? "Add 1 tracker" : `Add ${newTrackers} trackers`}
                   onclick={() => call("add-add-trackers")} />
+              {/if}
+              {#if newSeeds > 0}
+                <PillButton icon="globe" label={newSeeds === 1 ? "Add 1 web seed" : `Add ${newSeeds} web seeds`}
+                  onclick={() => call("add-add-web-seeds")} />
               {/if}
             </div>
           </div>
@@ -145,24 +182,54 @@
       <div class="sec">
         <div class="sh"><span class="fav"><Icon name="heart" size={16} /></span>Save to<span class="f">your favourite folders</span></div>
         <div class="card folders">
-          {#each folders as f, i (f.path)}
+          {#each folders as f, i (`${f.depth ?? 0}|${f.make ? "+" : ""}${f.path}`)}
+            {@const d = f.depth ?? 0}
+            {#if f.make}
+              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+              <div class="frow2 make" style:padding-left="{12 + d * 22}px" onclick={() => making !== i && ((making = i), (newName = ""))}>
+                <span class="fchev"></span>
+                {#if making === i}
+                  <span class="ficon"><Icon name="folder" size={17} filled weight={1.2} /></span>
+                  <input class="nf" use:focus bind:value={newName} placeholder="New folder name" onkeydown={(e) => makeKey(e, i)} />
+                  <span class="kbd">Enter</span>
+                {:else}
+                  <span class="ficon oth"><Icon name="plus" size={15} /></span>
+                  <span class="mk">New folder in {f.label}</span>
+                {/if}
+              </div>
+            {:else}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <div class="frow2" class:on={f.current} role="radio" aria-checked={f.current} tabindex="0"
+            <div class="frow2" class:on={f.current} class:sub={d > 0} role="radio" aria-checked={f.current} tabindex="0"
+              style:padding-left="{12 + d * 22}px"
               onclick={() => call("add-pick-favorite", i)}>
+              {#if f.kids}
+                <button class="fchev" class:open={f.open} aria-label={f.open ? "Hide subfolders" : "Show subfolders"}
+                  title={f.open ? "Hide subfolders" : "Show subfolders"}
+                  onclick={(e) => { e.stopPropagation(); call("add-expand-folder", i); }}><Icon name="chevron-right" size={14} /></button>
+              {:else}<span class="fchev"></span>{/if}
               <span class="radio"></span>
               <span class="ficon"><Icon name="folder" size={17} filled weight={1.2} /></span>
-              <span class="fn">{f.label}</span>
+              <span class="fn" style:width="{110 - Math.min(d, 2) * 22}px">{f.label}</span>
               <span class="fp" title={f.path}>{f.path}</span>
-              {#if f.free}<span class="fb"><i style:width="{f.used * 100}%"></i></span><span class="ff">{f.free}</span>{/if}
-              <button class="heart on" aria-label="Remove from favourites" title="Remove from favourites"
-                onclick={(e) => { e.stopPropagation(); call("add-unfavorite", i); }}>
-                <Icon name="heart" size={18} filled />
-              </button>
+              {#if d === 0}
+                {#if f.free}<span class="fb"><i style:width="{f.used * 100}%"></i></span><span class="ff">{f.free}</span>{/if}
+                <button class="heart on" aria-label="Remove from favourites" title="Remove from favourites"
+                  onclick={(e) => { e.stopPropagation(); call("add-unfavorite", i); }}>
+                  <Icon name="heart" size={18} filled />
+                </button>
+              {:else}
+                <button class="heart" aria-label="Add to favourites" title="Add to favourites"
+                  onclick={(e) => { e.stopPropagation(); call("add-favorite-folder", i); }}>
+                  <Icon name="heart" size={18} />
+                </button>
+              {/if}
             </div>
+            {/if}
           {/each}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div class="frow2" class:on={other} role="radio" aria-checked={other} tabindex="0"
             onclick={() => call("add-browse-folder")}>
+            <span class="fchev"></span>
             <span class="radio"></span>
             <span class="ficon oth"><Icon name="open" size={16} /></span>
             <span class="fn">{other ? folderName(view["add-save-dir"] ?? "") : "Other folder…"}</span>
@@ -191,6 +258,13 @@
               <span><b>{view["add-free-space"] ?? ""}</b> free</span>
             </div>
           </div>
+        {/if}
+        {#if webSeeds.length}
+          <p class="srcs">
+            <Icon name="globe" size={14} />
+            <span>{trackerCount ? `${trackerCount} ${trackerCount === 1 ? "tracker" : "trackers"} and ` : ""}<b>{webSeeds.length} {webSeeds.length === 1 ? "web seed" : "web seeds"}</b>:
+              {webSeeds.slice(0, 2).join(", ")}{webSeeds.length > 2 ? ` and ${webSeeds.length - 2} more` : ""}. Pieces come from those servers too when peers are slow.</span>
+          </p>
         {/if}
       </div>
 
@@ -435,6 +509,23 @@
   .fn { flex: none; width: 110px; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
   .frow2.on .fn { color: var(--accent); font-weight: 500; }
   .fp { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-faint); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .fchev { display: grid; flex: none; place-items: center; width: 18px; height: 22px; margin-right: -4px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--ink-faint); }
+  button.fchev:hover { background: var(--field); color: var(--ink); }
+  .fchev :global(svg) { transition: transform var(--fast); }
+  .fchev.open :global(svg) { transform: rotate(90deg); }
+  .frow2.sub { height: 36px; }
+  /* A subfolder isn't a favourite: its outline heart shows on hover only. */
+  .frow2.sub .heart { opacity: 0; }
+  .frow2.sub:hover .heart { opacity: 1; }
+  .frow2.sub .fp { font-size: 12px; }
+  .frow2.make { height: 36px; color: var(--ink-faint); cursor: text; }
+  .mk { font-size: 12.5px; }
+  .frow2.make:hover .mk { color: var(--accent); }
+  .nf { flex: 1; height: 26px; padding: 0 10px; border: 0; border-radius: 13px; outline: 0; background: var(--field); color: var(--ink); font: inherit; box-shadow: inset 0 0 0 1px var(--accent); }
+  .kbd { flex: none; padding: 1px 6px; border-radius: 5px; color: var(--ink-faint); font-size: 11.5px; box-shadow: inset 0 0 0 1px var(--line); }
+  .srcs { display: flex; gap: 8px; align-items: flex-start; margin: 12px 2px 0; color: var(--ink-faint); font-size: 12.5px; line-height: 1.5; }
+  .srcs :global(svg) { flex: none; margin-top: 2px; color: var(--accent); }
+  .srcs b { color: var(--ink-dim); font-weight: 500; }
   .fb { flex: none; width: 64px; height: 3px; overflow: hidden; border-radius: 2px; background: var(--bar-track); }
   .fb i { display: block; height: 100%; background: var(--bar-paused); }
   .ff { flex: none; width: 86px; color: var(--ink-faint); font-size: 12.5px; text-align: right; }

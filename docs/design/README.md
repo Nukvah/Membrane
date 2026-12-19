@@ -74,6 +74,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   slowly to the right; still under reduced motion. Completed (finished and not seeding) has
   no bar: a green check (finished colour) stands where the percentage would be, and the row
   keeps the height of the others with its one line centred. Seeding keeps its green bar.
+  A partial seed (some files skipped, the rest done and shared) reads "Seeding 3 of 7 files"
+  after its upload speed; paused and queued rows add the swarm's counts from a scrape
+  ("Paused · 14 seeds · 52 peers", built with the scrape steps). Approved Dec 2026.
 - **Bottom bar** 56 px, shown while a torrent is selected: its name and percentage, then pill
   buttons Files, Peers, Trackers and Info (each with its count; each opens its own page), then
   round pause, open folder and remove.
@@ -101,7 +104,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   (DHT, Tracker, PEX, Local network, or Incoming with a small arrow), Has, Download, Upload,
   Got · Sent. Click a column name to sort. Peers moving data come first, idle ones under a
   quiet "Idle" label. The 2 px line under a row is how much that peer has: green for a seed,
-  grey otherwise. Idle speeds show "–".
+  grey otherwise. Idle speeds show "–". A web seed (approved Dec 2026, design round A) is a
+  row like any peer: a globe and "Web" in place of the flag, the server's host as the address
+  (HTTPS or HTTP after it), "Web seed" as the client, "Web seed list" as how it was found.
 - **Info page** replaces the main area like Files and Peers (round Back pill, "Info" over the
   torrent's name), content in a centred column of up to 880 px. Top: the percentage at 40 px
   light, "2.6 GB of 4.2 GB", and on the right the speeds and time left. Under it the pieces
@@ -135,7 +140,9 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   biggest files with Show all. About it: Name (locked for a single file, which keeps its own
   name), Comment, Piece size (Auto says what it picked and how many pieces). Trackers: one per
   row, checked as typed, a bad one red and blocking Create; a pasted list adds one per line;
-  Private, with a warning when it has no tracker. After creating: the .torrent goes next to
+  Private, with a warning when it has no tracker. Web seeds (approved Dec 2026): the same
+  list for http:// or https:// addresses of the same files, written as `url-list`; a bad one
+  blocks Create; Start over empties it. After creating: the .torrent goes next to
   what is shared unless another folder is picked (no save dialog), Start seeding right away.
   The glass bottom bar shows the summary, Start over and Create torrent; then the progress,
   time left and Stop (the form fades); then a green card with the magnet link and Copy, and
@@ -198,6 +205,14 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   the list that takes one address or a pasted list. A selected tracker fills the bottom bar:
   its host and status, then Announce (asks only that tracker), Copy address, Edit and a round
   remove (Announce now in the top bar asks every tracker). A torrent with no trackers shows an empty state with Add tracker, the other sources still under it.
+  Web seeds (approved Dec 2026, design round A) sit under their own quiet label, above Other
+  sources, with an "Add web seed" link on its right that opens the same inline field there.
+  Each row: a globe, the address (host in ink), status (Downloading or Connected, idle in
+  green, Connecting… blue, a failure red with a short reason such as "Not found (404)",
+  Paused or "Not needed, download done" grey), what it sent ("2.4 GB got") and its speed.
+  None: a quiet line says what a web seed is. A selected one fills the bottom bar with Copy
+  address, Edit and Remove web seed. A paused or queued torrent's Seeds and Leeches come from
+  a scrape, with "Paused · scraped 12 min ago" as the status (built with the scrape steps).
 - **Piece map page** opens from the Info page's Piece map card and replaces the main area like
   Peers (round Back pill, "Piece map" over the torrent's name). Summary line ("1,248 of 2,016
   pieces · 2 MB each · 36 arriving now · 85 rare · 1 file skipped") with the legend on the
@@ -216,16 +231,23 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   The "Magnet link or .torrent file" row (link field, Browse) shows only when opened from the
   Add button; a .torrent or magnet opened from the system or a browser is already known, so
   the window starts at Save to. With nothing picked yet, a drop zone takes .torrent files.
-  Save to: the favourite folders as a list in a hairline card, one 40 px row each: radio,
+  Save to: the favourite folders as a list in a hairline card, one 40 px row each: a chevron
+  when it has subfolders (approved Dec 2026), radio,
   folder icon, name, path, a thin free-space bar and "212 GB free", and a filled heart (the
   favourite mark, rose `#E11D48` / `#F43F5E`; click to remove). The last row, "Other folder…",
-  opens the picker and then shows an empty heart to add it to the favourites. Under them a disk bar (used, this torrent in accent,
+  opens the picker and then shows an empty heart to add it to the favourites. The chevron
+  opens a favourite's subfolders as 36 px rows indented under it, which open the same way and
+  can be picked; they aren't favourites (no free space, an empty heart on hover only). An
+  opened folder ends with "New folder in Maps": click, type a name, Enter makes and picks it.
+  Under them a disk bar (used, this torrent in accent,
   free) turns orange with "12.5 GB more than is free" when it doesn't fit (the button becomes
   Add anyway). Files: the Files page's 36 px tree (checkbox, file icon, size, and the same
   Priority dropdown: Max, High, Normal, Skip; Skip unticks the file, ticking it again makes it
   Normal) in a hairline card with Search files. A magnet without its file list yet shows
   "Asking 4 peers for the file list" with a quiet bar; Add works already. A torrent already
-  in the list shows a banner with Show in list and Add trackers instead. Glass bottom bar:
+  in the list shows a banner with Show in list, Add trackers and Add web seeds instead. Under
+  the disk bar, a quiet line names the torrent's web seeds when it has some ("3 trackers and
+  2 web seeds: mirror.example, …"). Glass bottom bar:
   Start right away, Cancel and Add torrent. Other dialogs follow its style.
 - **Settings** (approved Dec 2026) replaces the main area like Statistics; the sidebar stays.
   The glass top bar holds one pill with the pages (Speed & data, General, Remote, Import,

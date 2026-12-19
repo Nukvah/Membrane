@@ -60,6 +60,39 @@
   const isTracker = (t: string) => /^(udp|https?):\/\/.+/i.test(t);
   const badAt = $derived(trackers.findIndex((t) => !isTracker(t)));
   const priv = $derived(!!C("private"));
+  // Web seeds (BEP 19): one per line in CreateData.web-seeds, written as url-list.
+  const seeds = $derived(
+    String(C("web-seeds") ?? "")
+      .split("\n")
+      .map((t) => t.trim())
+      .filter(Boolean),
+  );
+  const isSeed = (t: string) => /^https?:\/\/.+/i.test(t);
+  const seedBadAt = $derived(seeds.findIndex((t) => !isSeed(t)));
+  let addingSeed = $state("");
+  function putSeeds(list: string[]) {
+    set("CreateData.web-seeds", list.join("\n"));
+  }
+  function addSeeds(text: string) {
+    const more = text
+      .split(/[\r\n]+/)
+      .map((t) => t.trim())
+      .filter((t) => t && !seeds.includes(t));
+    if (more.length) putSeeds([...seeds, ...more]);
+  }
+  function seedKey(e: KeyboardEvent) {
+    if (e.key === "Enter" && addingSeed.trim()) {
+      addSeeds(addingSeed);
+      addingSeed = "";
+    }
+  }
+  function seedPaste(e: ClipboardEvent) {
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (text.includes("\n")) {
+      e.preventDefault();
+      addSeeds(text);
+    }
+  }
   let adding = $state("");
   let addBox: HTMLInputElement | undefined = $state();
 
@@ -112,7 +145,9 @@
   const error = $derived(
     badAt >= 0
       ? `Fix tracker line ${badAt + 1} to create it`
-      : C("hint-is-error")
+      : seedBadAt >= 0
+        ? `Fix web seed line ${seedBadAt + 1} to create it`
+        : C("hint-is-error")
         ? String(C("hint") ?? "")
         : "",
   );
@@ -269,6 +304,36 @@
       </section>
 
       <section class="sec" class:off={!picked}>
+        <h3>
+          <span class="hi"><Icon name="download" size={16} /></span>Web seeds<span class="h">web servers with the same files</span>
+        </h3>
+        <div class="trk">
+          {#each seeds as t, i (t)}
+            <div class="ln" class:bad={i === seedBadAt}>
+              <span class="g"><Icon name={i === seedBadAt ? "alert" : "globe"} size={13} /></span>
+              <span class="u">{t}</span>
+              <button class="x" aria-label="Remove" onclick={() => putSeeds(seeds.filter((_, j) => j !== i))}><Icon name="close" size={13} /></button>
+            </div>
+          {/each}
+          <label class="add">
+            <Icon name="plus" size={15} />
+            <input
+              bind:value={addingSeed}
+              placeholder={seeds.length ? "Add another: http:// or https://" : "Add a web seed: http:// or https://"}
+              onkeydown={seedKey}
+              onpaste={seedPaste}
+            />
+            <kbd>Enter</kbd>
+          </label>
+        </div>
+        {#if seedBadAt >= 0}
+          <p class="tnote bad"><Icon name="alert" size={14} />Line {seedBadAt + 1} isn't a web address. It starts with http:// or https://.</p>
+        {:else}
+          <p class="tnote"><Icon name="info" size={14} />{folder ? "The folder that holds" : "The address of"} {String(C("source-title") ?? "what you share")}{folder ? " on the server" : ""}. Downloaders fetch from it when peers are slow or missing. Optional.</p>
+        {/if}
+      </section>
+
+      <section class="sec" class:off={!picked}>
         <h3><span class="hi"><Icon name="play" size={16} /></span>After creating</h3>
         <div class="row">
           <div class="t"><b>Save the .torrent to</b><small>Next to what you share, unless you pick another folder</small></div>
@@ -316,11 +381,11 @@
       {:else}
         <span class="msg">
           <Icon name="file" size={16} /><b>{torrentName}</b>
-          <span class="dim">{size(bytes)} · {num(pieces)} pieces · {priv && !trackers.length ? "private, no trackers" : `${trackers.length} ${trackers.length === 1 ? "tracker" : "trackers"}`}</span>
+          <span class="dim">{size(bytes)} · {num(pieces)} pieces · {priv && !trackers.length ? "private, no trackers" : `${trackers.length} ${trackers.length === 1 ? "tracker" : "trackers"}`}{seeds.length ? ` · ${seeds.length} ${seeds.length === 1 ? "web seed" : "web seeds"}` : ""}</span>
         </span>
       {/if}
       <button class="quietpill" onclick={() => call("CreateData.clear")}><Icon name="undo" size={15} />Start over</button>
-      <PillButton icon="file-plus" label="Create torrent" accent disabled={badAt >= 0} onclick={() => call("CreateData.create")} />
+      <PillButton icon="file-plus" label="Create torrent" accent disabled={badAt >= 0 || seedBadAt >= 0} onclick={() => call("CreateData.create")} />
     {/if}
   </footer>
 </section>

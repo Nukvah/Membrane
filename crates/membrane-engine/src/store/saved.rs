@@ -24,6 +24,9 @@ pub struct SavedTorrent {
     /// comes back from its info hash, like a magnet link.
     pub torrent_bytes: Bytes,
     pub trackers: Vec<String>,
+    /// Its web seeds as the user left them; `None` in lists saved before they could be
+    /// changed (the torrent's own are used).
+    pub web_seeds: Option<Vec<crate::webseed::WebSeed>>,
     pub output_folder: PathBuf,
     /// Files to download; `None` for all.
     pub only_files: Option<Vec<usize>>,
@@ -61,6 +64,16 @@ impl SavedTorrent {
                 t.sort();
                 t
             },
+            web_seeds: Some(
+                torrent
+                    .shared()
+                    .web_seeds
+                    .read()
+                    .iter()
+                    .filter(|w| !w.removed())
+                    .map(|w| w.seed.clone())
+                    .collect(),
+            ),
             output_folder: torrent.output_folder(),
             only_files: torrent.only_files(),
             paused: torrent.is_paused(),
@@ -73,7 +86,13 @@ impl SavedTorrent {
 
     /// How to add it back to the session.
     pub fn into_add_torrent(self) -> anyhow::Result<(AddTorrent<'static>, AddTorrentOptions)> {
+        // A .torrent file names its own trackers; the saved list has the user's changes.
+        // An empty saved list (older lists left them out) keeps the file's.
+        let mut trackers = None;
         let add_torrent = if !self.torrent_bytes.is_empty() {
+            if !self.trackers.is_empty() {
+                trackers = Some(self.trackers);
+            }
             AddTorrent::TorrentFileBytes(self.torrent_bytes)
         } else {
             let magnet = Magnet::from_id20(self.info_hash, self.trackers, self.only_files.clone())
@@ -95,6 +114,9 @@ impl SavedTorrent {
             membrane_high_priority: self.high_priority,
             membrane_max_priority: self.max_priority,
             membrane_renamed: self.renamed,
+            membrane_replace_trackers: trackers.is_some(),
+            trackers,
+            membrane_web_seeds: self.web_seeds,
             ..Default::default()
         };
         Ok((add_torrent, opts))
