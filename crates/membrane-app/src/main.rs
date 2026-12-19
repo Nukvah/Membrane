@@ -48,6 +48,7 @@ mod scale;
 mod settings;
 mod settings_view;
 mod space;
+mod speed_log;
 mod stats;
 mod tray;
 mod tree;
@@ -307,6 +308,8 @@ fn main() -> anyhow::Result<()> {
         sched_skip: false,
         space_open: false,
         space_at: None,
+        speed_log: Default::default(),
+        speed_big_open: false,
     };
     drop(engine);
     step("app state loaded");
@@ -1240,6 +1243,10 @@ struct App {
     space_open: bool,
     /// When the drives were last read for the sidebar's Free space warning.
     space_at: Option<Instant>,
+    /// The sidebar's totals each second for the last hour (the speed graph).
+    speed_log: speed_log::SpeedLog,
+    /// The big speed graph is open: it is sent every second.
+    speed_big_open: bool,
 }
 
 impl App {
@@ -1269,6 +1276,9 @@ impl App {
             self.probe_remotes();
         }
         self.publish_remote();
+        // The graph keeps going while the window is closed to the tray.
+        let (graph_down, graph_up) = self.shown_speeds();
+        self.speed_log.push(graph_down, graph_up);
         if self.hidden {
             // Nothing to draw into; everything is pushed again when the window comes back.
             for n in self.engine().take_notices() {
@@ -1303,6 +1313,10 @@ impl App {
                 paths::free_space(self.engine().download_dir()),
             ),
         };
+        ui.set_speed_graph(self.speed_log.small());
+        if self.speed_big_open {
+            self.push_speed_big(ui);
+        }
         ui.set_total_down(format::speed(shown_down));
         ui.set_total_up(format::speed(shown_up));
         ui.set_month_used(format::size(used));
@@ -1323,6 +1337,27 @@ impl App {
         if ui.get_view() == 3 {
             self.push_stats(ui);
         }
+    }
+
+    /// Download and upload of the computer shown: this one's, or the remote one's.
+    fn shown_speeds(&self) -> (f64, f64) {
+        match (&self.viewing, &self.remote_view) {
+            (Some(_), Some(r)) => (r.down, r.up),
+            (Some(_), None) => (0.0, 0.0),
+            _ => {
+                let rows = self.local().all();
+                (
+                    rows.iter().map(|r| r.down_speed).sum(),
+                    rows.iter().map(|r| r.up_speed).sum(),
+                )
+            }
+        }
+    }
+
+    fn push_speed_big(&self, ui: &AppWindow) {
+        let span = self.settings.settings.app.speed_graph_span;
+        let cols = ui.get_speed_big_cols().max(0) as usize;
+        ui.set_speed_big(self.speed_log.big(span, cols, self.list.all()));
     }
 
     fn push_stats(&mut self, ui: &AppWindow) {
@@ -3303,6 +3338,7 @@ impl App {
                 self.list.load_sorts(&self.settings.settings.app.list_sorts);
             }
             self.viewing = which;
+            self.speed_log.clear();
             self.remote_view = None;
             self.view_problem.clear();
             let target = self.viewed().map(|(_, t)| t);
@@ -4506,6 +4542,21 @@ fn wire_settings(ui: &AppWindow) {
             // The limits follow within a second, at the next tick.
             app.sched_skip = true;
             ui.global::<SettingsData>().set_sched_active(false);
+        })
+    });
+    ui.on_speed_big_opened(|open| {
+        with_app(move |app, ui| {
+            app.speed_big_open = open;
+            if open {
+                app.push_speed_big(ui);
+            }
+        })
+    });
+    ui.on_speed_big_span(|secs| {
+        with_app(move |app, ui| {
+            app.settings.settings.app.speed_graph_span = speed_log::span(secs.max(0) as u32);
+            app.settings.save();
+            app.push_speed_big(ui);
         })
     });
     ui.on_space_opened(|open| {

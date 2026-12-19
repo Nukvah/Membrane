@@ -319,6 +319,8 @@ pub struct AppOptions {
     pub speed_span: u32,
     /// Peers page: the swarm map dock folded down to its header strip.
     pub swarm_folded: bool,
+    /// How far back the sidebar's big speed graph goes, in seconds (60, 300, 900 or 3600).
+    pub speed_graph_span: u32,
     /// The list's sort for each sidebar view that doesn't use its default: "status-2" or
     /// "folder:D:\\Video" to "size" or "size:rev".
     pub list_sorts: std::collections::BTreeMap<String, String>,
@@ -336,6 +338,7 @@ impl Default for AppOptions {
             inspector_width: 400.0,
             speed_span: 60,
             swarm_folded: false,
+            speed_graph_span: 60,
             list_sorts: Default::default(),
         }
     }

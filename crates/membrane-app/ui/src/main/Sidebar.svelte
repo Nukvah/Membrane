@@ -137,7 +137,19 @@
 <svelte:window onpointerdown={outside} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
 
 {#if pop === "graph"}
-  <div data-pop><SpeedGraphPopover bottom={graphBottom} onstats={() => { pop = null; show(3); }} onlimits={() => (pop = "speed")} /></div>
+  <div data-pop>
+    <SpeedGraphPopover
+      bottom={graphBottom}
+      onopen={(id) => {
+        pop = null;
+        onopen(id);
+      }}
+      onstats={() => {
+        pop = null;
+        show(3);
+      }}
+      onlimits={() => (pop = "speed")}
+    /></div>
 {:else if pop === "speed"}
   <div data-pop><SpeedPopover onclose={() => (pop = null)} /></div>
 {:else if pop === "space"}

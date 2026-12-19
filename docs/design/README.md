@@ -36,6 +36,13 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   too. Roboto Mono only where mono is needed (the info hash, pairing codes).
 - **Sidebar** 208 px: status filters with counts, favourite save folders (hearts) as filters (hidden when
   none is starred), totals at the bottom and Settings.
+- **Speed graph** (approved Dec 2026, Cells look): above the sidebar totals, the last minute of all
+  torrents as a grid of 3 px cells like the piece map, download lit upward in blue, upload downward
+  in green, each on its own round scale (never under 100 KB/s). Clicking it opens a glass popover:
+  1 min / 5 min / 15 min / 1 hour (saved, `app.speed_graph_span`) in 4 px cells with the scale
+  tops, now / peak / average for each side, the three busiest torrents (click opens one), and
+  Speed limits and Statistics links. The app keeps one sample a second for the last hour,
+  also while the window is in the tray.
 - **Main window** (approved Dec 2026, clickable source in
   [`source/main-window/prototype.html`](source/main-window/prototype.html)): the sidebar, a
   top bar, the torrent list and a bottom bar. No inspector.

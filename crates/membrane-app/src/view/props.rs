@@ -294,6 +294,48 @@ pub struct FilterOption {
     pub flag: bool,
 }
 
+/// The sidebar's speed graph: all torrents, the last minute, a sample a second, oldest first.
+/// Each side is a share (0 to 1) of its own round top.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct SpeedGraph {
+    pub down: Vec<f32>,
+    pub up: Vec<f32>,
+}
+
+/// A torrent using the speed now, in the big speed graph.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct BusyRow {
+    pub id: i32,
+    pub name: SharedString,
+    /// The name its file-type icon goes by (its file's, for a one-file torrent).
+    pub file: SharedString,
+    pub folder: bool,
+    pub down: SharedString,
+    pub up: SharedString,
+}
+
+/// The big speed graph the sidebar's opens: one column per `speed-big-cols`, oldest first,
+/// each side a share of its top (`down-top`, `up-top`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct SpeedBig {
+    /// Seconds shown: 60, 300, 900 or 3600.
+    pub span: i32,
+    pub down: Vec<f32>,
+    pub up: Vec<f32>,
+    pub down_top: SharedString,
+    pub up_top: SharedString,
+    pub down_now: SharedString,
+    pub down_peak: SharedString,
+    pub down_avg: SharedString,
+    pub up_now: SharedString,
+    pub up_peak: SharedString,
+    pub up_avg: SharedString,
+    pub busiest: Vec<BusyRow>,
+}
+
 /// The list's filters: the chips, what the filter menu offers, and how many torrents the
 /// view has before them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -473,6 +515,10 @@ pub struct RootProps {
     pub space_note: Slot<SharedString>,
     pub space_drives: Slot<ModelRc<DriveRow>>,
     pub space_big: Slot<ModelRc<BigTorrent>>,
+    pub speed_graph: Slot<SpeedGraph>,
+    pub speed_big: Slot<SpeedBig>,
+    /// Columns the big speed graph draws; the window sets it.
+    pub speed_big_cols: Slot<i32>,
     pub month_used: Slot<SharedString>,
     pub month_cap: Slot<SharedString>,
     pub notice: Slot<SharedString>,
@@ -546,6 +592,9 @@ impl RootProps {
         self.inspector_width.collect("inspector-width", out);
         self.torrents.collect("torrents", out);
         self.side_statuses.collect("side-statuses", out);
+        self.speed_graph.collect("speed-graph", out);
+        self.speed_big.collect("speed-big", out);
+        self.speed_big_cols.collect("speed-big-cols", out);
         self.side_folders.collect("side-folders", out);
         self.list_filters.collect("list-filters", out);
         self.list_title.collect("list-title", out);
@@ -638,6 +687,9 @@ impl RootProps {
             "inspector-width" => self.inspector_width.apply(value),
             "torrents" => self.torrents.apply(value),
             "side-statuses" => self.side_statuses.apply(value),
+            "speed-graph" => self.speed_graph.apply(value),
+            "speed-big" => self.speed_big.apply(value),
+            "speed-big-cols" => self.speed_big_cols.apply(value),
             "side-folders" => self.side_folders.apply(value),
             "list-filters" => self.list_filters.apply(value),
             "list-title" => self.list_title.apply(value),
@@ -2048,6 +2100,39 @@ impl View {
     }
     pub fn get_side_statuses(&self) -> ModelRc<SideItem> {
         self.props().root.side_statuses.get()
+    }
+    pub fn set_speed_graph(&self, v: SpeedGraph) {
+        self.props().root.speed_graph.set(v)
+    }
+    pub fn set_speed_big(&self, v: SpeedBig) {
+        self.props().root.speed_big.set(v)
+    }
+    pub fn get_speed_big_cols(&self) -> i32 {
+        self.props().root.speed_big_cols.get()
+    }
+    /// The big speed graph opened (true) or closed.
+    pub fn on_speed_big_opened(&self, f: impl Fn(bool) + 'static) {
+        self.props()
+            .callbacks
+            .register("speed-big-opened", move |v| {
+                let (a0,): (bool,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    /// The big speed graph's span picked, in seconds.
+    pub fn on_speed_big_span(&self, f: impl Fn(i32) + 'static) {
+        self.props().callbacks.register("speed-big-span", move |v| {
+            let (a0,): (i32,) = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            {
+                f(a0);
+                serde_json::to_value(())
+            }
+            .map_err(|e| e.to_string())
+        });
     }
     pub fn set_list_filters(&self, v: ListFilters) {
         self.props().root.list_filters.set(v)

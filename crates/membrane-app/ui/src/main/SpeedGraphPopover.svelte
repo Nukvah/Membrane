@@ -1,128 +1,111 @@
-<!-- DESIGN MOCK: the big speed graph, opened from the sidebar's small one. All torrents:
-     1 min / 5 min / 15 min / 1 hour, now, peak and average, and who is using the speed now. -->
+<!-- The big speed graph, opened from the sidebar's small one. All torrents: 1 min, 5 min,
+     15 min or 1 hour of cells (download up, upload down, each on its own scale), now, peak and
+     average, and the torrents using the speed now (click opens one). -->
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { view, call, set } from "../view.svelte";
   import { Icon, FileIcon } from "../lib/controls";
-  import { look, fakeHistory, nice, linePath, areaPath, buckets, speed } from "./speedgraph";
+  import { cellColumns } from "./speedCells";
 
-  let { bottom, onstats, onlimits }: { bottom: number; onstats: () => void; onlimits: () => void } = $props();
+  let { bottom, onopen, onstats, onlimits }: {
+    bottom: number;
+    onopen: (id: number) => void;
+    onstats: () => void;
+    onlimits: () => void;
+  } = $props();
+
+  type Busy = { id: number; name: string; file: string; folder: boolean; down: string; up: string };
+  type Big = {
+    span: number; down: number[]; up: number[]; "down-top": string; "up-top": string;
+    "down-now": string; "down-peak": string; "down-avg": string;
+    "up-now": string; "up-peak": string; "up-avg": string; busiest: Busy[];
+  };
 
   const spans = [
-    { n: 60, label: "1 min" },
-    { n: 300, label: "5 min" },
-    { n: 900, label: "15 min" },
-    { n: 3600, label: "1 hour" },
+    { secs: 60, label: "1 min" },
+    { secs: 300, label: "5 min" },
+    { secs: 900, label: "15 min" },
+    { secs: 3600, label: "1 hour" },
   ];
-  let span = $state(0);
-  const lk = look();
 
-  const FW = 456, W = 400, H = 150;
-  const hist = $derived(fakeHistory(spans[span].n > 300 ? 300 : spans[span].n, 7 + span));
-  const max = $derived(nice(Math.max(...hist.down, ...hist.up) * 1.05));
-  const upMax = $derived(nice(Math.max(...hist.up) * 1.05));
-  const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+  // Cells: 4 px with 1 px between, a column per 1/80 of the span.
+  const C = 4, G = 1, COLS = 80, UP_ROWS = 20, DOWN_ROWS = 8, GAP = 4;
+  const W = COLS * (C + G) - G;
+  const H = (UP_ROWS + DOWN_ROWS) * (C + G) + GAP;
+
+  onMount(() => {
+    set("speed-big-cols", COLS);
+    call("speed-big-opened", true);
+    return () => call("speed-big-opened", false);
+  });
+
+  const big = $derived((view["speed-big"] ?? {}) as Partial<Big>);
+  const span = $derived(big.span || 60);
+  const down = $derived(cellColumns(big.down ?? [], COLS, UP_ROWS));
+  const up = $derived(cellColumns(big.up ?? [], COLS, DOWN_ROWS));
+  const busiest = $derived(big.busiest ?? []);
   const stats = $derived([
-    { c: "d", icon: "arrow-down-long", label: "Download", now: hist.down.at(-1)!, peak: Math.max(...hist.down), avg: avg(hist.down) },
-    { c: "u", icon: "arrow-up-long", label: "Upload", now: hist.up.at(-1)!, peak: Math.max(...hist.up), avg: avg(hist.up) },
+    { c: "d", icon: "arrow-down-long" as const, label: "Download", now: big["down-now"], peak: big["down-peak"], avg: big["down-avg"] },
+    { c: "u", icon: "arrow-up-long" as const, label: "Upload", now: big["up-now"], peak: big["up-peak"], avg: big["up-avg"] },
   ]);
-
-  // Blocks: sixteen steps per column; cells: the piece-map grid.
-  const BW = 6, BG = 2;
-  const bcols = Math.floor((W + BG) / (BW + BG));
-  const C = 6, CG = 2, UPR = 14, DNR = 5;
-  const ccols = Math.floor((W + CG) / (C + CG));
-
-  const busiest = [
-    { name: "Starfall Atlas (Complete Edition)", folder: true, down: "5.1 MB/s", up: "" },
-    { name: "Lantern Linux 26.10 amd64.iso", folder: false, down: "1.7 MB/s", up: "240 KB/s" },
-    { name: "Moonforge Soundtrack FLAC", folder: true, down: "", up: "1.1 MB/s" },
-  ];
 </script>
 
 <div class="pop" style:bottom="{bottom}px" role="dialog" aria-label="Speed of all torrents">
   <div class="ph">
     <Icon name="chart" size={16} />Speed<small>all torrents</small>
     <span class="spans" role="radiogroup" aria-label="How far back">
-      {#each spans as s, i (s.n)}
-        <button role="radio" aria-checked={i === span} class:on={i === span} onclick={() => (span = i)}>{s.label}</button>
+      {#each spans as s (s.secs)}
+        <button role="radio" aria-checked={s.secs === span} class:on={s.secs === span}
+          onclick={() => call("speed-big-span", s.secs)}>{s.label}</button>
       {/each}
     </span>
   </div>
 
   <div class="chart">
-    {#if lk === "line"}
-      <svg width={FW} height={H} aria-hidden="true">
-        {#each [0, 0.5, 1] as g (g)}
-          <path class="grid" d="M0,{(H - g * (H - 1) - 0.5).toFixed(1)}H{W}" />
-          <text x={FW} y={H - g * (H - 1) + 3} text-anchor="end">{g ? speed(max * g) : "0"}</text>
+    <svg width={W} height={H} aria-hidden="true">
+      {#each down as n, i (i)}
+        {#each { length: UP_ROWS } as _, r (r)}
+          <rect class={r < n ? "d" : "off"} x={i * (C + G)} y={(UP_ROWS - 1 - r) * (C + G)} width={C} height={C} rx="0.8" />
         {/each}
-        <path class="base" d="M0,{H - 0.5}H{W}" />
-        <path class="area" d={areaPath(hist.down, W, H, max)} />
-        <path class="dl" d={linePath(hist.down, W, H, max)} />
-        <path class="ul" d={linePath(hist.up, W, H, max)} />
-      </svg>
-    {:else if lk === "blocks"}
-      {@const bd = buckets(hist.down, bcols)}
-      {@const bu = buckets(hist.up, bcols)}
-      <svg width={FW} height={H} aria-hidden="true">
-        {#each [0.5, 1] as g (g)}
-          <text x={FW} y={104 - g * 104 + 4} text-anchor="end">{speed(max * g)}</text>
+      {/each}
+      {#each up as n, i (i)}
+        {#each { length: DOWN_ROWS } as _, r (r)}
+          <rect class={r < n ? "u" : "off"} x={i * (C + G)} y={UP_ROWS * (C + G) + GAP + r * (C + G)} width={C} height={C} rx="0.8" />
         {/each}
-        <text x={FW} y={H - 34} text-anchor="end">{speed(upMax)}</text>
-        {#each bd as b, i (i)}
-          {@const l = Math.max(1, Math.round((b / max) * 26))}
-          <rect class="d" x={i * (BW + BG)} y={104 - l * 4} width={BW} height={l * 4 - 1} rx="0.8" />
-        {/each}
-        {#each bu as b, i (i)}
-          {@const l = Math.max(1, Math.round((b / upMax) * 10))}
-          <rect class="u" x={i * (BW + BG)} y={H - l * 4 + 1} width={BW} height={l * 4 - 1} rx="0.8" />
-        {/each}
-      </svg>
-    {:else}
-      {@const cd = buckets(hist.down, ccols)}
-      {@const cu = buckets(hist.up, ccols)}
-      <svg width={FW} height={(UPR + DNR) * (C + CG) + 4} aria-hidden="true">
-        <text x={FW} y="8" text-anchor="end">{speed(max)}</text>
-        <text x={FW} y={UPR * (C + CG) + 12} text-anchor="end">{speed(upMax)}</text>
-        {#each cd as b, i (i)}
-          {@const n = Math.round((b / max) * UPR)}
-          {#each Array(UPR) as _, r (r)}
-            <rect class={r < n ? "on d" : "off"} x={i * (C + CG)} y={(UPR - 1 - r) * (C + CG)} width={C} height={C} rx="1.2" />
-          {/each}
-        {/each}
-        {#each cu as b, i (i)}
-          {@const n = Math.round((b / upMax) * DNR)}
-          {#each Array(DNR) as _, r (r)}
-            <rect class={r < n ? "on u" : "off"} x={i * (C + CG)} y={UPR * (C + CG) + 4 + r * (C + CG)} width={C} height={C} rx="1.2" />
-          {/each}
-        {/each}
-      </svg>
-    {/if}
+      {/each}
+    </svg>
+    <span class="scale">
+      <span class="d">{big["down-top"] ?? ""}</span>
+      <span class="u" style:top="{UP_ROWS * (C + G) + GAP - 2}px">{big["up-top"] ?? ""}</span>
+    </span>
   </div>
 
   <div class="stats">
     {#each stats as s (s.c)}
       <div class="st">
-        <span class="lead {s.c}"><Icon name={s.icon as "arrow-down-long"} size={15} /></span>
+        <span class="lead {s.c}"><Icon name={s.icon} size={15} /></span>
         <div>
-          <b class={s.c}>{speed(s.now)}</b>
+          <b class={s.c}>{s.now ?? ""}</b>
           <small>{s.label}</small>
         </div>
         <dl>
-          <dt>Peak</dt><dd>{speed(s.peak)}</dd>
-          <dt>Average</dt><dd>{speed(s.avg)}</dd>
+          <dt>Peak</dt><dd>{s.peak ?? ""}</dd>
+          <dt>Average</dt><dd>{s.avg ?? ""}</dd>
         </dl>
       </div>
     {/each}
   </div>
 
   <h6>Busiest now</h6>
-  {#each busiest as t (t.name)}
-    <div class="row">
-      <FileIcon name={t.name} folder={t.folder} size={16} />
+  {#each busiest as t (t.id)}
+    <button class="row" onclick={() => onopen(t.id)}>
+      <FileIcon name={t.file} folder={t.folder} size={16} />
       <span class="nm">{t.name}</span>
       {#if t.down}<span class="d">↓ {t.down}</span>{/if}
       {#if t.up}<span class="u">↑ {t.up}</span>{/if}
-    </div>
+    </button>
+  {:else}
+    <p class="none">Nothing is moving right now.</p>
   {/each}
 
   <div class="pf">
@@ -160,18 +143,13 @@
   }
   .spans button:hover { color: var(--ink); }
   .spans button.on { background: var(--field); color: var(--ink); font-weight: 500; }
-  .chart { margin: 16px 0 14px; }
-  svg { display: block; overflow: visible; }
-  text { fill: var(--ink-faint); font: 400 10.5px var(--font); }
-  .grid { stroke: var(--line); stroke-dasharray: 2 3; }
-  .base { stroke: var(--line); }
-  .area { fill: var(--bar-down); opacity: 0.12; }
-  .dl, .ul { fill: none; stroke-linejoin: round; stroke-linecap: round; }
-  .dl { stroke: var(--bar-down); stroke-width: 1.8; }
-  .ul { stroke: var(--up); stroke-width: 1.5; }
-  rect.d, rect.on.d { fill: var(--bar-down); }
-  rect.u, rect.on.u { fill: var(--up); }
-  rect.off { fill: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .chart { position: relative; display: flex; margin: 16px 0 14px; }
+  svg { display: block; flex: none; }
+  .scale { position: relative; flex: 1; color: var(--ink-faint); font-size: 10.5px; }
+  .scale span { position: absolute; top: -2px; right: 0; color: var(--ink-faint); }
+  .off { fill: color-mix(in srgb, var(--ink) 9%, transparent); }
+  rect.d { fill: var(--bar-down); }
+  rect.u { fill: var(--up); }
   .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; padding: 12px 0; border-top: 1px solid var(--line-soft); }
   .st { display: flex; align-items: center; gap: 10px; }
   .st > div { flex: 1; }
@@ -179,14 +157,29 @@
   .st small { color: var(--ink-faint); font-size: 12px; }
   .st dl { display: grid; grid-template-columns: auto auto; column-gap: 8px; row-gap: 1px; margin: 0; font-size: 11.5px; }
   .st dt { color: var(--ink-faint); }
-  .st dd { margin: 0; text-align: right; }
+  .st dd { margin: 0; text-align: right; white-space: nowrap; }
   .lead { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--field); }
   .d { color: var(--bar-down); }
   .u { color: var(--up); }
   h6 { margin: 2px 0 4px; padding-top: 10px; border-top: 1px solid var(--line-soft); color: var(--ink-faint); font: 400 12px var(--font); }
-  .row { display: flex; align-items: center; gap: 9px; padding: 5px 0; font-size: 12.5px; }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: calc(100% + 12px);
+    margin: 0 -6px;
+    padding: 5px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--ink);
+    font: 400 12.5px var(--font);
+    text-align: left;
+  }
+  .row:hover { background: var(--side-hover); }
   .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .d, .row .u { flex: none; font-size: 12px; }
+  .none { margin: 4px 0 6px; color: var(--ink-faint); font-size: 12.5px; }
   .pf { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
   .grow { flex: 1; }
   .lnk { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 400; }
