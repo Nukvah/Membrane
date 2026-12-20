@@ -71,7 +71,7 @@ impl SettingsView {
                 .map_or(version, |(major_minor, _)| major_minor)
         );
         let lines = [
-            (engine.as_str(), "Apache-2.0", "The torrent engine"),
+            (engine.as_str(), "MIT or Apache-2.0", "The torrent engine"),
             ("Tauri 2", "MIT or Apache-2.0", "The window"),
             ("Svelte 5", "MIT", "The window's interface"),
             ("Funnel Sans", "SIL OFL 1.1", "The font"),

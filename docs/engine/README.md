@@ -108,16 +108,19 @@ us), so a peer with a deep request queue can't take the whole upload.
 The rest of the engine (the detail view, bitfields, stats) reads a published copy of the
 piece map (atomics, no lock).
 
-## librqbit
+## Where it came from
 
-Parts of the engine were once derived from librqbit 9.1 (Apache-2.0); all are rewritten now.
+The engine began as a fork of librqbit 9.1 (Apache-2.0). Every part has since been rewritten,
+so it is all Membrane's own code, under Membrane's licence, with no librqbit crates.
 
-- **No librqbit crates.** The DHT (`dht/`: read-only per BEP 43, IPv4 and IPv6,
-  BEP 42 ids preferred) and uTP (`net/utp/`: BEP 29 with LEDBAT, on the one UDP port it
-  shares with the DHT) are Membrane's own. The bench (`tools/swarmbench`) still uses
-  `librqbit-utp` for its made-up peers, as another client's uTP to talk to.
-- **No files derived from librqbit** are left in the engine. Its notice,
-  `crates/membrane-engine/LICENSE-librqbit`, is still in the crate.
+- The DHT (`dht/`: read-only per BEP 43, IPv4 and IPv6, BEP 42 ids preferred) and uTP
+  (`net/utp/`: BEP 29 with LEDBAT, on the one UDP port it shares with the DHT) are Membrane's
+  own too.
+- Files an older Membrane saved still read: the torrent list (`store/migrate.rs` takes
+  librqbit's `session.json`) and the DHT's nodes (`dht/store.rs` takes librqbit-dht's
+  `dht.json`).
+- The bench (`tools/swarmbench`) uses `librqbit-utp` for its made-up peers, as another
+  client's uTP to talk to. It is not part of the app.
 
 ## How it is measured
 
