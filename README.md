@@ -13,8 +13,6 @@
 Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
 option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` with cargo-about.
 
-- librqbit is Apache-2.0. Engine files derived from it say so in their first lines (notice in
-  `crates/membrane-engine/LICENSE-librqbit`).
 - Tauri and Svelte are MIT (Tauri also Apache-2.0).
 - The Funnel Sans and Roboto Mono fonts are under the SIL Open Font License, see
   [crates/membrane-app/ui/public/fonts](crates/membrane-app/ui/public/fonts/README.md).
