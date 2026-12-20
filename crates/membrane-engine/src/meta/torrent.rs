@@ -1,4 +1,10 @@
-//! .torrent files (BEP 3, v1): the info dict, and what comes with it.
+//! .torrent files: the info dict and what comes with it, for v1 (BEP 3), v2 (BEP 52) and
+//! hybrid torrents (both in one info dict).
+//!
+//! A v2 torrent's files each start at a piece boundary. A v2-only torrent is laid out as if
+//! a padding file (BEP 47) filled the rest of each file's last piece, the last file's too, as
+//! libtorrent does and hybrid torrents spell out, so the rest of the engine sees one run of
+//! whole pieces either way.
 //!
 //! A [`TorrentInfo`] keeps the raw info dict and points into it: names and paths are
 //! decoded only when asked for, so a torrent with 60,000 files costs a few bytes per file.
@@ -8,7 +14,7 @@ use std::{borrow::Cow, collections::HashSet, ops::Range, path::PathBuf};
 use bytes::Bytes;
 use encoding_rs::Encoding;
 
-use super::{Id20, Lengths, MetaError, sha1::sha1};
+use super::{CHUNK_SIZE, Id20, Id32, Lengths, MetaError, merkle, sha1::sha1, sha256::sha256};
 use crate::bencode::{self, Value};
 
 /// BEP 47 file attributes.
@@ -42,14 +48,30 @@ struct FileEntry {
     /// Indexes into `TorrentInfo::parts`; empty for a single-file torrent (the name is used).
     parts: Range<u32>,
     attrs: FileDetailsAttrs,
+    /// Where its v2 `pieces root` (32 bytes) starts in `raw`; 0 for none (v1, empty files,
+    /// padding).
+    root: u32,
+}
+
+/// A file in a v2 `file tree`.
+struct TreeFile {
+    len: u64,
+    /// Indexes into the tree's own path list.
+    parts: Range<u32>,
+    attrs: FileDetailsAttrs,
+    root: u32,
 }
 
 /// A checked info dict: at least one file, every file named, no `..`, no duplicate paths.
+/// For a hybrid, the v1 and v2 parts name the same files in the same order.
 #[derive(Debug, Clone)]
 pub struct TorrentInfo {
     raw: Bytes,
     name: Option<Range<u32>>,
-    pieces: Range<u32>,
+    /// The v1 SHA-1 piece hashes; `None` for a v2-only torrent.
+    pieces: Option<Range<u32>>,
+    /// Has a v2 `file tree` (`meta version` 2).
+    v2: bool,
     private: bool,
     multi_file: bool,
     files: Vec<FileEntry>,
@@ -66,8 +88,12 @@ pub struct TorrentInfo {
 /// A parsed .torrent file.
 #[derive(Debug, Clone)]
 pub struct TorrentFile {
+    /// The v1 info hash, or the truncated v2 one for a v2-only torrent: the id the wire,
+    /// trackers and the DHT use.
     pub info_hash: Id20,
     pub info: TorrentInfo,
+    /// v2 `piece layers`, checked against each file's `pieces root`.
+    pub piece_layers: PieceLayers,
     /// "announce-list" flattened in order, or "announce" when that list is empty.
     pub trackers: Vec<Bytes>,
     /// Web seeds: "url-list" (BEP 19, a string or a list) and "httpseeds" (BEP 17).
@@ -131,8 +157,10 @@ pub fn torrent_from_bytes(bytes: &Bytes) -> Result<TorrentFile, MetaError> {
             _ => Vec::new(),
         }
     };
+    let piece_layers = PieceLayers::read(bytes, top.get("piece layers"), &info)?;
     Ok(TorrentFile {
         info_hash: info.info_hash(),
+        piece_layers,
         info,
         trackers,
         url_list: strings("url-list"),
@@ -153,12 +181,13 @@ impl TorrentInfo {
         // The file list is read one entry at a time, never as a whole tree: a torrent with
         // 60,000 files would otherwise build 60,000 dicts just to read them once.
         let mut raw_files = None;
+        let mut raw_tree = None;
         let mut rest = Vec::new();
         let len = bencode::for_each_entry::<MetaError>(&raw, |k, v| {
             if k == b"files" {
-                if raw_files.is_none() {
-                    raw_files = Some(v);
-                }
+                raw_files.get_or_insert(v);
+            } else if k == b"file tree" {
+                raw_tree.get_or_insert(v);
             } else {
                 rest.push((k, bencode::decode(v)?));
             }
@@ -171,60 +200,99 @@ impl TorrentInfo {
         let piece_length = v
             .int_of::<u32>("piece length")
             .ok_or(MetaError::Missing("piece length"))?;
-        let pieces = v.bytes_of("pieces").ok_or(MetaError::Missing("pieces"))?;
+        let v2 = match v.get("meta version").map(|m| m.int()) {
+            None | Some(Some(1)) => false,
+            Some(Some(2)) => true,
+            Some(Some(n)) => return Err(MetaError::UnknownVersion(n)),
+            Some(None) => return Err(MetaError::BadField("meta version")),
+        };
+        let pieces = v.bytes_of("pieces");
+        if !v2 && pieces.is_none() {
+            return Err(MetaError::Missing("pieces"));
+        }
+        if v2 && (piece_length < CHUNK_SIZE || !piece_length.is_power_of_two()) {
+            return Err(MetaError::BadPieceLength(piece_length));
+        }
         let name = v.bytes_of("name");
         let private = v.get("private").and_then(Value::int) == Some(1);
 
         let mut files = Vec::new();
         let mut parts = Vec::new();
-        let attrs = |d: &Value| FileDetailsAttrs::parse(d.bytes_of("attr").unwrap_or_default());
-        let multi_file = match (v.get("length"), raw_files) {
-            (Some(len), None) => {
-                let len = len
-                    .int()
-                    .and_then(|n| u64::try_from(n).ok())
-                    .ok_or(MetaError::BadField("length"))?;
-                files.push(FileEntry {
-                    len,
-                    parts: 0..0,
-                    attrs: attrs(&v),
-                });
-                false
+        let mut multi_file = false;
+        if pieces.is_some() {
+            multi_file = Self::read_v1_files(&raw, &v, raw_files, &mut files, &mut parts)?;
+        }
+        if v2 {
+            let raw_tree = raw_tree.ok_or(MetaError::Missing("file tree"))?;
+            let mut tree = Vec::new();
+            let mut tree_parts = Vec::new();
+            walk_tree(
+                &raw,
+                raw_tree,
+                &mut Vec::new(),
+                &mut tree,
+                &mut tree_parts,
+                0,
+            )?;
+            if tree.is_empty() {
+                return Err(MetaError::NoFiles);
             }
-            (None, Some(list)) => {
-                if list.first() != Some(&b'l') {
-                    return Err(MetaError::BadField("files"));
-                }
-                bencode::for_each_item::<MetaError>(list, |item| {
-                    let f = &bencode::decode(item)?;
-                    let len = f
-                        .int_of::<u64>("length")
-                        .ok_or(MetaError::BadField("files.length"))?;
-                    let path = f
-                        .get("path")
-                        .and_then(Value::list)
-                        .ok_or(MetaError::BadField("files.path"))?;
-                    let start = parts.len() as u32;
-                    for p in path {
-                        parts.push(span(
-                            &raw,
-                            p.bytes().ok_or(MetaError::BadField("files.path"))?,
-                        ));
+            if pieces.is_some() {
+                let v1_name = name.map(|n| span(&raw, n));
+                let text = |r: &Range<u32>| &raw[r.start as usize..r.end as usize];
+                let mut tree_iter = tree.iter();
+                let mut offset = 0u64;
+                for f in files.iter_mut() {
+                    if f.attrs.padding {
+                        offset += f.len;
+                        continue;
                     }
-                    files.push(FileEntry {
-                        len,
-                        parts: start..parts.len() as u32,
-                        attrs: attrs(f),
-                    });
-                    Ok(())
-                })?;
-                if files.is_empty() {
-                    return Err(MetaError::NoFiles);
+                    let t = tree_iter.next().ok_or(MetaError::HybridMismatch)?;
+                    let v1_path = match (&v1_name, multi_file) {
+                        (_, true) => &parts[f.parts.start as usize..f.parts.end as usize],
+                        (Some(n), false) => std::slice::from_ref(n),
+                        (None, false) => return Err(MetaError::HybridMismatch),
+                    };
+                    let tree_path = &tree_parts[t.parts.start as usize..t.parts.end as usize];
+                    if t.len != f.len
+                        || !v1_path.iter().map(text).eq(tree_path.iter().map(text))
+                        || (f.len > 0 && !offset.is_multiple_of(piece_length as u64))
+                    {
+                        return Err(MetaError::HybridMismatch);
+                    }
+                    offset += f.len;
+                    f.root = t.root;
                 }
-                true
+                if tree_iter.next().is_some() {
+                    return Err(MetaError::HybridMismatch);
+                }
+            } else {
+                multi_file = !(tree.len() == 1 && tree[0].parts.len() == 1);
+                // Padding after the last file too, as libtorrent lays it out: its peers ask
+                // for whole blocks of the last piece, padding included.
+                for t in tree {
+                    let rem = t.len % piece_length as u64;
+                    files.push(FileEntry {
+                        len: t.len,
+                        parts: t.parts,
+                        attrs: t.attrs,
+                        root: t.root,
+                    });
+                    if rem != 0 {
+                        files.push(FileEntry {
+                            len: piece_length as u64 - rem,
+                            parts: 0..0,
+                            attrs: FileDetailsAttrs {
+                                padding: true,
+                                ..Default::default()
+                            },
+                            root: 0,
+                        });
+                    }
+                }
+                parts = tree_parts;
             }
-            _ => return Err(MetaError::BothSingleAndMulti),
-        };
+        }
         // Exact sizes: with a big file list, the room a growing list leaves spare is megabytes.
         files.shrink_to_fit();
         parts.shrink_to_fit();
@@ -234,7 +302,10 @@ impl TorrentInfo {
             .ok_or(MetaError::TooManyPieces)?;
         let lengths = Lengths::new(total, piece_length)?;
         // Extra hashes are ignored, like libtorrent does; too few can't work.
-        if !pieces.len().is_multiple_of(20) || pieces.len() < lengths.total_pieces() as usize * 20 {
+        if let Some(pieces) = pieces
+            && (!pieces.len().is_multiple_of(20)
+                || pieces.len() < lengths.total_pieces() as usize * 20)
+        {
             return Err(MetaError::BadField("pieces"));
         }
 
@@ -268,7 +339,8 @@ impl TorrentInfo {
 
         let info = Self {
             name: name.map(|n| span(&raw, n)),
-            pieces: span(&raw, pieces),
+            pieces: pieces.map(|p| span(&raw, p)),
+            v2,
             raw,
             private,
             multi_file,
@@ -281,6 +353,66 @@ impl TorrentInfo {
         };
         info.check_paths()?;
         Ok(info)
+    }
+
+    /// The v1 file list ("length" or "files") into `files` and `parts`; true for a folder.
+    fn read_v1_files(
+        raw: &Bytes,
+        v: &Value,
+        raw_files: Option<&[u8]>,
+        files: &mut Vec<FileEntry>,
+        parts: &mut Vec<Range<u32>>,
+    ) -> Result<bool, MetaError> {
+        let attrs = |d: &Value| FileDetailsAttrs::parse(d.bytes_of("attr").unwrap_or_default());
+        Ok(match (v.get("length"), raw_files) {
+            (Some(len), None) => {
+                let len = len
+                    .int()
+                    .and_then(|n| u64::try_from(n).ok())
+                    .ok_or(MetaError::BadField("length"))?;
+                files.push(FileEntry {
+                    len,
+                    parts: 0..0,
+                    attrs: attrs(v),
+                    root: 0,
+                });
+                false
+            }
+            (None, Some(list)) => {
+                if list.first() != Some(&b'l') {
+                    return Err(MetaError::BadField("files"));
+                }
+                bencode::for_each_item::<MetaError>(list, |item| {
+                    let f = &bencode::decode(item)?;
+                    let len = f
+                        .int_of::<u64>("length")
+                        .ok_or(MetaError::BadField("files.length"))?;
+                    let path = f
+                        .get("path")
+                        .and_then(Value::list)
+                        .ok_or(MetaError::BadField("files.path"))?;
+                    let start = parts.len() as u32;
+                    for p in path {
+                        parts.push(span(
+                            raw,
+                            p.bytes().ok_or(MetaError::BadField("files.path"))?,
+                        ));
+                    }
+                    files.push(FileEntry {
+                        len,
+                        parts: start..parts.len() as u32,
+                        attrs: attrs(f),
+                        root: 0,
+                    });
+                    Ok(())
+                })?;
+                if files.is_empty() {
+                    return Err(MetaError::NoFiles);
+                }
+                true
+            }
+            _ => return Err(MetaError::BothSingleAndMulti),
+        })
     }
 
     fn check_paths(&self) -> Result<(), MetaError> {
@@ -323,8 +455,28 @@ impl TorrentInfo {
         &self.raw
     }
 
+    /// The v1 info hash (SHA-1 of the info dict), or the truncated v2 one for a v2-only
+    /// torrent.
     pub fn info_hash(&self) -> Id20 {
-        Id20(sha1(&self.raw))
+        match self.pieces {
+            Some(_) => Id20(sha1(&self.raw)),
+            None => Id32(sha256(&self.raw)).truncate(),
+        }
+    }
+
+    /// The v2 info hash (SHA-256 of the info dict), for v2 and hybrid torrents.
+    pub fn info_hash_v2(&self) -> Option<Id32> {
+        self.v2.then(|| Id32(sha256(&self.raw)))
+    }
+
+    /// Has v1 SHA-1 piece hashes (v1 and hybrid torrents).
+    pub fn is_v1(&self) -> bool {
+        self.pieces.is_some()
+    }
+
+    /// Has a v2 file tree (v2 and hybrid torrents).
+    pub fn is_v2(&self) -> bool {
+        self.v2
     }
 
     /// The name as written (not decoded), for web seed URLs.
@@ -369,9 +521,9 @@ impl TorrentInfo {
         self.collections.iter().map(|r| self.bytes(r))
     }
 
-    /// The SHA-1 piece `piece` must have.
+    /// The SHA-1 piece `piece` must have; `None` for a v2-only torrent.
     pub fn get_hash(&self, piece: u32) -> Option<&[u8]> {
-        let start = self.pieces.start as usize + piece as usize * 20;
+        let start = self.pieces.as_ref()?.start as usize + piece as usize * 20;
         (piece < self.lengths.total_pieces()).then(|| &self.raw[start..start + 20])
     }
 
@@ -408,14 +560,135 @@ impl TorrentInfo {
     }
 }
 
+/// Reads a v2 `file tree` (or a folder in it) into `out`, depth first in the order written.
+/// A file is a key whose value holds only the empty key; anything else with a dict is a
+/// folder.
+fn walk_tree(
+    raw: &[u8],
+    dict: &[u8],
+    path: &mut Vec<Range<u32>>,
+    out: &mut Vec<TreeFile>,
+    parts: &mut Vec<Range<u32>>,
+    depth: u32,
+) -> Result<(), MetaError> {
+    const BAD: MetaError = MetaError::BadField("file tree");
+    if depth > 64 || dict.first() != Some(&b'd') {
+        return Err(BAD);
+    }
+    bencode::for_each_entry::<MetaError>(dict, |k, v| {
+        if k.is_empty() || v.first() != Some(&b'd') {
+            return Err(BAD);
+        }
+        let (mut leaf, mut other) = (None, false);
+        bencode::for_each_entry::<MetaError>(v, |k, v| {
+            if k.is_empty() {
+                leaf.get_or_insert(v);
+            } else {
+                other = true;
+            }
+            Ok(())
+        })?;
+        path.push(span(raw, k));
+        match (leaf, other) {
+            (Some(leaf), false) => {
+                let f = bencode::decode(leaf)?;
+                let len = f
+                    .int_of::<u64>("length")
+                    .ok_or(MetaError::BadField("file tree length"))?;
+                let root = match f.bytes_of("pieces root") {
+                    _ if len == 0 => 0,
+                    Some(r) if r.len() == 32 => span(raw, r).start,
+                    _ => return Err(MetaError::BadField("pieces root")),
+                };
+                let start = parts.len() as u32;
+                parts.extend(path.iter().cloned());
+                out.push(TreeFile {
+                    len,
+                    parts: start..parts.len() as u32,
+                    attrs: FileDetailsAttrs::parse(f.bytes_of("attr").unwrap_or_default()),
+                    root,
+                });
+            }
+            (None, _) => walk_tree(raw, v, path, out, parts, depth + 1)?,
+            (Some(_), true) => return Err(BAD),
+        }
+        path.pop();
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// A v2 torrent's `piece layers`: for each file bigger than a piece, the SHA-256 of each of
+/// its pieces, keyed by the file's `pieces root`. A file that fits in one piece has none (its
+/// root is its piece's hash).
+#[derive(Debug, Clone, Default)]
+pub struct PieceLayers {
+    layers: Vec<([u8; 32], Bytes)>,
+}
+
+impl PieceLayers {
+    /// Keeps the layers of `info`'s files, each checked against the file's root. A layer
+    /// that is missing can come from peers later; one that is wrong refuses the torrent.
+    fn read(bytes: &Bytes, v: Option<&Value>, info: &TorrentInfo) -> Result<Self, MetaError> {
+        let mut layers: Vec<([u8; 32], Bytes)> = Vec::new();
+        let (Some(v), true) = (v, info.is_v2()) else {
+            return Ok(Self { layers });
+        };
+        let given: std::collections::HashMap<&[u8], &[u8]> = v
+            .dict()
+            .ok_or(MetaError::BadField("piece layers"))?
+            .iter()
+            .filter_map(|(k, v)| Some((*k, v.bytes()?)))
+            .collect();
+        let piece_length = info.lengths().default_piece_length();
+        let mut seen = HashSet::new();
+        for f in info.iter_file_details() {
+            let Some(root) = f.pieces_root() else {
+                continue;
+            };
+            if f.len <= piece_length as u64 || !seen.insert(root) {
+                continue;
+            }
+            let Some(layer) = given.get(&root[..]) else {
+                continue;
+            };
+            let want = f.len.div_ceil(piece_length as u64) as usize * merkle::HASH_LEN;
+            if layer.len() != want || merkle::root_of_piece_layer(layer, piece_length) != *root {
+                return Err(MetaError::BadPieceLayer(f.filename.to_string()));
+            }
+            layers.push((*root, bytes.slice_ref(layer)));
+        }
+        layers.shrink_to_fit();
+        Ok(Self { layers })
+    }
+
+    /// The piece layer of the file whose tree has this root.
+    pub fn get(&self, root: &[u8; 32]) -> Option<&Bytes> {
+        self.layers.iter().find(|(r, _)| r == root).map(|(_, l)| l)
+    }
+
+    pub fn len(&self) -> usize {
+        self.layers.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty()
+    }
+}
+
 pub struct FileDetails<'a> {
     pub filename: FileName<'a>,
     pub len: u64,
 }
 
-impl FileDetails<'_> {
+impl<'a> FileDetails<'a> {
     pub fn attrs(&self) -> FileDetailsAttrs {
         self.filename.entry.attrs
+    }
+
+    /// The root of the file's v2 Merkle tree; `None` for v1 torrents, empty files and padding.
+    pub fn pieces_root(&self) -> Option<&'a [u8; 32]> {
+        self.filename.pieces_root()
     }
 }
 
@@ -441,15 +714,33 @@ pub struct FileName<'a> {
 }
 
 impl<'a> FileName<'a> {
+    fn pieces_root(&self) -> Option<&'a [u8; 32]> {
+        let at = self.entry.root as usize;
+        (at != 0).then(|| {
+            self.info.raw[at..at + 32]
+                .try_into()
+                .expect("checked when read")
+        })
+    }
+
     pub fn iter_components_bytes(&self) -> impl Iterator<Item = &'a [u8]> + use<'a> {
         let info = self.info;
-        let single = (!info.multi_file).then(|| {
-            info.name
-                .as_ref()
-                .map_or(&b"torrent-content"[..], |n| info.bytes(n))
-        });
         let parts = &info.parts[self.entry.parts.start as usize..self.entry.parts.end as usize];
-        single
+        // v2 padding has no name of its own; a v1 single file is named by the torrent's name.
+        let fallback = if !parts.is_empty() {
+            None
+        } else if self.entry.attrs.padding {
+            Some(&b".pad"[..])
+        } else if !info.multi_file {
+            Some(
+                info.name
+                    .as_ref()
+                    .map_or(&b"torrent-content"[..], |n| info.bytes(n)),
+            )
+        } else {
+            None
+        };
+        fallback
             .into_iter()
             .chain(parts.iter().map(move |p| info.bytes(p)))
     }

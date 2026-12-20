@@ -1,21 +1,25 @@
-//! What a torrent is: info hashes, .torrent files, magnet links, piece and block lengths,
-//! SHA-1 and peer ids.
+//! What a torrent is: info hashes, .torrent files (v1, v2 and hybrid), magnet links, piece
+//! and block lengths, SHA-1, SHA-256, Merkle trees and peer ids.
 
 mod create;
 mod files;
 mod id;
 mod lengths;
 mod magnet;
+pub mod merkle;
 pub mod sha1;
+pub mod sha256;
 mod torrent;
+#[cfg(test)]
+mod v2_tests;
 
 pub use create::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub use files::{FileInfo, FileInfos};
-pub use id::Id20;
+pub use id::{Id20, Id32};
 pub use lengths::{CHUNK_SIZE, ChunkInfo, Lengths, PieceInfo, ValidPieceIndex};
 pub use magnet::Magnet;
 pub use torrent::{
-    FileDetails, FileDetailsAttrs, FileDetailsExt, FileName, TorrentFile, TorrentInfo,
+    FileDetails, FileDetailsAttrs, FileDetailsExt, FileName, PieceLayers, TorrentFile, TorrentInfo,
     torrent_from_bytes,
 };
 
@@ -47,6 +51,12 @@ pub enum MetaError {
     BadPieceLength(u32),
     #[error("torrent is too large")]
     TooManyPieces,
+    #[error("torrent has meta version {0}, which Membrane doesn't know")]
+    UnknownVersion(i64),
+    #[error("torrent's v1 and v2 parts describe different files")]
+    HybridMismatch,
+    #[error("torrent's piece layer for {0:?} doesn't match its file")]
+    BadPieceLayer(String),
 }
 
 /// An Azureus-style peer id: "-", two letters, four version digits, "-", twelve random bytes.

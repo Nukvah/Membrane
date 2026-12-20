@@ -1,4 +1,4 @@
-//! A 20-byte id: a v1 info hash or a peer id.
+//! Ids: a 20-byte v1 info hash or peer id, and a 32-byte v2 info hash.
 
 use std::{fmt, str::FromStr};
 
@@ -104,6 +104,33 @@ impl<'de> serde::Deserialize<'de> for Id20 {
             }
         }
         d.deserialize_any(V)
+    }
+}
+
+/// A BitTorrent v2 info hash: the SHA-256 of a torrent's info dict.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct Id32(pub [u8; 32]);
+
+impl Id32 {
+    /// The first 20 bytes: what the handshake, trackers and the DHT use for a v2 torrent.
+    pub fn truncate(&self) -> Id20 {
+        Id20(self.0[..20].try_into().expect("20 of 32 bytes"))
+    }
+
+    pub fn as_string(&self) -> String {
+        hex::encode(self.0)
+    }
+}
+
+impl fmt::Debug for Id32 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.as_string())
+    }
+}
+
+impl fmt::Display for Id32 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
     }
 }
 
