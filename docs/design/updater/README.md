@@ -57,7 +57,12 @@ packaging/update/latest.sh 9.9.0 dist test.pem
 sed -i 's#https://github.com/Nukvah/membrane/releases/download/v9.9.0/#http://127.0.0.1:8765/#' dist/latest.json
 openssl pkeyutl -sign -inkey test.pem -rawin -in dist/latest.json | base64 -w0 > dist/latest.json.sig
 (cd dist && python3 -m http.server 8765) &
-MEMBRANE_UPDATE_URL=http://127.0.0.1:8765/ MEMBRANE_TEST_UPDATE_KIND=windows membrane --state /tmp/st
+MEMBRANE_UPDATE_URL=http://127.0.0.1:8765/ MEMBRANE_TEST_UPDATE_KIND=windows target/debug/membrane --state /tmp/st
 ```
 
 `MEMBRANE_TEST_UPDATE_KIND` = `windows` / `apt` / `manual` pretends to be installed that way.
+
+All three variables (with `MEMBRANE_UPDATE_URL` and `MEMBRANE_UPDATE_KEY`) work in debug
+builds only (`cargo build`, not `--release`). A release build always checks the real address
+with the built-in key, so nobody who can set environment variables on a user's computer can
+make it accept an update.
