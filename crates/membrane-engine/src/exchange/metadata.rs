@@ -1,25 +1,26 @@
-//! A magnet link's metadata from peers (BEP 9), from librqbit's `peer_info_reader` and
-//! `dht_utils`: each peer the DHT or a tracker finds is asked for the info dictionary, many
-//! at once, and the first whole copy whose SHA-1 matches the info hash wins. Peers that
-//! connect to us for the info hash meanwhile are asked too, and kept for the torrent (see
-//! `held`).
-//!
-//! Changed from librqbit: a peer gets [`PEER_TIMEOUT`] to send it all (one that kept the
-//! connection alive without answering held its slot for good), a reject ends that peer at
-//! once, and the buffer grows as pieces arrive instead of being allocated to the size the
-//! peer claims (up to 32 MiB for each of 128 peers at once).
+//! A magnet link's metadata (BEP 9). Every peer the DHT and the trackers find is asked for
+//! the info dictionary, [`AT_ONCE`] at a time, and the first whole copy whose SHA-1 is the
+//! info hash wins. A peer gets [`PEER_TIMEOUT`] for all of it, and one that rejects a piece
+//! is dropped at once. Peers that connect to us for the info hash meanwhile are asked too,
+//! and kept for the torrent (see `held`).
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::{Context, bail};
+use bytes::Bytes;
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
+use parking_lot::Mutex;
+use tokio::sync::{Semaphore, mpsc::UnboundedSender, oneshot};
+use tracing::{Instrument, debug, debug_span, trace};
+
 use super::held::Held;
-use crate::exchange::{MetadataFetch, MetadataFetched, MetadataFetcher};
-use crate::meta::CHUNK_SIZE;
-use crate::meta::Id20;
+use crate::exchange::{IncomingPeer, MetadataFetch, MetadataFetched, MetadataFetcher};
 use crate::meta::sha1::Sha1;
-use crate::meta::{ChunkInfo, ValidPieceIndex};
+use crate::meta::{CHUNK_SIZE, ChunkInfo, Id20, ValidPieceIndex};
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, UtMetadata, UtMetadataData,
 };
@@ -27,13 +28,6 @@ use crate::wire::{
     BoxFuture, ConnectionKind, PeerConnectionOptions, PeerWire, WireConnect, WireHandler, WirePeer,
     WriterRequest,
 };
-use anyhow::{Context, bail};
-use bytes::Bytes;
-use futures::stream::FuturesUnordered;
-use futures::{FutureExt, StreamExt};
-use parking_lot::Mutex;
-use tokio::sync::mpsc::UnboundedSender;
-use tracing::{Instrument, debug, debug_span, trace};
 
 /// Peers asked at the same time.
 const AT_ONCE: usize = 128;
@@ -53,11 +47,25 @@ pub struct Metadata;
 
 impl MetadataFetcher for Metadata {
     fn fetch(&self, fetch: MetadataFetch) -> BoxFuture<'static, MetadataFetched> {
-        Box::pin(fetch_from_peers(fetch))
+        Box::pin(search(fetch))
     }
 }
 
-async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
+/// One peer being asked: the info dictionary, or why not.
+type Asking = BoxFuture<'static, anyhow::Result<Bytes>>;
+
+/// What asking any peer of one search needs.
+struct Search {
+    info_hash: Id20,
+    peer_id: Id20,
+    peer_opts: PeerConnectionOptions,
+    wire: Arc<dyn PeerWire>,
+    connect: Arc<dyn WireConnect>,
+    client_name: String,
+    slots: Arc<Semaphore>,
+}
+
+async fn search(fetch: MetadataFetch) -> MetadataFetched {
     let MetadataFetch {
         info_hash,
         peer_id,
@@ -68,249 +76,229 @@ async fn fetch_from_peers(fetch: MetadataFetch) -> MetadataFetched {
         client_name,
         mut incoming,
     } = fetch;
-    let slots = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
-    let mut seen = HashSet::new();
-    let mut tried = Vec::new();
-    let mut attempts = FuturesUnordered::new();
-    let mut held: Vec<Held> = Vec::new();
-    let attempt = |addr: SocketAddr| {
-        let one = Attempt {
-            addr,
-            info_hash,
-            peer_id,
-            peer_opts,
-            wire: wire.clone(),
-            connect: connect.clone(),
-            client_name: client_name.clone(),
-        };
-        let slots = slots.clone();
-        async move {
-            let _slot = slots.acquire_owned().await?;
-            tokio::time::timeout(PEER_TIMEOUT, one.run())
-                .instrument(debug_span!("metadata_from_peer", ?addr))
-                .await
-                .unwrap_or_else(|_| bail!("timed out"))
-                .with_context(|| format!("no metadata from {addr}"))
-        }
+    let s = Search {
+        info_hash,
+        peer_id,
+        peer_opts,
+        wire,
+        connect,
+        client_name,
+        slots: Arc::new(Semaphore::new(AT_ONCE)),
     };
-    let mut peers_ended = false;
-    let mut incoming_ended = false;
-
+    let mut dialed = Vec::new();
+    let mut seen = HashSet::new();
+    let mut held = Vec::new();
+    let mut asking: FuturesUnordered<Asking> = FuturesUnordered::new();
+    let (mut more_peers, mut more_incoming) = (true, true);
     loop {
-        if peers_ended && attempts.is_empty() {
-            debug!(?info_hash, tried = tried.len(), "no peer gave the metadata");
+        if !more_peers && asking.is_empty() {
+            debug!(
+                ?info_hash,
+                dialed = dialed.len(),
+                "no peer gave the metadata"
+            );
             return MetadataFetched::NotFound;
         }
         tokio::select! {
-            done = attempts.next(), if !attempts.is_empty() => {
-                match done {
-                    Some(Ok(info_bytes)) => {
-                        let held = held
-                            .into_iter()
-                            .filter(Held::is_connected)
-                            .map(Held::into_peer)
-                            .collect();
-                        return MetadataFetched::Found { info_bytes, peers, seen: tried, held };
-                    }
-                    Some(Err(e)) => debug!("{e:#}"),
-                    None => {}
+            Some(asked) = asking.next() => match asked {
+                Ok(info_bytes) => {
+                    let held = held
+                        .into_iter()
+                        .filter(Held::is_connected)
+                        .map(Held::into_peer)
+                        .collect();
+                    return MetadataFetched::Found { info_bytes, peers, seen: dialed, held };
                 }
-            }
-            next = peers.next(), if !peers_ended => {
-                match next {
-                    Some(addr) => {
-                        if seen.insert(addr) {
-                            tried.push(addr);
-                            attempts.push(attempt(addr).boxed());
-                        }
+                Err(e) => debug!("{e:#}"),
+            },
+            next = peers.next(), if more_peers => match next {
+                Some(addr) => {
+                    if seen.insert(addr) {
+                        dialed.push(addr);
+                        asking.push(s.dial(addr));
                     }
-                    None => peers_ended = true,
                 }
-            }
-            next = incoming.recv(), if !incoming_ended => {
-                match next {
-                    // Asked even if we dialed it already: connecting in may be the only way
-                    // it can be reached. Its address (an outgoing port) isn't worth dialing.
-                    // Kept for the torrent (see `held`).
-                    Some(peer) => {
-                        held.retain(Held::is_connected);
-                        if held.len() >= MAX_HELD {
-                            debug!(addr = ?peer.addr, "holding enough incoming peers, closing");
-                            continue;
-                        }
-                        let addr = peer.addr;
-                        let (one, result) = Held::start(
-                            peer,
-                            info_hash,
-                            peer_id,
-                            peer_opts,
-                            wire.clone(),
-                            client_name.clone(),
-                        );
-                        held.push(one);
-                        attempts.push(
-                            async move {
-                                tokio::time::timeout(PEER_TIMEOUT, result)
-                                    .await
-                                    .unwrap_or_else(|_| Ok(Err(anyhow::anyhow!("timed out"))))
-                                    .unwrap_or_else(|_| Err(anyhow::anyhow!("connection ended")))
-                                    .with_context(|| format!("no metadata from {addr} (connected to us)"))
-                            }
-                            .boxed(),
-                        );
-                    }
-                    None => incoming_ended = true,
-                }
-            }
+                None => more_peers = false,
+            },
+            next = incoming.recv(), if more_incoming => match next {
+                Some(peer) => asking.extend(s.hold(peer, &mut held)),
+                None => more_incoming = false,
+            },
         }
     }
 }
 
-/// Asking one peer.
-struct Attempt {
-    addr: SocketAddr,
-    info_hash: Id20,
-    peer_id: Id20,
-    peer_opts: PeerConnectionOptions,
-    wire: Arc<dyn PeerWire>,
-    connect: Arc<dyn WireConnect>,
-    client_name: String,
-}
-
-impl Attempt {
-    async fn run(self) -> anyhow::Result<Bytes> {
-        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
-        let (writer_tx, writer_rx) = tokio::sync::mpsc::unbounded_channel();
-        let handler = Handler {
+impl Search {
+    /// Dials `addr` and asks it, once a slot is free.
+    fn dial(&self, addr: SocketAddr) -> Asking {
+        let (tx, rx) = oneshot::channel();
+        let (writer, writer_rx) = tokio::sync::mpsc::unbounded_channel();
+        let asker = Asker {
             info_hash: self.info_hash,
-            writer_tx,
-            result_tx: Mutex::new(Some(result_tx)),
+            client_name: self.client_name.clone(),
+            writer,
             received: Mutex::new(None),
-            client_name: self.client_name,
+            done: Mutex::new(Some(tx)),
         };
-        // Nobody sends haves on this connection.
-        let (_haves_tx, haves_rx) = tokio::sync::broadcast::channel(1);
         let peer = WirePeer {
-            addr: self.addr,
+            addr,
             info_hash: self.info_hash,
             peer_id: self.peer_id,
             options: self.peer_opts,
         };
-        let connection = self
-            .wire
-            .outgoing(peer, &handler, &*self.connect, writer_rx, haves_rx);
-        tokio::select! {
-            result = result_rx => result.context("connection ended")?,
-            ended = connection => match ended {
-                Ok(()) => bail!("connection ended before the metadata"),
-                Err(e) => Err(e.into()),
+        let (wire, connect, slots) = (self.wire.clone(), self.connect.clone(), self.slots.clone());
+        Box::pin(
+            async move {
+                let _slot = slots.acquire_owned().await?;
+                // Nobody sends haves on this connection.
+                let (_haves_tx, haves) = tokio::sync::broadcast::channel(1);
+                let connection = wire.outgoing(peer, &asker, &*connect, writer_rx, haves);
+                let asked = async {
+                    tokio::select! {
+                        got = rx => got.context("connection ended")?,
+                        ended = connection => match ended {
+                            Ok(()) => bail!("connection ended before the metadata"),
+                            Err(e) => Err(e.into()),
+                        },
+                    }
+                };
+                tokio::time::timeout(PEER_TIMEOUT, asked)
+                    .await
+                    .unwrap_or_else(|_| bail!("timed out"))
+                    .with_context(|| format!("no metadata from {addr}"))
             }
+            .instrument(debug_span!("metadata_from_peer", ?addr)),
+        )
+    }
+
+    /// Asks a peer that connected to us, and keeps it for the torrent. Asked even if we
+    /// dialed it already: connecting in may be the only way it can be reached. Its address
+    /// (an outgoing port) isn't worth dialing. `None` once enough are kept: it is closed.
+    fn hold(&self, peer: IncomingPeer, held: &mut Vec<Held>) -> Option<Asking> {
+        held.retain(Held::is_connected);
+        let addr = peer.addr;
+        if held.len() >= MAX_HELD {
+            debug!(?addr, "holding enough incoming peers, closing");
+            return None;
         }
+        let (one, rx) = Held::start(
+            peer,
+            self.info_hash,
+            self.peer_id,
+            self.peer_opts,
+            self.wire.clone(),
+            self.client_name.clone(),
+        );
+        held.push(one);
+        Some(Box::pin(async move {
+            match tokio::time::timeout(PEER_TIMEOUT, rx).await {
+                Ok(Ok(got)) => got,
+                Ok(Err(_)) => Err(anyhow::anyhow!("connection ended")),
+                Err(_) => Err(anyhow::anyhow!("timed out")),
+            }
+            .with_context(|| format!("no metadata from {addr} (connected to us)"))
+        }))
     }
 }
 
 /// The pieces of the info dictionary received so far.
 pub(crate) struct Received {
     size: u32,
-    pieces: Vec<bool>,
-    left: usize,
-    buffer: Vec<u8>,
+    /// Grows as pieces arrive: a peer may claim a size it never sends.
+    data: Vec<u8>,
+    got: Vec<bool>,
+    missing: usize,
 }
 
 impl Received {
     pub(crate) fn new(size: u32) -> anyhow::Result<Self> {
-        if size == 0 || size > MAX_SIZE {
+        if !(1..=MAX_SIZE).contains(&size) {
             bail!("metadata size {size} is out of range");
         }
-        let count = size.div_ceil(CHUNK_SIZE) as usize;
+        let pieces = size.div_ceil(CHUNK_SIZE) as usize;
         Ok(Self {
             size,
-            pieces: vec![false; count],
-            left: count,
-            buffer: Vec::new(),
+            data: Vec::new(),
+            got: vec![false; pieces],
+            missing: pieces,
         })
     }
 
     pub(crate) fn piece_count(&self) -> u32 {
-        self.pieces.len() as u32
+        self.got.len() as u32
     }
 
-    fn piece_len(&self, piece: u32) -> usize {
-        let start = piece * CHUNK_SIZE;
-        (self.size - start).min(CHUNK_SIZE) as usize
-    }
-
-    /// Takes one piece; the whole dictionary once it is complete and its hash matches.
+    /// Takes one piece. The whole dictionary once the last one is in and its hash matches.
     pub(crate) fn add(
         &mut self,
         d: &UtMetadataData<'_>,
         info_hash: &Id20,
     ) -> anyhow::Result<Option<Bytes>> {
         let piece = d.piece();
-        if piece as usize >= self.pieces.len() {
+        let Some(got) = self.got.get_mut(piece as usize) else {
             bail!("piece {piece} out of range");
-        }
-        let len = self.piece_len(piece);
-        if d.len() != len {
-            bail!("piece {piece} is {} bytes, expected {len}", d.len());
-        }
-        if self.pieces[piece as usize] {
+        };
+        if *got {
             bail!("piece {piece} received twice");
         }
         let start = (piece * CHUNK_SIZE) as usize;
-        if self.buffer.len() < start + len {
-            self.buffer.resize(start + len, 0);
+        let end = (start + CHUNK_SIZE as usize).min(self.size as usize);
+        if d.len() != end - start {
+            bail!(
+                "piece {piece} is {} bytes, expected {}",
+                d.len(),
+                end - start
+            );
         }
-        d.copy_to_slice(&mut self.buffer[start..start + len]);
-        self.pieces[piece as usize] = true;
-        self.left -= 1;
-        if self.left > 0 {
+        if self.data.len() < end {
+            self.data.resize(end, 0);
+        }
+        d.copy_to_slice(&mut self.data[start..end]);
+        *got = true;
+        self.missing -= 1;
+        if self.missing > 0 {
             return Ok(None);
         }
-        let mut hash = Sha1::new();
-        hash.update(&self.buffer);
-        if hash.finish() != info_hash.0 {
+        let mut sha1 = Sha1::new();
+        sha1.update(&self.data);
+        if sha1.finish() != info_hash.0 {
             bail!("metadata doesn't match the info hash");
         }
-        Ok(Some(Bytes::from(std::mem::take(&mut self.buffer))))
+        Ok(Some(std::mem::take(&mut self.data).into()))
     }
 }
 
-struct Handler {
+/// The handler of a connection we dialed to ask for the metadata.
+struct Asker {
     info_hash: Id20,
-    writer_tx: UnboundedSender<WriterRequest>,
-    result_tx: Mutex<Option<tokio::sync::oneshot::Sender<anyhow::Result<Bytes>>>>,
-    received: Mutex<Option<Received>>,
     client_name: String,
+    writer: UnboundedSender<WriterRequest>,
+    /// Set by the peer's extended handshake.
+    received: Mutex<Option<Received>>,
+    done: Mutex<Option<oneshot::Sender<anyhow::Result<Bytes>>>>,
 }
 
-impl Handler {
-    fn on_message(&self, msg: Message<'_>) -> anyhow::Result<()> {
-        trace!(?msg, "received");
-        match msg {
-            Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Data(d))) => {
-                let done = self
-                    .received
-                    .lock()
-                    .as_mut()
-                    .context("metadata before the extension handshake")?
-                    .add(&d, &self.info_hash)?;
-                if let Some(bytes) = done
-                    && let Some(tx) = self.result_tx.lock().take()
-                {
-                    let _ = tx.send(Ok(bytes));
-                }
-            }
-            Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Reject(piece))) => {
-                bail!("peer rejected metadata piece {piece}");
-            }
-            _ => {}
+impl Asker {
+    fn on_metadata(&self, m: UtMetadata<'_>) -> anyhow::Result<()> {
+        let d = match m {
+            UtMetadata::Data(d) => d,
+            UtMetadata::Reject(piece) => bail!("peer rejected metadata piece {piece}"),
+            UtMetadata::Request(_) => return Ok(()),
+        };
+        let mut received = self.received.lock();
+        let received = received
+            .as_mut()
+            .context("metadata before the extension handshake")?;
+        if let Some(info) = received.add(&d, &self.info_hash)?
+            && let Some(done) = self.done.lock().take()
+        {
+            let _ = done.send(Ok(info));
         }
         Ok(())
     }
 }
 
-impl WireHandler for Handler {
+impl WireHandler for Asker {
     fn should_send_bitfield(&self) -> bool {
         false
     }
@@ -334,17 +322,22 @@ impl WireHandler for Handler {
             .metadata_size
             .context("peer didn't say the metadata size")?;
         let received = Received::new(size)?;
-        let count = received.piece_count();
+        let pieces = received.piece_count();
         *self.received.lock() = Some(received);
-        for piece in 0..count {
-            self.writer_tx
+        for piece in 0..pieces {
+            self.writer
                 .send(WriterRequest::UtMetadata(MetadataOut::Request(piece)))?;
         }
         Ok(())
     }
 
     fn on_received_message<'a>(&'a self, msg: Message<'a>) -> BoxFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move { self.on_message(msg) })
+        trace!(?msg, "received");
+        let r = match msg {
+            Message::Extended(ExtendedMessage::UtMetadata(m)) => self.on_metadata(m),
+            _ => Ok(()),
+        };
+        Box::pin(std::future::ready(r))
     }
 
     fn should_transmit_have(&self, _id: ValidPieceIndex) -> bool {
@@ -384,20 +377,15 @@ mod tests {
     fn pieces_in_any_order() {
         let data: Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
         let hash = info_hash_of(&data);
-        let mut r = Received::new(data.len() as u32).unwrap();
-        assert_eq!(r.piece_count(), 3);
         let total = data.len() as u32;
-        assert!(
-            r.add(&piece(2, total, &data[32768..]), &hash)
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            r.add(&piece(0, total, &data[..16384]), &hash)
-                .unwrap()
-                .is_none()
-        );
-        let done = r.add(&piece(1, total, &data[16384..32768]), &hash).unwrap();
+        let mut r = Received::new(total).unwrap();
+        assert_eq!(r.piece_count(), 3);
+        let add = |r: &mut Received, i, range: std::ops::Range<usize>| {
+            r.add(&piece(i, total, &data[range]), &hash).unwrap()
+        };
+        assert!(add(&mut r, 2, 32768..40_000).is_none());
+        assert!(add(&mut r, 0, 0..16384).is_none());
+        let done = add(&mut r, 1, 16384..32768);
         assert_eq!(done.unwrap().as_ref(), &data[..]);
     }
 
@@ -427,6 +415,6 @@ mod tests {
         assert!(Received::new(0).is_err());
         assert!(Received::new(MAX_SIZE + 1).is_err());
         // Nothing is allocated for the claimed size up front.
-        assert!(Received::new(MAX_SIZE).unwrap().buffer.capacity() == 0);
+        assert_eq!(Received::new(MAX_SIZE).unwrap().data.capacity(), 0);
     }
 }
