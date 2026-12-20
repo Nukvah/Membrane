@@ -104,6 +104,9 @@ pub struct TorrentMetadata {
 
 impl TorrentMetadata {
     pub(crate) fn new(info: TorrentInfo, torrent_bytes: Bytes) -> anyhow::Result<Self> {
+        if !info.is_v1() {
+            anyhow::bail!("BitTorrent v2-only torrents can't be downloaded yet");
+        }
         let file_infos = info
             .iter_file_details_ext()
             .map(|fd| FileInfo {

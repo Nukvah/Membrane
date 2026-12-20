@@ -65,7 +65,8 @@ its `mod.rs`) says what it does in detail; this is the map.
   port mapping.
 - **`store`**: what is kept between runs in the state folder: `torrents.json`, each torrent's
   `.torrent` file and its finished pieces (`.bitv`). Every write is atomic.
-- **`meta`**, **`bencode`**: info hashes, .torrent files, magnet links, and their encoding.
+- **`meta`**, **`bencode`**: info hashes, .torrent files (v1, v2 and hybrid; v2 Merkle trees
+  in `meta/merkle.rs`), magnet links, and their encoding.
 - **`webseed`**: web seeds (BEP 19 `url-list`, BEP 17 `httpseeds`, `ws=` in magnets). Each
   joins the torrent as a peer that has every piece and never chokes, at a made-up address in
   the discard-only IPv6 block that peer exchange leaves out; dialing it opens an in-memory
