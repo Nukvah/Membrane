@@ -11,7 +11,6 @@ use std::{
 };
 
 use crate::storage::OutsideChange;
-use anyhow::Context;
 use parking_lot::{MappedRwLockReadGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Length and modification time of a file, as Membrane left it when closing it.
@@ -45,10 +44,12 @@ fn open_existing(path: &Path, writable: bool) -> std::io::Result<File> {
     o.open(path)
 }
 
+/// The path is not kept here: the storage works it out when it is needed, so a torrent
+/// of 60,000 files doesn't hold 60,000 full paths while they sit closed.
 #[derive(Default, Debug)]
 struct Handle {
-    /// None for padding files, and for a storage whose files were moved out by `take`.
-    path: Option<PathBuf>,
+    /// False for padding files, and for a storage whose files were moved out by `take`.
+    usable: bool,
     fd: Option<File>,
     /// `fd` was opened for writing.
     writable: bool,
@@ -60,20 +61,20 @@ struct Handle {
 }
 
 impl Handle {
-    fn open(&mut self, writable: bool) -> anyhow::Result<()> {
-        self.close();
-        let path = self.path.as_ref().context("file not available")?;
+    fn open(&mut self, path: &Path, writable: bool) -> anyhow::Result<()> {
+        self.close(path);
+        anyhow::ensure!(self.usable, "file not available");
         let f = match open_existing(path, writable) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(OutsideChange::Gone(path.clone()).into());
+                return Err(OutsideChange::Gone(path.to_owned()).into());
             }
             Err(e) => return Err(anyhow::Error::from(e).context(format!("error opening {path:?}"))),
         };
         if let Some(was) = self.closed_as {
             let m = f.metadata()?;
             if (m.len(), m.modified().ok()) != was {
-                return Err(OutsideChange::Changed(path.clone()).into());
+                return Err(OutsideChange::Changed(path.to_owned()).into());
             }
         }
         self.fd = Some(f);
@@ -82,10 +83,10 @@ impl Handle {
         Ok(())
     }
 
-    fn close(&mut self) {
+    fn close(&mut self, path: &Path) {
         if self.fd.take().is_some() {
             // Read after the handle is gone: Windows may only update the time on close.
-            self.closed_as = self.path.as_deref().and_then(stamp);
+            self.closed_as = stamp(path);
         }
     }
 }
@@ -102,10 +103,10 @@ pub(crate) struct TorrentFile {
 
 impl TorrentFile {
     /// A file that was just created or opened for writing.
-    pub fn new(path: PathBuf, f: File) -> Self {
+    pub fn new(f: File) -> Self {
         Self {
             handle: RwLock::new(Handle {
-                path: Some(path),
+                usable: true,
                 fd: Some(f),
                 writable: true,
                 ..Default::default()
@@ -135,16 +136,16 @@ impl TorrentFile {
     }
 
     /// The file for reading, opened read-only if it was closed.
-    pub fn for_reading(&self) -> anyhow::Result<MappedRwLockReadGuard<'_, File>> {
-        self.locked(false)
+    pub fn for_reading(&self, path: &Path) -> anyhow::Result<MappedRwLockReadGuard<'_, File>> {
+        self.locked(path, false)
     }
 
     /// The file for writing, (re)opened for writing if it was closed or read-only.
-    pub fn for_writing(&self) -> anyhow::Result<MappedRwLockReadGuard<'_, File>> {
-        self.locked(true)
+    pub fn for_writing(&self, path: &Path) -> anyhow::Result<MappedRwLockReadGuard<'_, File>> {
+        self.locked(path, true)
     }
 
-    fn locked(&self, write: bool) -> anyhow::Result<MappedRwLockReadGuard<'_, File>> {
+    fn locked(&self, path: &Path, write: bool) -> anyhow::Result<MappedRwLockReadGuard<'_, File>> {
         self.touch();
         let ready = |h: &Handle| h.fd.is_some() && (h.writable || !write);
         {
@@ -155,7 +156,7 @@ impl TorrentFile {
         }
         let mut g = self.handle.write();
         if !ready(&g) {
-            g.open(write)?;
+            g.open(path, write)?;
         }
         let g = RwLockWriteGuard::downgrade(g);
         Ok(RwLockReadGuard::map(g, |h| h.fd.as_ref().unwrap()))
@@ -164,78 +165,81 @@ impl TorrentFile {
     /// Windows: the file for writing, marked sparse the first time, so a file that fills
     /// in piece by piece doesn't take its full size on disk at once.
     #[cfg(windows)]
-    pub fn for_writing_sparse(&self) -> anyhow::Result<MappedRwLockReadGuard<'_, File>> {
+    pub fn for_writing_sparse(
+        &self,
+        path: &Path,
+    ) -> anyhow::Result<MappedRwLockReadGuard<'_, File>> {
         if !self.handle.read().sparse_tried {
             let mut g = self.handle.write();
             if !g.sparse_tried {
                 if g.fd.is_none() || !g.writable {
-                    g.open(true)?;
+                    g.open(path, true)?;
                 }
                 g.sparse_tried = true;
                 if let Some(f) = g.fd.as_ref() {
                     let marked = super::io::mark_sparse(f);
-                    tracing::debug!(path = ?g.path, marked, "marking sparse");
+                    tracing::debug!(?path, marked, "marking sparse");
                 }
             }
         }
-        self.for_writing()
+        self.for_writing(path)
     }
 
     /// The file was replaced while closed, by the engine: remember it as it is now.
-    pub fn accept_replaced(&self) {
+    pub fn accept_replaced(&self, path: &Path) {
         let mut g = self.handle.write();
-        g.close();
-        g.closed_as = g.path.as_deref().and_then(stamp);
-    }
-
-    /// Close the handle now. Waits for a read or write in progress on this file.
-    pub fn release(&self) {
-        self.handle.write().close();
-    }
-
-    /// Close the handle unless the file is in use right now.
-    pub fn try_release(&self) {
-        if let Some(mut g) = self.handle.try_write() {
-            g.close();
+        g.close(path);
+        if g.usable {
+            g.closed_as = stamp(path);
         }
     }
 
+    /// Close the handle now. Waits for a read or write in progress on this file.
+    pub fn release(&self, path: &Path) {
+        self.handle.write().close(path);
+    }
+
+    /// Close the handle unless the file is in use right now.
+    pub fn try_release(&self, path: &Path) {
+        if let Some(mut g) = self.handle.try_write() {
+            g.close(path);
+        }
+    }
+
+    /// Whether the handle is open (only then is there anything to release).
+    pub fn is_open(&self) -> bool {
+        self.handle.read().fd.is_some()
+    }
+
     /// Close the handle if the file has not been read or written for `idle`.
-    pub fn release_if_idle(&self, idle: Duration) {
+    pub fn release_if_idle(&self, path: &Path, idle: Duration) {
         if self.handle.read().fd.is_none() {
             return;
         }
         let since = now_ms().saturating_sub(self.last_used_ms.load(Ordering::Relaxed));
         if since >= idle.as_millis() as u64 {
-            self.try_release();
+            self.try_release(path);
         }
     }
 
     /// Fails if the file is closed and another program deleted or changed it since.
     /// Empty files are skipped: they hold nothing yet (a file not selected, say).
-    pub fn check_unchanged(&self) -> Result<(), OutsideChange> {
+    /// `path` is only asked for when there is something to check.
+    pub fn check_unchanged(&self, path: impl FnOnce() -> PathBuf) -> Result<(), OutsideChange> {
         let g = self.handle.read();
-        let (Some(path), None, Some(was)) = (&g.path, &g.fd, g.closed_as) else {
+        let (true, None, Some(was)) = (g.usable, &g.fd, g.closed_as) else {
             return Ok(());
         };
         if was.0 == 0 {
             return Ok(());
         }
-        match std::fs::metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Err(OutsideChange::Gone(path.clone()))
-            }
+        let path = path();
+        match std::fs::metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(OutsideChange::Gone(path)),
             Err(_) => Ok(()),
-            Ok(m) if (m.len(), m.modified().ok()) != was => {
-                Err(OutsideChange::Changed(path.clone()))
-            }
+            Ok(m) if (m.len(), m.modified().ok()) != was => Err(OutsideChange::Changed(path)),
             Ok(_) => Ok(()),
         }
-    }
-
-    #[cfg(test)]
-    fn is_open(&self) -> bool {
-        self.handle.read().fd.is_some()
     }
 
     #[cfg(test)]
@@ -251,10 +255,12 @@ mod tests {
     use crate::storage::OutsideChange;
     use tempfile::TempDir;
 
+    use std::path::PathBuf;
+
     use super::TorrentFile;
     use crate::storage::io::{read_exact_at, write_all_at};
 
-    fn opened(td: &TempDir, name: &str, content: &[u8]) -> TorrentFile {
+    fn opened(td: &TempDir, name: &str, content: &[u8]) -> (TorrentFile, PathBuf) {
         let path = td.path().join(name);
         std::fs::write(&path, content).unwrap();
         let f = std::fs::OpenOptions::new()
@@ -262,40 +268,43 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap();
-        TorrentFile::new(path, f)
+        (TorrentFile::new(f), path)
     }
 
     #[test]
     fn reopens_read_only_then_for_writing() {
         let td = TempDir::with_prefix("membrane_reopen").unwrap();
-        let f = opened(&td, "Starfall.bin", b"moonforge");
-        f.release();
+        let (f, p) = opened(&td, "Starfall.bin", b"moonforge");
+        f.release(&p);
         assert!(!f.is_open());
 
         let mut buf = [0u8; 4];
-        read_exact_at(&f.for_reading().unwrap(), 0, &mut buf).unwrap();
+        read_exact_at(&f.for_reading(&p).unwrap(), 0, &mut buf).unwrap();
         assert_eq!(&buf, b"moon");
         assert!(
             !f.is_writable(),
             "a read must not open the file for writing"
         );
 
-        write_all_at(&f.for_writing().unwrap(), 0, b"MOON").unwrap();
+        write_all_at(&f.for_writing(&p).unwrap(), 0, b"MOON").unwrap();
         assert!(f.is_writable());
-        f.release();
-        read_exact_at(&f.for_reading().unwrap(), 0, &mut buf).unwrap();
+        f.release(&p);
+        read_exact_at(&f.for_reading(&p).unwrap(), 0, &mut buf).unwrap();
         assert_eq!(&buf, b"MOON");
     }
 
     #[test]
     fn a_deleted_file_is_an_error_and_is_not_recreated() {
         let td = TempDir::with_prefix("membrane_gone").unwrap();
-        let f = opened(&td, "Starfall.bin", b"moonforge");
-        f.release();
+        let (f, p) = opened(&td, "Starfall.bin", b"moonforge");
+        f.release(&p);
         std::fs::remove_file(td.path().join("Starfall.bin")).unwrap();
 
-        assert!(matches!(f.check_unchanged(), Err(OutsideChange::Gone(_))));
-        let e = f.for_writing().expect_err("opening a deleted file");
+        assert!(matches!(
+            f.check_unchanged(|| p.clone()),
+            Err(OutsideChange::Gone(_))
+        ));
+        let e = f.for_writing(&p).expect_err("opening a deleted file");
         assert!(matches!(
             e.downcast_ref::<OutsideChange>(),
             Some(OutsideChange::Gone(_))
@@ -307,43 +316,43 @@ mod tests {
     #[test]
     fn a_file_changed_while_closed_is_an_error() {
         let td = TempDir::with_prefix("membrane_changed").unwrap();
-        let f = opened(&td, "Starfall.bin", b"moonforge");
-        f.release();
-        assert!(f.check_unchanged().is_ok());
+        let (f, p) = opened(&td, "Starfall.bin", b"moonforge");
+        f.release(&p);
+        assert!(f.check_unchanged(|| p.clone()).is_ok());
         std::fs::write(td.path().join("Starfall.bin"), b"something longer").unwrap();
 
         assert!(matches!(
-            f.check_unchanged(),
+            f.check_unchanged(|| p.clone()),
             Err(OutsideChange::Changed(_))
         ));
-        let e = f.for_reading().expect_err("reading a changed file");
+        let e = f.for_reading(&p).expect_err("reading a changed file");
         assert!(format!("{e:#}").contains("files changed"));
     }
 
     #[test]
     fn idle_handles_are_closed_busy_ones_are_not() {
         let td = TempDir::with_prefix("membrane_idle").unwrap();
-        let f = opened(&td, "Starfall.bin", b"moonforge");
-        f.release_if_idle(Duration::from_secs(3600));
+        let (f, p) = opened(&td, "Starfall.bin", b"moonforge");
+        f.release_if_idle(&p, Duration::from_secs(3600));
         assert!(f.is_open());
         {
-            let _in_use = f.for_reading().unwrap();
-            f.release_if_idle(Duration::ZERO);
+            let _in_use = f.for_reading(&p).unwrap();
+            f.release_if_idle(&p, Duration::ZERO);
             assert!(f.is_open(), "closed a file in the middle of a read");
         }
-        f.release_if_idle(Duration::ZERO);
+        f.release_if_idle(&p, Duration::ZERO);
         assert!(!f.is_open());
     }
 
     #[test]
     fn a_taken_file_keeps_working_and_the_old_one_does_not() {
         let td = TempDir::with_prefix("membrane_take").unwrap();
-        let old = opened(&td, "Starfall.bin", b"moonforge");
+        let (old, p) = opened(&td, "Starfall.bin", b"moonforge");
         let new = old.take();
-        new.release();
+        new.release(&p);
         let mut buf = [0u8; 4];
-        assert!(old.for_reading().is_err());
-        read_exact_at(&new.for_reading().unwrap(), 0, &mut buf).unwrap();
+        assert!(old.for_reading(&p).is_err());
+        read_exact_at(&new.for_reading(&p).unwrap(), 0, &mut buf).unwrap();
     }
 
     // What 7-Zip and many other programs do: open for reading and let others only read.
@@ -353,9 +362,9 @@ mod tests {
     fn others_can_open_the_file_while_we_read_it() {
         use std::os::windows::fs::OpenOptionsExt;
         let td = TempDir::with_prefix("membrane_share").unwrap();
-        let f = opened(&td, "Starfall.bin", b"moonforge");
-        f.release();
-        let _ours = f.for_reading().unwrap();
+        let (f, p) = opened(&td, "Starfall.bin", b"moonforge");
+        f.release(&p);
+        let _ours = f.for_reading(&p).unwrap();
         std::fs::OpenOptions::new()
             .read(true)
             .share_mode(0x1)

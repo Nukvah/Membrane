@@ -238,14 +238,17 @@ impl TorrentStore {
     async fn read_torrent_file(&self, info_hash: &Id20) -> bytes::Bytes {
         let file = self.torrent_file(info_hash);
         match tokio::fs::read(&file).await {
-            Ok(buf) => match crate::meta::torrent_from_bytes(&bytes::Bytes::from(buf.clone())) {
-                Ok(_) => buf.into(),
-                Err(e) => {
-                    // Without it the torrent comes back from its info hash, like a magnet.
-                    warn!(error = ?e, ?file, "the torrent file is damaged");
-                    Default::default()
+            Ok(buf) => {
+                let bytes = bytes::Bytes::from(buf);
+                match crate::meta::torrent_from_bytes(&bytes) {
+                    Ok(_) => bytes,
+                    Err(e) => {
+                        // Without it the torrent comes back from its info hash, like a magnet.
+                        warn!(error = ?e, ?file, "the torrent file is damaged");
+                        Default::default()
+                    }
                 }
-            },
+            }
             Err(e) => {
                 warn!(error = ?e, ?file, "error reading the torrent file");
                 Default::default()

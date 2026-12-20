@@ -23,9 +23,11 @@ use std::{
     fs::OpenOptions,
     io::IoSlice,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
+use crate::meta::FileInfo;
 use crate::torrent::TorrentMetadata;
 use crate::torrent::TorrentShared;
 use anyhow::Context;
@@ -49,6 +51,7 @@ impl StorageFactory for FileStorageFactory {
         Ok(Box::new(FileStorage {
             folder: shared.output_folder().to_owned(),
             files: Vec::new(),
+            infos: Arc::from([]),
             preallocate: self.preallocate,
             renamed: HashMap::new(),
         }))
@@ -68,14 +71,27 @@ pub struct FileStorage {
     folder: PathBuf,
     /// One per file of the torrent, by file index; padding files never open.
     files: Vec<TorrentFile>,
+    /// The torrent's file list, shared with its metadata: where each file is comes from
+    /// here when it is opened.
+    infos: Arc<[FileInfo]>,
     preallocate: bool,
     /// Files the user renamed: file index → path inside `folder`.
     renamed: HashMap<usize, PathBuf>,
 }
 
 impl FileStorage {
-    fn file(&self, id: usize) -> anyhow::Result<&TorrentFile> {
-        self.files.get(id).context("no such file")
+    fn file(&self, id: usize) -> anyhow::Result<(&TorrentFile, PathBuf)> {
+        let f = self.files.get(id).context("no such file")?;
+        Ok((f, self.path(id)))
+    }
+
+    /// Where file `id` is on disk (empty for one this storage doesn't have).
+    fn path(&self, id: usize) -> PathBuf {
+        match (self.renamed.get(&id), self.infos.get(id)) {
+            (Some(renamed), _) => self.folder.join(renamed),
+            (None, Some(info)) => self.folder.join(&info.relative_filename),
+            (None, None) => PathBuf::new(),
+        }
     }
 
     /// Where a write goes: sparse on Windows unless pre-allocating (elsewhere files are
@@ -84,12 +100,12 @@ impl FileStorage {
         &self,
         id: usize,
     ) -> anyhow::Result<parking_lot::MappedRwLockReadGuard<'_, std::fs::File>> {
-        let f = self.file(id)?;
+        let (f, path) = self.file(id)?;
         #[cfg(windows)]
         if !self.preallocate {
-            return f.for_writing_sparse();
+            return f.for_writing_sparse(&path);
         }
-        f.for_writing()
+        f.for_writing(&path)
     }
 }
 
@@ -124,17 +140,21 @@ impl TorrentStorage for FileStorage {
             // Closed again right away, like any file not in use: a torrent with tens of
             // thousands of files would otherwise hold that many handles (past the open
             // file limit on Linux) until they go idle.
-            let file = TorrentFile::new(path, f);
-            file.release();
+            let file = TorrentFile::new(f);
+            file.release(&path);
             files.push(file);
         }
         self.files = files;
+        self.infos = metadata.file_infos.clone();
         Ok(())
     }
 
     fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
         Ok(io::read_exact_at(
-            &*self.file(file_id)?.for_reading()?,
+            &*{
+                let (f, path) = self.file(file_id)?;
+                f.for_reading(&path)?
+            },
             offset,
             buf,
         )?)
@@ -159,7 +179,7 @@ impl TorrentStorage for FileStorage {
 
     fn remove_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
         if let Some(f) = self.files.get(file_id) {
-            f.release();
+            f.release(&self.path(file_id));
         }
         let name = self
             .renamed
@@ -180,11 +200,11 @@ impl TorrentStorage for FileStorage {
     }
 
     fn ensure_file_length(&self, file_id: usize, len: u64) -> anyhow::Result<()> {
-        let f = self.file(file_id)?;
+        let (f, path) = self.file(file_id)?;
         if self.preallocate {
             // Reserves the blocks (fallocate on Linux, the allocation size on Windows), so a
             // full disk shows up now rather than halfway through.
-            let file = f.for_writing()?;
+            let file = f.for_writing(&path)?;
             if file.metadata()?.len() < len {
                 fs4::fs_std::FileExt::allocate(&*file, len)?;
             }
@@ -197,35 +217,47 @@ impl TorrentStorage for FileStorage {
         Ok(Box::new(Self {
             folder: self.folder.clone(),
             files: self.files.iter().map(TorrentFile::take).collect(),
+            infos: self.infos.clone(),
             preallocate: self.preallocate,
             renamed: self.renamed.clone(),
         }))
     }
 
     fn accept_replaced_file(&self, file_id: usize) {
-        if let Ok(f) = self.file(file_id) {
-            f.accept_replaced();
+        if let Ok((f, path)) = self.file(file_id) {
+            f.accept_replaced(&path);
         }
     }
 
     fn release_file_handles(&self, file_id: Option<usize>) {
         match file_id {
-            Some(id) => self
-                .files
-                .get(id)
-                .into_iter()
-                .for_each(TorrentFile::try_release),
-            None => self.files.iter().for_each(TorrentFile::release),
+            Some(id) => {
+                if let Some(f) = self.files.get(id) {
+                    f.try_release(&self.path(id));
+                }
+            }
+            // Paths are worked out only for the files that are open.
+            None => {
+                for (id, f) in self.files.iter().enumerate() {
+                    if f.is_open() {
+                        f.release(&self.path(id));
+                    }
+                }
+            }
         }
     }
 
     fn release_idle_file_handles(&self, idle: Duration) {
-        self.files.iter().for_each(|f| f.release_if_idle(idle));
+        for (id, f) in self.files.iter().enumerate() {
+            if f.is_open() {
+                f.release_if_idle(&self.path(id), idle);
+            }
+        }
     }
 
     fn check_files_unchanged(&self) -> anyhow::Result<()> {
-        for f in &self.files {
-            f.check_unchanged()?;
+        for (id, f) in self.files.iter().enumerate() {
+            f.check_unchanged(|| self.path(id))?;
         }
         Ok(())
     }

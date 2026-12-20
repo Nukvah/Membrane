@@ -13,7 +13,7 @@ use std::{
 };
 
 use super::TorrentStorage;
-use crate::meta::FileInfos;
+use crate::meta::FileInfo;
 use crate::meta::sha1::Sha1;
 use crate::pieces::{BF, BS};
 use crate::torrent::TorrentMetadata;
@@ -120,7 +120,7 @@ impl TorrentChecker for Checker {
 /// Which pieces a spot check hashes: the first claimed piece of every file, plus up to
 /// [`SPOT_CHECKS`] others picked at random, fewer the more there are (the n-th one is kept
 /// with a chance of 1 in n, at most 1 in 50). In ascending order.
-fn spot_check_pieces(files: &FileInfos, have: &BitSlice<u8, Msb0>, seed: u64) -> Vec<usize> {
+fn spot_check_pieces(files: &[FileInfo], have: &BitSlice<u8, Msb0>, seed: u64) -> Vec<usize> {
     let mut rng = XorShift(seed | 1);
     let mut picked: Vec<usize> = files
         .iter()

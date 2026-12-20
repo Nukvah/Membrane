@@ -107,7 +107,12 @@ impl TorrentMetadata {
         let file_infos = info
             .iter_file_details_ext()
             .map(|fd| FileInfo {
-                relative_filename: fd.details.filename.to_pathbuf(),
+                relative_filename: {
+                    // Built a part at a time, so it has room to spare; kept for every file.
+                    let mut p = fd.details.filename.to_pathbuf();
+                    p.shrink_to_fit();
+                    p
+                },
                 offset_in_torrent: fd.offset,
                 piece_range: fd.pieces,
                 len: fd.details.len,

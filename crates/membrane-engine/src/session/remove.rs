@@ -5,14 +5,14 @@ use std::{collections::HashSet, path::Path};
 use anyhow::Context;
 use tracing::{debug, error, info, warn};
 
-use crate::meta::FileInfos;
+use crate::meta::FileInfo;
 use crate::storage::TorrentStorage;
 use crate::torrent::TorrentState;
 
 use super::{Session, TorrentId};
 
 /// Deletes the torrent's files, then the folders they leave empty, deepest first.
-fn delete_from_disk(infos: &FileInfos, files: &dyn TorrentStorage) {
+fn delete_from_disk(infos: &[FileInfo], files: &dyn TorrentStorage) {
     let mut folders = HashSet::new();
     for (index, file) in infos.iter().enumerate() {
         if file.attrs.padding {
