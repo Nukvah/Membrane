@@ -1,25 +1,25 @@
-//! Peer exchange (BEP 11), from librqbit's live torrent: every minute each peer that
-//! speaks it gets the peers we connected to since the last message and the ones that left,
-//! at most 50 of each; the lists peers send us give new peers to try.
+//! Peer exchange (BEP 11). Every minute, each peer that speaks it hears which peers we
+//! connected to since our last message and which ones left, up to 50 of each, every one
+//! with its flags (the hole punching one too, so a peer that can't reach one of ours can
+//! ask us for a rendezvous, BEP 55). The peers a peer tells us about are tried.
 //!
-//! Changed from librqbit: addresses on our own network (private, loopback, link-local) are
-//! only sent to peers on our network too; a peer's dropped list isn't taken as peers to
-//! try; and from a peer on the internet, addresses on its own network (which we can't
-//! reach) and unusable ones (port 0, multicast) are skipped. Each peer goes with its flags
-//! (BEP 11), the hole punching one included, so a peer that can't reach one of ours can
-//! ask us for a rendezvous (BEP 55).
+//! Addresses on our own network (private, loopback, link-local) go only to peers on our
+//! network. From a peer on the internet, addresses on its network (we can't reach them) and
+//! unusable ones (port 0, multicast) are skipped. A dropped list is never taken as peers to
+//! try.
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::mpsc::UnboundedSender;
+use tracing::trace;
+
 use crate::exchange::{LivePeers, PeerExchange};
 use crate::wire::msg::ext::PexPeerInfo;
 use crate::wire::msg::{PexOut, UtPex};
 use crate::wire::{BoxFuture, WriterRequest};
-use tokio::sync::mpsc::UnboundedSender;
-use tracing::trace;
 
 /// At most this many added and this many dropped peers per message (BEP 11).
 pub const MAX_PER_MESSAGE: usize = 50;
@@ -38,64 +38,61 @@ pub struct Pex;
 pub(crate) fn is_local(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
-        IpAddr::V6(a) => {
-            if let Some(v4) = a.to_ipv4_mapped() {
-                return is_local(IpAddr::V4(v4));
-            }
-            a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local()
-        }
+        IpAddr::V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => is_local(v4.into()),
+            None => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
+        },
     }
 }
 
-fn usable(addr: SocketAddr) -> bool {
-    let ip = addr.ip();
-    addr.port() != 0
-        && !ip.is_unspecified()
-        && !ip.is_multicast()
-        && !matches!(ip, IpAddr::V4(a) if a.is_broadcast())
+/// Whether `peer` may hear about `addr`, or we may try `addr` that `peer` told us about:
+/// a local address only between peers on one network, and never the peer itself.
+fn shared_with(peer: SocketAddr, addr: SocketAddr) -> bool {
+    addr != peer && (is_local(peer.ip()) || !is_local(addr.ip()))
 }
 
-/// The added peers of a message worth trying, with their flags.
+/// An address someone could connect to.
+fn connectable(addr: SocketAddr) -> bool {
+    let ip = addr.ip();
+    let broadcast = matches!(ip, IpAddr::V4(a) if a.is_broadcast());
+    addr.port() != 0 && !ip.is_unspecified() && !ip.is_multicast() && !broadcast
+}
+
+/// The peers worth trying from a message `from` sent, with their flags.
 pub(crate) fn peers_to_try(from: SocketAddr, msg: &UtPex<'_>) -> Vec<PexPeerInfo> {
-    let from_local = is_local(from.ip());
     msg.added_peers()
-        .filter(|p| {
-            let a = p.addr;
-            a != from && usable(a) && (from_local || !is_local(a.ip()))
-        })
-        // A message may say more than BEP 11 allows; take no more than twice that.
+        .filter(|p| connectable(p.addr) && shared_with(from, p.addr))
+        // A message may hold more than BEP 11 allows; no more than twice that is taken.
         .take(2 * MAX_PER_MESSAGE)
         .collect()
 }
 
-/// What one peer was told, and what to tell it next.
+/// The peers one peer has heard about from us.
 #[derive(Debug, Default)]
 pub(crate) struct Told {
     peers: HashSet<SocketAddr>,
 }
 
 impl Told {
-    /// The next message, from our live peers now (with their flags), or None if nothing
-    /// changed. `to` is the peer it goes to.
+    /// The next message to `to`, from our live peers and their flags. `None` if nothing
+    /// changed since the last one.
     pub(crate) fn next(
         &mut self,
         to: SocketAddr,
         live: &HashMap<SocketAddr, u8>,
     ) -> Option<PexOut> {
-        let to_local = is_local(to.ip());
-        let shown = |a: &SocketAddr| *a != to && (to_local || !is_local(a.ip()));
         let added: Vec<(SocketAddr, u8)> = live
             .iter()
-            .filter(|(a, _)| shown(a) && !self.peers.contains(a))
+            .map(|(&a, &flags)| (a, flags))
+            .filter(|&(a, _)| shared_with(to, a) && !self.peers.contains(&a))
             .take(MAX_PER_MESSAGE)
-            .map(|(a, f)| (*a, *f))
             .collect();
         let dropped: Vec<SocketAddr> = self
             .peers
             .iter()
+            .copied()
             .filter(|a| !live.contains_key(a))
             .take(MAX_PER_MESSAGE)
-            .copied()
             .collect();
         if added.is_empty() && dropped.is_empty() {
             return None;
@@ -103,12 +100,9 @@ impl Told {
         for a in &dropped {
             self.peers.remove(a);
         }
-        self.peers.extend(added.iter().map(|(a, _)| *a));
+        self.peers.extend(added.iter().map(|&(a, _)| a));
         trace!(%to, added = added.len(), dropped = dropped.len(), "peer exchange");
-        Some(PexOut::from_addrs(
-            added.iter().copied(),
-            dropped.iter().copied(),
-        ))
+        Some(PexOut::from_addrs(added.into_iter(), dropped.into_iter()))
     }
 }
 
@@ -127,20 +121,18 @@ impl PeerExchange for Pex {
             tokio::time::sleep(FIRST_DELAY).await;
             let mut told = Told::default();
             let mut now = HashMap::new();
-            let mut interval = tokio::time::interval(INTERVAL);
-            loop {
-                interval.tick().await;
-                if tx.is_closed() {
-                    return Ok(());
-                }
+            let mut tick = tokio::time::interval(INTERVAL);
+            // Ends when the connection does: nobody reads the writer any more.
+            while !tx.is_closed() {
+                tick.tick().await;
                 live.live_peers(&mut now);
                 if let Some(msg) = told.next(to, &now)
                     && tx.send(WriterRequest::UtPex(msg)).is_err()
                 {
-                    // The peer is gone.
-                    return Ok(());
+                    break;
                 }
             }
+            Ok(())
         })
     }
 }
@@ -221,6 +213,16 @@ mod tests {
             total += added.len();
         }
         assert_eq!(total, 120);
+    }
+
+    #[test]
+    fn flags_go_along() {
+        let to = a("203.0.113.9:6881");
+        let live = HashMap::from([(a("198.51.100.1:1000"), 0x08u8)]);
+        let msg = Told::default().next(to, &live).unwrap();
+        let got: Vec<_> = msg.as_received().added_peers().collect();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].flags, 0x08);
     }
 
     #[test]
