@@ -15,5 +15,5 @@ pub mod socket;
 pub mod upnp;
 pub mod utp;
 
-pub use connect::{ConnectionKind, ConnectionOptions};
+pub use connect::ConnectionKind;
 pub use listen::{ListenerMode, ListenerOptions};

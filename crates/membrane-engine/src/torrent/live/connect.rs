@@ -14,8 +14,8 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc::unbounded_channel};
 use tracing::{Instrument, debug, debug_span};
 
 use crate::exchange::HeldPeer;
+use crate::exchange::IncomingPeer;
 use crate::net::connect::Punch;
-use crate::session::CheckedIncomingConnection;
 use crate::wire::Error;
 use crate::wire::PeerConnectionOptions;
 use crate::wire::{WireConnect, WirePeer};
@@ -89,7 +89,7 @@ impl LiveTorrent {
     }
 
     fn wire_peer(&self, addr: SocketAddr) -> WirePeer {
-        self.wire_peer_with(addr, self.shared.options.peer_connect_timeout)
+        self.wire_peer_with(addr, None)
     }
 
     fn wire_peer_with(&self, addr: SocketAddr, connect_timeout: Option<Duration>) -> WirePeer {
@@ -99,7 +99,6 @@ impl LiveTorrent {
             peer_id: self.shared.peer_id,
             options: PeerConnectionOptions {
                 connect_timeout,
-                read_write_timeout: self.shared.options.peer_read_write_timeout,
                 ..Default::default()
             },
         }
@@ -138,10 +137,7 @@ impl LiveTorrent {
     }
 
     /// A peer connected to us.
-    pub(crate) fn add_incoming_peer(
-        self: &Arc<Self>,
-        checked: CheckedIncomingConnection,
-    ) -> anyhow::Result<()> {
+    pub(crate) fn add_incoming_peer(self: &Arc<Self>, checked: IncomingPeer) -> anyhow::Result<()> {
         let addr = checked.addr;
         if self.is_banned(addr.ip()) {
             anyhow::bail!("{addr} sent bad data before, not taking it");
@@ -170,7 +166,7 @@ impl LiveTorrent {
                 let _stop = handler.cancel.clone().drop_guard();
                 let error = state
                     .shared
-                    .membrane
+                    .kept
                     .wire
                     .incoming(
                         state.wire_peer(addr),
@@ -241,7 +237,7 @@ impl LiveTorrent {
             .ok_or(Error::BugPeerNotFound)?;
         // A peer that may be behind a router gets less time: if it doesn't answer, a hole
         // punch through the peer that named it comes sooner.
-        let mut connect_timeout = self.shared.options.peer_connect_timeout;
+        let mut connect_timeout = None;
         if punchable && !punch {
             let t = connect_timeout.unwrap_or(DEFAULT_CONNECT_TIMEOUT);
             connect_timeout = Some(t.min(PUNCHABLE_CONNECT_TIMEOUT));
@@ -252,21 +248,21 @@ impl LiveTorrent {
         let mut handler = PeerHandler::new(&self, addr, false, tx, counters);
         handler.punch = punch;
         let _stop = handler.cancel.clone().drop_guard();
-        let punching = Punch(&self.shared.connector);
+        let punching = Punch(&self.shared.dialer);
         let web_seed = self.web_seed_connect(addr);
         let connector: &dyn WireConnect = if let Some(w) = &web_seed {
             w
         } else if punch {
             &punching
         } else {
-            &*self.shared.connector
+            &*self.shared.dialer
         };
         // A web seed's pipe carries the plain protocol: there is nothing to hide it from.
         let plain = crate::wire::Wire(crate::wire::Encryption::Off);
         let wire: &dyn crate::wire::PeerWire = if web_seed.is_some() {
             &plain
         } else {
-            &*self.shared.membrane.wire
+            &*self.shared.kept.wire
         };
         let error = wire
             .outgoing(
@@ -292,7 +288,7 @@ impl LiveTorrent {
             .read()
             .get(crate::webseed::index(addr)?)?
             .clone();
-        let client = self.shared.session.upgrade()?.reqwest_client.clone();
+        let client = self.shared.session.upgrade()?.http.clone();
         Some(crate::webseed::WebSeedConnect::new(
             seed,
             &self.metadata.info,

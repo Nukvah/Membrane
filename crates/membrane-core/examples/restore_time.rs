@@ -15,7 +15,7 @@ use std::{
 
 use membrane_core::{AddRequest, Engine, EngineOptions, Source};
 use membrane_engine::meta::{CreateTorrentOptions, create_torrent};
-use membrane_engine::tasks::BlockingSpawner;
+use membrane_engine::tasks::Blocking;
 
 fn options(out: &Path) -> EngineOptions {
     let mut o = EngineOptions::new(out.join("data"));
@@ -55,7 +55,7 @@ fn make_library(out: &Path, count: usize, big_files: usize) -> anyhow::Result<Ve
     dirs.push(big);
 
     let rt = tokio::runtime::Runtime::new()?;
-    let spawner = rt.block_on(async { BlockingSpawner::new(4) });
+    let blocking = rt.block_on(async { Blocking::new(4) });
     let mut files = Vec::new();
     for (n, dir) in dirs.iter().enumerate() {
         let made = rt.block_on(create_torrent(
@@ -70,7 +70,7 @@ fn make_library(out: &Path, count: usize, big_files: usize) -> anyhow::Result<Ve
                 web_seeds: Vec::new(),
                 similar: Vec::new(),
             },
-            &spawner,
+            &blocking,
         ))?;
         let file = torrents.join(format!("{n:03}.torrent"));
         std::fs::write(&file, &made.bytes)?;

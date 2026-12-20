@@ -233,7 +233,7 @@ impl PeerState {
 
 #[derive(Debug)]
 pub(crate) struct LivePeerState {
-    /// Name and encryption come from the wire (`WireHandler::membrane_peer_info`).
+    /// Name and encryption come from the wire (`WireHandler::peer_info`).
     pub client_name: Option<String>,
     pub crypto: WireCrypto,
     /// The pieces it has.

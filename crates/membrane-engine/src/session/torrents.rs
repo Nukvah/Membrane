@@ -7,33 +7,31 @@ use std::{
     time::Duration,
 };
 
-use crate::storage::TorrentStorage;
-use crate::store::SavedTorrent;
-use crate::torrent::{TorrentHandle, TorrentState};
-use crate::tracker::TrackerStart;
 use anyhow::bail;
 use futures::StreamExt;
 use tracing::{debug_span, warn};
 
+use crate::storage::TorrentStorage;
+use crate::store::SavedTorrent;
+use crate::torrent::{TorrentHandle, TorrentState};
+
 use super::Session;
-use super::peers::PeerRxTorrentInfo;
 
 impl Session {
     /// Save what changed about a torrent (its file priorities, say) so it
     /// survives a restart. A failure is logged; the torrent carries on.
-    pub async fn membrane_save(&self, handle: &TorrentHandle) {
-        if let Some(p) = self.persistence.as_ref()
-            && let Err(e) = p.update(SavedTorrent::of(handle)).await
+    pub async fn save(&self, handle: &TorrentHandle) {
+        if let Some(store) = &self.store
+            && let Err(e) = store.update(SavedTorrent::of(handle)).await
         {
-            warn!(storage=?p, error=?e, "error saving the torrent")
+            warn!(id = handle.id(), "error saving the torrent: {e:#}")
         }
     }
 
-    /// [`Session::membrane_save`] for the torrent with this id, if it is still listed.
-    pub(crate) async fn membrane_save_id(&self, id: super::TorrentId) {
-        let handle = self.db.read().torrents.get(&id).cloned();
-        if let Some(h) = handle {
-            self.membrane_save(&h).await;
+    /// [`Session::save`] for the torrent with this id, if it is still listed.
+    pub(crate) async fn save_id(&self, id: super::TorrentId) {
+        if let Some(t) = self.get(id) {
+            self.save(&t).await;
         }
     }
 
@@ -43,7 +41,7 @@ impl Session {
     /// then on (the old one if it put everything back). The torrent keeps its place, its
     /// progress and everything set on it; one that was running carries on. It can't start
     /// meanwhile, and one still checking its files is refused.
-    pub async fn membrane_change_files<F>(
+    pub async fn change_files<F>(
         self: &Arc<Self>,
         handle: &TorrentHandle,
         work: F,
@@ -54,21 +52,21 @@ impl Session {
             + 'static,
     {
         use std::sync::atomic::Ordering::AcqRel;
-        let flag = &handle.shared().membrane.changing_files;
+        let flag = &handle.shared().kept.changing_files;
         if flag.swap(true, AcqRel) {
             bail!("its files are being moved already");
         }
         let result = self.change_files_flagged(handle, work).await;
         flag.store(false, std::sync::atomic::Ordering::Release);
         let (was_running, result) = result?;
-        self.membrane_save(handle).await;
+        self.save(handle).await;
         if was_running {
-            self.unpause(handle).await?;
+            self.resume(handle).await?;
         }
         result
     }
 
-    /// `membrane_change_files` with the torrent's `changing_files` set. Returns whether
+    /// `change_files` with the torrent's `changing_files` set. Returns whether
     /// it was running, and `work`'s outcome.
     pub(super) async fn change_files_flagged<F>(
         self: &Arc<Self>,
@@ -98,7 +96,7 @@ impl Session {
         });
 
         let from = handle.output_folder();
-        let renamed = handle.shared().membrane_renamed_files();
+        let renamed = handle.shared().renamed_files();
         let (folder, result, renamed) = tokio::task::spawn_blocking(move || {
             let mut renamed = renamed;
             let (folder, result) = work(from, &mut renamed);
@@ -106,7 +104,7 @@ impl Session {
         })
         .await?;
         *handle.shared().output_folder.write() = folder;
-        *handle.shared().membrane.renamed.lock() = renamed;
+        *handle.shared().kept.renamed.lock() = renamed;
 
         // A paused torrent keeps its storage: open it again where the files are now.
         // An errored one makes a new one when resumed.
@@ -114,7 +112,7 @@ impl Session {
         if let Some(metadata) = metadata
             && handle.with_state(|s| matches!(s, TorrentState::Paused(_)))
         {
-            let files = self.spawner.block_in_place(|| {
+            let files = self.blocking.now(|| {
                 handle
                     .shared
                     .storage_factory
@@ -141,32 +139,30 @@ impl Session {
 
     /// Hash every piece on disk again, forgetting the saved progress. A torrent
     /// that was running carries on afterwards; a paused one stays paused.
-    pub async fn membrane_recheck(self: &Arc<Self>, handle: &TorrentHandle) -> anyhow::Result<()> {
+    pub async fn recheck(self: &Arc<Self>, handle: &TorrentHandle) -> anyhow::Result<()> {
         let was_running = !handle.is_paused();
         if handle.live().is_some() {
             handle.pause()?;
         }
-        handle.membrane_reset_to_checking()?;
+        handle.reset_to_checking()?;
         if was_running {
-            let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
-            handle.start(peer_rx, false)?;
+            handle.start(self.peers_for(handle, true), false)?;
         } else {
             handle.start(None, true)?;
         }
-        self.membrane_save(handle).await;
+        self.save(handle).await;
         Ok(())
     }
 
     pub async fn pause(&self, handle: &TorrentHandle) -> anyhow::Result<()> {
         handle.pause()?;
-        self.membrane_save(handle).await;
+        self.save(handle).await;
         Ok(())
     }
 
-    pub async fn unpause(self: &Arc<Self>, handle: &TorrentHandle) -> anyhow::Result<()> {
-        let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
-        handle.start(peer_rx, false)?;
-        self.membrane_save(handle).await;
+    pub async fn resume(self: &Arc<Self>, handle: &TorrentHandle) -> anyhow::Result<()> {
+        handle.start(self.peers_for(handle, true), false)?;
+        self.save(handle).await;
         Ok(())
     }
 
@@ -183,28 +179,21 @@ impl Session {
         if !handle.shared().trackers.write().insert(url.clone()) {
             return Ok(false);
         }
-        self.membrane_save(handle).await;
+        self.save(handle).await;
 
-        let is_private = handle.with_metadata(|m| m.info.private()).unwrap_or(false);
+        let private = handle.with_metadata(|m| m.info.private()).unwrap_or(false);
         let Some(live) = handle.live() else {
             // Paused: it is used from the next start.
             return Ok(true);
         };
-        if is_private || self.disable_trackers {
+        if private {
             return Ok(true);
         }
-        let Some(mut rx) = self.membrane_trackers.start(TrackerStart {
-            info_hash: handle.info_hash(),
-            peer_id: self.peer_id,
-            trackers: HashSet::from([url]),
-            stats: Box::new(PeerRxTorrentInfo {
-                info_hash: handle.info_hash(),
-                session: self.clone(),
-            }),
-            force_interval: handle.shared().options.force_tracker_interval,
-            announce_port: self.announce_port().unwrap_or(4240),
-            report: handle.shared().membrane.tracker_report.clone(),
-        }) else {
+        let Some(mut rx) = self.announce_to(
+            handle.info_hash(),
+            HashSet::from([url]),
+            &handle.shared().kept,
+        ) else {
             return Ok(true);
         };
         // Feed it into the running torrent until it stops; the next start includes it.
@@ -240,8 +229,8 @@ impl Session {
         if !handle.shared().trackers.write().remove(url) {
             return false;
         }
-        handle.shared().membrane.tracker_report.remove(url.as_str());
-        self.membrane_save(handle).await;
+        handle.shared().kept.tracker_report.remove(url.as_str());
+        self.save(handle).await;
         true
     }
 
@@ -271,7 +260,7 @@ impl Session {
                 }
             }
         };
-        self.membrane_save(handle).await;
+        self.save(handle).await;
         if let Some(live) = handle.live()
             && index < u16::MAX as usize
         {
@@ -293,17 +282,18 @@ impl Session {
             return false;
         };
         entry.set_removed(true);
-        self.membrane_save(handle).await;
+        self.save(handle).await;
         true
     }
 
-    pub async fn update_only_files(
+    /// Download only these files (indexes).
+    pub async fn set_only_files(
         self: &Arc<Self>,
         handle: &TorrentHandle,
         only_files: &HashSet<usize>,
     ) -> anyhow::Result<()> {
         handle.update_only_files(only_files)?;
-        self.membrane_save(handle).await;
+        self.save(handle).await;
         Ok(())
     }
 }

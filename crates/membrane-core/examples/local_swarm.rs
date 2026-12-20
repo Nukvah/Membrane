@@ -17,8 +17,7 @@ use std::{io::Write, path::PathBuf};
 
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::net::{ListenerMode, ListenerOptions};
-use membrane_engine::session::{Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{Parts, Session, SessionOptions};
 
 const NAMES: [&str; 6] = [
     "Moonforge OS 25.04 desktop amd64.iso",
@@ -40,41 +39,27 @@ async fn main() -> anyhow::Result<()> {
     let data = out.join("data");
     std::fs::create_dir_all(&data)?;
 
-    let session = Session::new_with_opts(
-        data.clone(),
-        SessionOptions {
-            dht: None,
-            default_storage_factory: Some(
-                membrane_engine::storage::FileStorageFactory::default().boxed(),
-            ),
-            membrane_checker: Some(std::sync::Arc::new(
-                membrane_engine::storage::check::Checker,
-            )),
-            membrane_traffic: Some(std::sync::Arc::new(membrane_engine::traffic::MeterFactory)),
-            membrane_picker: Some(std::sync::Arc::new(membrane_engine::picker::PickerFactory)),
-            // Unchokes everyone, so the test swarm moves data at once (see `UnchokeAll`).
-            membrane_choker: Some(std::sync::Arc::new(membrane_engine::choke::UnchokeAll)),
-            membrane_wire: Some(std::sync::Arc::new(membrane_engine::wire::Wire(
-                membrane_core::encryption_from_env().unwrap_or_default(),
-            ))),
-            membrane_trackers: Some(std::sync::Arc::new(
-                membrane_engine::tracker::SessionTrackersFactory,
-            )),
-            membrane_metadata: Some(std::sync::Arc::new(membrane_engine::exchange::Metadata)),
-            membrane_pex: Some(std::sync::Arc::new(membrane_engine::exchange::Pex)),
-            disable_local_service_discovery: true,
+    let session = Session::start(SessionOptions {
+        dht: None,
+        lsd: false,
+        ipv4_only: true,
+        // Room for a `crowd` and the app at once.
+        peer_limit: Some(1000),
+        listen: Some(ListenerOptions {
+            mode: ListenerMode::TcpOnly,
+            listen_addr: ([127, 0, 0, 1], port).into(),
             ipv4_only: true,
-            // Room for a `crowd` and the app at once.
-            peer_limit: Some(1000),
-            listen: Some(ListenerOptions {
-                mode: ListenerMode::TcpOnly,
-                listen_addr: ([127, 0, 0, 1], port).into(),
-                ipv4_only: true,
-                ..Default::default()
-            }),
             ..Default::default()
-        },
-    )
+        }),
+        ..SessionOptions::new(
+            data.clone(),
+            Parts {
+                // Unchokes everyone, so the test swarm moves data at once (see `UnchokeAll`).
+                choker: std::sync::Arc::new(membrane_engine::choke::UnchokeAll),
+                ..Parts::standard(membrane_core::encryption_from_env().unwrap_or_default())
+            },
+        )
+    })
     .await?;
 
     let own: Vec<String> = std::env::var("LOCAL_SWARM_NAMES")
@@ -124,7 +109,7 @@ async fn main() -> anyhow::Result<()> {
             .map(|t| t.split(',').map(str::to_owned).collect())
             .unwrap_or_default();
         let (torrent, _handle) = session
-            .create_and_serve_torrent(
+            .create_and_seed(
                 &path,
                 CreateTorrentOptions {
                     name: Some(&name),

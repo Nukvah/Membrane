@@ -225,11 +225,7 @@ impl Session {
     /// Files of a torrent about to be added that torrents in the list already have
     /// finished on disk (BEP 38). `collections` are the ones named outside the info dict
     /// (`TorrentFile::collections`).
-    pub fn membrane_find_reusable(
-        &self,
-        info: &TorrentInfo,
-        collections: &[Bytes],
-    ) -> Vec<ReuseFile> {
+    pub fn find_reusable(&self, info: &TorrentInfo, collections: &[Bytes]) -> Vec<ReuseFile> {
         let files: Vec<FileInfo> = info
             .iter_file_details_ext()
             .map(|fd| FileInfo {
@@ -240,7 +236,7 @@ impl Session {
                 attrs: fd.details.attrs(),
             })
             .collect();
-        let torrents: Vec<_> = self.db.read().torrents.values().cloned().collect();
+        let torrents = self.list();
         let metas: Vec<_> = torrents
             .iter()
             .filter_map(|t| t.metadata.load_full().map(|m| (t, m)))
@@ -256,7 +252,7 @@ impl Session {
                     .map(|f| f.collections)
                     .unwrap_or_default(),
                 folder: t.output_folder(),
-                renamed: t.shared().membrane_renamed_files(),
+                renamed: t.shared().renamed_files(),
                 progress: t.stats().file_progress,
             })
             .collect();
@@ -267,8 +263,8 @@ impl Session {
 /// The info hashes of torrents in the list whose files are inside `path` or hold it (a
 /// folder being made into a torrent), for the new torrent's `similar` (BEP 38).
 impl Session {
-    pub fn membrane_similar_for(&self, path: &Path) -> Vec<Id20> {
-        let torrents: Vec<_> = self.db.read().torrents.values().cloned().collect();
+    pub fn similar_for(&self, path: &Path) -> Vec<Id20> {
+        let torrents = self.list();
         let mut out = Vec::new();
         for t in torrents {
             let Some(m) = t.metadata.load_full() else {

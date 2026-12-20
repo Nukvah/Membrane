@@ -260,8 +260,7 @@ impl Conn<'_> {
         self.handler
             .on_handshake(peer, kind)
             .map_err(Error::Anyhow)?;
-        self.handler
-            .membrane_peer_info(WirePeerInfo { client, crypto });
+        self.handler.peer_info(WirePeerInfo { client, crypto });
 
         self.send_what_we_have(&mut write, fast).await?;
         if extended {
@@ -316,7 +315,7 @@ impl Conn<'_> {
 
         let reading = async {
             loop {
-                let quiet_ok = || !self.handler.membrane_awaiting_data();
+                let quiet_ok = || !self.handler.awaiting_data();
                 let msg = reader.read_message(&mut read, rw, quiet_ok).await?;
                 trace!("received: {msg:?}");
                 tokio::task::yield_now().await;
@@ -325,7 +324,7 @@ impl Conn<'_> {
                         *peer_ids.lock() = h.peer_extended_messages();
                         // The name it gives itself beats the one guessed from its peer id.
                         if let Some(name) = h.v.and_then(client::from_handshake) {
-                            self.handler.membrane_peer_info(WirePeerInfo {
+                            self.handler.peer_info(WirePeerInfo {
                                 client: Some(name),
                                 crypto,
                             });
@@ -364,7 +363,7 @@ impl Conn<'_> {
     async fn send_what_we_have(&self, write: &mut BoxAsyncWrite, fast: bool) -> Result<()> {
         let mut buf = PooledBuf::take();
         let none = &PeerExtendedMessageIds::default;
-        let len = if fast && self.handler.membrane_have_all() {
+        let len = if fast && self.handler.have_all() {
             Message::HaveAll.serialize(&mut *buf, none)?
         } else if self.handler.should_send_bitfield() {
             self.handler

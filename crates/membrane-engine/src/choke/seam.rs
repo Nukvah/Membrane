@@ -48,7 +48,7 @@ pub trait Choker: Send {
     fn round(&mut self, round: ChokeRound, peers: &[ChokePeer]) -> ChokeDecision;
 }
 
-/// Makes each torrent's choker when it starts. Required in `SessionOptions::membrane_choker`.
+/// Makes each torrent's choker when it starts. One of the session's `Parts`.
 pub trait ChokerFactory: Send + Sync + std::fmt::Debug {
     fn create(&self) -> Box<dyn Choker>;
 }

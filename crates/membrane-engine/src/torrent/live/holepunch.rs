@@ -9,7 +9,7 @@
 //!   speaking hole punching. We ask that peer for a rendezvous ([`LiveTorrent::ask_rendezvous`]).
 //! - **Target**: a relay tells us to connect to a peer. We dial it over uTP at once while it
 //!   dials us, so that each router has seen a packet go out to the other and lets its
-//!   packets in ([`LiveTorrent::on_punch_connect`], `crate::net::connect::Connector::punch`).
+//!   packets in ([`LiveTorrent::on_punch_connect`], `crate::net::connect::Dialer::punch`).
 //!
 //! Hole punching goes with peer exchange: it is off for private torrents and when the user
 //! turned peer exchange off.
@@ -41,7 +41,7 @@ impl LiveTorrent {
                 .shared
                 .session
                 .upgrade()
-                .is_some_and(|s| s.membrane_disable_pex)
+                .is_some_and(|s| !s.pex_enabled)
     }
 
     /// Sends a hole punching message to a live peer that speaks it. Whether it went.

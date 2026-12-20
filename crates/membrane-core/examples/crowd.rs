@@ -11,8 +11,7 @@
 use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
 
 use membrane_engine::net::{ListenerMode, ListenerOptions};
-use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{AddFrom, AddOptions, Parts, Session, SessionOptions};
 use membrane_engine::traffic::LimitsConfig;
 
 /// Per peer and direction. 200 peers at this rate move about 3 MB/s in total.
@@ -35,55 +34,41 @@ async fn main() -> anyhow::Result<()> {
         let port = first_port + i;
         let dir = out.join(format!("peer{i}"));
         std::fs::create_dir_all(&dir)?;
-        let session = Session::new_with_opts(
-            dir,
-            SessionOptions {
-                dht: None,
-                default_storage_factory: Some(
-                    membrane_engine::storage::FileStorageFactory::default().boxed(),
-                ),
-                membrane_checker: Some(std::sync::Arc::new(
-                    membrane_engine::storage::check::Checker,
-                )),
-                membrane_traffic: Some(std::sync::Arc::new(membrane_engine::traffic::MeterFactory)),
-                membrane_picker: Some(std::sync::Arc::new(membrane_engine::picker::PickerFactory)),
-                // Unchokes everyone, so the test swarm moves data at once (see `UnchokeAll`).
-                membrane_choker: Some(std::sync::Arc::new(membrane_engine::choke::UnchokeAll)),
-                membrane_wire: Some(std::sync::Arc::new(membrane_engine::wire::Wire(
-                    membrane_core::encryption_from_env().unwrap_or_default(),
-                ))),
-                membrane_trackers: Some(std::sync::Arc::new(
-                    membrane_engine::tracker::SessionTrackersFactory,
-                )),
-                membrane_metadata: Some(std::sync::Arc::new(membrane_engine::exchange::Metadata)),
-                membrane_pex: Some(std::sync::Arc::new(membrane_engine::exchange::Pex)),
-                disable_local_service_discovery: true,
-                disable_trackers: true,
+        let session = Session::start(SessionOptions {
+            dht: None,
+            lsd: false,
+            trackers: false,
+            ipv4_only: true,
+            peer_limit: Some(32),
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpAndUtp,
+                listen_addr: ([127, 0, 0, 1], port).into(),
                 ipv4_only: true,
-                peer_limit: Some(32),
-                listen: Some(ListenerOptions {
-                    mode: ListenerMode::TcpAndUtp,
-                    listen_addr: ([127, 0, 0, 1], port).into(),
-                    ipv4_only: true,
-                    ..Default::default()
-                }),
                 ..Default::default()
-            },
-        )
+            }),
+            ..SessionOptions::new(
+                dir,
+                Parts {
+                    // Unchokes everyone, so the test swarm moves data at once (see `UnchokeAll`).
+                    choker: std::sync::Arc::new(membrane_engine::choke::UnchokeAll),
+                    ..Parts::standard(membrane_core::encryption_from_env().unwrap_or_default())
+                },
+            )
+        })
         .await?;
         for t in &torrents {
             session
-                .add_torrent(
-                    AddTorrent::from_bytes(t.clone()),
-                    Some(AddTorrentOptions {
+                .add(
+                    AddFrom::File(t.clone().into()),
+                    AddOptions {
                         overwrite: true,
-                        initial_peers: Some(vec![seed]),
-                        ratelimits: LimitsConfig {
+                        peers: vec![seed],
+                        limits: LimitsConfig {
                             download_bps: limit,
                             upload_bps: limit,
                         },
                         ..Default::default()
-                    }),
+                    },
                 )
                 .await?;
         }

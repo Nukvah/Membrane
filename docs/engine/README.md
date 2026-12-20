@@ -76,8 +76,8 @@ its `mod.rs`) says what it does in detail; this is the map.
 
 Parts plug into the torrent through traits in their `seam.rs` (`StorageFactory`,
 `PiecePickerFactory`, `ChokerFactory`, `PeerWire`, `MetadataFetcher`, `PeerExchange`,
-`TrackersFactory`). The session is handed one of each in `SessionOptions`; tests swap them for
-fakes.
+`TrackersFactory`). The session is handed one of each in `SessionOptions::parts`
+(`Parts::standard` gives Membrane's own); tests swap single parts for fakes.
 
 ## A running torrent
 
@@ -117,7 +117,7 @@ Some engine files are derived from librqbit 9.1 (Apache-2.0).
   shares with the DHT) are Membrane's own. The bench (`tools/swarmbench`) still uses
   `librqbit-utp` for its made-up peers, as another client's uTP to talk to.
 - **Files derived from librqbit** (they say so in their first lines): metadata and peer exchange
-  (`exchange/metadata.rs`, `pex.rs`) and the session's shape. The notice is
+  (`exchange/metadata.rs`, `pex.rs`). The notice is
   `crates/membrane-engine/LICENSE-librqbit`.
 
 ## How it is measured

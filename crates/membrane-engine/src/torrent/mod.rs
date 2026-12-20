@@ -26,12 +26,12 @@ use parking_lot::RwLock;
 use tokio::sync::Notify;
 
 use crate::meta::{FileInfo, FileInfos, Id20, Lengths, TorrentInfo};
-use crate::net::connect::Connector;
+use crate::net::connect::Dialer;
 use crate::session::Session;
 use crate::session::TorrentId;
 use crate::storage::BoxStorageFactory;
-use crate::tasks::BlockingSpawner;
-use crate::torrent::info::{MembraneTorrentInfo, PeerSource, SwarmDetail};
+use crate::tasks::Blocking;
+use crate::torrent::info::{Kept, PeerSource, SwarmDetail};
 use crate::traffic::LimitsConfig;
 
 pub use check::{CheckKind, CheckingTorrent};
@@ -89,10 +89,6 @@ pub(crate) struct Control {
 /// Per-torrent settings given when adding it.
 #[derive(Default)]
 pub(crate) struct TorrentOptions {
-    pub force_tracker_interval: Option<Duration>,
-    pub peer_connect_timeout: Option<Duration>,
-    pub peer_read_write_timeout: Option<Duration>,
-    pub peer_max_request_window: Option<usize>,
     pub allow_overwrite: bool,
     pub initial_peers: Vec<SocketAddr>,
     pub peer_limit: Option<usize>,
@@ -135,19 +131,19 @@ impl TorrentMetadata {
 pub struct TorrentShared {
     pub id: TorrentId,
     pub info_hash: Id20,
-    pub(crate) spawner: BlockingSpawner,
+    pub(crate) blocking: Blocking,
     /// Behind a lock so trackers can be added while it runs.
     pub trackers: RwLock<HashSet<url::Url>>,
     /// Web seeds (BEP 19 and 17), in the order the torrent and the magnet link named them.
     pub web_seeds: RwLock<Vec<std::sync::Arc<crate::webseed::WebSeedEntry>>>,
     pub peer_id: Id20,
     /// Tracker status, peer sources, file priorities, speed caps.
-    pub membrane: Arc<MembraneTorrentInfo>,
+    pub kept: Arc<Kept>,
     pub span: tracing::Span,
     pub(crate) options: TorrentOptions,
     /// Where the files are; Move changes it in place.
     pub(crate) output_folder: RwLock<PathBuf>,
-    pub(crate) connector: Arc<Connector>,
+    pub(crate) dialer: Arc<Dialer>,
     pub(crate) storage_factory: BoxStorageFactory,
     pub(crate) session: Weak<Session>,
     /// The magnet link's "dn", shown until the metadata names the torrent.
@@ -171,8 +167,8 @@ impl TorrentShared {
     }
 
     /// Files the user renamed (file index → path inside `output_folder`).
-    pub fn membrane_renamed_files(&self) -> HashMap<usize, PathBuf> {
-        self.membrane.renamed.lock().clone()
+    pub fn renamed_files(&self) -> HashMap<usize, PathBuf> {
+        self.kept.renamed.lock().clone()
     }
 }
 
@@ -271,58 +267,58 @@ impl Torrent {
     }
 
     /// Pieces grid, peers and peer sources of a live torrent.
-    pub fn membrane_detail(&self, cells: usize, with_peers: bool) -> Option<SwarmDetail> {
-        self.live().map(|l| l.membrane_detail(cells, with_peers))
+    pub fn detail(&self, cells: usize, with_peers: bool) -> Option<SwarmDetail> {
+        self.live().map(|l| l.detail(cells, with_peers))
     }
 
     /// Every piece of a live torrent, for the piece map.
-    pub fn membrane_pieces(&self) -> Option<Vec<crate::torrent::info::SwarmPiece>> {
-        self.live().map(|l| l.membrane_pieces())
+    pub fn piece_map(&self) -> Option<Vec<crate::torrent::info::SwarmPiece>> {
+        self.live().map(|l| l.piece_map())
     }
 
     /// Download these files before all others, in this order. Saved with the torrent.
-    pub fn membrane_set_high_priority_files(&self, files: Vec<usize>) {
-        *self.shared.membrane.high_priority_files.lock() = files;
-        self.membrane_push_file_order();
+    pub fn set_high_priority_files(&self, files: Vec<usize>) {
+        *self.shared.kept.high_priority_files.lock() = files;
+        self.push_file_order();
     }
 
     /// Download these files before anything else: while one of them is unfinished, no
     /// other file's pieces are asked for. Saved with the torrent.
-    pub fn membrane_set_max_priority_files(&self, files: Vec<usize>) {
-        *self.shared.membrane.max_priority_files.lock() = files;
-        self.membrane_push_file_order();
+    pub fn set_max_priority_files(&self, files: Vec<usize>) {
+        *self.shared.kept.max_priority_files.lock() = files;
+        self.push_file_order();
     }
 
-    fn membrane_push_file_order(&self) {
+    fn push_file_order(&self) {
         if let Some(live) = self.live() {
-            let m = &self.shared.membrane;
-            live.membrane_set_file_order(&m.max_priority_files(), &m.high_priority_files());
+            let m = &self.shared.kept;
+            live.set_file_order(&m.max_priority_files(), &m.high_priority_files());
         }
     }
 
     /// Download each file from its start, so a video can be watched while it downloads.
     /// Saved with the torrent.
-    pub fn membrane_set_sequential(&self, on: bool) {
-        self.shared.membrane.sequential.store(on, Ordering::Relaxed);
+    pub fn set_sequential(&self, on: bool) {
+        self.shared.kept.sequential.store(on, Ordering::Relaxed);
     }
 
-    pub fn membrane_sequential(&self) -> bool {
-        self.shared.membrane.sequential()
+    pub fn sequential(&self) -> bool {
+        self.shared.kept.sequential()
     }
 
     /// This torrent's own speed caps; the session's apply on top. Not saved.
-    pub fn membrane_set_ratelimits(&self, config: LimitsConfig) {
-        self.shared.membrane.traffic.set_limits(config);
+    pub fn set_limits(&self, config: LimitsConfig) {
+        self.shared.kept.traffic.set_limits(config);
     }
 
     /// Ask every tracker for peers now.
-    pub fn membrane_reannounce(&self) {
-        self.shared.membrane.tracker_report.reannounce();
+    pub fn reannounce(&self) {
+        self.shared.kept.tracker_report.reannounce();
     }
 
     /// Ask one tracker for peers now.
-    pub fn membrane_reannounce_tracker(&self, url: &str) {
-        self.shared.membrane.tracker_report.reannounce_one(url);
+    pub fn reannounce_tracker(&self, url: &str) {
+        self.shared.kept.tracker_report.reannounce_one(url);
     }
 
     /// Hand peer addresses to a live torrent (a restored torrent has no `initial_peers`).
@@ -396,7 +392,7 @@ impl Torrent {
 
     /// Turn a paused or failed torrent into one that checks every piece from scratch
     /// when started.
-    pub(crate) fn membrane_reset_to_checking(&self) -> anyhow::Result<()> {
+    pub(crate) fn reset_to_checking(&self) -> anyhow::Result<()> {
         let metadata = self.metadata.load_full().context("no file list yet")?;
         let mut g = self.control.write();
         if !matches!(g.state, TorrentState::Paused(_) | TorrentState::Error(_)) {

@@ -95,7 +95,7 @@ impl FileStorage {
 
 impl TorrentStorage for FileStorage {
     fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()> {
-        self.renamed = shared.membrane_renamed_files();
+        self.renamed = shared.renamed_files();
         let mut files = Vec::with_capacity(metadata.file_infos.len());
         for (idx, info) in metadata.file_infos.iter().enumerate() {
             if info.attrs.padding {

@@ -9,8 +9,7 @@ use std::{
 };
 
 use membrane_engine::meta::CreateTorrentOptions;
-use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{AddFrom, AddOptions, Parts, Session, SessionOptions};
 use membrane_engine::torrent::TorrentHandle;
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -33,34 +32,21 @@ async fn session(base: &Path) -> anyhow::Result<Arc<Session>> {
 }
 
 async fn session_with(base: &Path, trackers: bool) -> anyhow::Result<Arc<Session>> {
-    Session::new_with_opts(
-        base.join("downloads"),
-        SessionOptions {
-            dht: None,
-            membrane_store: Some(Arc::new(
-                membrane_engine::store::TorrentStore::open(base.join("state")).unwrap(),
-            )),
-            fastresume_folder: Some(base.join("state")),
-            default_storage_factory: Some(
-                membrane_engine::storage::FileStorageFactory::default().boxed(),
-            ),
-            membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-            membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-            membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-            membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-            membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(
-                membrane_core::Encryption::Allowed,
-            ))),
-            membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-            membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-            membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-            disable_local_service_discovery: true,
-            disable_trackers: !trackers,
-            ipv4_only: true,
-            listen: None,
-            ..Default::default()
-        },
-    )
+    Session::start(SessionOptions {
+        dht: None,
+        store: Some(Arc::new(
+            membrane_engine::store::TorrentStore::open(base.join("state")).unwrap(),
+        )),
+        have_folder: Some(base.join("state")),
+        lsd: false,
+        trackers,
+        ipv4_only: true,
+        listen: None,
+        ..SessionOptions::new(
+            base.join("downloads"),
+            Parts::standard(membrane_core::Encryption::Allowed),
+        )
+    })
     .await
 }
 
@@ -83,31 +69,25 @@ async fn make(folder: &Path) -> membrane_engine::meta::CreateTorrentResult {
             piece_length: Some(64 * 1024),
             ..Default::default()
         },
-        &membrane_engine::tasks::BlockingSpawner::new(1),
+        &membrane_engine::tasks::Blocking::new(1),
     )
     .await
     .unwrap()
 }
 
-async fn add(
-    s: &Arc<Session>,
-    bytes: Vec<u8>,
-    folder: &Path,
-    opts: AddTorrentOptions,
-) -> TorrentHandle {
-    s.add_torrent(
-        AddTorrent::from_bytes(bytes),
-        Some(AddTorrentOptions {
+async fn add(s: &Arc<Session>, bytes: Vec<u8>, folder: &Path, opts: AddOptions) -> TorrentHandle {
+    s.add(
+        AddFrom::File(bytes.into()),
+        AddOptions {
             paused: true,
             overwrite: true,
-            output_folder: Some(folder.to_str().unwrap().to_owned()),
+            folder: Some(folder.to_path_buf()),
             ..opts
-        }),
+        },
     )
     .await
     .unwrap()
-    .into_handle()
-    .unwrap()
+    .torrent()
 }
 
 async fn checked(t: &TorrentHandle) -> Vec<u64> {
@@ -152,7 +132,7 @@ fn a_shared_file_is_linked_checked_and_remembered() {
         let b = make(&made).await;
         let info = &b.torrent.info;
 
-        let found = s.membrane_find_reusable(info, &b.torrent.collections);
+        let found = s.find_reusable(info, &b.torrent.collections);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].file, 1);
         assert!(found[0].exact);
@@ -163,8 +143,8 @@ fn a_shared_file_is_linked_checked_and_remembered() {
             &s,
             b.as_bytes().unwrap().to_vec(),
             &new,
-            AddTorrentOptions {
-                membrane_reuse: found,
+            AddOptions {
+                reuse: found,
                 ..Default::default()
             },
         )
@@ -187,16 +167,12 @@ fn a_shared_file_is_linked_checked_and_remembered() {
             );
         }
         assert_eq!(
-            tb.shared()
-                .membrane
-                .reused_files()
-                .get(&1)
-                .map(String::as_str),
+            tb.shared().kept.reused_files().get(&1).map(String::as_str),
             Some("Starfall Atlas")
         );
 
         // Making a torrent from the old folder names the old torrent as similar.
-        assert_eq!(s.membrane_similar_for(&old), vec![ta.info_hash()]);
+        assert_eq!(s.similar_for(&old), vec![ta.info_hash()]);
     });
 }
 
@@ -219,7 +195,7 @@ fn a_guess_that_fails_the_check_is_not_counted() {
         std::fs::write(made.join("Note.txt"), b"Mirelle").unwrap();
         std::fs::write(made.join("Harbor.tif"), noise(2 * 1024 * 1024, 5)).unwrap();
         let b = make(&made).await;
-        let found = s.membrane_find_reusable(&b.torrent.info, &[]);
+        let found = s.find_reusable(&b.torrent.info, &[]);
         assert_eq!(found.len(), 1);
         assert!(!found[0].exact);
         let new = base.join("new");
@@ -227,15 +203,15 @@ fn a_guess_that_fails_the_check_is_not_counted() {
             &s,
             b.as_bytes().unwrap().to_vec(),
             &new,
-            AddTorrentOptions {
-                membrane_reuse: found,
+            AddOptions {
+                reuse: found,
                 ..Default::default()
             },
         )
         .await;
         let pb = checked(&tb).await;
         assert_eq!(pb[0], 0, "no piece of the wrong file counts");
-        assert!(tb.shared().membrane.reused_files().is_empty());
+        assert!(tb.shared().kept.reused_files().is_empty());
         assert_eq!(
             std::fs::read(old.join("Harbor.tif")).unwrap(),
             noise(2 * 1024 * 1024, 4),

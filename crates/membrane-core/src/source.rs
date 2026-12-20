@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use membrane_engine::meta::Magnet;
-use membrane_engine::session::AddTorrent;
+use membrane_engine::session::AddFrom;
 
 #[derive(Debug, Clone)]
 pub enum Source {
@@ -108,14 +108,14 @@ impl Source {
         }
     }
 
-    pub(crate) fn to_add_torrent(&self) -> anyhow::Result<AddTorrent<'static>> {
+    pub(crate) fn to_add_from(&self) -> anyhow::Result<AddFrom> {
         Ok(match self {
-            Self::Link(l) => AddTorrent::from_url(l.clone()),
+            Self::Link(l) => AddFrom::Link(l.clone()),
             Self::File(p) => {
                 let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
-                AddTorrent::from_bytes(bytes)
+                AddFrom::File(bytes.into())
             }
-            Self::Bytes(b) => AddTorrent::from_bytes(b.clone()),
+            Self::Bytes(b) => AddFrom::File(b.clone()),
         })
     }
 }

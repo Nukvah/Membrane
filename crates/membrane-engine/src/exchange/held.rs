@@ -252,7 +252,7 @@ impl Relay {
             };
             handler.on_handshake(handshake, kind)?;
             if let Some(info) = said.info {
-                handler.membrane_peer_info(info);
+                handler.peer_info(info);
             }
             if let Some(ext) = &said.extended {
                 handler.on_extended_handshake(ext)?;
@@ -428,17 +428,17 @@ impl WireHandler for Relay {
         }
     }
 
-    fn membrane_awaiting_data(&self) -> bool {
+    fn awaiting_data(&self) -> bool {
         match self.target() {
-            Some(t) => t.membrane_awaiting_data(),
+            Some(t) => t.awaiting_data(),
             // A quiet peer is kept while the metadata comes from others.
             None => false,
         }
     }
 
-    fn membrane_peer_info(&self, info: WirePeerInfo) {
+    fn peer_info(&self, info: WirePeerInfo) {
         if let Some(t) = self.target() {
-            return t.membrane_peer_info(info);
+            return t.peer_info(info);
         }
         if let Stage::Fetching(f) = &mut *self.stage.lock() {
             f.said.info = Some(info);

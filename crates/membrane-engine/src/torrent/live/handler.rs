@@ -20,7 +20,7 @@ use tracing::{debug, debug_span, trace, warn};
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::net::ConnectionKind;
 use crate::storage::OutsideChange;
-use crate::tasks::spawn_with_cancel;
+use crate::tasks::spawn_until;
 use crate::torrent::info::PeerSource;
 use crate::wire::msg::ext::pex_flags;
 use crate::wire::msg::{
@@ -311,7 +311,7 @@ impl PeerHandler {
             .with_context(|| format!("peer sent a block that doesn't exist: {piece:?}"))?;
         // Every block that arrives counts and is paced (see `crate::traffic`).
         if let Some(n) = NonZeroU32::new(len) {
-            self.state.shared.membrane.traffic.arrived(n).await;
+            self.state.shared.kept.traffic.arrived(n).await;
             if let Some(session) = &self.state.session_traffic {
                 session.arrived(n).await;
             }
@@ -358,15 +358,15 @@ impl PeerHandler {
             .shared
             .session
             .upgrade()
-            .and_then(|s| s.membrane_slow_writes)
+            .and_then(|s| s.slow_writes)
         {
             tokio::time::sleep(d).await;
         }
         let result = self
             .state
             .shared
-            .spawner
-            .block_in_place_with_semaphore(|| self.state.file_ops().write_chunk(&piece, &chunk))
+            .blocking
+            .run(|| self.state.file_ops().write_chunk(&piece, &chunk))
             .await;
         unwritten.disarm();
         self.dl(DlEvent::Written {
@@ -410,14 +410,14 @@ impl PeerHandler {
                 .shared
                 .session
                 .upgrade()
-                .is_some_and(|s| s.membrane_disable_pex)
+                .is_some_and(|s| !s.pex_enabled)
     }
 
     fn on_pex(&self, msg: &UtPex<'_>) {
         let Some(session) = self.state.shared.session.upgrade() else {
             return;
         };
-        for p in session.membrane_pex.received(self.addr, msg) {
+        for p in session.pex.received(self.addr, msg) {
             let addr = p.addr;
             // A seed has nothing for us once we have every piece either.
             let seed = p.flags & pex_flags::SEED != 0;
@@ -552,7 +552,7 @@ impl WireHandler for PeerHandler {
         self.state.get_approx_have_bytes() > 0 && !self.hide_pieces()
     }
 
-    fn membrane_have_all(&self) -> bool {
+    fn have_all(&self) -> bool {
         self.state.totals().have_bytes == self.state.lengths.total_length() && !self.hide_pieces()
     }
 
@@ -618,12 +618,12 @@ impl WireHandler for PeerHandler {
             && self.pex_allowed()
             && let Some(session) = self.state.shared.session.upgrade()
         {
-            spawn_with_cancel(
+            spawn_until(
                 debug_span!(parent: self.state.shared.span.clone(), "pex_to_peer", peer = ?self.addr),
                 format!("[{}][addr={}]pex_to_peer", self.state.shared.id, self.addr),
                 self.cancel.clone(),
                 session
-                    .membrane_pex
+                    .pex
                     .send_to(self.addr, self.state.clone(), self.tx.clone()),
             );
         }
@@ -686,7 +686,7 @@ impl WireHandler for PeerHandler {
             .stats
             .uploaded_bytes
             .fetch_add(n, Ordering::Relaxed);
-        self.state.shared.membrane.traffic.sent(bytes);
+        self.state.shared.kept.traffic.sent(bytes);
         if let Some(session) = &self.state.session_traffic {
             session.sent(bytes);
         }
@@ -701,8 +701,8 @@ impl WireHandler for PeerHandler {
             let r = self
                 .state
                 .shared
-                .spawner
-                .block_in_place_with_semaphore(|| self.state.file_ops().read_chunk(chunk, buf))
+                .blocking
+                .run(|| self.state.file_ops().read_chunk(chunk, buf))
                 .await;
             // A file another program deleted or changed stops the torrent, as a failed
             // write does, instead of failing peer by peer.
@@ -744,11 +744,11 @@ impl WireHandler for PeerHandler {
         Ok(())
     }
 
-    fn membrane_awaiting_data(&self) -> bool {
+    fn awaiting_data(&self) -> bool {
         self.counters.asked.load(Ordering::Relaxed) > 0
     }
 
-    fn membrane_peer_info(&self, info: WirePeerInfo) {
+    fn peer_info(&self, info: WirePeerInfo) {
         if let Some(name) = &info.client {
             self.dl(DlEvent::Client {
                 addr: self.addr,

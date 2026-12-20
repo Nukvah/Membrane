@@ -1,5 +1,5 @@
 //! Checking a torrent's files when it starts, plugged into the torrent through
-//! `TorrentChecker` trait (`SessionOptions::membrane_checker`).
+//! `TorrentChecker` trait (`Parts::checker`).
 //!
 //! With saved progress, the torrent first makes sure the files it claims pieces of still
 //! exist, then hashes a sample of those pieces (at least one per file, at most about 64 in

@@ -40,7 +40,7 @@ use tracing::{debug, debug_span, info, warn};
 
 use crate::meta::{Lengths, ValidPieceIndex};
 use crate::pieces::{PieceMap, Published, Totals, Verified};
-use crate::tasks::spawn_with_cancel;
+use crate::tasks::spawn_until;
 use crate::torrent::file_ops::FileOps;
 use crate::torrent::info::PeerSource;
 use crate::traffic::Traffic;
@@ -54,7 +54,7 @@ use self::{
 };
 use super::{TorrentMetadata, TorrentShared, paused::PausedTorrent};
 
-/// The order files are downloaded in (see [`membrane_file_order`]).
+/// The order files are downloaded in (see [`file_order`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FileOrder {
     /// Every file index: the Max files, the High files, then the rest.
@@ -68,7 +68,7 @@ pub(crate) struct FileOrder {
 /// The order files are downloaded in: the files on Max first, then those marked high
 /// priority (each in the order given), then the rest by name, since many torrents list
 /// their files in random order.
-pub(crate) fn membrane_file_order(files: &FileInfos, max: &[usize], high: &[usize]) -> FileOrder {
+pub(crate) fn file_order(files: &FileInfos, max: &[usize], high: &[usize]) -> FileOrder {
     let mut order: Vec<usize> = Vec::new();
     for &i in max {
         if i < files.len() && !order.contains(&i) {
@@ -138,7 +138,7 @@ pub struct LiveTorrent {
     /// Pieces we just got, for every connection to announce.
     have_broadcast_tx: tokio::sync::broadcast::Sender<ValidPieceIndex>,
     upload_tx: upload::UploadTx,
-    /// The session's traffic (the torrent's own is `shared.membrane.traffic`), kept here so
+    /// The session's traffic (the torrent's own is `shared.kept.traffic`), kept here so
     /// the hot paths don't upgrade a weak pointer per block.
     session_traffic: Option<Arc<dyn Traffic>>,
     /// Its swarm is being recorded (`crate::record`): peer connections report failed
@@ -162,12 +162,12 @@ impl LiveTorrent {
             .context("session is dead, cannot start torrent")?;
         let lengths = *paused.pieces.lengths();
         let all_had = paused.pieces.published().totals().have_bytes == lengths.total_length();
-        let order = membrane_file_order(
+        let order = file_order(
             &paused.metadata.file_infos,
-            &paused.shared.membrane.max_priority_files(),
-            &paused.shared.membrane.high_priority_files(),
+            &paused.shared.kept.max_priority_files(),
+            &paused.shared.kept.high_priority_files(),
         );
-        let picker = paused.shared.membrane.picker.create(lengths.total_pieces());
+        let picker = paused.shared.kept.picker.create(lengths.total_pieces());
         let (dl_tx, dl_rx) = unbounded_channel();
         let (upload_tx, upload_rx) = unbounded_channel();
 
@@ -190,7 +190,7 @@ impl LiveTorrent {
             global_peer_semaphore: session.global_peer_semaphore.clone(),
             dial_reserve: connect::incoming_reserve(peer_limit),
             global_dial_reserve: session
-                .membrane_peer_limit_total
+                .peer_limit_total
                 .map_or(0, |n| connect::incoming_reserve(n.max(1))),
             finished_notify: Notify::new(),
             dl_tx,
@@ -202,9 +202,7 @@ impl LiveTorrent {
             upload_tx,
             session_traffic: Some(session.traffic.clone()),
             recording: Default::default(),
-            super_seeding: std::sync::atomic::AtomicBool::new(
-                all_had && !session.membrane_no_super_seed,
-            ),
+            super_seeding: std::sync::atomic::AtomicBool::new(all_had && !session.no_super_seed),
         });
 
         state.spawn(
@@ -270,15 +268,11 @@ impl LiveTorrent {
         name: impl Into<Cow<'static, str>>,
         fut: impl std::future::Future<Output = crate::wire::Result<()>> + Send + 'static,
     ) {
-        spawn_with_cancel(span, name, self.cancellation_token.clone(), fut);
+        spawn_until(span, name, self.cancellation_token.clone(), fut);
     }
 
     fn max_request_window(&self) -> usize {
-        self.shared
-            .options
-            .peer_max_request_window
-            .unwrap_or(DEFAULT_PEER_REQUEST_WINDOW)
-            .max(1)
+        DEFAULT_PEER_REQUEST_WINDOW
     }
 
     /// Speeds, time left and peer counts.

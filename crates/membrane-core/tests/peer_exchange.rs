@@ -16,8 +16,7 @@ use std::time::{Duration, Instant};
 use membrane_core::{Engine, EngineOptions, PeerSource, Status, Want};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::net::{ListenerMode, ListenerOptions};
-use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{AddFrom, AddOptions, Parts, Session, SessionOptions};
 use membrane_engine::traffic::LimitsConfig;
 
 const SIZE: usize = 4 * 1024 * 1024;
@@ -27,36 +26,22 @@ const MIDDLE_PORT: u16 = 17522;
 const MIDDLE_DOWN: u32 = 64 * 1024;
 
 async fn session(folder: &Path, port: u16, down: Option<NonZeroU32>) -> Arc<Session> {
-    Session::new_with_opts(
-        folder.to_owned(),
-        SessionOptions {
-            dht: None,
-            default_storage_factory: Some(
-                membrane_engine::storage::FileStorageFactory::default().boxed(),
-            ),
-            membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-            membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-            membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-            membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-            membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(Default::default()))),
-            membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-            membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-            membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-            disable_local_service_discovery: true,
-            ipv4_only: true,
-            ratelimits: LimitsConfig {
-                upload_bps: None,
-                download_bps: down,
-            },
-            listen: Some(ListenerOptions {
-                mode: ListenerMode::TcpOnly,
-                listen_addr: ([127, 0, 0, 1], port).into(),
-                ipv4_only: true,
-                ..Default::default()
-            }),
-            ..Default::default()
+    Session::start(SessionOptions {
+        dht: None,
+        lsd: false,
+        ipv4_only: true,
+        limits: LimitsConfig {
+            upload_bps: None,
+            download_bps: down,
         },
-    )
+        listen: Some(ListenerOptions {
+            mode: ListenerMode::TcpOnly,
+            listen_addr: ([127, 0, 0, 1], port).into(),
+            ipv4_only: true,
+            ..Default::default()
+        }),
+        ..SessionOptions::new(folder.to_owned(), Parts::standard(Default::default()))
+    })
     .await
     .unwrap()
 }
@@ -84,7 +69,7 @@ fn magnet_then_the_seeder_through_peer_exchange() {
     let info_hash = rt.block_on(async {
         let seed = session(&seed_dir, SEED_PORT, None).await;
         let (torrent, _) = seed
-            .create_and_serve_torrent(
+            .create_and_seed(
                 &file,
                 CreateTorrentOptions {
                     name: Some("Mirelle field notes.bin"),
@@ -96,13 +81,13 @@ fn magnet_then_the_seeder_through_peer_exchange() {
             .unwrap();
         let middle = session(&middle_dir, MIDDLE_PORT, NonZeroU32::new(MIDDLE_DOWN)).await;
         middle
-            .add_torrent(
-                AddTorrent::from_bytes(torrent.as_bytes().unwrap().to_vec()),
-                Some(AddTorrentOptions {
-                    output_folder: Some(middle_dir.to_str().unwrap().to_owned()),
-                    initial_peers: Some(vec![seeder]),
+            .add(
+                AddFrom::File(torrent.as_bytes().unwrap().to_vec().into()),
+                AddOptions {
+                    folder: Some(middle_dir.to_path_buf()),
+                    peers: vec![seeder],
                     ..Default::default()
-                }),
+                },
             )
             .await
             .unwrap();

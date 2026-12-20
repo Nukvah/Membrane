@@ -12,8 +12,7 @@ use std::{
 use membrane_core::{Engine, EngineOptions, Status};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::net::{ListenerMode, ListenerOptions};
-use membrane_engine::session::{Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{Parts, Session, SessionOptions};
 use membrane_engine::traffic::LimitsConfig;
 
 const NAME: &str = "Mirelle harbour charts.bin";
@@ -34,40 +33,26 @@ fn seeder(
     piece_length: u32,
 ) -> (Arc<Session>, Vec<u8>) {
     rt.block_on(async {
-        let session = Session::new_with_opts(
-            folder.to_owned(),
-            SessionOptions {
-                dht: None,
-                default_storage_factory: Some(
-                    membrane_engine::storage::FileStorageFactory::default().boxed(),
-                ),
-                membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-                membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-                membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-                membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-                membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(Default::default()))),
-                membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-                membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-                membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-                disable_local_service_discovery: true,
-                ipv4_only: true,
-                ratelimits: LimitsConfig {
-                    upload_bps: up.and_then(NonZeroU32::new),
-                    download_bps: None,
-                },
-                listen: Some(ListenerOptions {
-                    mode: ListenerMode::TcpOnly,
-                    listen_addr: ([127, 0, 0, 1], port).into(),
-                    ipv4_only: true,
-                    ..Default::default()
-                }),
-                ..Default::default()
+        let session = Session::start(SessionOptions {
+            dht: None,
+            lsd: false,
+            ipv4_only: true,
+            limits: LimitsConfig {
+                upload_bps: up.and_then(NonZeroU32::new),
+                download_bps: None,
             },
-        )
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpOnly,
+                listen_addr: ([127, 0, 0, 1], port).into(),
+                ipv4_only: true,
+                ..Default::default()
+            }),
+            ..SessionOptions::new(folder.to_owned(), Parts::standard(Default::default()))
+        })
         .await
         .unwrap();
         let (torrent, _) = session
-            .create_and_serve_torrent(
+            .create_and_seed(
                 file,
                 CreateTorrentOptions {
                     name: Some(NAME),

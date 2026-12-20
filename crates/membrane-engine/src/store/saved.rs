@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 
 use crate::{
-    session::{AddTorrent, AddTorrentOptions, TorrentId},
+    session::{AddFrom, AddOptions, Restored, TorrentId},
     torrent::TorrentHandle,
 };
 
@@ -79,51 +79,44 @@ impl SavedTorrent {
             output_folder: torrent.output_folder(),
             only_files: torrent.only_files(),
             paused: torrent.is_paused(),
-            sequential: torrent.membrane_sequential(),
-            high_priority: torrent.shared().membrane.high_priority_files(),
-            max_priority: torrent.shared().membrane.max_priority_files(),
-            renamed: torrent.shared().membrane_renamed_files(),
-            reused: torrent.shared().membrane.reused_files(),
+            sequential: torrent.sequential(),
+            high_priority: torrent.shared().kept.high_priority_files(),
+            max_priority: torrent.shared().kept.max_priority_files(),
+            renamed: torrent.shared().renamed_files(),
+            reused: torrent.shared().kept.reused_files(),
         }
     }
 
     /// How to add it back to the session.
-    pub fn into_add_torrent(self) -> anyhow::Result<(AddTorrent<'static>, AddTorrentOptions)> {
+    pub fn into_add(self) -> (AddFrom, AddOptions) {
         // A .torrent file names its own trackers; the saved list has the user's changes.
-        // An empty saved list (older lists left them out) keeps the file's.
-        let mut trackers = None;
-        let add_torrent = if !self.torrent_bytes.is_empty() {
-            if !self.trackers.is_empty() {
-                trackers = Some(self.trackers);
-            }
-            AddTorrent::TorrentFileBytes(self.torrent_bytes)
+        // An empty saved list (older lists left them out) keeps the file's. Without the
+        // file, the torrent comes back as a magnet link with the saved trackers in it.
+        let (from, trackers) = if self.torrent_bytes.is_empty() {
+            let magnet = Magnet::from_id20(self.info_hash, self.trackers, self.only_files.clone());
+            (AddFrom::Link(magnet.to_string()), None)
         } else {
-            let magnet = Magnet::from_id20(self.info_hash, self.trackers, self.only_files.clone())
-                .to_string();
-            AddTorrent::from_url(magnet)
+            let trackers = (!self.trackers.is_empty()).then_some(self.trackers);
+            (AddFrom::File(self.torrent_bytes), trackers)
         };
-        let opts = AddTorrentOptions {
+        let opts = AddOptions {
             paused: self.paused,
-            output_folder: Some(
-                self.output_folder
-                    .to_str()
-                    .ok_or_else(|| anyhow::anyhow!("folder name is not valid text"))?
-                    .to_owned(),
-            ),
+            folder: Some(self.output_folder),
             only_files: self.only_files,
             overwrite: true,
-            preferred_id: Some(self.id),
-            membrane_sequential: self.sequential,
-            membrane_high_priority: self.high_priority,
-            membrane_max_priority: self.max_priority,
-            membrane_renamed: self.renamed,
-            membrane_replace_trackers: trackers.is_some(),
-            trackers,
-            membrane_web_seeds: self.web_seeds,
-            membrane_reused: self.reused,
+            sequential: self.sequential,
+            high_priority: self.high_priority,
+            max_priority: self.max_priority,
+            renamed: self.renamed,
+            restored: Some(Restored {
+                id: self.id,
+                trackers,
+                web_seeds: self.web_seeds,
+                reused: self.reused,
+            }),
             ..Default::default()
         };
-        Ok((add_torrent, opts))
+        (from, opts)
     }
 }
 

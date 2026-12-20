@@ -16,8 +16,8 @@ use std::{
 };
 
 use anyhow::Context;
-use membrane_engine::net::{ConnectionOptions, ListenerMode, ListenerOptions};
-use membrane_engine::session::{AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
+use membrane_engine::net::{ListenerMode, ListenerOptions};
+use membrane_engine::session::{AddFrom, AddOptions, Added, Parts, Session, SessionOptions};
 use membrane_engine::torrent::Torrent;
 use membrane_engine::torrent::TorrentStatsState;
 use membrane_engine::traffic::LimitsConfig;
@@ -288,7 +288,7 @@ fn seed_fast_resume(session: &Session, dir: &std::path::Path, torrent: &[u8], ha
     else {
         return;
     };
-    if session.get(t.info_hash.into()).is_some() {
+    if session.find(t.info_hash).is_some() {
         return;
     }
     let info = t.info;
@@ -482,24 +482,19 @@ impl Engine {
             tracing::warn!("IPv6 is not available here, using IPv4 only");
         }
         let session = rt.block_on(async {
-            let mut so = SessionOptions {
-                membrane_store: store
-                    .map(|s| Arc::new(s) as Arc<dyn membrane_engine::store::SessionStore>),
+            let parts = Parts {
+                storage: membrane_engine::storage::StorageFactoryExt::boxed(storage),
+                ..Parts::standard(opts.encryption)
+            };
+            let so = SessionOptions {
+                store: store.map(|s| Arc::new(s) as Arc<dyn membrane_engine::store::SessionStore>),
                 // Fast resume keeps a bitfield of finished pieces next to the torrent list,
                 // so a restart only spot-checks a few pieces instead of hashing everything.
-                fastresume_folder: opts.state_dir.clone(),
-                membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-                membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-                membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-                membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-                membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(opts.encryption))),
-                membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-                membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-                membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-                runtime_worker_threads: Some(opts.worker_threads.max(1)),
+                have_folder: opts.state_dir.clone(),
+                blocking_at_once: opts.worker_threads.max(1),
                 peer_limit: Some(opts.peers_per_torrent.max(1)),
                 peer_limit_total: Some(opts.peers_total.max(1)),
-                ratelimits: LimitsConfig {
+                limits: LimitsConfig {
                     download_bps: opts.download_limit,
                     upload_bps: opts.upload_limit,
                 },
@@ -514,38 +509,32 @@ impl Engine {
                     enable_upnp_port_forwarding: opts.upnp,
                     ..Default::default()
                 }),
-                connect: opts.utp_only.then(|| ConnectionOptions {
-                    enable_tcp: false,
-                    ..Default::default()
-                }),
+                dial_tcp: !opts.utp_only,
                 ipv4_only,
-                disable_pex: !opts.enable_pex,
-                disable_local_service_discovery: !opts.enable_lsd,
-                default_storage_factory: Some(membrane_engine::storage::StorageFactoryExt::boxed(
-                    storage,
-                )),
+                pex: opts.enable_pex,
+                lsd: opts.enable_lsd,
                 peer_id: Some(membrane_engine::identity::peer_id_for(&opts.client_version)),
-                client_name_and_version: Some(membrane_engine::identity::client_name_for(
+                client_name: Some(membrane_engine::identity::client_name_for(
                     &opts.client_version,
                 )),
                 record_swarm: opts.record_swarm.clone(),
                 slow_writes: opts.slow_writes,
-                ..Default::default()
-            };
-            // The DHT routing table goes in the state folder with everything else, which an
-            // uninstall knows about.
-            so.dht = opts
-                .enable_dht
-                .then(|| membrane_engine::session::DhtSessionConfig {
-                    bootstrap_addrs: opts.dht_bootstrap.clone(),
-                    persistence: opts.state_dir.as_ref().map(|d| {
-                        membrane_engine::dht::DhtPersistenceConfig {
-                            config_filename: Some(d.join("dht.json")),
-                        }
+                // The DHT routing table goes in the state folder with everything else, which
+                // an uninstall knows about.
+                dht: opts
+                    .enable_dht
+                    .then(|| membrane_engine::session::DhtOptions {
+                        bootstrap: opts.dht_bootstrap.clone(),
+                        persistence: opts.state_dir.as_ref().map(|d| {
+                            membrane_engine::dht::DhtPersistenceConfig {
+                                config_filename: Some(d.join("dht.json")),
+                            }
+                        }),
+                        ..Default::default()
                     }),
-                    ..Default::default()
-                });
-            Session::new_with_opts(opts.download_dir.clone(), so).await
+                ..SessionOptions::new(opts.download_dir.clone(), parts)
+            };
+            Session::start(so).await
         })?;
 
         // Dev aid: torrents restored from the saved session don't remember the extra
@@ -590,19 +579,19 @@ impl Engine {
     /// Saved torrents are still coming back after the start (in the background, so the
     /// window doesn't wait): the list isn't complete yet.
     pub fn restoring(&self) -> bool {
-        self.session.membrane_restoring()
+        self.session.restoring()
     }
 
     /// Bytes of piece data received and sent since the engine started, all torrents.
     pub fn transferred(&self) -> (u64, u64) {
-        self.session.membrane_transferred()
+        self.session.transferred()
     }
 
     pub fn port_status(&self) -> PortStatus {
         PortStatus {
             port: self.listen_port,
             moved: self.port_moved,
-            reached: self.session.membrane_incoming_public() > 0,
+            reached: self.session.incoming_public() > 0,
         }
     }
 
@@ -611,8 +600,8 @@ impl Engine {
         &self.download_dir
     }
 
-    fn peers(&self) -> Option<Vec<SocketAddr>> {
-        (!self.initial_peers.is_empty()).then(|| self.initial_peers.clone())
+    fn peers(&self) -> Vec<SocketAddr> {
+        self.initial_peers.clone()
     }
 
     /// Add with default options: everything, default folder, start right away.
@@ -652,37 +641,31 @@ impl Engine {
                 {
                     seed_fast_resume(&session, dir, b, have);
                 }
-                let add = req.source.to_add_torrent()?;
+                let add = req.source.to_add_from()?;
                 let output_folder = req.save_dir.map(|dir| match &req.root_folder {
                     Some(root) => dir.join(root),
                     None => dir,
                 });
-                let opts = AddTorrentOptions {
+                let opts = AddOptions {
                     overwrite: true,
                     paused: req.paused,
                     only_files: req.only_files,
-                    output_folder: output_folder
-                        .map(|p| {
-                            p.to_str()
-                                .map(str::to_owned)
-                                .context("folder name is not valid text")
-                        })
-                        .transpose()?,
-                    initial_peers,
-                    membrane_sequential: req.sequential,
-                    membrane_high_priority: req.high_files,
-                    membrane_max_priority: req.max_files,
-                    membrane_renamed: req.renamed,
-                    membrane_reuse: req.reuse,
+                    folder: output_folder,
+                    peers: initial_peers,
+                    sequential: req.sequential,
+                    high_priority: req.high_files,
+                    max_priority: req.max_files,
+                    renamed: req.renamed,
+                    reuse: req.reuse,
                     ..Default::default()
                 };
-                session.add_torrent(add, Some(opts)).await
+                session.add(add, opts).await
             }
             .await;
             pending.lock().unwrap().retain(|p| p.id != id);
             done(result.is_ok());
             match result {
-                Ok(AddTorrentResponse::AlreadyManaged(_, t)) => {
+                Ok(Added::AlreadyListed(t)) => {
                     let name = t.name().unwrap_or(label);
                     notices
                         .lock()
@@ -721,129 +704,111 @@ impl Engine {
         let task = self.rt.spawn(async move {
             let result = async {
                 let named = source.magnet_trackers();
-                let add = source.to_add_torrent()?;
-                let opts = AddTorrentOptions {
-                    list_only: true,
-                    initial_peers,
-                    ..Default::default()
+                let add = source.to_add_from()?;
+                let r = session.preview(add, initial_peers).await?;
+                let file = membrane_engine::meta::torrent_from_bytes(&r.torrent_bytes).ok();
+                let named_seeds = source.magnet_web_seeds();
+                let web_seeds: Vec<String> = match &file {
+                    Some(f) => {
+                        membrane_engine::webseed::collect(&f.url_list, &f.httpseeds, &named_seeds)
+                    }
+                    None => membrane_engine::webseed::collect::<&[u8]>(&[], &[], &named_seeds),
+                }
+                .into_iter()
+                .map(|w| w.url.to_string())
+                .collect();
+                let tracker_count = {
+                    let mut all: Vec<String> = named.clone();
+                    if let Some(f) = &file {
+                        all.extend(
+                            f.trackers
+                                .iter()
+                                .filter_map(|b| std::str::from_utf8(b).ok())
+                                .map(str::to_owned),
+                        );
+                    }
+                    all.sort();
+                    all.dedup();
+                    all.len()
                 };
-                match session.add_torrent(add, Some(opts)).await? {
-                    AddTorrentResponse::ListOnly(r) => {
-                        let file = membrane_engine::meta::torrent_from_bytes(&r.torrent_bytes).ok();
-                        let named_seeds = source.magnet_web_seeds();
-                        let web_seeds: Vec<String> = match &file {
-                            Some(f) => membrane_engine::webseed::collect(
-                                &f.url_list,
-                                &f.httpseeds,
-                                &named_seeds,
-                            ),
-                            None => {
-                                membrane_engine::webseed::collect::<&[u8]>(&[], &[], &named_seeds)
+                let existing = session.find(r.info_hash);
+                let new_web_seeds: Vec<String> = match &existing {
+                    Some(t) => {
+                        let have = t.shared().web_seeds.read();
+                        web_seeds
+                            .iter()
+                            .filter(|u| {
+                                !have
+                                    .iter()
+                                    .any(|w| !w.removed() && w.seed.url.as_str() == u.as_str())
+                            })
+                            .cloned()
+                            .collect()
+                    }
+                    None => Vec::new(),
+                };
+                let already_added = existing.is_some();
+                let new_trackers = match &existing {
+                    Some(t) => {
+                        let mut offered = named;
+                        if let Ok(f) = membrane_engine::meta::torrent_from_bytes(&r.torrent_bytes) {
+                            offered.extend(
+                                f.trackers
+                                    .iter()
+                                    .filter_map(|b| std::str::from_utf8(b).ok())
+                                    .map(str::to_owned),
+                            );
+                        }
+                        let have = t.shared().trackers.read();
+                        let mut out: Vec<String> = Vec::new();
+                        for u in offered {
+                            let known = url::Url::parse(u.trim()).is_ok_and(|p| have.contains(&p));
+                            if !known && !out.contains(&u) {
+                                out.push(u);
                             }
                         }
-                        .into_iter()
-                        .map(|w| w.url.to_string())
-                        .collect();
-                        let tracker_count = {
-                            let mut all: Vec<String> = named.clone();
-                            if let Some(f) = &file {
-                                all.extend(
-                                    f.trackers
-                                        .iter()
-                                        .filter_map(|b| std::str::from_utf8(b).ok())
-                                        .map(str::to_owned),
-                                );
-                            }
-                            all.sort();
-                            all.dedup();
-                            all.len()
-                        };
-                        let existing = session.get(r.info_hash.into());
-                        let new_web_seeds: Vec<String> = match &existing {
-                            Some(t) => {
-                                let have = t.shared().web_seeds.read();
-                                web_seeds
-                                    .iter()
-                                    .filter(|u| {
-                                        !have.iter().any(|w| {
-                                            !w.removed() && w.seed.url.as_str() == u.as_str()
-                                        })
-                                    })
-                                    .cloned()
-                                    .collect()
-                            }
-                            None => Vec::new(),
-                        };
-                        let already_added = existing.is_some();
-                        let new_trackers = match &existing {
-                            Some(t) => {
-                                let mut offered = named;
-                                if let Ok(f) =
-                                    membrane_engine::meta::torrent_from_bytes(&r.torrent_bytes)
-                                {
-                                    offered.extend(
-                                        f.trackers
-                                            .iter()
-                                            .filter_map(|b| std::str::from_utf8(b).ok())
-                                            .map(str::to_owned),
-                                    );
-                                }
-                                let have = t.shared().trackers.read();
-                                let mut out: Vec<String> = Vec::new();
-                                for u in offered {
-                                    let known =
-                                        url::Url::parse(u.trim()).is_ok_and(|p| have.contains(&p));
-                                    if !known && !out.contains(&u) {
-                                        out.push(u);
-                                    }
-                                }
-                                out
-                            }
-                            None => Vec::new(),
-                        };
-                        let files: Vec<PreviewFile> = r
-                            .info
-                            .iter_file_details()
-                            .enumerate()
-                            .filter(|(_, fd)| !fd.attrs().padding)
-                            .map(|(index, fd)| PreviewFile {
-                                index,
-                                path: fd.filename.to_vec(),
-                                len: fd.len,
-                            })
-                            .collect();
-                        let name = r
-                            .info
-                            .name()
-                            .map(|n| n.into_owned())
-                            .unwrap_or_else(|| "torrent-content".into());
-                        let reuse = if already_added {
-                            Vec::new()
-                        } else {
-                            let collections = file
-                                .as_ref()
-                                .map(|f| f.collections.clone())
-                                .unwrap_or_default();
-                            session.membrane_find_reusable(&r.info, &collections)
-                        };
-                        Ok(Preview {
-                            reuse,
-                            has_root_folder: r.info.iter_file_details().count() > 1,
-                            name,
-                            info_hash: r.info_hash.as_string(),
-                            already_added,
-                            new_trackers,
-                            new_web_seeds,
-                            tracker_count,
-                            web_seeds,
-                            files,
-                            torrent: r.torrent_bytes,
-                        })
+                        out
                     }
-                    AddTorrentResponse::AlreadyManaged(..) | AddTorrentResponse::Added(..) => {
-                        anyhow::bail!("unexpected answer from the engine")
-                    }
-                }
+                    None => Vec::new(),
+                };
+                let files: Vec<PreviewFile> = r
+                    .info
+                    .iter_file_details()
+                    .enumerate()
+                    .filter(|(_, fd)| !fd.attrs().padding)
+                    .map(|(index, fd)| PreviewFile {
+                        index,
+                        path: fd.filename.to_vec(),
+                        len: fd.len,
+                    })
+                    .collect();
+                let name = r
+                    .info
+                    .name()
+                    .map(|n| n.into_owned())
+                    .unwrap_or_else(|| "torrent-content".into());
+                let reuse = if already_added {
+                    Vec::new()
+                } else {
+                    let collections = file
+                        .as_ref()
+                        .map(|f| f.collections.clone())
+                        .unwrap_or_default();
+                    session.find_reusable(&r.info, &collections)
+                };
+                Ok(Preview {
+                    reuse,
+                    has_root_folder: r.info.iter_file_details().count() > 1,
+                    name,
+                    info_hash: r.info_hash.as_string(),
+                    already_added,
+                    new_trackers,
+                    new_web_seeds,
+                    tracker_count,
+                    web_seeds,
+                    files,
+                    torrent: r.torrent_bytes,
+                })
             }
             .await;
             done(result);
@@ -895,7 +860,7 @@ impl Engine {
                 if !can_start {
                     return;
                 }
-                if let Err(e) = session.unpause(&t).await {
+                if let Err(e) = session.resume(&t).await {
                     tracing::warn!("resuming {} failed: {e:#}", t.id());
                     notices.lock().unwrap().push(format!(
                         "Could not resume {}: {}",
@@ -949,7 +914,7 @@ impl Engine {
             let session = self.session.clone();
             let notices = self.notices.clone();
             self.rt.spawn(async move {
-                if let Err(e) = session.delete(id.into(), delete_files).await {
+                if let Err(e) = session.remove(id, delete_files).await {
                     tracing::warn!("removing {id} failed: {e:#}");
                     notices.lock().unwrap().push(format!(
                         "Could not remove: {}",
@@ -963,8 +928,8 @@ impl Engine {
     /// What the detail bubble shows for one torrent. `None` for unknown or pending ids.
     pub fn detail(&self, id: usize, want: Want) -> Option<Detail> {
         let t = self.torrents(&[id]).pop()?;
-        let high = t.shared().membrane.high_priority_files();
-        let max = t.shared().membrane.max_priority_files();
+        let high = t.shared().kept.high_priority_files();
+        let max = t.shared().kept.max_priority_files();
         Some(detail::build(
             &self.session,
             id,
@@ -1005,18 +970,18 @@ impl Engine {
             return;
         };
         let set: std::collections::HashSet<usize> = files.iter().copied().collect();
-        let mut high = t.shared().membrane.high_priority_files();
+        let mut high = t.shared().kept.high_priority_files();
         high.retain(|i| !set.contains(i));
         if priority == Priority::High {
             high.extend_from_slice(files);
         }
-        let mut max = t.shared().membrane.max_priority_files();
+        let mut max = t.shared().kept.max_priority_files();
         max.retain(|i| !set.contains(i));
         if priority == Priority::Max {
             max.extend_from_slice(files);
         }
-        t.membrane_set_max_priority_files(max);
-        t.membrane_set_high_priority_files(high);
+        t.set_max_priority_files(max);
+        t.set_high_priority_files(high);
 
         let all: Vec<usize> = t
             .with_metadata(|m| (0..m.file_infos.len()).collect())
@@ -1038,10 +1003,10 @@ impl Engine {
         self.rt.spawn(async move {
             if only == before {
                 // Only the priorities changed.
-                session.membrane_save(&t).await;
+                session.save(&t).await;
                 return;
             }
-            if let Err(e) = session.update_only_files(&t, &only).await {
+            if let Err(e) = session.set_only_files(&t, &only).await {
                 tracing::warn!("changing files of {} failed: {e:#}", t.id());
                 notices.lock().unwrap().push(format!(
                     "Could not change the files: {}",
@@ -1084,7 +1049,7 @@ impl Engine {
             let session = self.session.clone();
             let notices = self.notices.clone();
             self.rt.spawn(async move {
-                if let Err(e) = session.membrane_recheck(&t).await {
+                if let Err(e) = session.recheck(&t).await {
                     notices.lock().unwrap().push(format!(
                         "Could not check {}: {}",
                         t.name().unwrap_or_default(),
@@ -1098,39 +1063,36 @@ impl Engine {
     /// Ask the trackers of running torrents for peers now.
     pub fn reannounce(&self, ids: &[usize]) {
         for t in self.torrents(ids) {
-            t.membrane_reannounce();
+            t.reannounce();
         }
     }
 
     /// Ask one tracker of a running torrent for peers now.
     pub fn reannounce_tracker(&self, id: usize, url: &str) {
         if let Some(t) = self.torrents(&[id]).pop() {
-            t.membrane_reannounce_tracker(url);
+            t.reannounce_tracker(url);
         }
     }
 
     /// Download a torrent's pieces in order (or not). Saved in the state folder.
     pub fn set_sequential(&self, id: usize, on: bool) {
         if let Some(t) = self.torrents(&[id]).pop() {
-            t.membrane_set_sequential(on);
+            t.set_sequential(on);
             let session = self.session.clone();
-            self.rt
-                .spawn(async move { session.membrane_save(&t).await });
+            self.rt.spawn(async move { session.save(&t).await });
         }
     }
 
     /// Whether a torrent downloads its pieces in order.
     pub fn sequential(&self, id: usize) -> bool {
-        self.torrents(&[id])
-            .pop()
-            .is_some_and(|t| t.membrane_sequential())
+        self.torrents(&[id]).pop().is_some_and(|t| t.sequential())
     }
 
     /// A torrent's own speed caps (bytes per second, `None` for none), on top of the
     /// global ones. Not saved: the app sets them again after a start.
     pub fn set_torrent_limits(&self, id: usize, down: Option<NonZeroU32>, up: Option<NonZeroU32>) {
         if let Some(t) = self.torrents(&[id]).pop() {
-            t.membrane_set_ratelimits(LimitsConfig {
+            t.set_limits(LimitsConfig {
                 download_bps: down,
                 upload_bps: up,
             });
@@ -1182,7 +1144,7 @@ impl Engine {
         let session = self.session.clone();
         self.rt.spawn(async move {
             let result = session
-                .membrane_change_files(&t, move |from, renamed| {
+                .change_files(&t, move |from, renamed| {
                     let (src, dst) = (from.join(&rel), from.join(&new_rel));
                     if src.exists()
                         && let Err(e) = std::fs::rename(&src, &dst)
@@ -1217,7 +1179,7 @@ impl Engine {
         let session = self.session.clone();
         let task = self.rt.spawn(async move {
             let result = async {
-                let spawner = membrane_engine::tasks::BlockingSpawner::new(1);
+                let blocking = membrane_engine::tasks::Blocking::new(1);
                 let opts = membrane_engine::meta::CreateTorrentOptions {
                     name: req.name.as_deref(),
                     trackers: req.trackers.clone(),
@@ -1230,31 +1192,23 @@ impl Engine {
                     similar: if req.private {
                         Vec::new()
                     } else {
-                        session.membrane_similar_for(&req.path)
+                        session.similar_for(&req.path)
                     },
                     progress: Some(&progress),
                 };
-                let made = membrane_engine::meta::create_torrent(&req.path, opts, &spawner).await?;
+                let made =
+                    membrane_engine::meta::create_torrent(&req.path, opts, &blocking).await?;
                 let bytes = made.as_bytes()?;
                 tokio::fs::write(&req.save_to, &bytes)
                     .await
                     .with_context(|| format!("writing {}", req.save_to.display()))?;
                 if req.seed {
-                    let folder = made
-                        .output_folder
-                        .to_str()
-                        .context("folder name is not valid text")?
-                        .to_owned();
-                    session
-                        .add_torrent(
-                            membrane_engine::session::AddTorrent::from_bytes(bytes),
-                            Some(AddTorrentOptions {
-                                overwrite: true,
-                                output_folder: Some(folder),
-                                ..Default::default()
-                            }),
-                        )
-                        .await?;
+                    let opts = AddOptions {
+                        overwrite: true,
+                        folder: Some(made.output_folder.clone()),
+                        ..Default::default()
+                    };
+                    session.add(AddFrom::File(bytes), opts).await?;
                 }
                 anyhow::Ok(req.save_to.clone())
             }
@@ -1362,7 +1316,7 @@ impl Engine {
     fn torrents(&self, ids: &[usize]) -> Vec<Arc<Torrent>> {
         ids.iter()
             .filter(|&&id| id < PENDING_ID_BASE)
-            .filter_map(|&id| self.session.get(id.into()))
+            .filter_map(|&id| self.session.get(id))
             .collect()
     }
 
@@ -1443,7 +1397,7 @@ async fn relocate(session: &Arc<Session>, t: Arc<Torrent>, to: PathBuf) -> anyho
     let files: Vec<PathBuf> = file_paths(&t)?.into_iter().map(|(_, p)| p).collect();
     let dest = to.clone();
     session
-        .membrane_change_files(&t, move |from, _| {
+        .change_files(&t, move |from, _| {
             // If moving failed part way, it carries on where the files are now (the move
             // puts back what it had moved before it gives up).
             match move_files(&from, &dest, &files) {
@@ -1458,7 +1412,7 @@ async fn relocate(session: &Arc<Session>, t: Arc<Torrent>, to: PathBuf) -> anyho
 /// Every file of a torrent as (index, path inside its folder), padding left out and
 /// renamed files under their new names.
 fn file_paths(t: &Torrent) -> anyhow::Result<Vec<(usize, PathBuf)>> {
-    let renamed = t.shared().membrane_renamed_files();
+    let renamed = t.shared().renamed_files();
     t.with_metadata(|m| {
         m.info
             .iter_file_details()
@@ -1641,7 +1595,7 @@ fn row(id: usize, t: &Torrent) -> TorrentRow {
 /// The most seeders and leechers any tracker counted (last answer or scrape), or the DHT's
 /// scrape estimated (BEP 33).
 fn swarm_counts(t: &Torrent) -> Option<(u32, u32)> {
-    let report = t.shared().membrane.tracker_report.snapshot();
+    let report = t.shared().kept.tracker_report.snapshot();
     let dht = detail::dht_scrape(t);
     let seeds = report
         .iter()

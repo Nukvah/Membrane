@@ -126,9 +126,9 @@ impl CheckingTorrent {
         let hash = self.shared.info_hash;
         let session = self.shared.session.upgrade().context("session is dead")?;
         let saved = session.have_store.clone();
-        let checker = session.membrane_checker.clone();
+        let checker = session.checker.clone();
         drop(session);
-        let renamed = self.shared.membrane_renamed_files();
+        let renamed = self.shared.renamed_files();
         let folder = self.shared.output_folder();
         let reuse = std::mem::take(&mut *self.reuse.lock());
         let mut placed = Vec::new();
@@ -136,8 +136,8 @@ impl CheckingTorrent {
             let files = &self.metadata.file_infos;
             placed = self
                 .shared
-                .spawner
-                .block_in_place_with_semaphore(|| {
+                .blocking
+                .run(|| {
                     crate::session::reuse_place(
                         &folder,
                         &renamed,
@@ -150,7 +150,7 @@ impl CheckingTorrent {
             for &i in &placed {
                 self.files.accept_replaced_file(i);
             }
-            let mut map = self.shared.membrane.reused.lock();
+            let mut map = self.shared.kept.reused.lock();
             for r in reuse.iter().filter(|r| placed.contains(&r.file)) {
                 map.insert(r.file, r.from_name.clone());
             }
@@ -189,11 +189,7 @@ impl CheckingTorrent {
             Some(h) => h,
             None => {
                 info!("checking every piece, this may take a while");
-                let bits = self
-                    .shared
-                    .spawner
-                    .block_in_place_with_semaphore(|| checker.full_check(&cx))
-                    .await?;
+                let bits = self.shared.blocking.run(|| checker.full_check(&cx)).await?;
                 saved
                     .store_checked(hash, bits)
                     .await
@@ -209,11 +205,11 @@ impl CheckingTorrent {
             // Only files the check found whole count as reused.
             let per_file = pieces.per_file();
             let files = &self.metadata.file_infos;
-            self.shared.membrane.reused.lock().retain(|&i, _| {
+            self.shared.kept.reused.lock().retain(|&i, _| {
                 !placed.contains(&i) || per_file.get(i) == files.get(i).map(|f| &f.len)
             });
             if let Some(s) = self.shared.session.upgrade() {
-                s.membrane_save_id(self.shared.id).await;
+                s.save_id(self.shared.id).await;
             }
         }
         let t = pieces.totals();
@@ -252,8 +248,8 @@ impl CheckingTorrent {
         }
         let good = self
             .shared
-            .spawner
-            .block_in_place_with_semaphore(|| checker.spot_check(cx, have.bits()))
+            .blocking
+            .run(|| checker.spot_check(cx, have.bits()))
             .await;
         if !good {
             warn!(id = ?self.shared.id, "saved pieces failed the spot check, checking everything");
@@ -267,8 +263,8 @@ impl CheckingTorrent {
     /// Sets each wanted file to its full length.
     async fn set_file_lengths(&self) -> anyhow::Result<()> {
         self.shared
-            .spawner
-            .block_in_place_with_semaphore(|| {
+            .blocking
+            .run(|| {
                 for (i, fi) in self.metadata.file_infos.iter().enumerate() {
                     if fi.attrs.padding || !self.wanted(i) {
                         continue;

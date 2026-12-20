@@ -475,7 +475,7 @@ impl DownloadLoop {
             suspects: HashMap::new(),
             paced: VecDeque::new(),
             finished: false,
-            choker: state.shared.membrane.choker.create(),
+            choker: state.shared.kept.choker.create(),
             dial: VecDeque::new(),
             reconnects: BinaryHeap::new(),
             picker,
@@ -790,18 +790,18 @@ impl DownloadLoop {
         let Some(session) = self.state.shared.session.upgrade() else {
             return;
         };
-        let Some(dir) = session.membrane_record_swarm.clone() else {
+        let Some(dir) = session.record_swarm.clone() else {
             return;
         };
         let published = &self.state.published;
         let count = |b: crate::pieces::Bits| u32::try_from(b.count_ones()).unwrap_or(u32::MAX);
-        let m = &self.state.shared.membrane;
+        let m = &self.state.shared.kept;
         let mut flags = 0;
         for (on, bit) in [
             (m.from_magnet.load(Ordering::Relaxed), f::FLAG_MAGNET),
             (session.listen_addr().is_some(), f::FLAG_LISTENING),
-            (session.get_dht().is_some(), f::FLAG_DHT),
-            (!session.membrane_disable_pex, f::FLAG_PEX),
+            (session.dht().is_some(), f::FLAG_DHT),
+            (session.pex_enabled, f::FLAG_PEX),
             (session.has_lsd(), f::FLAG_LSD),
             (m.sequential(), f::FLAG_SEQUENTIAL),
         ] {
@@ -817,7 +817,7 @@ impl DownloadLoop {
                 flags,
                 have: count(published.have_bits()),
                 wanted: count(published.selected_bits()),
-                app_version: crate::identity::version_of(session.client_name_and_version()),
+                app_version: crate::identity::version_of(session.client_name()),
             },
         );
         self.state
@@ -846,7 +846,7 @@ impl DownloadLoop {
         let trackers: Vec<TrackerNow> = self
             .state
             .shared
-            .membrane
+            .kept
             .tracker_report
             .snapshot()
             .iter()
@@ -864,7 +864,7 @@ impl DownloadLoop {
             (Some(x), None) | (None, Some(x)) => x.get(),
             (None, None) => 0,
         };
-        let mine = self.state.shared.membrane.traffic.limits();
+        let mine = self.state.shared.kept.traffic.limits();
         let all = self
             .state
             .session_traffic
@@ -879,12 +879,12 @@ impl DownloadLoop {
             to_u32(
                 session
                     .as_ref()
-                    .and_then(|s| s.membrane_peer_limit_total)
+                    .and_then(|s| s.peer_limit_total)
                     .unwrap_or(0),
             ),
         ];
         let incoming = session.as_ref().map_or(0, |s| {
-            u32::try_from(s.membrane_incoming_public()).unwrap_or(u32::MAX)
+            u32::try_from(s.incoming_public()).unwrap_or(u32::MAX)
         });
         if !rec.second(&peers, &trackers, limits, incoming) {
             self.rec = None;
@@ -1507,8 +1507,8 @@ impl DownloadLoop {
             async move {
                 let (result, blocks) = state
                     .shared
-                    .spawner
-                    .block_in_place_with_semaphore(|| {
+                    .blocking
+                    .run(|| {
                         let result = state.file_ops().check_piece(piece);
                         // Read again block by block only when someone is to be blamed.
                         let blocks = match result {
@@ -1835,7 +1835,7 @@ impl DownloadLoop {
     /// be sent, if not now.
     fn book(&self, len: u32) -> Option<tokio::time::Instant> {
         let len = NonZeroU32::new(len)?;
-        let a = self.state.shared.membrane.traffic.book_request(len);
+        let a = self.state.shared.kept.traffic.book_request(len);
         let b = self
             .state
             .session_traffic
@@ -1912,7 +1912,7 @@ impl DownloadLoop {
                 peer_has: &|piece| p.has(piece),
                 // A block of it being written would land after the takeover.
                 can_steal: &|piece| !writing.keys().any(|c| c.piece_index.get() == piece),
-                sequential: self.state.shared.membrane.sequential(),
+                sequential: self.state.shared.kept.sequential(),
             });
             let valid = |p: u32| lengths.validate_piece_index(p);
             match pick {

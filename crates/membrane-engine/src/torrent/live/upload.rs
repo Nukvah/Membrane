@@ -209,7 +209,7 @@ pub(super) async fn run(
         };
         let session = state.session_traffic.clone();
         let wait = async {
-            state.shared.membrane.traffic.upload(len).await;
+            state.shared.kept.traffic.upload(len).await;
             if let Some(s) = &session {
                 s.upload(len).await;
             }

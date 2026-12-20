@@ -19,7 +19,7 @@ use super::announce::{Answer, Event, Request};
 use super::http::compact_peers;
 use crate::meta::Id20;
 use crate::net::socket::UdpSocket;
-use crate::tasks::spawn_with_cancel;
+use crate::tasks::spawn_until;
 
 /// Torrents one scrape asks for at most (BEP 15).
 pub(super) const MAX_SCRAPE: usize = 74;
@@ -216,7 +216,7 @@ impl UdpTrackers {
             }),
         };
         let reader = trackers.inner.clone();
-        spawn_with_cancel(
+        spawn_until(
             debug_span!("udp_trackers"),
             "udp_trackers",
             cancel,

@@ -1,200 +1,214 @@
-//! Adding a torrent: from a .torrent file, a URL or a magnet link (its details from peers).
+//! Adding a torrent: from a .torrent file, a link to one, or a magnet link (its metadata
+//! from peers). A preview fetches the same metadata without adding anything.
 
-use crate::torrent::PeerStream;
 use std::{
-    borrow::Cow,
     collections::HashMap,
     net::SocketAddr,
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
-use crate::bencode::Encoder;
-use crate::exchange::{MetadataFetch, MetadataFetched};
-use crate::meta::CreateTorrentOptions;
-use crate::meta::CreateTorrentResult;
-use crate::meta::create_torrent;
-use crate::meta::{Id20, Magnet, TorrentFile, TorrentInfo};
-use crate::storage::BoxStorageFactory;
-use crate::store::SavedTorrent;
-use crate::torrent::Torrent;
-use crate::torrent::TorrentShared;
-use crate::torrent::{CheckKind, CheckingTorrent, TorrentHandle, TorrentMetadata, TorrentOptions};
-use crate::traffic::LimitsConfig;
-use crate::wire::PeerConnectionOptions;
 use anyhow::{Context, bail};
 use bytes::Bytes;
 use futures::{FutureExt, StreamExt, future::BoxFuture};
-use itertools::Itertools;
 use parking_lot::RwLock;
-use tracing::{Instrument, debug, debug_span, info, trace, warn};
+use tracing::{Instrument, debug, debug_span, info, trace};
 
-use super::{ResolveMagnetResult, Session, TorrentId};
+use crate::bencode::Encoder;
+use crate::exchange::{HeldPeer, IncomingPeer, MetadataFetch, MetadataFetched};
+use crate::meta::{CreateTorrentOptions, CreateTorrentResult, Id20, Magnet, TorrentInfo};
+use crate::storage::BoxStorageFactory;
+use crate::store::SavedTorrent;
+use crate::torrent::info::Kept;
+use crate::torrent::{
+    CheckKind, CheckingTorrent, PeerStream, Torrent, TorrentHandle, TorrentMetadata,
+    TorrentOptions, TorrentShared,
+};
+use crate::traffic::LimitsConfig;
+use crate::webseed::{WebSeed, WebSeedEntry, WebSeedKind};
 
-pub(super) struct ParsedTorrentFile {
-    meta: TorrentFile,
-    torrent_bytes: Bytes,
+use super::peers::PeerSources;
+use super::{ReuseFile, Session, TorrentId};
+
+/// Where a torrent comes from.
+pub enum AddFrom {
+    /// A magnet link, a bare info hash (40 hex characters), or an http(s) link to a
+    /// .torrent file.
+    Link(String),
+    /// The bytes of a .torrent file.
+    File(Bytes),
 }
 
-pub(super) fn torrent_from_bytes(bytes: Bytes) -> anyhow::Result<ParsedTorrentFile> {
-    let meta = crate::meta::torrent_from_bytes(&bytes)?;
-    Ok(ParsedTorrentFile {
-        meta,
-        torrent_bytes: bytes,
-    })
-}
-
-/// A 40 character hex string is a v1 info hash. Checking the length alone
-/// also matches URLs that happen to be 40 characters long, such as
-/// https://example.com/dl/12345678.torrent.
-pub(super) fn is_bare_info_hash(s: &str) -> bool {
-    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-pub(super) async fn torrent_from_url(
-    reqwest_client: &reqwest::Client,
-    url: &str,
-) -> anyhow::Result<ParsedTorrentFile> {
-    let response = reqwest_client
-        .get(url)
-        .send()
-        .await
-        .context("error downloading torrent metadata")?;
-    if !response.status().is_success() {
-        bail!("GET {} returned {}", url, response.status())
-    }
-    let b = response
-        .bytes()
-        .await
-        .with_context(|| format!("error reading response body from {url}"))?;
-    torrent_from_bytes(b).context("error decoding torrent")
-}
-
-pub(super) fn compute_only_files(
-    info: &crate::meta::TorrentInfo,
-    only_files: Option<Vec<usize>>,
-) -> anyhow::Result<Option<Vec<usize>>> {
-    let Some(only_files) = only_files else {
-        return Ok(None);
-    };
-    let total_files = info.iter_file_lengths().count();
-    if let Some(id) = only_files.iter().find(|&&id| id >= total_files) {
-        bail!("file id {id} is out of range");
-    }
-    Ok(Some(only_files))
-}
-
-/// How a torrent is added.
+/// How a torrent is added. The default: all files, started, in the session's folder.
 #[derive(Default)]
-pub struct AddTorrentOptions {
-    /// Added paused.
+pub struct AddOptions {
     pub paused: bool,
-    /// The files to download, by index (`list_only` lists them). `None`: all.
+    /// The files to download, by index. `None`: all (or a magnet link's `so`).
     pub only_files: Option<Vec<usize>>,
     /// Use the torrent's files where they already exist on disk (to resume or seed it).
     /// Off: adding fails if any of them exists, so nothing is written over unasked.
     pub overwrite: bool,
-    /// List the torrent's files without adding it.
-    pub list_only: bool,
-    /// Where the torrent is saved. `None`: the session's folder.
-    pub output_folder: Option<String>,
-    /// Peer connection timeouts. `None`: the session's.
-    pub peer_opts: Option<PeerConnectionOptions>,
-
-    /// Announce at this interval, whatever the trackers ask.
-    pub force_tracker_interval: Option<Duration>,
-
-    pub disable_trackers: bool,
-
-    pub ratelimits: LimitsConfig,
-
+    /// Where its files go. `None`: a folder named after it in the session's folder (none
+    /// for a single file).
+    pub folder: Option<PathBuf>,
     /// Peers to try from the start.
-    pub initial_peers: Option<Vec<SocketAddr>>,
-
-    /// Most peers connected at once.
+    pub peers: Vec<SocketAddr>,
+    /// Trackers to announce to besides its own.
+    pub trackers: Vec<String>,
+    /// Most peers connected at once. `None`: the session's limit.
     pub peer_limit: Option<usize>,
+    /// Its own speed caps, under the session's.
+    pub limits: LimitsConfig,
+    /// Its files on disk. `None`: the session's storage.
+    pub storage: Option<BoxStorageFactory>,
+    /// Download pieces in order.
+    pub sequential: bool,
+    /// Files fetched before all others, in this order.
+    pub high_priority: Vec<usize>,
+    /// Files fetched before anything else.
+    pub max_priority: Vec<usize>,
+    /// Files the user renamed (index → path inside the folder).
+    pub renamed: HashMap<usize, PathBuf>,
+    /// Files to take from torrents in the list (BEP 38, from [`Session::find_reusable`]),
+    /// put in place before the first check.
+    pub reuse: Vec<ReuseFile>,
+    /// What a torrent saved in an earlier run brings back.
+    pub restored: Option<Restored>,
+}
 
-    /// The id a restored torrent had.
-    pub preferred_id: Option<usize>,
-
-    pub storage_factory: Option<BoxStorageFactory>,
-
-    /// Trackers to add to the torrent's own (see `membrane_replace_trackers`).
+/// What a saved torrent brings back besides its [`AddOptions`].
+pub struct Restored {
+    /// Its place in the list.
+    pub id: TorrentId,
+    /// Its whole tracker list, the user's changes included, in place of the torrent's own.
     pub trackers: Option<Vec<String>>,
-
-    /// Download pieces in order from the start (see
-    /// `Torrent::membrane_set_sequential`).
-    pub membrane_sequential: bool,
-    /// Files to fetch before all others, in this order.
-    pub membrane_high_priority: Vec<usize>,
-    /// Files to fetch before anything else (Max).
-    pub membrane_max_priority: Vec<usize>,
-    /// Files the user renamed (file index → path inside the folder).
-    pub membrane_renamed: HashMap<usize, PathBuf>,
-    /// `trackers` is the whole list (a restored torrent's, with the user's additions and
-    /// removals), not trackers to add to the torrent's own.
-    pub membrane_replace_trackers: bool,
-    /// The whole list of web seeds (a restored torrent's), in place of the torrent's own.
-    pub membrane_web_seeds: Option<Vec<crate::webseed::WebSeed>>,
-    /// Files to take from torrents already in the list (BEP 38, from
-    /// `Session::membrane_find_reusable`), put in place before the first check.
-    pub membrane_reuse: Vec<super::ReuseFile>,
-    /// A restored torrent's files that came from another torrent: index → its name.
-    pub membrane_reused: HashMap<usize, String>,
+    /// Its whole list of web seeds, in place of the torrent's own.
+    pub web_seeds: Option<Vec<WebSeed>>,
+    /// Files that came from another torrent: index → that torrent's name.
+    pub reused: HashMap<usize, String>,
 }
 
-pub struct ListOnlyResponse {
-    pub info_hash: Id20,
-    pub info: crate::meta::TorrentInfo,
-    pub only_files: Option<Vec<usize>>,
-    pub output_folder: PathBuf,
-    pub seen_peers: Vec<SocketAddr>,
-    pub torrent_bytes: Bytes,
+/// What adding did.
+pub enum Added {
+    New(TorrentHandle),
+    /// The torrent was in the list already (it is left as it was).
+    AlreadyListed(TorrentHandle),
 }
 
-#[allow(clippy::large_enum_variant)]
-pub enum AddTorrentResponse {
-    AlreadyManaged(TorrentId, TorrentHandle),
-    ListOnly(ListOnlyResponse),
-    Added(TorrentId, TorrentHandle),
-}
-
-impl AddTorrentResponse {
-    pub fn into_handle(self) -> Option<TorrentHandle> {
+impl Added {
+    pub fn torrent(self) -> TorrentHandle {
         match self {
-            Self::AlreadyManaged(_, handle) => Some(handle),
-            Self::ListOnly(_) => None,
-            Self::Added(_, handle) => Some(handle),
+            Self::New(t) | Self::AlreadyListed(t) => t,
         }
     }
 }
 
-pub enum AddTorrent<'a> {
-    Url(Cow<'a, str>),
-    TorrentFileBytes(Bytes),
+/// A torrent's metadata, fetched without adding it.
+pub struct Preview {
+    pub info_hash: Id20,
+    pub info: TorrentInfo,
+    /// A whole .torrent file (made up for a magnet link, with its trackers and web seeds).
+    pub torrent_bytes: Bytes,
 }
 
-impl<'a> AddTorrent<'a> {
-    pub fn from_url(url: impl Into<Cow<'a, str>>) -> Self {
-        Self::Url(url.into())
-    }
+/// What a source says about the torrent before its files are known.
+struct Found {
+    info_hash: Id20,
+    /// `None` for a magnet link until peers send it.
+    metadata: Option<TorrentMetadata>,
+    trackers: Vec<url::Url>,
+    web_seeds: Vec<WebSeed>,
+    /// A magnet link's `dn`.
+    name: Option<String>,
+    /// A magnet link's `so`.
+    only_files: Option<Vec<usize>>,
+}
 
-    pub fn from_bytes(bytes: impl Into<Bytes>) -> Self {
-        Self::TorrentFileBytes(bytes.into())
+/// A 40 character hex string is a v1 info hash. The length alone would also take links
+/// that happen to be 40 characters long (https://example.com/dl/12345678.torrent).
+fn is_bare_info_hash(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn parse_urls<S: AsRef<str>>(urls: impl IntoIterator<Item = S>) -> Vec<url::Url> {
+    let mut out: Vec<url::Url> = Vec::new();
+    for u in urls {
+        if let Ok(u) = url::Url::parse(u.as_ref())
+            && !out.contains(&u)
+        {
+            out.push(u);
+        }
+    }
+    out
+}
+
+impl Found {
+    async fn of(from: AddFrom, http: &reqwest::Client) -> anyhow::Result<Self> {
+        let bytes = match from {
+            AddFrom::Link(link) if link.starts_with("magnet:") || is_bare_info_hash(&link) => {
+                let magnet = Magnet::parse(&link).context("not a valid magnet link")?;
+                return Ok(Self {
+                    info_hash: magnet
+                        .as_id20()
+                        .context("the magnet link has no v1 info hash")?,
+                    metadata: None,
+                    web_seeds: crate::webseed::collect::<&[u8]>(&[], &[], &magnet.web_seeds),
+                    only_files: magnet.get_select_only(),
+                    trackers: parse_urls(&magnet.trackers),
+                    name: magnet.name,
+                });
+            }
+            AddFrom::Link(link) if link.starts_with("http://") || link.starts_with("https://") => {
+                download(http, &link).await?
+            }
+            AddFrom::Link(link) => {
+                bail!("unsupported link {link:?}: magnet, http and https links work")
+            }
+            AddFrom::File(bytes) => bytes,
+        };
+        let file = crate::meta::torrent_from_bytes(&bytes).context("error decoding torrent")?;
+        Ok(Self {
+            info_hash: file.info_hash,
+            trackers: parse_urls(
+                file.trackers
+                    .iter()
+                    .filter_map(|t| std::str::from_utf8(t).ok()),
+            ),
+            web_seeds: crate::webseed::collect(&file.url_list, &file.httpseeds, &[]),
+            metadata: Some(TorrentMetadata::new(file.info, bytes)?),
+            name: None,
+            only_files: None,
+        })
     }
 }
 
-pub(super) fn torrent_file_from_info_bytes(
-    info_bytes: &[u8],
+async fn download(http: &reqwest::Client, url: &str) -> anyhow::Result<Bytes> {
+    let response = http
+        .get(url)
+        .send()
+        .await
+        .context("error downloading the torrent")?;
+    if !response.status().is_success() {
+        bail!("GET {url} returned {}", response.status())
+    }
+    response
+        .bytes()
+        .await
+        .with_context(|| format!("error reading the torrent from {url}"))
+}
+
+/// A .torrent file around an info dictionary from peers: its trackers in one tier, and its
+/// web seeds, so the saved torrent keeps them.
+fn torrent_file(
+    info: &[u8],
     trackers: &[url::Url],
-    web_seeds: &[crate::webseed::WebSeed],
+    web_seeds: &[WebSeed],
 ) -> anyhow::Result<Bytes> {
-    let mut w = Vec::with_capacity(info_bytes.len() + 128);
+    let mut w = Vec::with_capacity(info.len() + 128);
     w.dict()?;
     w.key("announce")?;
     w.bytes(trackers.first().map_or("", |s| s.as_str()).as_bytes())?;
-    // All trackers in one tier.
     w.key("announce-list")?;
     w.list()?;
     w.list()?;
@@ -204,11 +218,11 @@ pub(super) fn torrent_file_from_info_bytes(
     w.end()?;
     w.end()?;
     w.key("info")?;
-    w.raw(info_bytes)?;
-    // A magnet link's web seeds, kept in the saved torrent ("url-list" sorts after "info").
+    w.raw(info)?;
+    // Keys in order: "url-list" comes after "info".
     let files: Vec<&str> = web_seeds
         .iter()
-        .filter(|s| s.kind == crate::webseed::WebSeedKind::Files)
+        .filter(|s| s.kind == WebSeedKind::Files)
         .map(|s| s.url.as_str())
         .collect();
     if !files.is_empty() {
@@ -223,483 +237,368 @@ pub(super) fn torrent_file_from_info_bytes(
     Ok(w.into())
 }
 
-pub(super) struct InternalAddResult {
-    info_hash: Id20,
-    metadata: Option<TorrentMetadata>,
-    trackers: Vec<url::Url>,
-    web_seeds: Vec<crate::webseed::WebSeed>,
-    name: Option<String>,
+/// The folder a torrent of several files gets inside the session's folder: its name, else
+/// the magnet link's, else the name of its biggest file. `None` for a single file.
+fn own_folder(info: &TorrentInfo, magnet_name: Option<&str>) -> anyhow::Result<Option<PathBuf>> {
+    let files: Vec<(PathBuf, u64)> = info
+        .iter_file_details()
+        .map(|f| (f.filename.to_pathbuf(), f.len))
+        .collect();
+    if files.len() < 2 {
+        return Ok(None);
+    }
+    let named = info
+        .name()
+        .filter(|n| !n.is_empty())
+        .map(|n| n.into_owned())
+        .or(magnet_name.map(str::to_owned));
+    let folder = match named {
+        Some(name) => PathBuf::from(name),
+        None => {
+            let biggest = files
+                .iter()
+                .max_by_key(|(_, len)| *len)
+                .expect("two or more");
+            PathBuf::from(biggest.0.file_stem().context("a file without a name")?)
+        }
+    };
+    if folder
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        bail!("the torrent's name leads outside its folder");
+    }
+    Ok(Some(folder))
+}
+
+fn check_only_files(info: &TorrentInfo, only: &Option<Vec<usize>>) -> anyhow::Result<()> {
+    let count = info.iter_file_lengths().count();
+    if let Some(bad) = only.iter().flatten().find(|&&i| i >= count) {
+        bail!("file {bad} is out of range");
+    }
+    Ok(())
+}
+
+/// What a metadata fetch from peers brought.
+struct Fetched {
+    metadata: TorrentMetadata,
+    /// The peer stream, carrying on, with the peers seen during the fetch in front.
+    peers: PeerStream,
+    /// Peers that connected to us during the fetch, for the torrent to take over.
+    held: Vec<HeldPeer>,
 }
 
 impl Session {
-    /// Add a torrent to the session.
-    #[inline(never)]
-    pub fn add_torrent<'a>(
-        self: &'a Arc<Self>,
-        add: AddTorrent<'a>,
-        opts: Option<AddTorrentOptions>,
-    ) -> BoxFuture<'a, anyhow::Result<AddTorrentResponse>> {
+    /// Adds a torrent to the list and starts it (or only checks it, when paused).
+    pub fn add(
+        self: &Arc<Self>,
+        from: AddFrom,
+        opts: AddOptions,
+    ) -> BoxFuture<'_, anyhow::Result<Added>> {
         async move {
-            let mut opts = opts.unwrap_or_default();
-            let mut add_res = match add {
-                AddTorrent::Url(magnet)
-                    if magnet.starts_with("magnet:") || is_bare_info_hash(&magnet) =>
-                {
-                    let magnet = Magnet::parse(&magnet)
-                        .context("provided path is not a valid magnet URL")?;
-                    let info_hash = magnet
-                        .as_id20()
-                        .context("magnet link didn't contain a BTv1 infohash")?;
-                    if let Some(so) = magnet.get_select_only() {
-                        // The magnet's file selection, unless the caller picked files.
-                        if opts.only_files.is_none() {
-                            opts.only_files = Some(so);
-                        }
-                    }
-
-                    InternalAddResult {
-                        info_hash,
-                        web_seeds: crate::webseed::collect::<&[u8]>(&[], &[], &magnet.web_seeds),
-                        trackers: magnet
-                            .trackers
-                            .into_iter()
-                            .filter_map(|t| url::Url::parse(&t).ok())
-                            .collect(),
-                        metadata: None,
-                        name: magnet.name,
+            let mut found = Found::of(from, &self.http).await?;
+            if let Some(restored) = &opts.restored {
+                if let Some(trackers) = &restored.trackers {
+                    found.trackers = parse_urls(trackers);
+                }
+                if let Some(seeds) = &restored.web_seeds {
+                    found.web_seeds = seeds.clone();
+                }
+            } else {
+                for t in parse_urls(&opts.trackers) {
+                    if !found.trackers.contains(&t) {
+                        found.trackers.push(t);
                     }
                 }
-                other => {
-                    let torrent = match other {
-                        AddTorrent::Url(url)
-                            if url.starts_with("http://") || url.starts_with("https://") =>
-                        {
-                            torrent_from_url(&self.reqwest_client, &url).await?
-                        }
-                        AddTorrent::Url(url) => {
-                            bail!(
-                                "unsupported URL {:?}. Supporting magnet:, http:, and https",
-                                url
-                            )
-                        }
-                        AddTorrent::TorrentFileBytes(bytes) => {
-                            torrent_from_bytes(bytes).context("error decoding torrent")?
-                        }
-                    };
-
-                    let mut trackers = torrent
-                        .meta
-                        .trackers
-                        .iter()
-                        .unique()
-                        .filter_map(|tracker| match std::str::from_utf8(tracker.as_ref()) {
-                            Ok(url) => Some(url.to_owned()),
-                            Err(_) => {
-                                warn!("cannot parse tracker url as utf-8, ignoring");
-                                None
-                            }
-                        })
-                        .collect::<Vec<_>>();
-                    if let Some(custom_trackers) = opts.trackers.clone() {
-                        trackers.extend(custom_trackers);
-                    }
-
-                    InternalAddResult {
-                        web_seeds: crate::webseed::collect(
-                            &torrent.meta.url_list,
-                            &torrent.meta.httpseeds,
-                            &[],
-                        ),
-                        info_hash: torrent.meta.info_hash,
-                        metadata: Some(TorrentMetadata::new(
-                            torrent.meta.info,
-                            torrent.torrent_bytes,
-                        )?),
-                        trackers: trackers
-                            .iter()
-                            .filter_map(|t| url::Url::parse(t).ok())
-                            .collect(),
-                        name: None,
-                    }
-                }
-            };
-            if opts.membrane_replace_trackers
-                && let Some(saved) = &opts.trackers
-            {
-                add_res.trackers = saved
-                    .iter()
-                    .filter_map(|t| url::Url::parse(t).ok())
-                    .collect();
             }
-            if let Some(saved) = opts.membrane_web_seeds.take() {
-                add_res.web_seeds = saved;
-            }
-
-            self.add_torrent_internal(add_res, opts).await
+            self.add_found(found, opts).await
         }
-        .instrument(debug_span!(parent: self.rs(), "add_torrent"))
+        .instrument(debug_span!(parent: None, "add_torrent"))
         .boxed()
     }
 
-    pub(super) fn get_default_subfolder_for_torrent(
-        &self,
-        info: &crate::meta::TorrentInfo,
-        magnet_name: Option<&str>,
-    ) -> anyhow::Result<Option<PathBuf>> {
-        let files = info
-            .iter_file_details()
-            .map(|fd| Ok((fd.filename.to_pathbuf(), fd.len)))
-            .collect::<anyhow::Result<Vec<(PathBuf, u64)>>>()?;
-        if files.len() < 2 {
-            return Ok(None);
-        }
-
-        fn check_valid(pb: &Path) -> anyhow::Result<()> {
-            if pb.components().any(|x| !matches!(x, Component::Normal(_))) {
-                bail!("path traversal in torrent name detected")
+    /// Fetches a torrent's metadata (from peers for a magnet link) without adding it.
+    pub async fn preview(
+        self: &Arc<Self>,
+        from: AddFrom,
+        peers: Vec<SocketAddr>,
+    ) -> anyhow::Result<Preview> {
+        let found = Found::of(from, &self.http).await?;
+        let metadata = match found.metadata {
+            Some(m) => m,
+            None => {
+                let kept = self.new_kept(LimitsConfig::default());
+                let peer_stream = self
+                    .peer_stream(PeerSources {
+                        info_hash: found.info_hash,
+                        trackers: found.trackers.clone(),
+                        announce: false,
+                        given: peers,
+                        private: false,
+                        kept,
+                    })
+                    .context("no way to find peers (no DHT, no trackers, no peers given)")?;
+                self.fetch_metadata(
+                    found.info_hash,
+                    peer_stream,
+                    &found.trackers,
+                    &found.web_seeds,
+                )
+                .await?
+                .metadata
             }
-            Ok(())
-        }
-
-        if let Some(name) = info.name()
-            && !name.is_empty()
-        {
-            let pb = PathBuf::from(name.as_ref());
-            check_valid(&pb)?;
-            return Ok(Some(pb));
         };
-        if let Some(name) = magnet_name {
-            let pb = PathBuf::from(name);
-            check_valid(&pb)?;
-            return Ok(Some(pb));
-        }
-        // Otherwise the folder is named after the longest file.
-        let longest = files
-            .iter()
-            .max_by_key(|(_, l)| l)
-            .unwrap()
-            .0
-            .file_stem()
-            .context("can't determine longest filename")?;
-        Ok::<_, anyhow::Error>(Some(PathBuf::from(longest)))
+        Ok(Preview {
+            info_hash: found.info_hash,
+            info: metadata.info,
+            torrent_bytes: metadata.torrent_bytes,
+        })
     }
 
-    pub(super) async fn add_torrent_internal(
+    fn new_kept(&self, limits: LimitsConfig) -> Arc<Kept> {
+        Arc::new(Kept::new(
+            self.traffic_factory.create(limits),
+            self.picker.clone(),
+            self.choker.clone(),
+            self.wire.clone(),
+        ))
+    }
+
+    async fn add_found(
         self: &Arc<Self>,
-        add_res: InternalAddResult,
-        mut opts: AddTorrentOptions,
-    ) -> anyhow::Result<AddTorrentResponse> {
-        let InternalAddResult {
+        found: Found,
+        mut opts: AddOptions,
+    ) -> anyhow::Result<Added> {
+        let Found {
             info_hash,
             metadata,
             trackers,
             web_seeds,
             name,
-        } = add_res;
+            only_files: magnet_only_files,
+        } = found;
+        if let Some(t) = self.find(info_hash) {
+            return Ok(Added::AlreadyListed(t));
+        }
+        let only_files = opts.only_files.take().or(magnet_only_files);
+        let restored = opts.restored.take();
+
+        let kept = self.new_kept(opts.limits);
+        kept.sequential.store(opts.sequential, Ordering::Relaxed);
+        *kept.high_priority_files.lock() = std::mem::take(&mut opts.high_priority);
+        *kept.max_priority_files.lock() = std::mem::take(&mut opts.max_priority);
+        *kept.renamed.lock() = std::mem::take(&mut opts.renamed);
+        if let Some(r) = &restored {
+            *kept.reused.lock() = r.reused.clone();
+        }
 
         let private = metadata.as_ref().is_some_and(|m| m.info.private());
-        let membrane_info = Arc::new(crate::torrent::info::MembraneTorrentInfo::new(
-            self.membrane_traffic.create(opts.ratelimits),
-            self.membrane_picker.clone(),
-            self.membrane_choker.clone(),
-            self.membrane_wire.clone(),
-        ));
-        membrane_info.sequential.store(
-            opts.membrane_sequential,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        *membrane_info.high_priority_files.lock() =
-            std::mem::take(&mut opts.membrane_high_priority);
-        *membrane_info.max_priority_files.lock() = std::mem::take(&mut opts.membrane_max_priority);
-        *membrane_info.renamed.lock() = std::mem::take(&mut opts.membrane_renamed);
-        *membrane_info.reused.lock() = std::mem::take(&mut opts.membrane_reused);
-        let reuse = std::mem::take(&mut opts.membrane_reuse);
-
-        let make_peer_rx = || {
-            self.make_peer_rx(super::peers::PeerRxFor {
-                info_hash,
-                trackers: trackers.clone(),
-                announce: !opts.paused && !opts.list_only,
-                force_tracker_interval: opts.force_tracker_interval,
-                initial_peers: opts.initial_peers.clone().unwrap_or_default(),
-                is_private: private,
-                membrane: membrane_info.clone(),
-            })
+        let sources = || PeerSources {
+            info_hash,
+            trackers: trackers.clone(),
+            announce: !opts.paused,
+            given: opts.peers.clone(),
+            private,
+            kept: kept.clone(),
         };
-
-        let mut seen_peers = Vec::new();
-        let mut held = Vec::new();
-
-        let (metadata, peer_rx) = {
-            match metadata {
-                Some(metadata) => {
-                    let mut peer_rx = None;
-                    if !opts.paused && !opts.list_only {
-                        peer_rx = make_peer_rx();
-                    }
-                    (metadata, peer_rx)
-                }
-                None => {
-                    membrane_info
-                        .from_magnet
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                    let peer_rx = make_peer_rx().context(
-                        "no known way to resolve peers (no DHT, no trackers, no initial_peers)",
-                    )?;
-                    let resolved_magnet = self
-                        .resolve_magnet(info_hash, peer_rx, &trackers, &web_seeds, opts.peer_opts)
-                        .await?;
-
-                    // The peers seen while fetching the metadata go back into the stream.
-                    seen_peers = resolved_magnet.seen_peers.clone();
-                    held = resolved_magnet.held;
-                    let peer_rx = Some(
-                        futures::stream::select(
-                            resolved_magnet.peer_rx,
-                            futures::stream::iter(resolved_magnet.seen_peers),
-                        )
-                        .boxed(),
-                    );
-                    (resolved_magnet.metadata, peer_rx)
-                }
+        let (metadata, peers, held) = match metadata {
+            Some(m) => {
+                let peers = if opts.paused {
+                    None
+                } else {
+                    self.peer_stream(sources())
+                };
+                (m, peers, Vec::new())
+            }
+            None => {
+                kept.from_magnet.store(true, Ordering::Relaxed);
+                let peers = self
+                    .peer_stream(sources())
+                    .context("no way to find peers (no DHT, no trackers, no peers given)")?;
+                let fetched = self
+                    .fetch_metadata(info_hash, peers, &trackers, &web_seeds)
+                    .await?;
+                (fetched.metadata, Some(fetched.peers), fetched.held)
             }
         };
+        trace!(info = ?metadata.info, "torrent metadata");
+        check_only_files(&metadata.info, &only_files)?;
 
-        trace!("Torrent metadata: {:#?}", &metadata.info);
-
-        let only_files = compute_only_files(&metadata.info, opts.only_files)?;
-
-        let output_folder = match opts.output_folder {
-            Some(o) => PathBuf::from(o),
-            None => self.output_folder.join(
-                self.get_default_subfolder_for_torrent(&metadata.info, name.as_deref())?
-                    .unwrap_or_default(),
-            ),
+        let folder = match opts.folder.take() {
+            Some(f) => f,
+            None => self
+                .download_folder
+                .join(own_folder(&metadata.info, name.as_deref())?.unwrap_or_default()),
         };
-
-        if opts.list_only {
-            return Ok(AddTorrentResponse::ListOnly(ListOnlyResponse {
-                info_hash,
-                info: metadata.info,
-                only_files,
-                output_folder,
-                seen_peers,
-                torrent_bytes: metadata.torrent_bytes,
-            }));
-        }
-
-        let storage_factory = opts
-            .storage_factory
+        let storage = opts
+            .storage
             .take()
-            .or_else(|| self.default_storage_factory.as_ref().map(|f| f.clone_box()))
-            .context("no storage: set SessionOptions::default_storage_factory")?;
-
-        let id = if let Some(id) = opts.preferred_id {
-            id
-        } else if let Some(p) = self.persistence.as_ref() {
-            p.next_id().await?
-        } else {
-            self.next_id
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .unwrap_or_else(|| self.storage.clone_box());
+        let id = match (&restored, &self.store) {
+            (Some(r), _) => r.id,
+            (None, Some(store)) => store.next_id().await?,
+            (None, None) => self.next_id.fetch_add(1, Ordering::Relaxed),
         };
 
-        let _permit = self.spawner.semaphore().acquire_owned().await?;
-
-        let managed = |g: &super::SessionDatabase| {
-            g.torrents.iter().find_map(|(eid, t)| {
-                (t.info_hash() == info_hash || *eid == id).then(|| (*eid, t.clone()))
-            })
+        let _slot = self.blocking.slots().acquire_owned().await?;
+        let listed = |list: &HashMap<TorrentId, TorrentHandle>| {
+            list.iter()
+                .find(|(lid, t)| t.info_hash() == info_hash || **lid == id)
+                .map(|(_, t)| t.clone())
         };
-        if let Some((id, handle)) = managed(&self.db.read()) {
-            return Ok(AddTorrentResponse::AlreadyManaged(id, handle));
+        if let Some(t) = listed(&self.torrents.read()) {
+            return Ok(Added::AlreadyListed(t));
         }
 
-        let (managed_torrent, metadata) = {
-            let span = debug_span!(parent: self.rs(), "torrent", id);
-            let peer_opts = self.merge_peer_opts(opts.peer_opts);
-            let metadata = Arc::new(metadata);
-            let minfo = Arc::new(TorrentShared {
-                id,
-                span,
-                info_hash,
-                trackers: RwLock::new(trackers.into_iter().collect()),
-                web_seeds: RwLock::new(
-                    web_seeds
-                        .into_iter()
-                        .map(crate::webseed::WebSeedEntry::new)
-                        .collect(),
-                ),
-                membrane: membrane_info,
-                spawner: self.spawner.clone(),
-                peer_id: self.peer_id,
-                storage_factory,
-                options: TorrentOptions {
-                    force_tracker_interval: opts.force_tracker_interval,
-                    peer_connect_timeout: peer_opts.connect_timeout,
-                    peer_read_write_timeout: peer_opts.read_write_timeout,
-                    peer_max_request_window: peer_opts.max_request_window,
-                    allow_overwrite: opts.overwrite,
-                    initial_peers: opts.initial_peers.clone().unwrap_or_default(),
-                    peer_limit: opts.peer_limit.or(self.peer_limit),
-                },
-                connector: self.connector.clone(),
-                session: Arc::downgrade(self),
-                magnet_name: name,
-                output_folder: RwLock::new(output_folder),
-                client_name_and_version: self.client_name_and_version.clone(),
-            });
-
-            // Creating the files takes a while for a torrent with many thousands of them
-            // (seconds on Windows): done before taking the lock, so the list (which reads
-            // it every second) doesn't wait for it.
-            let storage = self
-                .spawner
-                .block_in_place(|| minfo.storage_factory.create_and_init(&minfo, &metadata))?;
-            let mut g = self.db.write();
-            // Added by someone else in the meantime.
-            if let Some((id, handle)) = managed(&g) {
-                return Ok(AddTorrentResponse::AlreadyManaged(id, handle));
+        let metadata = Arc::new(metadata);
+        let shared = Arc::new(TorrentShared {
+            id,
+            span: debug_span!(parent: None, "torrent", id),
+            info_hash,
+            trackers: RwLock::new(trackers.into_iter().collect()),
+            web_seeds: RwLock::new(web_seeds.into_iter().map(WebSeedEntry::new).collect()),
+            kept,
+            blocking: self.blocking.clone(),
+            peer_id: self.peer_id,
+            storage_factory: storage,
+            options: TorrentOptions {
+                allow_overwrite: opts.overwrite,
+                initial_peers: opts.peers,
+                peer_limit: opts.peer_limit.or(self.peer_limit),
+            },
+            dialer: self.dialer.clone(),
+            session: Arc::downgrade(self),
+            magnet_name: name,
+            output_folder: RwLock::new(folder),
+            client_name_and_version: self.client_name.clone(),
+        });
+        // Making the files takes a while for a torrent of many thousands (seconds on
+        // Windows): done before taking the list's lock, which the window reads every second.
+        let files = self
+            .blocking
+            .now(|| shared.storage_factory.create_and_init(&shared, &metadata))?;
+        let torrent = {
+            let mut list = self.torrents.write();
+            if let Some(t) = listed(&list) {
+                return Ok(Added::AlreadyListed(t));
             }
             let checking = CheckingTorrent::new(
-                minfo.clone(),
+                shared.clone(),
                 metadata.clone(),
                 only_files.clone(),
-                storage,
+                files,
                 CheckKind::Saved,
             );
-            checking.set_reuse(reuse);
-            let handle = Torrent::new(minfo, metadata.clone(), checking, opts.paused, only_files);
-
-            g.add_torrent(handle.clone(), id);
-            (handle, metadata)
+            checking.set_reuse(std::mem::take(&mut opts.reuse));
+            let torrent = Torrent::new(shared, metadata.clone(), checking, opts.paused, only_files);
+            list.insert(id, torrent.clone());
+            torrent
         };
 
-        if let Some(p) = self.persistence.as_ref()
-            && let Err(e) = p.store(SavedTorrent::of(&managed_torrent)).await
+        if let Some(store) = &self.store
+            && let Err(e) = store.store(SavedTorrent::of(&torrent)).await
         {
-            self.db.write().torrents.remove(&id);
+            self.torrents.write().remove(&id);
             return Err(e);
         }
 
-        let _e = managed_torrent.shared.span.clone().entered();
-
-        managed_torrent
-            .start(peer_rx, opts.paused)
+        let _in_span = torrent.shared.span.clone().entered();
+        torrent
+            .start(peers, opts.paused)
             .context("error starting torrent")?;
         if !held.is_empty() && !opts.paused {
-            self.spawn_handing_over(&managed_torrent, held);
+            self.hand_over(&torrent, held);
         }
-
         if let Some(name) = metadata.info.name() {
             info!(?name, "added torrent");
         }
-
-        Ok(AddTorrentResponse::Added(id, managed_torrent))
+        Ok(Added::New(torrent))
     }
 
-    pub(super) async fn resolve_magnet(
+    /// Gets a magnet link's metadata from peers. Peers that connect to us for the torrent
+    /// meanwhile go to the fetch too.
+    async fn fetch_metadata(
         self: &Arc<Self>,
         info_hash: Id20,
-        peer_rx: PeerStream,
+        peers: PeerStream,
         trackers: &[url::Url],
-        web_seeds: &[crate::webseed::WebSeed],
-        peer_opts: Option<PeerConnectionOptions>,
-    ) -> anyhow::Result<ResolveMagnetResult> {
+        web_seeds: &[WebSeed],
+    ) -> anyhow::Result<Fetched> {
         let (incoming_tx, incoming) = tokio::sync::mpsc::unbounded_channel();
-        let _fetching = Fetching::register(self, info_hash, incoming_tx);
+        let _routed = RoutedHere::new(self, info_hash, incoming_tx);
         let fetched = self
-            .membrane_metadata
+            .metadata
             .fetch(MetadataFetch {
                 info_hash,
                 peer_id: self.peer_id,
-                peers: peer_rx,
-                peer_opts: self.merge_peer_opts(peer_opts),
-                wire: self.membrane_wire.clone(),
-                connect: self.connector.clone(),
-                client_name: self.client_name_and_version.clone(),
+                peers,
+                peer_opts: Default::default(),
+                wire: self.wire.clone(),
+                connect: self.dialer.clone(),
+                client_name: self.client_name.clone(),
                 incoming,
             })
             .await;
-        match fetched {
-            MetadataFetched::Found {
-                info_bytes,
-                peers,
-                seen,
-                held,
-            } => {
-                let torrent =
-                    torrent_file_from_info_bytes(info_bytes.as_ref(), trackers, web_seeds)?;
-                let info = TorrentInfo::from_bytes(info_bytes)
-                    .context("error decoding the metadata from peers")?;
-                trace!(?info, "received metadata from peers");
-                Ok(ResolveMagnetResult {
-                    metadata: TorrentMetadata::new(info, torrent)?,
-                    peer_rx: peers,
-                    seen_peers: seen,
-                    held,
-                })
-            }
-            MetadataFetched::NotFound => {
-                bail!("input address stream exhausted, no way to discover torrent metainfo")
-            }
-        }
+        let MetadataFetched::Found {
+            info_bytes,
+            peers,
+            seen,
+            held,
+        } = fetched
+        else {
+            bail!("no peer had the torrent's metadata, and there are no more peers to ask")
+        };
+        let torrent = torrent_file(&info_bytes, trackers, web_seeds)?;
+        let info = TorrentInfo::from_bytes(info_bytes)
+            .context("error decoding the metadata from peers")?;
+        Ok(Fetched {
+            metadata: TorrentMetadata::new(info, torrent)?,
+            peers: futures::stream::select(peers, futures::stream::iter(seen)).boxed(),
+            held,
+        })
     }
 
-    pub async fn create_and_serve_torrent(
+    /// Makes a .torrent file of `path`, then adds it to seed what is there.
+    pub async fn create_and_seed(
         self: &Arc<Self>,
         path: &Path,
         opts: CreateTorrentOptions<'_>,
     ) -> anyhow::Result<(CreateTorrentResult, TorrentHandle)> {
         if !path.exists() {
-            bail!("path doesn't exist");
+            bail!("{} doesn't exist", path.display());
         }
-        let torrent = create_torrent(path, opts, &self.spawner).await?;
-
-        let bytes = torrent.as_bytes()?;
-
-        let handle = self
-            .add_torrent(
-                AddTorrent::TorrentFileBytes(bytes.clone()),
-                Some(AddTorrentOptions {
-                    paused: false,
+        let made = crate::meta::create_torrent(path, opts, &self.blocking).await?;
+        let added = self
+            .add(
+                AddFrom::File(made.as_bytes()?),
+                AddOptions {
                     overwrite: true,
-                    output_folder: Some(
-                        torrent
-                            .output_folder
-                            .to_str()
-                            .context("invalid utf-8")?
-                            .to_owned(),
-                    ),
+                    folder: Some(made.output_folder.clone()),
                     ..Default::default()
-                }),
+                },
             )
-            .await?
-            .into_handle()
-            .context("error adding to session")?;
-
-        Ok((torrent, handle))
+            .await?;
+        Ok((made, added.torrent()))
     }
-}
 
-impl Session {
     /// Gives the torrent the peers that connected to us while its metadata was fetched,
     /// once it is live (after its files are checked).
-    fn spawn_handing_over(&self, torrent: &TorrentHandle, held: Vec<crate::exchange::HeldPeer>) {
+    fn hand_over(&self, torrent: &TorrentHandle, held: Vec<HeldPeer>) {
         /// Longer than a new torrent's check takes; the peers give up on a silent
         /// connection after a couple of minutes.
         const WAIT: Duration = Duration::from_secs(60);
         let torrent = torrent.clone();
-        crate::tasks::spawn_with_cancel(
+        crate::tasks::spawn_until(
             debug_span!(parent: torrent.shared.span.clone(), "hand_over_held_peers"),
             "hand_over_held_peers",
-            self.cancellation_token.child_token(),
+            self.cancel.child_token(),
             async move {
                 let Some(live) = torrent.live_wait_initializing(WAIT).await else {
                     debug!(
                         count = held.len(),
                         "torrent not live, letting held peers go"
                     );
-                    return Ok(());
+                    return Ok::<_, anyhow::Error>(());
                 };
                 debug!(count = held.len(), "taking over held peers");
                 for peer in held {
@@ -708,29 +607,26 @@ impl Session {
                         debug!(?addr, "not taking held peer: {e:#}");
                     }
                 }
-                Ok::<_, anyhow::Error>(())
+                Ok(())
             },
         );
     }
 }
 
-/// Sends the peers that connect for an info hash to its metadata fetch, while it runs.
-struct Fetching<'a> {
+/// Peers that connect for an info hash go to its metadata fetch while this lives.
+struct RoutedHere<'a> {
     session: &'a Session,
     info_hash: Id20,
-    tx: tokio::sync::mpsc::UnboundedSender<crate::exchange::IncomingPeer>,
+    tx: tokio::sync::mpsc::UnboundedSender<IncomingPeer>,
 }
 
-impl<'a> Fetching<'a> {
-    fn register(
+impl<'a> RoutedHere<'a> {
+    fn new(
         session: &'a Session,
         info_hash: Id20,
-        tx: tokio::sync::mpsc::UnboundedSender<crate::exchange::IncomingPeer>,
+        tx: tokio::sync::mpsc::UnboundedSender<IncomingPeer>,
     ) -> Self {
-        session
-            .membrane_fetching
-            .lock()
-            .insert(info_hash, tx.clone());
+        session.fetching.lock().insert(info_hash, tx.clone());
         Self {
             session,
             info_hash,
@@ -739,9 +635,9 @@ impl<'a> Fetching<'a> {
     }
 }
 
-impl Drop for Fetching<'_> {
+impl Drop for RoutedHere<'_> {
     fn drop(&mut self) {
-        let mut fetching = self.session.membrane_fetching.lock();
+        let mut fetching = self.session.fetching.lock();
         // The same magnet link added twice at once: the later fetch keeps its place.
         if fetching
             .get(&self.info_hash)
@@ -754,22 +650,47 @@ impl Drop for Fetching<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_bare_info_hash;
+    use super::*;
 
     #[test]
-    fn test_is_bare_info_hash() {
+    fn bare_info_hashes() {
         assert!(is_bare_info_hash(
             "08ada5a7a6183aae1e09d831df6748d566095a10"
         ));
         assert!(is_bare_info_hash(
             "08ADA5A7A6183AAE1E09D831DF6748D566095A10"
         ));
-        // 40 characters, but a URL.
+        // 40 characters, but a link.
         assert!(!is_bare_info_hash(
             "https://example.com/dl/123456780.torrent"
         ));
         assert!(!is_bare_info_hash(
             "08ada5a7a6183aae1e09d831df6748d566095a1"
         ));
+    }
+
+    #[test]
+    fn trackers_parse_once_in_order() {
+        let got = parse_urls([
+            "udp://b.example:80",
+            "not a url",
+            "http://a.example/a",
+            "udp://b.example:80",
+        ]);
+        let got: Vec<&str> = got.iter().map(|u| u.as_str()).collect();
+        assert_eq!(got, ["udp://b.example:80", "http://a.example/a"]);
+    }
+
+    #[test]
+    fn made_up_torrent_file_keeps_trackers_and_web_seeds() {
+        let info = b"d4:name7:Starfalle";
+        let trackers = parse_urls(["http://t.example/announce"]);
+        let seeds =
+            crate::webseed::collect::<&[u8]>(&[], &[], &["http://s.example/files/".to_owned()]);
+        let file = torrent_file(info, &trackers, &seeds).unwrap();
+        let text = String::from_utf8_lossy(&file);
+        assert!(text.contains("8:announce25:http://t.example/announce"));
+        assert!(text.contains("4:infod4:name7:Starfalle"));
+        assert!(text.contains("8:url-listl23:http://s.example/files/e"));
     }
 }

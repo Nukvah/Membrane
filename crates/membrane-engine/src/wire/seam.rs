@@ -55,7 +55,7 @@ pub trait WireHandler: Send + Sync {
     fn on_connected(&self, _connection_time: Duration) {}
     fn should_send_bitfield(&self) -> bool;
     /// We have every piece: with the fast extension "have all" goes instead of the bitfield.
-    fn membrane_have_all(&self) -> bool {
+    fn have_all(&self) -> bool {
         false
     }
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
@@ -84,11 +84,11 @@ pub trait WireHandler: Send + Sync {
     /// Whether we wait on blocks we asked this peer for. Then a quiet peer is a stalled one
     /// and the read timeout applies; otherwise a quiet connection is normal (both sides
     /// choked or uninterested) and the peer only has to send keep-alives.
-    fn membrane_awaiting_data(&self) -> bool {
+    fn awaiting_data(&self) -> bool {
         true
     }
     /// Who the peer is and how the connection is encrypted; again when it learns more.
-    fn membrane_peer_info(&self, _info: WirePeerInfo) {}
+    fn peer_info(&self, _info: WirePeerInfo) {}
     fn client_name_and_version(&self) -> &str {
         crate::identity::client_name_and_version()
     }
@@ -126,13 +126,13 @@ pub trait WireConnect: Send + Sync {
 /// Held while a dial has its turn at an address.
 pub type DialTurnGuard<'a> = Box<dyn Send + 'a>;
 
-impl WireConnect for crate::net::connect::Connector {
+impl WireConnect for crate::net::connect::Dialer {
     fn connect(
         &self,
         addr: SocketAddr,
     ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>
     {
-        Box::pin(crate::net::connect::Connector::connect(self, addr))
+        Box::pin(crate::net::connect::Dialer::dial(self, addr))
     }
 
     fn turn(&self, addr: SocketAddr) -> BoxFuture<'_, Option<DialTurnGuard<'_>>> {

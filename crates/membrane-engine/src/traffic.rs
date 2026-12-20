@@ -49,8 +49,8 @@ pub trait Traffic: Send + Sync + std::fmt::Debug {
     fn transferred(&self) -> (u64, u64);
 }
 
-/// Makes the [`Traffic`] for the session and for each torrent. Required in
-/// `SessionOptions::membrane_traffic`.
+/// Makes the [`Traffic`] for the session and for each torrent (one of the session's
+/// `Parts`).
 pub trait TrafficFactory: Send + Sync {
     fn create(&self, limits: LimitsConfig) -> Arc<dyn Traffic>;
 }
