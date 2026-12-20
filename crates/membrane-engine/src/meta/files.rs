@@ -18,7 +18,8 @@ pub struct FileInfo {
     pub len: u64,
 }
 
-pub type FileInfos = Vec<FileInfo>;
+/// Shared between the metadata and the storage, so the list is kept once.
+pub type FileInfos = std::sync::Arc<[FileInfo]>;
 
 impl FileInfo {
     pub fn piece_range_usize(&self) -> Range<usize> {

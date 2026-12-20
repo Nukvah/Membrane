@@ -49,6 +49,91 @@ pub fn decode(b: &[u8]) -> Result<Value<'_>, DecodeError> {
     Ok(v)
 }
 
+/// How many bytes the value at the start of `b` takes. Checks it like [`decode_prefix`]
+/// does, without building it: a file list of 60,000 dicts costs nothing to step over.
+pub fn skip_prefix(b: &[u8]) -> Result<usize, DecodeError> {
+    let mut pos = 0;
+    skip(b, &mut pos, 0)?;
+    Ok(pos)
+}
+
+/// Calls `f` with each key of the dict at the start of `b` and its value exactly as
+/// written, in order. Returns how many bytes the dict takes.
+pub fn for_each_entry<'a, E: From<DecodeError>>(
+    b: &'a [u8],
+    mut f: impl FnMut(&'a [u8], &'a [u8]) -> Result<(), E>,
+) -> Result<usize, E> {
+    if byte(b, 0)? != b'd' {
+        return Err(DecodeError::Unexpected(b[0], 0).into());
+    }
+    let mut pos = 1;
+    while byte(b, pos)? != b'e' {
+        let c = byte(b, pos)?;
+        if !c.is_ascii_digit() {
+            return Err(DecodeError::Unexpected(c, pos).into());
+        }
+        let k = bytes(b, &mut pos)?;
+        let start = pos;
+        skip(b, &mut pos, 1)?;
+        f(k, &b[start..pos])?;
+    }
+    Ok(pos + 1)
+}
+
+/// Calls `f` with each item of the list at the start of `b`, exactly as written. Returns
+/// how many bytes the list takes.
+pub fn for_each_item<'a, E: From<DecodeError>>(
+    b: &'a [u8],
+    mut f: impl FnMut(&'a [u8]) -> Result<(), E>,
+) -> Result<usize, E> {
+    if byte(b, 0)? != b'l' {
+        return Err(DecodeError::Unexpected(b[0], 0).into());
+    }
+    let mut pos = 1;
+    while byte(b, pos)? != b'e' {
+        let start = pos;
+        skip(b, &mut pos, 1)?;
+        f(&b[start..pos])?;
+    }
+    Ok(pos + 1)
+}
+
+fn skip(b: &[u8], pos: &mut usize, depth: u32) -> Result<(), DecodeError> {
+    if depth > MAX_DEPTH {
+        return Err(DecodeError::TooDeep);
+    }
+    match byte(b, *pos)? {
+        b'i' => {
+            *pos += 1;
+            number(b, pos, b'e')?;
+        }
+        b'l' => {
+            *pos += 1;
+            while byte(b, *pos)? != b'e' {
+                skip(b, pos, depth + 1)?;
+            }
+            *pos += 1;
+        }
+        b'd' => {
+            *pos += 1;
+            while byte(b, *pos)? != b'e' {
+                let c = byte(b, *pos)?;
+                if !c.is_ascii_digit() {
+                    return Err(DecodeError::Unexpected(c, *pos));
+                }
+                bytes(b, pos)?;
+                skip(b, pos, depth + 1)?;
+            }
+            *pos += 1;
+        }
+        b'0'..=b'9' => {
+            bytes(b, pos)?;
+        }
+        c => return Err(DecodeError::Unexpected(c, *pos)),
+    }
+    Ok(())
+}
+
 fn byte(b: &[u8], pos: usize) -> Result<u8, DecodeError> {
     b.get(pos).copied().ok_or(DecodeError::Eof)
 }
@@ -356,6 +441,75 @@ mod tests {
         }
         let deep = format!("{}{}", "l".repeat(100), "e".repeat(100));
         assert_eq!(decode(deep.as_bytes()), Err(DecodeError::TooDeep));
+    }
+
+    #[test]
+    fn skipping_checks_what_decoding_checks() {
+        for good in [
+            &b"i-5e"[..],
+            b"0:",
+            b"le",
+            b"de",
+            b"d1:ald1:bi1eeee",
+            b"l1:xi2ee",
+        ] {
+            assert_eq!(
+                skip_prefix(good),
+                Ok(good.len()),
+                "{:?}",
+                String::from_utf8_lossy(good)
+            );
+        }
+        assert_eq!(skip_prefix(b"d1:xi5eeRAW"), Ok(8));
+        for bad in [
+            &b"i01e"[..],
+            b"ie",
+            b"5:abc",
+            b"l",
+            b"d1:a",
+            b"di1ei2ee",
+            b"x",
+            b"-1:a",
+        ] {
+            assert!(
+                skip_prefix(bad).is_err(),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        let deep = format!("{}{}", "l".repeat(100), "e".repeat(100));
+        assert_eq!(skip_prefix(deep.as_bytes()), Err(DecodeError::TooDeep));
+    }
+
+    #[test]
+    fn walks_a_dict_and_a_list_as_written() {
+        let mut seen = Vec::new();
+        let len = for_each_entry::<DecodeError>(b"d1:ai1e1:bl1:xe1:cdeeRAW", |k, v| {
+            seen.push((k.to_vec(), v.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(len, 21);
+        assert_eq!(
+            seen,
+            [
+                (b"a".to_vec(), b"i1e".to_vec()),
+                (b"b".to_vec(), b"l1:xe".to_vec()),
+                (b"c".to_vec(), b"de".to_vec()),
+            ]
+        );
+        let mut items = Vec::new();
+        let len = for_each_item::<DecodeError>(b"li1e1:xdeeZ", |v| {
+            items.push(v.to_vec());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(len, 10);
+        assert_eq!(items, [b"i1e".to_vec(), b"1:x".to_vec(), b"de".to_vec()]);
+        assert!(for_each_entry::<DecodeError>(b"le", |_, _| Ok(())).is_err());
+        assert!(for_each_item::<DecodeError>(b"de", |_| Ok(())).is_err());
+        assert!(for_each_entry::<DecodeError>(b"d1:ai1e", |_, _| Ok(())).is_err());
+        assert!(for_each_entry::<DecodeError>(b"di1ei2ee", |_, _| Ok(())).is_err());
     }
 
     #[test]

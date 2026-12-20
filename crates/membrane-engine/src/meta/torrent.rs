@@ -85,31 +85,25 @@ fn span(raw: &[u8], part: &[u8]) -> Range<u32> {
     start as u32..(start + part.len()) as u32
 }
 
-/// The bytes of `key`'s value in a top-level dict, exactly as written.
-fn raw_value<'a>(b: &'a [u8], key: &[u8]) -> Result<Option<&'a [u8]>, MetaError> {
-    if b.first() != Some(&b'd') {
-        return Err(MetaError::NotADict);
-    }
-    let mut pos = 1;
-    while b.get(pos).is_some_and(|&c| c != b'e') {
-        let (k, n) = bencode::decode_prefix(&b[pos..])?;
-        pos += n;
-        let (_, n) = bencode::decode_prefix(&b[pos..])?;
-        if k.bytes() == Some(key) {
-            return Ok(Some(&b[pos..pos + n]));
-        }
-        pos += n;
-    }
-    Ok(None)
-}
-
 /// Reads a .torrent file. Bytes after its end are ignored, as other clients do.
 pub fn torrent_from_bytes(bytes: &Bytes) -> Result<TorrentFile, MetaError> {
-    let (top, _) = bencode::decode_prefix(bytes)?;
-    if top.dict().is_none() {
+    if bytes.first() != Some(&b'd') {
         return Err(MetaError::NotADict);
     }
-    let raw_info = raw_value(bytes, b"info")?.ok_or(MetaError::Missing("info"))?;
+    // The info dict is stepped over here and read once by `TorrentInfo`; only the small
+    // values around it are decoded.
+    let mut raw_info = None;
+    let mut rest = Vec::new();
+    bencode::for_each_entry::<MetaError>(bytes, |k, v| {
+        if k == b"info" {
+            raw_info.get_or_insert(v);
+        } else {
+            rest.push((k, bencode::decode(v)?));
+        }
+        Ok(())
+    })?;
+    let top = Value::Dict(rest);
+    let raw_info = raw_info.ok_or(MetaError::Missing("info"))?;
     let info = TorrentInfo::from_bytes(bytes.slice_ref(raw_info))?;
     let owned = |v: Option<&[u8]>| v.map(|s| bytes.slice_ref(s));
     let mut trackers: Vec<Bytes> = top
@@ -153,10 +147,27 @@ pub fn torrent_from_bytes(bytes: &Bytes) -> Result<TorrentFile, MetaError> {
 impl TorrentInfo {
     /// Reads and checks a bencoded info dict (from a .torrent file or from peers).
     pub fn from_bytes(raw: Bytes) -> Result<Self, MetaError> {
-        let v = bencode::decode(&raw)?;
-        if v.dict().is_none() {
+        if raw.first() != Some(&b'd') {
             return Err(MetaError::NotADict);
         }
+        // The file list is read one entry at a time, never as a whole tree: a torrent with
+        // 60,000 files would otherwise build 60,000 dicts just to read them once.
+        let mut raw_files = None;
+        let mut rest = Vec::new();
+        let len = bencode::for_each_entry::<MetaError>(&raw, |k, v| {
+            if k == b"files" {
+                if raw_files.is_none() {
+                    raw_files = Some(v);
+                }
+            } else {
+                rest.push((k, bencode::decode(v)?));
+            }
+            Ok(())
+        })?;
+        if len != raw.len() {
+            return Err(bencode::DecodeError::Trailing(raw.len() - len).into());
+        }
+        let v = Value::Dict(rest);
         let piece_length = v
             .int_of::<u32>("piece length")
             .ok_or(MetaError::Missing("piece length"))?;
@@ -167,7 +178,7 @@ impl TorrentInfo {
         let mut files = Vec::new();
         let mut parts = Vec::new();
         let attrs = |d: &Value| FileDetailsAttrs::parse(d.bytes_of("attr").unwrap_or_default());
-        let multi_file = match (v.get("length"), v.get("files")) {
+        let multi_file = match (v.get("length"), raw_files) {
             (Some(len), None) => {
                 let len = len
                     .int()
@@ -181,11 +192,11 @@ impl TorrentInfo {
                 false
             }
             (None, Some(list)) => {
-                let list = list.list().ok_or(MetaError::BadField("files"))?;
-                if list.is_empty() {
-                    return Err(MetaError::NoFiles);
+                if list.first() != Some(&b'l') {
+                    return Err(MetaError::BadField("files"));
                 }
-                for f in list {
+                bencode::for_each_item::<MetaError>(list, |item| {
+                    let f = &bencode::decode(item)?;
                     let len = f
                         .int_of::<u64>("length")
                         .ok_or(MetaError::BadField("files.length"))?;
@@ -205,11 +216,18 @@ impl TorrentInfo {
                         parts: start..parts.len() as u32,
                         attrs: attrs(f),
                     });
+                    Ok(())
+                })?;
+                if files.is_empty() {
+                    return Err(MetaError::NoFiles);
                 }
                 true
             }
             _ => return Err(MetaError::BothSingleAndMulti),
         };
+        // Exact sizes: with a big file list, the room a growing list leaves spare is megabytes.
+        files.shrink_to_fit();
+        parts.shrink_to_fit();
         let total: u64 = files
             .iter()
             .try_fold(0u64, |a, f| a.checked_add(f.len))
@@ -550,6 +568,34 @@ mod tests {
         assert_eq!(f[0], (PathBuf::from("a").join("x.bin"), 0, 0..1, false));
         assert!(f[1].3);
         assert_eq!(f[2], (PathBuf::from("y.bin"), 32768, 1..2, false));
+    }
+
+    #[test]
+    fn first_of_a_repeated_key_wins_and_junk_inside_is_refused() {
+        // A file list and an info dict given twice: the first is used, as before.
+        let i = info(
+            "5:filesld6:lengthi10e4:pathl5:a.bineee5:filesld6:lengthi99e4:pathl5:b.bineee4:name1:x",
+            10,
+        );
+        let t = torrent_from_bytes(&file("4:infoi1e", &i, "")).unwrap_err();
+        assert!(t.to_string().contains("dict"), "{t}");
+        let mut twice = b"d4:info".to_vec();
+        twice.extend_from_slice(&i);
+        twice.extend_from_slice(b"4:infodee");
+        let t = torrent_from_bytes(&twice.into()).unwrap();
+        let names: Vec<_> = t
+            .info
+            .iter_file_details()
+            .map(|f| f.filename.to_pathbuf())
+            .collect();
+        assert_eq!(names, [PathBuf::from("a.bin")]);
+
+        // An entry of the file list that isn't a dict, and bytes after the info dict's end.
+        let bad = info("5:filesli1ee4:name1:x", 1);
+        assert!(TorrentInfo::from_bytes(bad.into()).is_err());
+        let mut junk = info("6:lengthi1e4:name1:x", 1);
+        junk.push(b'x');
+        assert!(TorrentInfo::from_bytes(junk.into()).is_err());
     }
 
     #[test]
