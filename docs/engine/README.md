@@ -116,8 +116,7 @@ Some engine files are derived from librqbit 9.1 (Apache-2.0).
   BEP 42 ids preferred) and uTP (`net/utp/`: BEP 29 with LEDBAT, on the one UDP port it
   shares with the DHT) are Membrane's own. The bench (`tools/swarmbench`) still uses
   `librqbit-utp` for its made-up peers, as another client's uTP to talk to.
-- **Files derived from librqbit** (they say so in their first lines): the tracker announces
-  (`tracker/announce.rs`, `http.rs`, `udp.rs`), metadata and peer exchange
+- **Files derived from librqbit** (they say so in their first lines): metadata and peer exchange
   (`exchange/metadata.rs`, `pex.rs`) and the session's shape. The notice is
   `crates/membrane-engine/LICENSE-librqbit`.
 
