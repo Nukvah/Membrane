@@ -1,330 +1,249 @@
 //! Starting a session: listeners, DHT, local discovery, UPnP, and the saved torrents.
 
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, AtomicUsize},
-    },
-};
+use std::sync::Arc;
+use std::time::Instant;
 
-use crate::dht::{Dht, DhtConfig};
-use crate::net::connect::Connector;
-use crate::net::lsd::{LocalServiceDiscovery, LsdConfig};
-use crate::net::upnp::Proto;
-use crate::tasks::BlockingSpawner;
-use crate::tracker::TrackerContext;
 use anyhow::Context;
-use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
-use parking_lot::RwLock;
+use futures::{StreamExt, stream::FuturesUnordered};
+use tokio::sync::Semaphore;
 use tracing::{Instrument, debug_span, error, info, warn};
 
-use super::{AddTorrent, Session, SessionOptions};
+use crate::dht::{Dht, DhtConfig};
+use crate::net::connect::Dialer;
+use crate::net::lsd::{LocalServiceDiscovery, LsdConfig};
+use crate::net::upnp::Proto;
+use crate::store::SavedTorrent;
+use crate::store::have::{HaveFolder, HaveStore, NoHaveStore};
+use crate::tasks::Blocking;
+use crate::tracker::{PublicIps, TrackerContext};
+
+use super::{AddFrom, Session, SessionOptions};
+
+/// Torrents that check their files at once.
+const CHECKS_AT_ONCE: usize = 3;
 
 impl Session {
-    /// A session with the default options, saving torrents to `default_output_folder`
-    /// unless a torrent says otherwise.
-    #[inline(never)]
-    pub fn new(default_output_folder: PathBuf) -> BoxFuture<'static, anyhow::Result<Arc<Self>>> {
-        Self::new_with_opts(default_output_folder, SessionOptions::default())
-    }
+    /// Starts a session: binds the listeners, joins the DHT, and brings back the saved
+    /// torrents in the background ([`Session::restoring`] says when they are all back).
+    pub async fn start(opts: SessionOptions) -> anyhow::Result<Arc<Self>> {
+        let SessionOptions {
+            parts,
+            download_folder,
+            store,
+            have_folder,
+            dht,
+            listen,
+            dial_tcp,
+            ipv4_only,
+            lsd,
+            pex,
+            trackers,
+            peer_id,
+            client_name,
+            peer_limit,
+            peer_limit_total,
+            limits,
+            blocking_at_once,
+            record_swarm,
+            no_super_seed,
+            slow_writes,
+        } = opts;
+        let cancel = tokio_util::sync::CancellationToken::new();
 
-    /// A session with these options.
-    #[inline(never)]
-    pub fn new_with_opts(
-        default_output_folder: PathBuf,
-        mut opts: SessionOptions,
-    ) -> BoxFuture<'static, anyhow::Result<Arc<Self>>> {
-        async move {
-            let peer_id = opts
-                .peer_id
-                .unwrap_or_else(|| crate::identity::peer_id_for(env!("CARGO_PKG_VERSION")));
-            let token = opts.cancellation_token.take().unwrap_or_default();
-
-            let listen_result = if let Some(listen_opts) = opts.listen.take() {
-                Some(
-                    listen_opts
-                        .start(
-                            opts.root_span.as_ref().and_then(|s| s.id()),
-                            token.child_token(),
-                        )
-                        .await
-                        .context("error starting listeners")?,
-                )
-            } else {
-                None
-            };
-
-            let dht = match opts.dht.take() {
-                Some(c) => Some(
-                    Dht::start(DhtConfig {
-                        bootstrap: c.bootstrap_addrs,
-                        port: c.port,
-                        ipv4_only: opts.ipv4_only,
-                        persistence: c.persistence,
-                        cancel: token.child_token(),
-                        // One port for uTP and the DHT (see `net::utp`).
-                        shared: listen_result
-                            .as_ref()
-                            .and_then(|l| l.utp_socket.as_ref())
-                            .map(|u| u.dht()),
-                    })
+        let mut listening = match listen {
+            Some(l) => Some(
+                l.start(None, cancel.child_token())
                     .await
-                    .context("error starting the DHT")?,
-                ),
-                None => None,
-            };
-            let peer_opts = opts
-                .connect
-                .as_ref()
-                .and_then(|p| p.peer_opts)
-                .unwrap_or_default();
+                    .context("error starting listeners")?,
+            ),
+            None => None,
+        };
+        let utp = listening.as_ref().and_then(|l| l.utp_socket.clone());
 
-            const DEFAULT_BLOCKING_THREADS_IF_NOT_SET: usize = 8;
-            let spawner = BlockingSpawner::new(
-                opts.runtime_worker_threads
-                    .unwrap_or(DEFAULT_BLOCKING_THREADS_IF_NOT_SET),
-            );
-
-            let persistence = opts.membrane_store.take();
-            let have_store: Arc<dyn crate::store::have::HaveStore> =
-                match opts.fastresume_folder.take() {
-                    Some(folder) => {
-                        Arc::new(crate::store::have::HaveFolder::new(folder, spawner.clone()))
-                    }
-                    None => Arc::new(crate::store::have::NoHaveStore),
-                };
-
-            let client_name_and_version = opts
-                .client_name_and_version
-                .unwrap_or_else(|| crate::identity::client_name_and_version().to_owned());
-
-            let reqwest_client = reqwest::Client::builder()
-                .user_agent(&client_name_and_version)
-                .build()
-                .context("error building HTTP(S) client")?;
-
-            let stream_connector = Arc::new(
-                Connector::new(
-                    opts.connect.as_ref().map(|c| c.enable_tcp).unwrap_or(true),
-                    listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
-                    opts.ipv4_only,
-                )
-                .context("error creating peer connector")?,
-            );
-
-            let public_ips = Arc::new(crate::tracker::PublicIps::default());
-            let membrane_trackers = opts
-                .membrane_trackers
-                .context("no trackers: set SessionOptions::membrane_trackers")?
-                .create(TrackerContext {
-                    http: reqwest_client.clone(),
-                    cancel: token.clone(),
-                    public_ips: public_ips.clone(),
+        let dht = match dht {
+            Some(d) => Some(
+                Dht::start(DhtConfig {
+                    bootstrap: d.bootstrap,
+                    port: d.port,
+                    ipv4_only,
+                    persistence: d.persistence,
+                    cancel: cancel.child_token(),
+                    // One port for uTP and the DHT (see `net::utp`).
+                    shared: utp.as_ref().map(|u| u.dht()),
                 })
                 .await
-                .context("error starting trackers")?;
+                .context("error starting the DHT")?,
+            ),
+            None => None,
+        };
 
-            let lsd = {
-                if opts.disable_local_service_discovery {
-                    None
-                } else {
-                    LocalServiceDiscovery::new(LsdConfig::default(), token.clone())
-                        .inspect_err(|e| warn!("error starting local service discovery: {e:#}"))
-                        .ok()
-                }
-            };
+        let lsd = if lsd {
+            LocalServiceDiscovery::new(LsdConfig::default(), cancel.clone())
+                .inspect_err(|e| warn!("error starting local service discovery: {e:#}"))
+                .ok()
+        } else {
+            None
+        };
 
-            let traffic_factory = opts
-                .membrane_traffic
-                .context("no traffic: set SessionOptions::membrane_traffic")?;
-            let picker_factory = opts
-                .membrane_picker
-                .context("no piece picker: set SessionOptions::membrane_picker")?;
-            let choker_factory = opts
-                .membrane_choker
-                .context("no choker: set SessionOptions::membrane_choker")?;
-            let wire = opts
-                .membrane_wire
-                .context("no peer connections: set SessionOptions::membrane_wire")?;
-            let membrane_metadata = opts
-                .membrane_metadata
-                .context("no magnet links: set SessionOptions::membrane_metadata")?;
-            let membrane_pex = opts
-                .membrane_pex
-                .context("no peer exchange: set SessionOptions::membrane_pex")?;
-            let session = Arc::new(Self {
-                persistence,
-                have_store,
-                peer_id,
-                dht,
-                peer_opts,
-                spawner: spawner.clone(),
-                output_folder: default_output_folder,
-                next_id: AtomicUsize::new(0),
-                db: RwLock::new(Default::default()),
-                _cancellation_token_drop_guard: token.clone().drop_guard(),
-                cancellation_token: token,
-                announce_port: listen_result.as_ref().and_then(|l| l.announce_port),
-                listen_addr: listen_result.as_ref().map(|l| l.addr),
-                default_storage_factory: opts.default_storage_factory,
-                reqwest_client,
-                connector: stream_connector,
-                root_span: opts.root_span,
-                concurrent_initialize_semaphore: Arc::new(tokio::sync::Semaphore::new(
-                    opts.concurrent_init_limit.unwrap_or(3),
-                )),
-                membrane_trackers,
-                traffic: traffic_factory.create(opts.ratelimits),
-                membrane_traffic: traffic_factory,
-                membrane_picker: picker_factory,
-                membrane_choker: choker_factory,
-                membrane_wire: wire,
-                membrane_metadata,
-                membrane_pex,
-                ipv4_only: opts.ipv4_only,
-                trackers: opts.trackers,
-                disable_trackers: opts.disable_trackers,
-                peer_limit: opts.peer_limit,
-                global_peer_semaphore: opts
-                    .peer_limit_total
-                    .map(|n| Arc::new(tokio::sync::Semaphore::new(n.max(1)))),
-                membrane_peer_limit_total: opts.peer_limit_total,
-                membrane_record_swarm: opts.record_swarm,
-                membrane_no_super_seed: opts.no_super_seed,
-                membrane_slow_writes: opts.slow_writes,
-                client_name_and_version,
-                membrane_disable_pex: opts.disable_pex,
-                membrane_incoming_public: AtomicU64::new(0),
-                membrane_fetching: Default::default(),
-                membrane_restoring: Default::default(),
-                membrane_my_public_ips: public_ips,
-                membrane_checker: opts
-                    .membrane_checker
-                    .context("no checker: set SessionOptions::membrane_checker")?,
+        let blocking = Blocking::new(blocking_at_once);
+        let have_store: Arc<dyn HaveStore> = match have_folder {
+            Some(folder) => Arc::new(HaveFolder::new(folder, blocking.clone())),
+            None => Arc::new(NoHaveStore),
+        };
 
-                lsd,
-            });
+        let client_name =
+            client_name.unwrap_or_else(|| crate::identity::client_name_and_version().to_owned());
+        let http = reqwest::Client::builder()
+            .user_agent(&client_name)
+            .build()
+            .context("error building the HTTP client")?;
+        let dialer = Arc::new(Dialer::new(dial_tcp, utp, ipv4_only)?);
+        let public_ips = Arc::new(PublicIps::default());
+        let tracker_runner = parts
+            .trackers
+            .create(TrackerContext {
+                http: http.clone(),
+                cancel: cancel.clone(),
+                public_ips: public_ips.clone(),
+            })
+            .await
+            .context("error starting trackers")?;
 
-            session.spawn(debug_span!(parent: session.rs(), "scrape"), "scrape", {
-                let this = session.clone();
-                async move { this.task_scrape().await }
-            });
+        let session = Arc::new(Self {
+            torrents: Default::default(),
+            next_id: Default::default(),
+            restoring: Default::default(),
+            store,
+            have_store,
+            download_folder,
+            storage: parts.storage,
+            checker: parts.checker,
+            traffic: parts.traffic.create(limits),
+            traffic_factory: parts.traffic,
+            picker: parts.picker,
+            choker: parts.choker,
+            wire: parts.wire,
+            trackers: tracker_runner,
+            metadata: parts.metadata,
+            pex: parts.pex,
+            blocking,
+            check_slots: Arc::new(Semaphore::new(CHECKS_AT_ONCE)),
+            global_peer_semaphore: peer_limit_total.map(|n| Arc::new(Semaphore::new(n.max(1)))),
+            peer_id: peer_id
+                .unwrap_or_else(|| crate::identity::peer_id_for(env!("CARGO_PKG_VERSION"))),
+            client_name,
+            http,
+            dialer,
+            listen_addr: listening.as_ref().map(|l| l.addr),
+            announce_port: listening.as_ref().and_then(|l| l.announce_port),
+            dht,
+            lsd,
+            public_ips,
+            incoming_public: Default::default(),
+            fetching: Default::default(),
+            ipv4_only,
+            pex_enabled: pex,
+            announce_to_trackers: trackers,
+            peer_limit,
+            peer_limit_total,
+            record_swarm,
+            no_super_seed,
+            slow_writes,
+            _cancel_on_drop: cancel.clone().drop_guard(),
+            cancel,
+        });
 
-            if let Some(mut listen) = listen_result {
-                let upnp_protos: Vec<_> = [
-                    listen.tcp_socket.as_ref().map(|_| Proto::Tcp),
-                    listen.utp_socket.as_ref().map(|_| Proto::Udp),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
-                if let Some(tcp) = listen.tcp_socket.take() {
-                    let max_pending_incoming_handshake_checks =
-                        listen.max_pending_incoming_handshake_checks;
-                    session.spawn(
-                        debug_span!(parent: session.rs(), "tcp_listen", addr = ?listen.addr),
-                        "tcp_listen",
-                        {
-                            let this = session.clone();
-                            async move {
-                                this.task_listener(tcp, max_pending_incoming_handshake_checks)
-                                    .await
-                            }
-                        },
-                    );
-                }
-                if let Some(utp) = listen.utp_socket.take() {
-                    let max_pending_incoming_handshake_checks =
-                        listen.max_pending_incoming_handshake_checks;
-                    session.spawn(
-                        debug_span!(parent: session.rs(), "utp_listen", addr = ?listen.addr),
-                        "utp_listen",
-                        {
-                            let this = session.clone();
-                            async move {
-                                this.task_listener(utp, max_pending_incoming_handshake_checks)
-                                    .await
-                            }
-                        },
-                    );
-                }
-                if listen.enable_upnp_port_forwarding
-                    && let Some(announce_port) = listen.announce_port
-                {
-                    info!(port = announce_port, "starting UPnP port forwarder");
-                    session.spawn(
-                        debug_span!(parent: session.rs(), "upnp_forward", port = announce_port),
-                        "upnp_forward",
-                        Self::task_upnp_port_forwarder(announce_port, upnp_protos),
-                    );
-                }
-            }
+        session.spawn(debug_span!(parent: None, "scrape"), "scrape", {
+            let s = session.clone();
+            async move { s.scrape_loop().await }
+        });
 
-            if let Some(persistence) = session.persistence.clone() {
-                info!("will use {persistence:?} for session persistence");
-                // Torrents come back in the background: making the files of a torrent with
-                // tens of thousands of them, or a few hundred torrents, takes seconds, and
-                // the window shouldn't wait for that. They show up as they are added.
-                let saved = persistence.load_all().await?;
-                session
-                    .membrane_restoring
-                    .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(l) = listening.as_mut() {
+            let at_once = l.max_pending_incoming_handshake_checks;
+            let mut mapped = Vec::new();
+            if let Some(tcp) = l.tcp_socket.take() {
+                mapped.push(Proto::Tcp);
                 let s = session.clone();
                 session.spawn(
-                    debug_span!(parent: session.rs(), "restore"),
-                    "restore",
-                    async move {
-                        let started = std::time::Instant::now();
-                        let count = saved.len();
-                        s.restore(saved).await;
-                        s.membrane_restoring
-                            .store(false, std::sync::atomic::Ordering::Release);
-                        info!(
-                            "restored {count} saved torrents in {} ms",
-                            started.elapsed().as_millis()
-                        );
-                        Ok(())
-                    },
+                    debug_span!(parent: None, "tcp_listen", addr = ?l.addr),
+                    "tcp_listen",
+                    async move { s.accept_loop(tcp, at_once).await },
                 );
             }
-
-            Ok(session)
+            if let Some(utp) = l.utp_socket.take() {
+                mapped.push(Proto::Udp);
+                let s = session.clone();
+                session.spawn(
+                    debug_span!(parent: None, "utp_listen", addr = ?l.addr),
+                    "utp_listen",
+                    async move { s.accept_loop(utp, at_once).await },
+                );
+            }
+            if l.enable_upnp_port_forwarding
+                && let Some(port) = l.announce_port
+            {
+                info!(port, "starting UPnP port forwarding");
+                session.spawn(
+                    debug_span!(parent: None, "upnp_forward", port),
+                    "upnp_forward",
+                    crate::net::upnp::keep_mapped(port, mapped),
+                );
+            }
         }
-        .boxed()
+
+        if let Some(store) = session.store.clone() {
+            // Torrents come back in the background: making the files of a torrent with
+            // tens of thousands of them, or a few hundred torrents, takes seconds, and the
+            // window shouldn't wait for that. They show up as they are added.
+            let saved = store.load_all().await?;
+            session
+                .restoring
+                .store(true, std::sync::atomic::Ordering::Release);
+            let s = session.clone();
+            session.spawn(
+                debug_span!(parent: None, "restore"),
+                "restore",
+                async move {
+                    let started = Instant::now();
+                    let count = saved.len();
+                    s.restore(saved).await;
+                    s.restoring
+                        .store(false, std::sync::atomic::Ordering::Release);
+                    info!(
+                        "restored {count} saved torrents in {} ms",
+                        started.elapsed().as_millis()
+                    );
+                    Ok(())
+                },
+            );
+        }
+
+        Ok(session)
     }
 
-    /// Add the saved torrents back. A failed one is skipped, the rest still come back.
-    async fn restore(self: &Arc<Self>, saved: Vec<crate::store::SavedTorrent>) {
-        let mut futs = FuturesUnordered::new();
-        for st in saved {
-            let span = debug_span!(parent: self.rs(), "add_torrent", info_hash=?st.info_hash);
-            let (add_torrent, opts) = match st.into_add_torrent() {
-                Ok(r) => r,
-                Err(e) => {
-                    // One bad entry is skipped rather than stopping the session.
-                    error!(parent: &span, "error restoring a saved torrent: {e:#}");
-                    continue;
-                }
-            };
-            // A torrent restored from its info hash (its .torrent file is gone or
-            // damaged) waits for its details from peers, which can take forever.
-            // The restore doesn't wait for it.
-            if matches!(add_torrent, AddTorrent::Url(_)) {
+    /// Adds the saved torrents back. One that fails is skipped; the rest still come back.
+    async fn restore(self: &Arc<Self>, saved: Vec<SavedTorrent>) {
+        let mut adding = FuturesUnordered::new();
+        for torrent in saved {
+            let span = debug_span!(parent: None, "restore_torrent", info_hash = ?torrent.info_hash);
+            let (from, opts) = torrent.into_add();
+            // One saved without its .torrent file (it was missing or damaged) waits for its
+            // metadata from peers, which may never come: the restore doesn't wait for it.
+            if matches!(from, AddFrom::Link(_)) {
                 let s = self.clone();
+                let task = async move { s.add(from, opts).await.map(|_| ()) };
                 self.spawn(
                     span.clone(),
                     "restore_from_info_hash",
-                    async move { s.add_torrent(add_torrent, Some(opts)).await.map(|_| ()) }
-                        .instrument(span),
+                    task.instrument(span),
                 );
                 continue;
             }
-            futs.push(self.add_torrent(add_torrent, Some(opts)).instrument(span));
+            adding.push(self.add(from, opts).instrument(span));
         }
-        while let Some(res) = futs.next().await {
-            if let Err(e) = res {
-                error!("error adding torrent to session: {e:#}");
+        while let Some(added) = adding.next().await {
+            if let Err(e) = added {
+                error!("error restoring a saved torrent: {e:#}");
             }
         }
     }

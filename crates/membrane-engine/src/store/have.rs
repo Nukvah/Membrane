@@ -11,7 +11,7 @@ use tracing::{debug_span, error};
 
 use crate::meta::Id20;
 use crate::pieces::{BF, BS};
-use crate::tasks::BlockingSpawner;
+use crate::tasks::Blocking;
 
 /// A torrent's finished pieces.
 pub trait HaveBits: Send + Sync {
@@ -47,19 +47,19 @@ struct HaveFile {
 }
 
 impl HaveFile {
-    async fn open(path: PathBuf, spawner: BlockingSpawner) -> anyhow::Result<Self> {
+    async fn open(path: PathBuf, blocking: Blocking) -> anyhow::Result<Self> {
         let bytes = tokio::fs::read(&path)
             .await
             .with_context(|| format!("error reading {path:?}"))?;
-        let file = spawner
-            .block_in_place_with_semaphore(|| std::fs::OpenOptions::new().write(true).open(&path))
+        let file = blocking
+            .run(|| std::fs::OpenOptions::new().write(true).open(&path))
             .await
             .with_context(|| format!("error opening {path:?}"))?;
         let (writer, copies) = mpsc::unbounded_channel();
         crate::tasks::spawn(
             debug_span!("have_writer", ?path),
             format!("writing {path:?}"),
-            write_copies(path, file, copies, spawner),
+            write_copies(path, file, copies, blocking),
         );
         Ok(Self {
             bits: BF::from_boxed_slice(bytes.into_boxed_slice()),
@@ -74,14 +74,14 @@ async fn write_copies(
     path: PathBuf,
     file: File,
     mut copies: mpsc::UnboundedReceiver<BF>,
-    spawner: BlockingSpawner,
+    blocking: Blocking,
 ) -> anyhow::Result<()> {
     while let Some(mut bits) = copies.recv().await {
         while let Ok(newer) = copies.try_recv() {
             bits = newer;
         }
-        let written = spawner
-            .block_in_place_with_semaphore(|| {
+        let written = blocking
+            .run(|| {
                 write_at_start(&file, bits.as_raw_slice())?;
                 file.sync_all()
             })
@@ -170,12 +170,12 @@ impl HaveStore for NoHaveStore {
 /// `<info hash>.bitv` files in the state folder.
 pub struct HaveFolder {
     folder: PathBuf,
-    spawner: BlockingSpawner,
+    blocking: Blocking,
 }
 
 impl HaveFolder {
-    pub fn new(folder: PathBuf, spawner: BlockingSpawner) -> Self {
-        Self { folder, spawner }
+    pub fn new(folder: PathBuf, blocking: Blocking) -> Self {
+        Self { folder, blocking }
     }
 
     fn path(&self, info_hash: &Id20) -> PathBuf {
@@ -191,7 +191,7 @@ impl HaveStore for HaveFolder {
             return Ok(None);
         }
         Ok(Some(Box::new(
-            HaveFile::open(path, self.spawner.clone()).await?,
+            HaveFile::open(path, self.blocking.clone()).await?,
         )))
     }
 
@@ -214,6 +214,6 @@ impl HaveStore for HaveFolder {
         tokio::fs::rename(&tmp, &path)
             .await
             .with_context(|| format!("error renaming {tmp:?} to {path:?}"))?;
-        Ok(Box::new(HaveFile::open(path, self.spawner.clone()).await?))
+        Ok(Box::new(HaveFile::open(path, self.blocking.clone()).await?))
     }
 }

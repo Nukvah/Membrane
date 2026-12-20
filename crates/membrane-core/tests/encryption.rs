@@ -2,13 +2,12 @@
 //! for each pair of Encryption settings: they connect unless one side is off and the other
 //! requires encryption. The seeder answers (incoming), the engine connects (outgoing).
 
-use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration, time::Instant};
+use std::{net::SocketAddr, path::Path, time::Duration, time::Instant};
 
 use membrane_core::{Encryption, Engine, EngineOptions, Status};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::net::{ListenerMode, ListenerOptions};
-use membrane_engine::session::{Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{Parts, Session, SessionOptions};
 
 const SIZE: usize = 3 * 1024 * 1024;
 
@@ -20,36 +19,22 @@ fn seeder(
     enc: Encryption,
 ) -> (Vec<u8>, String) {
     rt.block_on(async {
-        let session = Session::new_with_opts(
-            folder.to_owned(),
-            SessionOptions {
-                dht: None,
-                default_storage_factory: Some(
-                    membrane_engine::storage::FileStorageFactory::default().boxed(),
-                ),
-                membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-                membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-                membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-                membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-                membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(enc))),
-                membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-                membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-                membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-                disable_local_service_discovery: true,
+        let session = Session::start(SessionOptions {
+            dht: None,
+            lsd: false,
+            ipv4_only: true,
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpOnly,
+                listen_addr: ([127, 0, 0, 1], port).into(),
                 ipv4_only: true,
-                listen: Some(ListenerOptions {
-                    mode: ListenerMode::TcpOnly,
-                    listen_addr: ([127, 0, 0, 1], port).into(),
-                    ipv4_only: true,
-                    ..Default::default()
-                }),
                 ..Default::default()
-            },
-        )
+            }),
+            ..SessionOptions::new(folder.to_owned(), Parts::standard(enc))
+        })
         .await
         .unwrap();
         let (torrent, _) = session
-            .create_and_serve_torrent(
+            .create_and_seed(
                 file,
                 CreateTorrentOptions {
                     name: Some("Starfall atlas.bin"),

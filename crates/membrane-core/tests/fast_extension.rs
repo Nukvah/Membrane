@@ -13,8 +13,7 @@ use std::{
 
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::net::{ListenerMode, ListenerOptions};
-use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{AddFrom, AddOptions, Parts, Session, SessionOptions};
 
 const SIZE: usize = 512 * 1024;
 const FAST: u8 = 0x04;
@@ -57,39 +56,26 @@ fn session_and_torrent(
         } else {
             base.join("empty")
         };
-        let session = Session::new_with_opts(
-            folder.clone(),
-            SessionOptions {
-                dht: None,
-                default_storage_factory: Some(
-                    membrane_engine::storage::FileStorageFactory::default().boxed(),
-                ),
-                membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-                membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-                membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-                membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-                membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(
-                    membrane_core::Encryption::Allowed,
-                ))),
-                membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-                membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-                membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-                disable_local_service_discovery: true,
+        let session = Session::start(SessionOptions {
+            dht: None,
+            lsd: false,
+            ipv4_only: true,
+            no_super_seed: !super_seed,
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpOnly,
+                listen_addr: ([127, 0, 0, 1], port).into(),
                 ipv4_only: true,
-                no_super_seed: !super_seed,
-                listen: Some(ListenerOptions {
-                    mode: ListenerMode::TcpOnly,
-                    listen_addr: ([127, 0, 0, 1], port).into(),
-                    ipv4_only: true,
-                    ..Default::default()
-                }),
                 ..Default::default()
-            },
-        )
+            }),
+            ..SessionOptions::new(
+                folder.clone(),
+                Parts::standard(membrane_core::Encryption::Allowed),
+            )
+        })
         .await
         .unwrap();
         let (torrent, handle) = session
-            .create_and_serve_torrent(
+            .create_and_seed(
                 &file,
                 CreateTorrentOptions {
                     name: Some("Moonforge charts.bin"),
@@ -103,20 +89,19 @@ fn session_and_torrent(
         let mut handle = handle;
         if !seed {
             // The same torrent in a session that has none of it.
-            session.delete(handle.id().into(), false).await.unwrap();
+            session.remove(handle.id(), false).await.unwrap();
             handle = session
-                .add_torrent(
-                    AddTorrent::from_bytes(torrent.as_bytes().unwrap().to_vec()),
-                    Some(AddTorrentOptions {
-                        output_folder: Some(folder.to_str().unwrap().to_owned()),
+                .add(
+                    AddFrom::File(torrent.as_bytes().unwrap().to_vec().into()),
+                    AddOptions {
+                        folder: Some(folder.to_path_buf()),
                         overwrite: true,
                         ..Default::default()
-                    }),
+                    },
                 )
                 .await
                 .unwrap()
-                .into_handle()
-                .unwrap();
+                .torrent();
         }
         std::mem::forget(session);
         (info_hash, handle)
@@ -312,10 +297,7 @@ fn the_peers_tab_knows_the_client_and_encryption() {
     assert_eq!(next(&mut s).unwrap().0, HAVE_ALL);
     let start = Instant::now();
     let peer = loop {
-        let peers = torrent
-            .membrane_detail(1, true)
-            .map(|d| d.peers)
-            .unwrap_or_default();
+        let peers = torrent.detail(1, true).map(|d| d.peers).unwrap_or_default();
         if let Some(p) = peers.into_iter().find(|p| p.client.is_some()) {
             break p;
         }

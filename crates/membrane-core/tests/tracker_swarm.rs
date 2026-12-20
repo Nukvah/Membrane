@@ -11,8 +11,7 @@ use std::time::{Duration, Instant};
 use membrane_core::{Engine, EngineOptions, Status, TrackerStatus, Want};
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::net::{ListenerMode, ListenerOptions};
-use membrane_engine::session::{Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{Parts, Session, SessionOptions};
 
 const SIZE: usize = 2 * 1024 * 1024;
 const SEED_PORT: u16 = 17511;
@@ -98,38 +97,24 @@ fn peers_come_from_the_tracker() {
 
     // The seeder: announces to the tracker, nothing else.
     let torrent = rt.block_on(async {
-        let session = Session::new_with_opts(
-            seed_dir.clone(),
-            SessionOptions {
-                dht: None,
-                default_storage_factory: Some(
-                    membrane_engine::storage::FileStorageFactory::default().boxed(),
-                ),
-                membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-                membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-                membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-                membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-                membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(Default::default()))),
-                membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-                membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-                membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-                disable_local_service_discovery: true,
+        let session = Session::start(SessionOptions {
+            dht: None,
+            lsd: false,
+            ipv4_only: true,
+            // Loopback addresses aren't announced unless asked.
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpOnly,
+                listen_addr: ([127, 0, 0, 1], SEED_PORT).into(),
+                announce_port: Some(SEED_PORT),
                 ipv4_only: true,
-                listen: Some(ListenerOptions {
-                    mode: ListenerMode::TcpOnly,
-                    listen_addr: ([127, 0, 0, 1], SEED_PORT).into(),
-                    // Loopback addresses aren't announced unless asked.
-                    announce_port: Some(SEED_PORT),
-                    ipv4_only: true,
-                    ..Default::default()
-                }),
                 ..Default::default()
-            },
-        )
+            }),
+            ..SessionOptions::new(seed_dir.clone(), Parts::standard(Default::default()))
+        })
         .await
         .unwrap();
         let (torrent, _) = session
-            .create_and_serve_torrent(
+            .create_and_seed(
                 &file,
                 CreateTorrentOptions {
                     name: Some("Moonforge charts.bin"),

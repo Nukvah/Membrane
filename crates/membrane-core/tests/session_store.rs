@@ -8,9 +8,7 @@ use std::{
 };
 
 use membrane_engine::meta::CreateTorrentOptions;
-use membrane_engine::session::TorrentIdOrHash;
-use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
-use membrane_engine::storage::StorageFactoryExt;
+use membrane_engine::session::{AddFrom, AddOptions, Parts, Session, SessionOptions};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -32,34 +30,21 @@ async fn session(base: &Path) -> anyhow::Result<Arc<Session>> {
 }
 
 async fn session_with(base: &Path, trackers: bool) -> anyhow::Result<Arc<Session>> {
-    Session::new_with_opts(
-        base.join("downloads"),
-        SessionOptions {
-            dht: None,
-            membrane_store: Some(Arc::new(
-                membrane_engine::store::TorrentStore::open(base.join("state")).unwrap(),
-            )),
-            fastresume_folder: Some(base.join("state")),
-            default_storage_factory: Some(
-                membrane_engine::storage::FileStorageFactory::default().boxed(),
-            ),
-            membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-            membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-            membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-            membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-            membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(
-                membrane_core::Encryption::Allowed,
-            ))),
-            membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-            membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-            membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-            disable_local_service_discovery: true,
-            disable_trackers: !trackers,
-            ipv4_only: true,
-            listen: None,
-            ..Default::default()
-        },
-    )
+    Session::start(SessionOptions {
+        dht: None,
+        store: Some(Arc::new(
+            membrane_engine::store::TorrentStore::open(base.join("state")).unwrap(),
+        )),
+        have_folder: Some(base.join("state")),
+        lsd: false,
+        trackers,
+        ipv4_only: true,
+        listen: None,
+        ..SessionOptions::new(
+            base.join("downloads"),
+            Parts::standard(membrane_core::Encryption::Allowed),
+        )
+    })
     .await
 }
 
@@ -80,24 +65,23 @@ async fn add_with(session: &Arc<Session>, base: &Path, trackers: Vec<String>) ->
             trackers,
             ..Default::default()
         },
-        &membrane_engine::tasks::BlockingSpawner::new(1),
+        &membrane_engine::tasks::Blocking::new(1),
     )
     .await
     .unwrap();
     let h = session
-        .add_torrent(
-            AddTorrent::from_bytes(torrent.as_bytes().unwrap().to_vec()),
-            Some(AddTorrentOptions {
+        .add(
+            AddFrom::File(torrent.as_bytes().unwrap().to_vec().into()),
+            AddOptions {
                 paused: true,
                 overwrite: true,
-                output_folder: Some(data.to_str().unwrap().to_owned()),
+                folder: Some(data.to_path_buf()),
                 ..Default::default()
-            }),
+            },
         )
         .await
         .unwrap()
-        .into_handle()
-        .unwrap();
+        .torrent();
     (torrent.info_hash().as_string(), h.id())
 }
 
@@ -133,8 +117,8 @@ fn a_removed_torrent_stays_removed() {
     let info_hash = rt.block_on(async {
         let s = session(&base).await.unwrap();
         let (info_hash, id) = add_one(&s, &base).await;
-        let handle = s.get(TorrentIdOrHash::Id(id)).unwrap();
-        s.delete(TorrentIdOrHash::Id(id), false).await.unwrap();
+        let handle = s.get(id).unwrap();
+        s.remove(id, false).await.unwrap();
         let _ = s
             .add_tracker(
                 &handle,

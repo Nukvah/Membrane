@@ -10,7 +10,7 @@ use bytes::Bytes;
 use crate::bencode::Encoder;
 use crate::meta::sha1::Sha1;
 use crate::meta::{Id20, TorrentFile};
-use crate::tasks::BlockingSpawner;
+use crate::tasks::Blocking;
 
 /// Piece length when none is given.
 const DEFAULT_PIECE_LENGTH: u32 = 2 * 1024 * 1024;
@@ -123,7 +123,7 @@ fn hash_files(
 pub async fn create_torrent<'a>(
     path: &'a Path,
     options: CreateTorrentOptions<'a>,
-    spawner: &BlockingSpawner,
+    blocking: &Blocking,
 ) -> anyhow::Result<CreateTorrentResult> {
     let base = path
         .file_name()
@@ -145,8 +145,8 @@ pub async fn create_torrent<'a>(
     let files = input_files(path);
     let piece_length = options.piece_length.unwrap_or(DEFAULT_PIECE_LENGTH);
     let (lengths, hashes) = {
-        let _slot = spawner.semaphore().acquire_owned().await?;
-        spawner.block_in_place(|| hash_files(&files, piece_length, options.progress))?
+        let _slot = blocking.slots().acquire_owned().await?;
+        blocking.now(|| hash_files(&files, piece_length, options.progress))?
     };
 
     // The info dictionary, keys in sorted order as bencode asks.
@@ -250,7 +250,7 @@ mod tests {
     use std::path::Path;
 
     use super::{CreateTorrentOptions, create_torrent};
-    use crate::tasks::BlockingSpawner;
+    use crate::tasks::Blocking;
 
     const PIECE: u32 = 32 * 1024;
 
@@ -269,7 +269,7 @@ mod tests {
                 piece_length: Some(PIECE),
                 ..Default::default()
             },
-            &BlockingSpawner::new(1),
+            &Blocking::new(1),
         )
         .await
         .unwrap();
@@ -295,7 +295,7 @@ mod tests {
                 web_seeds: vec!["https://mirror.example/Mirelle.bin".into()],
                 ..Default::default()
             },
-            &BlockingSpawner::new(1),
+            &Blocking::new(1),
         )
         .await
         .unwrap();

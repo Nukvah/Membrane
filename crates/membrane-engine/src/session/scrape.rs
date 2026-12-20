@@ -35,8 +35,8 @@ type Due = HashMap<Url, Vec<(Id20, Arc<TrackerReport>)>>;
 
 impl Session {
     /// Scrapes the trackers of torrents that aren't running, until the session stops.
-    pub(crate) async fn task_scrape(self: Arc<Self>) -> anyhow::Result<()> {
-        if self.disable_trackers {
+    pub(crate) async fn scrape_loop(self: Arc<Self>) -> anyhow::Result<()> {
+        if !self.announce_to_trackers {
             return Ok(());
         }
         tokio::time::sleep(FIRST).await;
@@ -61,7 +61,7 @@ impl Session {
                 if t.live().is_some() {
                     continue;
                 }
-                let report = &t.shared().membrane.tracker_report;
+                let report = &t.shared().kept.tracker_report;
                 for url in t.shared().trackers.read().iter() {
                     let fresh = report
                         .scraped_at(url.as_str())
@@ -91,7 +91,7 @@ impl Session {
                 .filter(|(_, t)| !t.with_metadata(|m| m.info.private()).unwrap_or(false))
                 .filter(|(_, t)| {
                     t.shared()
-                        .membrane
+                        .kept
                         .dht_scrape
                         .lock()
                         .is_none_or(|(_, at)| at.elapsed() >= FRESH)
@@ -106,7 +106,7 @@ impl Session {
                     .ok()
                     .flatten();
                 debug!(info_hash = ?t.info_hash(), ?got, "DHT scrape");
-                let mut slot = t.shared().membrane.dht_scrape.lock();
+                let mut slot = t.shared().kept.dht_scrape.lock();
                 // Nothing this time: the old counts stay, timed now, so it waits its turn.
                 let old = slot.take().and_then(|(c, _)| c);
                 *slot = Some((got.or(old), Instant::now()));
@@ -119,12 +119,9 @@ impl Session {
         futures::stream::iter(due)
             .map(|(url, torrents)| async move {
                 let hashes = torrents.iter().map(|(h, _)| *h).collect();
-                let r = tokio::time::timeout(
-                    TIMEOUT,
-                    self.membrane_trackers.scrape(url.clone(), hashes),
-                )
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("timed out")));
+                let r = tokio::time::timeout(TIMEOUT, self.trackers.scrape(url.clone(), hashes))
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("timed out")));
                 match r {
                     Ok(counts) => {
                         for (hash, c) in counts {

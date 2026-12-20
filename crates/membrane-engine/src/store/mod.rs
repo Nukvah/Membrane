@@ -157,7 +157,7 @@ fn slash_path(p: &Path) -> String {
         .join("/")
 }
 
-/// Membrane's torrent store. Give it to the session as `SessionOptions::membrane_store`.
+/// Membrane's torrent store. Give it to the session as `SessionOptions::store`.
 pub struct TorrentStore {
     folder: PathBuf,
     /// The list, by info hash. Held while it is written, so writes land in order.

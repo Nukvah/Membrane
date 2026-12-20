@@ -42,9 +42,10 @@ impl PeerSource {
     }
 }
 
-/// Per-torrent state that lives as long as the torrent, across pauses.
+/// What a torrent keeps for as long as it is listed, across pauses (each start makes a new
+/// live state).
 #[derive(Debug)]
-pub struct MembraneTorrentInfo {
+pub struct Kept {
     pub tracker_report: Arc<TrackerReport>,
     /// Source of the address the peer adder is about to receive. The peer stream is
     /// one merged stream; each source stamps this right before its address comes out,
@@ -69,7 +70,7 @@ pub struct MembraneTorrentInfo {
     /// Files the user renamed: file index → path inside the torrent's folder. Read by the
     /// storage when it opens the files.
     pub(crate) renamed: parking_lot::Mutex<std::collections::HashMap<usize, std::path::PathBuf>>,
-    /// Its files are being moved or renamed (`Session::membrane_change_files`): it can't
+    /// Its files are being moved or renamed (`Session::change_files`): it can't
     /// start until that is over.
     pub(crate) changing_files: AtomicBool,
     /// Its metadata was fetched from peers (a magnet link) in this run.
@@ -82,7 +83,7 @@ pub struct MembraneTorrentInfo {
     pub(crate) reused: parking_lot::Mutex<std::collections::HashMap<usize, String>>,
 }
 
-impl MembraneTorrentInfo {
+impl Kept {
     pub(crate) fn new(
         traffic: Arc<dyn crate::traffic::Traffic>,
         picker: Arc<dyn crate::picker::PiecePickerFactory>,
@@ -238,7 +239,7 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
 }
 
 #[cfg(test)]
-mod membrane_tests {
+mod tests {
     #[test]
     fn public_addresses() {
         use super::is_public_ip;

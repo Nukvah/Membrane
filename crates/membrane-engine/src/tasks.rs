@@ -1,4 +1,4 @@
-//! Background tasks and blocking work (hashing, file I/O) on the async runtime.
+//! Background tasks, and blocking work (hashing, file I/O) on the async runtime.
 
 use std::borrow::Cow;
 use std::future::Future;
@@ -9,27 +9,28 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
-/// Runs blocking work on the current worker thread (`block_in_place`), a few at a time so
-/// the runtime keeps threads for network work. On a single-threaded runtime, where
-/// `block_in_place` panics, the work just runs.
+/// Blocking work run on the runtime's own worker thread, which tokio hands over to the
+/// other tasks meanwhile. A few jobs at a time, so hashing a big torrent can't take every
+/// thread from the network. A single-threaded runtime can't hand its thread over (tokio
+/// panics), so there the work just runs.
 #[derive(Clone, Debug)]
-pub struct BlockingSpawner {
-    in_place: bool,
+pub struct Blocking {
+    hand_over: bool,
     slots: Arc<Semaphore>,
 }
 
-impl BlockingSpawner {
-    /// At most `max_at_once` blocking jobs at a time (at least one).
-    pub fn new(max_at_once: usize) -> Self {
+impl Blocking {
+    /// At most `at_once` jobs at a time (at least one) through [`Blocking::run`].
+    pub fn new(at_once: usize) -> Self {
         Self {
-            in_place: Handle::current().runtime_flavor() != RuntimeFlavor::CurrentThread,
-            slots: Arc::new(Semaphore::new(max_at_once.max(1))),
+            hand_over: Handle::current().runtime_flavor() != RuntimeFlavor::CurrentThread,
+            slots: Arc::new(Semaphore::new(at_once.max(1))),
         }
     }
 
-    /// Runs `f` now, without waiting for a slot: for callers that can't await.
-    pub fn block_in_place<R>(&self, f: impl FnOnce() -> R) -> R {
-        if self.in_place {
+    /// Runs `f` at once, taking no slot: for callers that can't wait.
+    pub fn now<R>(&self, f: impl FnOnce() -> R) -> R {
+        if self.hand_over {
             tokio::task::block_in_place(f)
         } else {
             f()
@@ -37,8 +38,8 @@ impl BlockingSpawner {
     }
 
     /// Runs `f` once a slot is free.
-    pub async fn block_in_place_with_semaphore<R>(&self, f: impl FnOnce() -> R) -> R {
-        if !self.in_place {
+    pub async fn run<R>(&self, f: impl FnOnce() -> R) -> R {
+        if !self.hand_over {
             return f();
         }
         let _slot = self.slots.acquire().await.expect("never closed");
@@ -46,41 +47,36 @@ impl BlockingSpawner {
     }
 
     /// The slots, for work that holds one across awaits.
-    pub fn semaphore(&self) -> Arc<Semaphore> {
+    pub fn slots(&self) -> Arc<Semaphore> {
         self.slots.clone()
     }
 }
 
-/// Runs a task in `span`, logging the error it ends with, if any.
+/// A task that runs in `span` and logs the error it ends with, named `name` in the log.
 #[track_caller]
 pub fn spawn<E: std::fmt::Display + Send + 'static>(
     span: tracing::Span,
     name: impl Into<Cow<'static, str>>,
-    fut: impl Future<Output = Result<(), E>> + Send + 'static,
+    task: impl Future<Output = Result<(), E>> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
     let name = name.into();
-    tokio::spawn(
-        async move {
-            if let Err(e) = fut.await {
-                tracing::error!("{name} finished with error: {e:#}");
-            }
+    let logged = async move {
+        if let Err(e) = task.await {
+            tracing::error!("{name} finished with error: {e:#}");
         }
-        .instrument(span),
-    )
+    };
+    tokio::spawn(logged.instrument(span))
 }
 
-/// Like [`spawn`], and the task stops when `cancel` fires.
+/// A [`spawn`]ed task that ends when `cancel` fires, if it hasn't ended before.
 #[track_caller]
-pub fn spawn_with_cancel<E: std::fmt::Display + Send + 'static>(
+pub fn spawn_until<E: std::fmt::Display + Send + 'static>(
     span: tracing::Span,
     name: impl Into<Cow<'static, str>>,
     cancel: CancellationToken,
-    fut: impl Future<Output = Result<(), E>> + Send + 'static,
+    task: impl Future<Output = Result<(), E>> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
     spawn(span, name, async move {
-        tokio::select! {
-            _ = cancel.cancelled() => Ok(()),
-            r = fut => r,
-        }
+        cancel.run_until_cancelled(task).await.unwrap_or(Ok(()))
     })
 }

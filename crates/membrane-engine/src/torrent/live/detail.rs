@@ -15,7 +15,7 @@ impl LiveTorrent {
     ///
     /// Cost: one pass over every live peer's bitfield, then one over our own (the
     /// published copy, so the download loop is never held up).
-    pub fn membrane_detail(&self, cells: usize, with_peers: bool) -> SwarmDetail {
+    pub fn detail(&self, cells: usize, with_peers: bool) -> SwarmDetail {
         let total = self.lengths.total_pieces() as usize;
         let mut out = SwarmDetail {
             total_pieces: self.lengths.total_pieces(),
@@ -116,7 +116,7 @@ impl LiveTorrent {
     /// skipped, and how many live peers have it. Unlike the grid, skipped pieces are kept.
     ///
     /// Cost: one pass over every live peer's bitfield and one over our own.
-    pub fn membrane_pieces(&self) -> Vec<SwarmPiece> {
+    pub fn piece_map(&self) -> Vec<SwarmPiece> {
         let total = self.lengths.total_pieces() as usize;
         let mut out = vec![SwarmPiece::default(); total];
         for entry in self.peers.states.iter() {
@@ -153,8 +153,8 @@ impl LiveTorrent {
     }
 
     /// Download the given files before all others.
-    pub(crate) fn membrane_set_file_order(&self, max: &[usize], high: &[usize]) {
-        let order = super::membrane_file_order(&self.metadata.file_infos, max, high);
+    pub(crate) fn set_file_order(&self, max: &[usize], high: &[usize]) {
+        let order = super::file_order(&self.metadata.file_infos, max, high);
         let _ = self.dl_tx.send(super::download::DlEvent::FileOrder(order));
     }
 }

@@ -101,7 +101,7 @@ pub trait PiecePicker: Send + Sync {
     fn release_all(&mut self) -> Vec<u32>;
 }
 
-/// Makes the picker of each torrent. Required in `SessionOptions::membrane_picker`.
+/// Makes the picker of each torrent. One of the session's `Parts`.
 pub trait PiecePickerFactory: Send + Sync + std::fmt::Debug {
     fn create(&self, pieces: u32) -> Box<dyn PiecePicker>;
 }

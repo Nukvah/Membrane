@@ -13,7 +13,7 @@ use tracing::{debug, debug_span, trace, warn};
 
 use crate::session::Session;
 use crate::storage::check::CheckPaused;
-use crate::tasks::spawn_with_cancel;
+use crate::tasks::spawn_until;
 
 use super::{CheckKind, CheckingTorrent, Control, LiveTorrent, Torrent, TorrentState};
 
@@ -30,7 +30,7 @@ impl Torrent {
         if !paused
             && self
                 .shared
-                .membrane
+                .kept
                 .changing_files
                 .load(std::sync::atomic::Ordering::Acquire)
         {
@@ -120,9 +120,9 @@ impl Torrent {
     ) {
         let t = self.clone();
         let span = debug_span!(parent: self.shared.span.clone(), "check");
-        spawn_with_cancel(span, "check", token.clone(), async move {
+        spawn_until(span, "check", token.clone(), async move {
             let _permit = session
-                .concurrent_initialize_semaphore
+                .check_slots
                 .clone()
                 .acquire_owned()
                 .await
@@ -147,7 +147,7 @@ impl Torrent {
                     g.state = TorrentState::Paused(paused);
                     t.state_changed.notify_waiters();
                     let peers = match peers {
-                        None if !g.paused => session.make_peer_rx_managed_torrent(&t, true),
+                        None if !g.paused => session.peers_for(&t, true),
                         peers => peers,
                     };
                     t.advance(g, peers, &session, token)
@@ -181,7 +181,7 @@ impl Torrent {
         let span = debug_span!(parent: self.shared.span.clone(), "error_watch");
         let id = self.shared.id;
         let t = Arc::downgrade(self);
-        spawn_with_cancel::<anyhow::Error>(span, "error_watch", token, async move {
+        spawn_until::<anyhow::Error>(span, "error_watch", token, async move {
             let Ok(e) = errors.await else {
                 return Ok(());
             };
@@ -209,7 +209,7 @@ fn spawn_peer_adder(live: &Arc<LiveTorrent>, mut peers: PeerStream) {
                         let Some(live) = weak.upgrade() else {
                             return Ok(());
                         };
-                        let source = live.shared.membrane.take_stamp();
+                        let source = live.shared.kept.take_stamp();
                         live.add_peer_if_not_seen(addr, source)?;
                     }
                     Ok(None) => return Ok(()),

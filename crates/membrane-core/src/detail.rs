@@ -350,7 +350,7 @@ pub(crate) fn build(
     // The Trackers page lists web seeds, whose speeds are their peers'.
     let web_seeds = want.trackers && !t.shared().web_seeds.read().is_empty();
     let swarm: Option<SwarmDetail> = (want.cells > 0 || want.peers || want.trackers)
-        .then(|| t.membrane_detail(want.cells.max(1), want.peers || web_seeds))
+        .then(|| t.detail(want.cells.max(1), want.peers || web_seeds))
         .flatten();
     match &swarm {
         Some(s) => {
@@ -387,7 +387,7 @@ pub(crate) fn build(
     }
 
     if want.pieces {
-        d.pieces = match t.membrane_pieces() {
+        d.pieces = match t.piece_map() {
             Some(p) => p
                 .into_iter()
                 .map(|p| Piece {
@@ -484,7 +484,7 @@ pub(crate) fn build(
                     connected: s.live_by_source[src as usize],
                 })
         };
-        let dht = session.get_dht();
+        let dht = session.dht();
         let public = !d.private;
         d.sources = Sources {
             dht: (public && dht.is_some()).then(|| count(PeerSource::Dht)),
@@ -499,7 +499,7 @@ pub(crate) fn build(
 
     if want.files {
         let renamed = if want.file_paths {
-            t.shared().membrane_renamed_files()
+            t.shared().renamed_files()
         } else {
             HashMap::new()
         };
@@ -510,7 +510,7 @@ pub(crate) fn build(
 
 /// The pieces grid of a paused torrent: what we have, nothing about peers.
 /// Cells cover pieces the same way as for a running torrent (see the engine's
-/// `membrane_detail`).
+/// `detail`).
 fn offline_cells(t: &Torrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
     let total = d.total_pieces as usize;
     if total == 0 {
@@ -639,7 +639,7 @@ fn offline_pieces(t: &Torrent) -> Vec<Piece> {
 }
 
 fn piece_files(t: &Torrent) -> Vec<PieceFile> {
-    let renamed = t.shared().membrane_renamed_files();
+    let renamed = t.shared().renamed_files();
     let only = picked_files(t);
     t.with_metadata(|m| {
         m.info
@@ -675,7 +675,7 @@ fn piece_files(t: &Torrent) -> Vec<PieceFile> {
 /// The DHT's estimate of the swarm from its last scrape (BEP 33): seeds, peers.
 pub(crate) fn dht_scrape(t: &Torrent) -> Option<(u32, u32)> {
     t.shared()
-        .membrane
+        .kept
         .dht_scrape
         .lock()
         .and_then(|(c, _)| c)
@@ -691,7 +691,7 @@ fn trackers(t: &Torrent) -> Vec<Tracker> {
     let running = t.live().is_some();
     let mut out: Vec<Tracker> = t
         .shared()
-        .membrane
+        .kept
         .tracker_report
         .snapshot()
         .into_iter()
@@ -809,7 +809,7 @@ fn files(
     let only = t.only_files().map(|o| mark(&o));
     let high = mark(high);
     let max = mark(max);
-    let reused = t.shared().membrane.reused_files();
+    let reused = t.shared().kept.reused_files();
     t.with_metadata(|m| {
         m.info
             .iter_file_details()

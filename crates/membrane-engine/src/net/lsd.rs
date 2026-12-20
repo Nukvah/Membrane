@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace, warn};
 
 use crate::meta::Id20;
-use crate::tasks::spawn_with_cancel;
+use crate::tasks::spawn_until;
 
 /// The port and groups BEP 14 names.
 pub const LSD_PORT: u16 = 6771;
@@ -162,7 +162,7 @@ impl LocalServiceDiscovery {
         }
         for sock in [v4.ok(), v6.ok()].into_iter().flatten() {
             let lsd = lsd.clone();
-            spawn_with_cancel(debug_span!("lsd"), "lsd", cancel.clone(), async move {
+            spawn_until(debug_span!("lsd"), "lsd", cancel.clone(), async move {
                 lsd.hear(sock).await
             });
         }
@@ -188,7 +188,7 @@ impl LocalServiceDiscovery {
         let stop = self.shared.cancel.child_token();
         if let Some(port) = port {
             let lsd = self.clone();
-            spawn_with_cancel(
+            spawn_until(
                 debug_span!(parent: None, "lsd_announce", ?info_hash, port),
                 "lsd_announce",
                 stop.clone(),

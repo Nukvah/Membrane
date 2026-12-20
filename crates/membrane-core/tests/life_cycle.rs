@@ -14,7 +14,7 @@ use std::{
 
 use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::net::{ListenerMode, ListenerOptions};
-use membrane_engine::session::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use membrane_engine::session::{AddFrom, AddOptions, Parts, Session, SessionOptions};
 use membrane_engine::storage::{
     BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage,
 };
@@ -47,26 +47,15 @@ fn write_data(path: &Path, len: usize) {
 }
 
 async fn session(folder: &Path, storage: BoxStorageFactory, port: Option<u16>) -> Arc<Session> {
-    Session::new_with_opts(folder.to_owned(), options(storage, port))
+    Session::start(options(folder, storage, port))
         .await
         .unwrap()
 }
 
-fn options(storage: BoxStorageFactory, port: Option<u16>) -> SessionOptions {
+fn options(folder: &Path, storage: BoxStorageFactory, port: Option<u16>) -> SessionOptions {
     SessionOptions {
         dht: None,
-        default_storage_factory: Some(storage),
-        membrane_checker: Some(Arc::new(membrane_engine::storage::check::Checker)),
-        membrane_traffic: Some(Arc::new(membrane_engine::traffic::MeterFactory)),
-        membrane_picker: Some(Arc::new(membrane_engine::picker::PickerFactory)),
-        membrane_choker: Some(Arc::new(membrane_engine::choke::TitForTatFactory)),
-        membrane_wire: Some(Arc::new(membrane_engine::wire::Wire(
-            membrane_core::Encryption::Allowed,
-        ))),
-        membrane_trackers: Some(Arc::new(membrane_engine::tracker::SessionTrackersFactory)),
-        membrane_metadata: Some(Arc::new(membrane_engine::exchange::Metadata)),
-        membrane_pex: Some(Arc::new(membrane_engine::exchange::Pex)),
-        disable_local_service_discovery: true,
+        lsd: false,
         ipv4_only: true,
         listen: port.map(|port| ListenerOptions {
             mode: ListenerMode::TcpOnly,
@@ -74,7 +63,13 @@ fn options(storage: BoxStorageFactory, port: Option<u16>) -> SessionOptions {
             ipv4_only: true,
             ..Default::default()
         }),
-        ..Default::default()
+        ..SessionOptions::new(
+            folder.to_owned(),
+            Parts {
+                storage,
+                ..Parts::standard(membrane_core::Encryption::Allowed)
+            },
+        )
     }
 }
 
@@ -112,7 +107,7 @@ fn resuming_during_the_check_of_a_paused_torrent_starts_it() {
                 piece_length: Some(256 * 1024),
                 ..Default::default()
             },
-            &membrane_engine::tasks::BlockingSpawner::new(1),
+            &membrane_engine::tasks::Blocking::new(1),
         )
         .await
         .unwrap()
@@ -122,22 +117,21 @@ fn resuming_during_the_check_of_a_paused_torrent_starts_it() {
     let session = rt.block_on(session(&base, files(), None));
     let handle = rt.block_on(async {
         let h = session
-            .add_torrent(
-                AddTorrent::from_bytes(torrent.to_vec()),
-                Some(AddTorrentOptions {
+            .add(
+                AddFrom::File(torrent.to_vec().into()),
+                AddOptions {
                     paused: true,
                     overwrite: true,
-                    output_folder: Some(base.to_str().unwrap().to_owned()),
+                    folder: Some(base.to_path_buf()),
                     ..Default::default()
-                }),
+                },
             )
             .await
             .unwrap()
-            .into_handle()
-            .unwrap();
+            .torrent();
         // The check of 64 MiB is still running.
         assert_eq!(state_name(&h), "checking");
-        session.unpause(&h).await.unwrap();
+        session.resume(&h).await.unwrap();
         h
     });
     wait_for("the check to end", 30, || state_name(&handle) != "checking");
@@ -245,7 +239,7 @@ fn a_disk_that_fails_to_read_stops_the_torrent_with_an_error() {
     let handle = rt.block_on(async {
         let seeder = session(&seed_dir, files(), Some(17541)).await;
         let (torrent, _) = seeder
-            .create_and_serve_torrent(
+            .create_and_seed(
                 &file,
                 CreateTorrentOptions {
                     piece_length: Some(64 * 1024),
@@ -258,23 +252,22 @@ fn a_disk_that_fails_to_read_stops_the_torrent_with_an_error() {
         let down = base.join("down");
         let leecher = session(&down, flaky.boxed(), None).await;
         let h = leecher
-            .add_torrent(
-                AddTorrent::from_bytes(torrent.as_bytes().unwrap().to_vec()),
-                Some(AddTorrentOptions {
-                    output_folder: Some(down.to_str().unwrap().to_owned()),
-                    initial_peers: Some(vec![([127, 0, 0, 1], 17541).into()]),
+            .add(
+                AddFrom::File(torrent.as_bytes().unwrap().to_vec().into()),
+                AddOptions {
+                    folder: Some(down.to_path_buf()),
+                    peers: vec![([127, 0, 0, 1], 17541).into()],
                     // Slow, so the reads start failing long before it finishes.
-                    ratelimits: LimitsConfig {
+                    limits: LimitsConfig {
                         download_bps: NonZeroU32::new(256 * 1024),
                         upload_bps: None,
                     },
                     ..Default::default()
-                }),
+                },
             )
             .await
             .unwrap()
-            .into_handle()
-            .unwrap();
+            .torrent();
         std::mem::forget(leecher);
         h
     });
@@ -305,7 +298,7 @@ fn resuming_after_a_disk_error_keeps_the_saved_pieces() {
     let (leecher, handle) = rt.block_on(async {
         let seeder = session(&seed_dir, files(), Some(17542)).await;
         let (torrent, _) = seeder
-            .create_and_serve_torrent(
+            .create_and_seed(
                 &file,
                 CreateTorrentOptions {
                     piece_length: Some(64 * 1024),
@@ -317,29 +310,28 @@ fn resuming_after_a_disk_error_keeps_the_saved_pieces() {
         std::mem::forget(seeder);
         let down = base.join("down");
         // Saves its finished pieces, as the app does.
-        let mut opts = options(flaky.boxed(), None);
+        let mut opts = options(&down, flaky.boxed(), None);
         std::fs::create_dir_all(base.join("fastresume")).unwrap();
-        opts.fastresume_folder = Some(base.join("fastresume"));
-        let leecher = Session::new_with_opts(down.clone(), opts).await.unwrap();
+        opts.have_folder = Some(base.join("fastresume"));
+        let leecher = Session::start(opts).await.unwrap();
         let h = leecher
-            .add_torrent(
-                AddTorrent::from_bytes(torrent.as_bytes().unwrap().to_vec()),
-                Some(AddTorrentOptions {
-                    output_folder: Some(down.to_str().unwrap().to_owned()),
-                    initial_peers: Some(vec![([127, 0, 0, 1], 17542).into()]),
+            .add(
+                AddFrom::File(torrent.as_bytes().unwrap().to_vec().into()),
+                AddOptions {
+                    folder: Some(down.to_path_buf()),
+                    peers: vec![([127, 0, 0, 1], 17542).into()],
                     // As the app adds torrents: files already there are used.
                     overwrite: true,
-                    ratelimits: LimitsConfig {
+                    limits: LimitsConfig {
                         download_bps: NonZeroU32::new(512 * 1024),
                         upload_bps: None,
                     },
                     ..Default::default()
-                }),
+                },
             )
             .await
             .unwrap()
-            .into_handle()
-            .unwrap();
+            .torrent();
         (leecher, h)
     });
     let have = || handle.live().map_or(0, |l| l.get_approx_have_bytes());
@@ -352,7 +344,7 @@ fn resuming_after_a_disk_error_keeps_the_saved_pieces() {
     // The disk is fine again. Resume: only a spot check reads the saved pieces back.
     fail.store(false, Ordering::Relaxed);
     read.store(0, Ordering::Relaxed);
-    rt.block_on(leecher.unpause(&handle)).unwrap();
+    rt.block_on(leecher.resume(&handle)).unwrap();
     wait_for("running again", 30, || state_name(&handle) == "live");
     let read_back = read.load(Ordering::Relaxed);
     assert!(
@@ -390,7 +382,7 @@ fn a_torrent_paused_while_checking_shows_paused_and_resumes() {
                 piece_length: Some(1 << 20),
                 ..Default::default()
             },
-            &membrane_engine::tasks::BlockingSpawner::new(1),
+            &membrane_engine::tasks::Blocking::new(1),
         )
         .await
         .unwrap()

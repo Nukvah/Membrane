@@ -1,7 +1,7 @@
 //! Dialling peers: TCP first, uTP when TCP is slow or fails. While no peer on the internet
 //! has reached our TCP port (we are likely behind a router or a provider's shared address),
 //! uTP goes first to peers on the internet: a peer that knows us by our uTP address can tell
-//! others where to find us, and only uTP can be hole punched (BEP 55, [`Connector::punch`]).
+//! others where to find us, and only uTP can be hole punched (BEP 55, [`Dialer::punch`]).
 
 use std::{
     collections::HashMap,
@@ -20,7 +20,7 @@ use tracing::debug;
 
 use super::socket::{small_send_queue, tcp_connect};
 use crate::wire::io::{BoxAsyncReadVectored, BoxAsyncWrite};
-use crate::wire::{Error, PeerConnectionOptions, Result};
+use crate::wire::{Error, Result};
 
 /// How a peer connection travels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -37,22 +37,6 @@ impl std::fmt::Display for ConnectionKind {
             ConnectionKind::Tcp => "tcp",
             ConnectionKind::Utp => "uTP",
         })
-    }
-}
-
-/// How the session dials peers.
-pub struct ConnectionOptions {
-    /// Off leaves uTP alone, which needs a uTP listener.
-    pub enable_tcp: bool,
-    pub peer_opts: Option<PeerConnectionOptions>,
-}
-
-impl Default for ConnectionOptions {
-    fn default() -> Self {
-        Self {
-            enable_tcp: true,
-            peer_opts: None,
-        }
     }
 }
 
@@ -106,7 +90,7 @@ impl Drop for DialTurn<'_> {
 
 /// Dials peers for every torrent of a session.
 #[derive(Debug)]
-pub(crate) struct Connector {
+pub(crate) struct Dialer {
     tcp: bool,
     /// The listening uTP socket: uTP dials go out from the port peers know.
     utp: Option<Arc<UtpSocket>>,
@@ -117,7 +101,7 @@ pub(crate) struct Connector {
     turns: DialTurns,
 }
 
-impl Connector {
+impl Dialer {
     pub fn new(tcp: bool, utp: Option<Arc<UtpSocket>>, ipv4_only: bool) -> anyhow::Result<Self> {
         anyhow::ensure!(
             tcp || utp.is_some(),
@@ -171,7 +155,7 @@ impl Connector {
     }
 
     /// The first transport to connect wins; the other attempt is dropped.
-    pub async fn connect(
+    pub async fn dial(
         &self,
         addr: SocketAddr,
     ) -> Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)> {
@@ -248,6 +232,7 @@ impl Connector {
             }
         }
     }
+
     /// Dials `addr` over uTP only, for hole punching (BEP 55): the peer dials us at the same
     /// moment. One connection with a quick burst of SYNs (see `UtpSocket::punch`, which also
     /// settles which of the two crossing connections both sides keep). The caller's connect
@@ -270,8 +255,8 @@ impl Connector {
     }
 }
 
-/// Dials through [`Connector::punch`].
-pub(crate) struct Punch<'a>(pub &'a Connector);
+/// Dials through [`Dialer::punch`].
+pub(crate) struct Punch<'a>(pub &'a Dialer);
 
 #[cfg(test)]
 mod tests {
@@ -280,14 +265,14 @@ mod tests {
 
     #[test]
     fn needs_a_transport() {
-        assert!(Connector::new(false, None, false).is_err());
+        assert!(Dialer::new(false, None, false).is_err());
     }
 
     #[tokio::test]
     async fn refuses_port_zero_and_ipv6_when_off() {
-        let c = Connector::new(true, None, true).unwrap();
-        assert!(c.connect((Ipv4Addr::LOCALHOST, 0).into()).await.is_err());
-        assert!(c.connect("[::1]:6881".parse().unwrap()).await.is_err());
+        let c = Dialer::new(true, None, true).unwrap();
+        assert!(c.dial((Ipv4Addr::LOCALHOST, 0).into()).await.is_err());
+        assert!(c.dial("[::1]:6881".parse().unwrap()).await.is_err());
     }
 
     #[tokio::test]
@@ -298,8 +283,8 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let c = Connector::new(true, None, false).unwrap();
-        match c.connect((Ipv4Addr::LOCALHOST, port).into()).await {
+        let c = Dialer::new(true, None, false).unwrap();
+        match c.dial((Ipv4Addr::LOCALHOST, port).into()).await {
             Err(Error::TcpConnect(e)) => {
                 assert_eq!(e.kind(), std::io::ErrorKind::ConnectionRefused)
             }
@@ -311,8 +296,8 @@ mod tests {
     async fn tcp_connects() {
         let l = super::super::socket::TcpListener::bind((Ipv4Addr::LOCALHOST, 0).into(), false)
             .unwrap();
-        let c = Connector::new(true, None, false).unwrap();
-        let (kind, ..) = c.connect(l.local_addr()).await.unwrap();
+        let c = Dialer::new(true, None, false).unwrap();
+        let (kind, ..) = c.dial(l.local_addr()).await.unwrap();
         assert_eq!(kind, ConnectionKind::Tcp);
     }
 
@@ -328,7 +313,7 @@ mod tests {
 
     #[tokio::test]
     async fn punching_needs_utp() {
-        let c = Connector::new(true, None, false).unwrap();
+        let c = Dialer::new(true, None, false).unwrap();
         assert!(c.punch((Ipv4Addr::LOCALHOST, 6881).into()).await.is_err());
     }
 
@@ -336,8 +321,8 @@ mod tests {
     async fn both_sides_punch_at_once() {
         let (a, b) = (utp_socket().await, utp_socket().await);
         let (a_addr, b_addr) = (a.local_addr(), b.local_addr());
-        let ca = Connector::new(false, Some(a), false).unwrap();
-        let cb = Connector::new(false, Some(b), false).unwrap();
+        let ca = Dialer::new(false, Some(a), false).unwrap();
+        let cb = Dialer::new(false, Some(b), false).unwrap();
         let limit = Duration::from_secs(10);
         let (ra, rb) = tokio::join!(
             tokio::time::timeout(limit, ca.punch(b_addr)),
@@ -349,7 +334,7 @@ mod tests {
 
     #[tokio::test]
     async fn utp_goes_first_only_to_the_internet_while_unreached() {
-        let c = Connector::new(true, Some(utp_socket().await), false).unwrap();
+        let c = Dialer::new(true, Some(utp_socket().await), false).unwrap();
         let internet: SocketAddr = "198.51.100.7:6881".parse().unwrap();
         assert!(c.utp_first(internet));
         assert!(!c.utp_first("192.168.1.9:6881".parse().unwrap()));
@@ -357,7 +342,7 @@ mod tests {
         c.mark_reached();
         assert!(!c.utp_first(internet));
         // Without TCP there is nothing to put second.
-        let utp_only = Connector::new(false, c.utp.clone(), false).unwrap();
+        let utp_only = Dialer::new(false, c.utp.clone(), false).unwrap();
         assert!(!utp_only.utp_first(internet));
     }
 
