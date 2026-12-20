@@ -84,7 +84,7 @@ Say ""
 
 # membrane.exe and everything it started (WebView2's browser, GPU and renderer processes).
 function Get-Tree([int]$root) {
-    $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name
+    $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, WriteTransferCount
     $ids = @($root)
     $added = $true
     while ($added) {
@@ -100,7 +100,7 @@ function Get-Tree([int]$root) {
 }
 
 $csv = Join-Path $Folder "memory.csv"
-"seconds,group,processes,private_mb,private_ws_mb,working_set_mb,handles,download_mb" | Set-Content -Path $csv -Encoding Ascii
+"seconds,group,processes,private_mb,private_ws_mb,working_set_mb,handles,written_mb" | Set-Content -Path $csv -Encoding Ascii
 
 $samples = New-Object System.Collections.Generic.List[object]
 $start = Get-Date
@@ -116,12 +116,14 @@ while ((Get-Date) -lt $end) {
     Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Property IDProcess, WorkingSetPrivate -ErrorAction SilentlyContinue |
         Where-Object { $ids -contains [int]$_.IDProcess } |
         ForEach-Object { $ws[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate }
-    $got = (Get-ChildItem -Path $downloads -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-    $gotMb = [math]::Round(([double]$got) / 1MB, 0)
+    # What membrane.exe has written so far (the downloads), to see the download moving.
+    # File sizes would not tell: the files are full size from the start.
+    $written = ($tree | Where-Object { $_.ProcessId -eq $app.Id } | Select-Object -First 1).WriteTransferCount
+    $gotMb = [math]::Round(([double]$written) / 1MB, 0)
     $line = @()
     foreach ($group in @("membrane", "webview2")) {
-        $members = if ($group -eq "membrane") { @($tree | Where-Object { $_.ProcessId -eq $app.Id }) }
-                   else { @($tree | Where-Object { $_.ProcessId -ne $app.Id }) }
+        $members = @(if ($group -eq "membrane") { $tree | Where-Object { $_.ProcessId -eq $app.Id } }
+                     else { $tree | Where-Object { $_.ProcessId -ne $app.Id } })
         $priv = 0.0; $pws = 0.0; $set = 0.0; $handles = 0
         foreach ($m in $members) {
             $p = Get-Process -Id $m.ProcessId -ErrorAction SilentlyContinue
@@ -138,7 +140,7 @@ while ((Get-Date) -lt $end) {
         "$t,$group,$($row.Count),$($row.Private),$($row.PrivateWs),$($row.WorkingSet),$handles,$gotMb" | Add-Content -Path $csv -Encoding Ascii
         $line += "{0} {1} MB ({2} proc)" -f $group, $row.PrivateWs, $row.Count
     }
-    Say ("{0,5} min  {1}  |  on disk {2} MB" -f [math]::Round($t / 60, 1), ($line -join "  |  "), $gotMb)
+    Say ("{0,5} min  {1}  |  written {2} MB" -f [math]::Round($t / 60, 1), ($line -join "  |  "), $gotMb)
     Start-Sleep -Seconds $EverySeconds
 }
 } finally {
