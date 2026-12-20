@@ -1,6 +1,7 @@
-//! Tracker announces: HTTP ([`http`]) and UDP ([`udp`]) trackers, each
-//! announced on its own schedule ([`announce`]), and what each one last answered for the
-//! Trackers tab. Torrents that aren't running get their counts from scrapes. The session sees them through [`seam`]'s traits.
+//! Trackers: HTTP ([`http`]) and UDP ([`udp`]) ones, each announced to on its own
+//! schedule ([`announce`]), and what each one last answered for the Trackers tab. Torrents
+//! that aren't running get their counts from scrapes. The session sees all this through
+//! [`seam`]'s traits.
 
 mod announce;
 mod http;
@@ -27,9 +28,9 @@ pub struct SessionTrackersFactory;
 impl TrackersFactory for SessionTrackersFactory {
     fn create(&self, ctx: TrackerContext) -> BoxFuture<'_, anyhow::Result<Arc<dyn Trackers>>> {
         Box::pin(async move {
-            let udp = udp::UdpTrackerClient::new(ctx.cancel)
+            let udp = udp::UdpTrackers::new(ctx.cancel)
                 .await
-                .context("error creating UDP tracker client")?;
+                .context("can't open the UDP tracker socket")?;
             Ok(Arc::new(SessionTrackers {
                 http: ctx.http,
                 udp,
@@ -42,7 +43,7 @@ impl TrackersFactory for SessionTrackersFactory {
 /// A session's trackers: its HTTP client and its UDP socket, shared by all its torrents.
 pub struct SessionTrackers {
     http: reqwest::Client,
-    udp: udp::UdpTrackerClient,
+    udp: udp::UdpTrackers,
     public_ips: Arc<PublicIps>,
 }
 
@@ -54,7 +55,7 @@ impl std::fmt::Debug for SessionTrackers {
 
 impl Trackers for SessionTrackers {
     fn start(&self, start: TrackerStart) -> Option<BoxStream<'static, SocketAddr>> {
-        announce::TrackerComms::start(
+        announce::Announcer::start(
             start,
             self.http.clone(),
             self.udp.clone(),
