@@ -515,3 +515,54 @@ mod libtorrent {
         assert_eq!(t.info.lengths().total_pieces(), 4);
     }
 }
+
+/// Hashes every piece the way the checks do: the torrent's bytes in order, padding marked.
+fn check_all(tf: &super::TorrentFile, files: &[F]) -> Vec<Option<bool>> {
+    let mut info = tf.info.clone();
+    info.attach_piece_layers(tf.piece_layers.clone());
+    let mut bytes: Vec<(u8, bool)> = Vec::new();
+    let mut data = files.iter();
+    for f in info.iter_file_details() {
+        if f.attrs().padding {
+            bytes.extend(std::iter::repeat_n((0, true), f.len as usize));
+        } else {
+            bytes.extend(data.next().unwrap().data.iter().map(|b| (*b, false)));
+        }
+    }
+    let lengths = *info.lengths();
+    (0..lengths.total_pieces())
+        .map(|p| {
+            let mut h = info.piece_hasher();
+            let start = p as usize * PIECE as usize;
+            let end = (start + PIECE as usize).min(bytes.len());
+            for (b, pad) in &bytes[start..end] {
+                h.update(&[*b], *pad);
+            }
+            info.piece_matches(p, h)
+        })
+        .collect()
+}
+
+#[test]
+fn v2_pieces_check_by_merkle_tree() {
+    let mut files = sample();
+    files.push(f(&[b"zz.bin"], PIECE as usize + 1, 5));
+    let t = trees(&files);
+    let (_, bytes) = torrent(
+        v2_info(b"Starfall", file_tree(&files, &t)),
+        vec![(b"piece layers", layers(&t))],
+    );
+    let tf = torrent_from_bytes(&bytes).unwrap();
+    assert!(!tf.info.has_all_piece_layers());
+    let mut info = tf.info.clone();
+    info.attach_piece_layers(tf.piece_layers.clone());
+    assert!(info.has_all_piece_layers());
+    let n = info.lengths().total_pieces() as usize;
+    assert_eq!(check_all(&tf, &files), vec![Some(true); n]);
+
+    // One changed byte fails its piece only.
+    files[0].data[PIECE as usize + 3] ^= 1;
+    let mut want = vec![Some(true); n];
+    want[1] = Some(false);
+    assert_eq!(check_all(&tf, &files), want);
+}

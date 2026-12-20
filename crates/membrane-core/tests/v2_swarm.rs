@@ -1,0 +1,245 @@
+//! A BitTorrent v2-only torrent (BEP 52) between two Membranes: the seed checks what is on
+//! disk by Merkle tree, the other downloads it, checking each piece against its file's piece
+//! layer.
+
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use membrane_engine::bencode::{Value, encode};
+use membrane_engine::meta::{merkle, sha256::sha256};
+use membrane_engine::net::{ListenerMode, ListenerOptions};
+use membrane_engine::session::{AddFrom, AddOptions, Parts, Session, SessionOptions};
+use membrane_engine::torrent::TorrentHandle;
+
+const PIECE: u32 = 32 * 1024;
+const BLOCK: usize = 16 * 1024;
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+fn base(name: &str) -> PathBuf {
+    let base = std::env::temp_dir().join(format!("membrane-v2-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    base
+}
+
+fn noise(len: usize, seed: u32) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(2654435761).max(1);
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect()
+}
+
+/// A file's piece layer (empty if it fits in one piece) and Merkle root.
+fn tree(data: &[u8]) -> (Vec<u8>, [u8; 32]) {
+    let leaves: Vec<u8> = data.chunks(BLOCK).flat_map(sha256).collect();
+    if data.len() <= PIECE as usize {
+        return (Vec::new(), merkle::root_of_layer(&leaves, [0; 32]));
+    }
+    let per_piece = PIECE as usize / BLOCK * 32;
+    let layer: Vec<u8> = leaves
+        .chunks(per_piece)
+        .flat_map(|p| {
+            let mut p = p.to_vec();
+            p.resize(per_piece, 0);
+            merkle::root_of_layer(&p, [0; 32])
+        })
+        .collect();
+    let root = merkle::root_of_piece_layer(&layer, PIECE);
+    (layer, root)
+}
+
+/// A v2-only .torrent of a folder `name` holding `files` (top-level names, in sorted order).
+fn v2_torrent(name: &str, files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let trees: Vec<_> = files.iter().map(|(_, d)| tree(d)).collect();
+    let file_tree = Value::Dict(
+        files
+            .iter()
+            .zip(&trees)
+            .map(|((n, d), (_, root))| {
+                let leaf = Value::Dict(vec![
+                    (&b"length"[..], Value::Int(d.len() as i64)),
+                    (b"pieces root", Value::Bytes(root)),
+                ]);
+                (n.as_bytes(), Value::Dict(vec![(&b""[..], leaf)]))
+            })
+            .collect(),
+    );
+    let layers = Value::Dict(
+        trees
+            .iter()
+            .filter(|(l, _)| !l.is_empty())
+            .map(|(l, r)| (&r[..], Value::Bytes(l)))
+            .collect(),
+    );
+    let info = Value::Dict(vec![
+        (b"name", Value::Bytes(name.as_bytes())),
+        (b"piece length", Value::Int(PIECE as i64)),
+        (b"meta version", Value::Int(2)),
+        (b"file tree", file_tree),
+    ]);
+    encode(&Value::Dict(vec![
+        (b"info", info),
+        (b"piece layers", layers),
+    ]))
+}
+
+async fn session(base: &Path, listen: Option<u16>) -> Arc<Session> {
+    Session::start(SessionOptions {
+        dht: None,
+        lsd: false,
+        ipv4_only: true,
+        listen: listen.map(|port| ListenerOptions {
+            mode: ListenerMode::TcpOnly,
+            listen_addr: ([127, 0, 0, 1], port).into(),
+            ipv4_only: true,
+            ..Default::default()
+        }),
+        ..SessionOptions::new(
+            base.join("downloads"),
+            Parts::standard(membrane_core::Encryption::Allowed),
+        )
+    })
+    .await
+    .unwrap()
+}
+
+async fn add(
+    s: &Arc<Session>,
+    bytes: &[u8],
+    folder: &Path,
+    peers: Vec<SocketAddr>,
+) -> TorrentHandle {
+    s.add(
+        AddFrom::File(bytes.to_vec().into()),
+        AddOptions {
+            overwrite: true,
+            folder: Some(folder.to_path_buf()),
+            peers,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .torrent()
+}
+
+async fn until_finished(t: &TorrentHandle, what: &str, secs: u64) {
+    let start = Instant::now();
+    loop {
+        let st = t.stats();
+        if st.finished {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(secs),
+            "{what} never finished: {} of {} bytes, error {:?}",
+            st.progress_bytes,
+            st.total_bytes,
+            st.error
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[test]
+fn a_v2_only_torrent_downloads_between_two_membranes() {
+    let base = base("swarm");
+    // A file of several pieces with a short last one, a file of exactly one piece, a file
+    // shorter than a block, and one a bit over a piece.
+    let files = [
+        ("Mirelle.png", noise(PIECE as usize, 2)),
+        ("Moonforge.txt", noise(700, 3)),
+        ("Starfall.mkv", noise(5 * PIECE as usize + 5000, 1)),
+        ("Tidewater.bin", noise(PIECE as usize + 1, 4)),
+    ];
+    let torrent = v2_torrent("Starfall", &files);
+    let seed_dir = base.join("seed");
+    std::fs::create_dir_all(&seed_dir).unwrap();
+    for (n, d) in &files {
+        std::fs::write(seed_dir.join(n), d).unwrap();
+    }
+    let port = 40000 + (std::process::id() % 20000) as u16;
+    let rt = runtime();
+    rt.block_on(async {
+        let seeder = session(&base.join("a"), Some(port)).await;
+        let seeding = add(&seeder, &torrent, &seed_dir, Vec::new()).await;
+        // The check over what is on disk passes by Merkle tree alone: there are no SHA-1s.
+        until_finished(&seeding, "the seed's check", 20).await;
+
+        let leecher = session(&base.join("b"), None).await;
+        let down = base.join("down");
+        let getting = add(
+            &leecher,
+            &torrent,
+            &down,
+            vec![SocketAddr::from(([127, 0, 0, 1], port))],
+        )
+        .await;
+        until_finished(&getting, "the download", 60).await;
+        for (n, d) in &files {
+            let got = std::fs::read(down.join(n)).unwrap();
+            assert!(got == *d, "{n} differs");
+        }
+        assert_eq!(seeding.info_hash(), getting.info_hash());
+    });
+}
+
+#[test]
+fn a_changed_byte_fails_the_check_and_is_downloaded_again() {
+    let base = base("changed");
+    let files = [
+        ("Atlas.bin", noise(3 * PIECE as usize + 100, 7)),
+        ("Note.txt", noise(300, 8)),
+    ];
+    let torrent = v2_torrent("Atlas", &files);
+    let seed_dir = base.join("seed");
+    std::fs::create_dir_all(&seed_dir).unwrap();
+    for (n, d) in &files {
+        std::fs::write(seed_dir.join(n), d).unwrap();
+    }
+    // The other side has it all but one changed byte in the second piece.
+    let down = base.join("down");
+    std::fs::create_dir_all(&down).unwrap();
+    let mut bad = files[0].1.clone();
+    bad[PIECE as usize + 10] ^= 0xff;
+    std::fs::write(down.join("Atlas.bin"), &bad).unwrap();
+    std::fs::write(down.join("Note.txt"), &files[1].1).unwrap();
+
+    let port = 40000 + ((std::process::id() + 7919) % 20000) as u16;
+    let rt = runtime();
+    rt.block_on(async {
+        let seeder = session(&base.join("a"), Some(port)).await;
+        let seeding = add(&seeder, &torrent, &seed_dir, Vec::new()).await;
+        until_finished(&seeding, "the seed's check", 20).await;
+
+        let leecher = session(&base.join("b"), None).await;
+        let getting = add(
+            &leecher,
+            &torrent,
+            &down,
+            vec![SocketAddr::from(([127, 0, 0, 1], port))],
+        )
+        .await;
+        until_finished(&getting, "the repair", 60).await;
+        let got = std::fs::read(down.join("Atlas.bin")).unwrap();
+        assert!(got == files[0].1, "the changed piece wasn't fetched again");
+        // Only the bad piece came over the wire.
+        assert!(seeding.stats().uploaded_bytes <= PIECE as u64 * 2);
+    });
+}

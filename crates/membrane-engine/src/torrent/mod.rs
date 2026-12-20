@@ -25,7 +25,7 @@ use bytes::Bytes;
 use parking_lot::RwLock;
 use tokio::sync::Notify;
 
-use crate::meta::{FileInfo, FileInfos, Id20, Lengths, TorrentInfo};
+use crate::meta::{FileInfo, FileInfos, Id20, Lengths, PieceLayers, TorrentInfo};
 use crate::net::connect::Dialer;
 use crate::session::Session;
 use crate::session::TorrentId;
@@ -103,9 +103,14 @@ pub struct TorrentMetadata {
 }
 
 impl TorrentMetadata {
-    pub(crate) fn new(info: TorrentInfo, torrent_bytes: Bytes) -> anyhow::Result<Self> {
+    pub(crate) fn new(mut info: TorrentInfo, torrent_bytes: Bytes) -> anyhow::Result<Self> {
         if !info.is_v1() {
-            anyhow::bail!("BitTorrent v2-only torrents can't be downloaded yet");
+            info.attach_piece_layers(PieceLayers::from_torrent(&torrent_bytes, &info)?);
+            if !info.has_all_piece_layers() {
+                anyhow::bail!(
+                    "this v2 torrent has no piece layers; getting them from peers isn't supported yet"
+                );
+            }
         }
         let file_infos = info
             .iter_file_details_ext()
@@ -131,6 +136,26 @@ impl TorrentMetadata {
 
     pub fn lengths(&self) -> &Lengths {
         self.info.lengths()
+    }
+
+    /// Whether every byte of `range` (in the torrent) belongs to a padding file.
+    pub fn is_padding(&self, range: std::ops::Range<u64>) -> bool {
+        let files = &self.file_infos;
+        let first = files.partition_point(|f| f.offset_in_torrent + f.len <= range.start);
+        let mut at = range.start;
+        for f in &files[first..] {
+            if at >= range.end {
+                break;
+            }
+            if f.len == 0 {
+                continue;
+            }
+            if !f.attrs.padding {
+                return false;
+            }
+            at = f.offset_in_torrent + f.len;
+        }
+        at >= range.end
     }
 }
 
@@ -488,5 +513,34 @@ impl Torrent {
             TorrentState::Error(e) => s.error = Some(format!("{e:?}")),
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v2() -> TorrentMetadata {
+        let bytes = Bytes::from_static(include_bytes!("../meta/testdata/libtorrent-v2.torrent"));
+        let t = crate::meta::torrent_from_bytes(&bytes).unwrap();
+        TorrentMetadata::new(t.info, bytes).unwrap()
+    }
+
+    #[test]
+    fn a_v2_torrent_with_its_piece_layers_can_be_added() {
+        assert!(v2().info.has_all_piece_layers());
+    }
+
+    #[test]
+    fn padding_ranges() {
+        // Starfall.mkv is 0..103304, then padding to 131072, then Mirelle.png.
+        let m = v2();
+        assert!(m.is_padding(103304..131072));
+        assert!(m.is_padding(110000..120000));
+        assert!(!m.is_padding(103303..131072));
+        assert!(!m.is_padding(103304..131073));
+        // The last file's padding runs to the torrent's end, and no further.
+        assert!(m.is_padding(266608..294912));
+        assert!(!m.is_padding(266608..294913));
     }
 }

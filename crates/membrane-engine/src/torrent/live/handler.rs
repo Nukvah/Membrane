@@ -98,6 +98,33 @@ impl PeerHandler {
             .chunk_info_from_received_data(piece, r.begin, r.length)
     }
 
+    /// The block a peer asks for. Besides whole blocks, a block cut short where only padding
+    /// follows: libtorrent asks for no padding bytes (in v2 and hybrid torrents).
+    fn requested_chunk(&self, r: &Request) -> Option<ChunkInfo> {
+        if let Some(c) = self.chunk_of(r) {
+            return Some(c);
+        }
+        let piece = self.state.lengths.validate_piece_index(r.index)?;
+        let full = self.chunk_of(&Request::new(
+            r.index,
+            r.begin,
+            self.state
+                .lengths
+                .chunk_size(piece, r.begin / crate::meta::CHUNK_SIZE)?,
+        ))?;
+        if r.length == 0 || r.length >= full.size {
+            return None;
+        }
+        let start = self.state.lengths.chunk_absolute_offset(&full);
+        self.state
+            .metadata
+            .is_padding(start + u64::from(r.length)..start + u64::from(full.size))
+            .then_some(ChunkInfo {
+                size: r.length,
+                ..full
+            })
+    }
+
     /// The connection ended, with `error` if it failed. Decides what becomes of the peer:
     /// kept for later, dialed again after its backoff, or forgotten.
     pub(super) fn on_peer_died(
@@ -208,7 +235,7 @@ impl PeerHandler {
             return Ok(());
         }
         let chunk = self
-            .chunk_of(&request)
+            .requested_chunk(&request)
             .with_context(|| format!("peer asked for a block that doesn't exist: {request:?}"))?;
         if !self.state.published.has(chunk.piece_index.get()) {
             anyhow::bail!("peer asked for a block of a piece we don't have: {chunk:?}");

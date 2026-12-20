@@ -14,7 +14,6 @@ use std::{
 
 use super::TorrentStorage;
 use crate::meta::FileInfo;
-use crate::meta::sha1::Sha1;
 use crate::pieces::{BF, BS};
 use crate::torrent::TorrentMetadata;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
@@ -202,7 +201,7 @@ impl<'a> PieceReader<'a> {
         };
         let start = lengths.piece_offset(index);
         let end = start + u64::from(lengths.piece_length(index));
-        let mut hash = Sha1::new();
+        let mut hash = self.cx.metadata.info.piece_hasher();
         let files = &self.cx.metadata.file_infos;
         // Files are in torrent order: start at the first one that ends after the piece starts.
         let first = files.partition_point(|fi| fi.offset_in_torrent + fi.len <= start);
@@ -229,14 +228,14 @@ impl<'a> PieceReader<'a> {
                     self.broken[idx] = true;
                     return false;
                 }
-                hash.update(chunk);
+                hash.update(chunk, fi.attrs.padding);
                 pos += n as u64;
             }
         }
         self.cx
             .metadata
             .info
-            .compare_hash(piece as u32, hash.finish())
+            .piece_matches(piece as u32, hash)
             .unwrap_or(false)
     }
 }
