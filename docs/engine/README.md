@@ -118,8 +118,8 @@ Some engine files are derived from librqbit 9.1 (Apache-2.0).
   `librqbit-utp` for its made-up peers, as another client's uTP to talk to.
 - **Files derived from librqbit** (they say so in their first lines): the tracker announces
   (`tracker/announce.rs`, `http.rs`, `udp.rs`), metadata and peer exchange
-  (`exchange/metadata.rs`, `pex.rs`), the connection (`wire/conn.rs`, `read_buf.rs`) and the
-  session's shape. The notice is `crates/membrane-engine/LICENSE-librqbit`.
+  (`exchange/metadata.rs`, `pex.rs`) and the session's shape. The notice is
+  `crates/membrane-engine/LICENSE-librqbit`.
 
 ## How it is measured
 

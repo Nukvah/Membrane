@@ -29,6 +29,8 @@ pub enum Error {
     #[error("peer disconnected while reading handshake")]
     PeerDisconnectedReadingHandshake,
 
+    #[error("error reading: {0:#}")]
+    Read(#[source] std::io::Error),
     #[error("error writing: {0:#}")]
     Write(#[source] std::io::Error),
     #[error("timeout {0}")]
@@ -39,10 +41,8 @@ pub enum Error {
     ProtoSerialize(#[from] EncodeError),
     #[error("error decoding message: {0:#}")]
     Deserialize(#[from] DecodeError),
-    #[error("bug: make_contiguous() called on a contiguous buffer; start={start} len={len}")]
-    BugReadBufMakeContiguous { start: u16, len: u16 },
-    #[error("read buffer is full. need_additional_bytes={need_additional_bytes}")]
-    ReadBufFull { need_additional_bytes: u16 },
+    #[error("a message of {0} bytes, longer than any we take")]
+    MessageTooLong(usize),
 
     #[error("error reading a block to send: {0:#}")]
     ReadChunk(#[source] anyhow::Error),

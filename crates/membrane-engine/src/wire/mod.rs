@@ -3,7 +3,7 @@
 //!
 //! - [`conn`]: one connection from start to end: handshakes, reading and writing messages,
 //!   keep-alives and timeouts.
-//! - [`read_buf`] and [`bufpool`]: message buffers shared by all connections.
+//! - [`reader`]: reading a peer's messages; [`bufpool`]: buffers shared by all connections.
 //! - [`mse`] and [`crypto`]: encrypted connections.
 //! - [`msg`]: the peer messages themselves.
 //! - [`client`]: the peer's client name for the Peers tab.
@@ -21,7 +21,7 @@ mod error;
 pub mod io;
 mod mse;
 pub mod msg;
-mod read_buf;
+mod reader;
 
 pub use error::{Error, Result};
 
@@ -60,8 +60,8 @@ pub(crate) async fn with_timeout<T>(
 pub struct Wire(pub Encryption);
 
 impl Wire {
-    fn conn<'a>(&self, peer: WirePeer, handler: &'a dyn WireHandler) -> conn::PeerConnection<'a> {
-        conn::PeerConnection {
+    fn conn<'a>(&self, peer: WirePeer, handler: &'a dyn WireHandler) -> conn::Conn<'a> {
+        conn::Conn {
             handler,
             addr: peer.addr,
             info_hash: peer.info_hash,
@@ -119,8 +119,8 @@ pub(crate) async fn accept(
         encrypted_for = Some(enc.info_hash);
         enc.leftover
     };
-    let mut read_buf = read_buf::ReadBuf::new();
-    let handshake = read_buf
+    let mut reader_buf = reader::MsgReader::new();
+    let handshake = reader_buf
         .read_handshake(&mut reader, &first, timeout)
         .await
         .context("error reading handshake")?;
@@ -131,7 +131,7 @@ pub(crate) async fn accept(
         reader,
         writer,
         handshake,
-        leftover: read_buf.into_leftover(),
+        leftover: reader_buf.into_leftover(),
         crypto,
     })
 }
@@ -146,7 +146,7 @@ impl PeerWire for Wire {
         haves: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
     ) -> BoxFuture<'a, Result<()>> {
         let c = self.conn(peer, handler);
-        Box::pin(async move { c.manage_peer_outgoing(connect, outgoing, haves).await })
+        Box::pin(async move { c.outgoing(connect, outgoing, haves).await })
     }
 
     fn accept<'a>(
@@ -169,9 +169,6 @@ impl PeerWire for Wire {
         haves: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
     ) -> BoxFuture<'a, Result<()>> {
         let c = self.conn(peer, handler);
-        Box::pin(async move {
-            c.manage_peer_incoming(outgoing, kind, accepted, haves)
-                .await
-        })
+        Box::pin(async move { c.incoming(outgoing, kind, accepted, haves).await })
     }
 }
