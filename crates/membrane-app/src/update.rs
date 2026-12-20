@@ -29,8 +29,9 @@ const PUBLIC_KEY: [u8; 32] = [
     0x58, 0x31, 0x3e, 0x1c, 0x3b, 0xb5, 0x34, 0x03, 0x36, 0xe1, 0xff, 0xbb, 0x7b, 0xe5, 0x3c, 0xf4,
 ];
 
-/// Where the newest published release keeps its manifest. `MEMBRANE_UPDATE_URL` replaces the
-/// folder (test aid: a local server with a test manifest and `MEMBRANE_UPDATE_KEY`).
+/// Where the newest published release keeps its manifest. In debug builds only,
+/// `MEMBRANE_UPDATE_URL` replaces the folder (test aid: a local server with a test manifest
+/// and `MEMBRANE_UPDATE_KEY`). Release builds always use this address and `PUBLIC_KEY`.
 const RELEASES: &str = "https://github.com/Nukvah/membrane/releases/latest/download/";
 
 /// The version this program is.
@@ -101,11 +102,11 @@ pub enum Kind {
 }
 
 pub fn kind() -> Kind {
-    // Test aid: pretend to be installed one way or the other.
-    match std::env::var("MEMBRANE_TEST_UPDATE_KIND").as_deref() {
-        Ok("windows") => return Kind::Windows,
-        Ok("apt") => return Kind::Apt,
-        Ok("manual") => return Kind::Manual,
+    // Test aid (debug builds): pretend to be installed one way or the other.
+    match test_override("MEMBRANE_TEST_UPDATE_KIND").as_deref() {
+        Some("windows") => return Kind::Windows,
+        Some("apt") => return Kind::Apt,
+        Some("manual") => return Kind::Manual,
         _ => {}
     }
     if cfg!(windows) {
@@ -115,7 +116,7 @@ pub fn kind() -> Kind {
                 exe.starts_with(Path::new(&local).join("Programs").join("Membrane"))
             })
         });
-        return if installed || std::env::var_os("MEMBRANE_UPDATE_URL").is_some() {
+        return if installed || test_override("MEMBRANE_UPDATE_URL").is_some() {
             Kind::Windows
         } else {
             Kind::Manual
@@ -161,14 +162,23 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
+/// A test override from the environment, read in debug builds only: in a release build
+/// anyone who could set the variable could serve an update the app accepts.
+fn test_override(name: &str) -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var(name).ok()
+    } else {
+        None
+    }
+}
+
 fn base_url() -> String {
-    std::env::var("MEMBRANE_UPDATE_URL").unwrap_or_else(|_| RELEASES.into())
+    test_override("MEMBRANE_UPDATE_URL").unwrap_or_else(|| RELEASES.into())
 }
 
 fn public_key() -> Vec<u8> {
     use base64::Engine;
-    std::env::var("MEMBRANE_UPDATE_KEY")
-        .ok()
+    test_override("MEMBRANE_UPDATE_KEY")
         .and_then(|k| {
             base64::engine::general_purpose::STANDARD
                 .decode(k.trim())
@@ -179,12 +189,16 @@ fn public_key() -> Vec<u8> {
 
 /// Check the manifest's signature and read it.
 pub fn verify(json: &[u8], sig_b64: &str) -> anyhow::Result<Manifest> {
+    verify_with(&public_key(), json, sig_b64)
+}
+
+fn verify_with(key: &[u8], json: &[u8], sig_b64: &str) -> anyhow::Result<Manifest> {
     use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
     use base64::Engine;
     let sig = base64::engine::general_purpose::STANDARD
         .decode(sig_b64.trim())
         .context("signature is not base64")?;
-    UnparsedPublicKey::new(&ED25519, public_key())
+    UnparsedPublicKey::new(&ED25519, key)
         .verify(json, &sig)
         .map_err(|_| anyhow::anyhow!("the update's signature does not match"))?;
     Ok(serde_json::from_slice(json)?)
@@ -444,24 +458,41 @@ mod tests {
 
     #[test]
     fn signature_is_checked() {
-        // Signed with a throwaway key (its public half goes in through MEMBRANE_UPDATE_KEY
-        // in this test only).
+        // Signed with a throwaway key.
         use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
         let rng = aws_lc_rs::rand::SystemRandom::new();
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
         let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let key = pair.public_key().as_ref();
         let json = br#"{"version":"9.0.0","page":"p","windows":{"url":"u","size":1,"sha256":"00"},"deb":{"url":"u","size":1,"sha256":"00"}}"#;
         use base64::Engine;
-        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-        let sig = b64(pair.sign(json).as_ref());
-        // SAFETY: tests in this module are the only ones reading the variable.
-        unsafe { std::env::set_var("MEMBRANE_UPDATE_KEY", b64(pair.public_key().as_ref())) };
-        assert_eq!(verify(json, &sig).unwrap().version, "9.0.0");
+        let sig = base64::engine::general_purpose::STANDARD.encode(pair.sign(json).as_ref());
+        assert_eq!(verify_with(key, json, &sig).unwrap().version, "9.0.0");
         let mut changed = json.to_vec();
         changed[13] = b'8';
-        assert!(verify(&changed, &sig).is_err());
-        unsafe { std::env::remove_var("MEMBRANE_UPDATE_KEY") };
+        assert!(verify_with(key, &changed, &sig).is_err());
         // The real key doesn't accept the throwaway signature.
         assert!(verify(json, &sig).is_err());
+    }
+
+    /// The test overrides work in a debug build and are ignored in a release build
+    /// (`cargo test --release`, as CI runs it).
+    #[test]
+    fn overrides_only_in_debug_builds() {
+        let url = "http://127.0.0.1:1/";
+        let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        // SAFETY: tests in this module are the only ones reading the variables.
+        unsafe { std::env::set_var("MEMBRANE_UPDATE_URL", url) };
+        unsafe { std::env::set_var("MEMBRANE_UPDATE_KEY", key) };
+        let (got_url, got_key) = (base_url(), public_key());
+        unsafe { std::env::remove_var("MEMBRANE_UPDATE_URL") };
+        unsafe { std::env::remove_var("MEMBRANE_UPDATE_KEY") };
+        if cfg!(debug_assertions) {
+            assert_eq!(got_url, url);
+            assert_eq!(got_key, vec![0u8; 32]);
+        } else {
+            assert_eq!(got_url, RELEASES);
+            assert_eq!(got_key, PUBLIC_KEY.to_vec());
+        }
     }
 }

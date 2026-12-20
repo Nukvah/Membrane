@@ -8,7 +8,8 @@ description = "A made-up swarm on localhost to race torrent clients against each
 
 [dependencies]
 anyhow = "1"
-librqbit-utp = "0.7"
+# 0.7.0 plus only its move to ringbuf 0.5.2 (RUSTSEC-2026-0293), not yet released on crates.io.
+librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "f119a999657d66fe2c2322613428241ce8a69f23" }
 serde_json = "1"
 sha1_smol = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "sync"] }
