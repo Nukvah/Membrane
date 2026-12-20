@@ -93,7 +93,8 @@ How a block comes in:
    in requests (`REQUEST_QUEUE_SECS`; at least 4, 16 at first).
 2. The block arrives on the peer's connection, which asks the loop whether to write it. A
    block is written once, by the connection that has it.
-3. When the piece's last block is on disk, it is checked (SHA-1) off the loop. A good piece
+3. When the piece's last block is on disk, it is checked off the loop (SHA-1; a v2-only
+   torrent by Merkle tree against its piece layer, `meta/piece_hash.rs`). A good piece
    is announced to peers (HAVE); a bad one counts against the peer that sent it (banned at
    2), or is fetched again from one peer if several sent parts of it.
 

@@ -83,6 +83,8 @@ pub struct TorrentInfo {
     similar: Vec<Id20>,
     /// BEP 38 `collections` named inside the info dict, as spans of `raw`.
     collections: Vec<Range<u32>>,
+    /// For a v2-only torrent, once given its piece layers.
+    pub(super) v2_check: Option<Box<super::piece_hash::V2Check>>,
 }
 
 /// A parsed .torrent file.
@@ -350,6 +352,7 @@ impl TorrentInfo {
             lengths,
             similar,
             collections,
+            v2_check: None,
         };
         info.check_paths()?;
         Ok(info)
@@ -542,6 +545,18 @@ impl TorrentInfo {
         })
     }
 
+    /// One file of the list, padding included, by index.
+    pub(super) fn file_details(&self, idx: usize) -> Option<FileDetails<'_>> {
+        let f = self.files.get(idx)?;
+        Some(FileDetails {
+            filename: FileName {
+                info: self,
+                entry: f,
+            },
+            len: f.len,
+        })
+    }
+
     pub fn iter_file_lengths(&self) -> impl Iterator<Item = u64> + '_ {
         self.files.iter().map(|f| f.len)
     }
@@ -629,7 +644,11 @@ pub struct PieceLayers {
 impl PieceLayers {
     /// Keeps the layers of `info`'s files, each checked against the file's root. A layer
     /// that is missing can come from peers later; one that is wrong refuses the torrent.
-    fn read(bytes: &Bytes, v: Option<&Value>, info: &TorrentInfo) -> Result<Self, MetaError> {
+    pub(super) fn read(
+        bytes: &Bytes,
+        v: Option<&Value>,
+        info: &TorrentInfo,
+    ) -> Result<Self, MetaError> {
         let mut layers: Vec<([u8; 32], Bytes)> = Vec::new();
         let (Some(v), true) = (v, info.is_v2()) else {
             return Ok(Self { layers });

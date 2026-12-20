@@ -7,6 +7,7 @@ mod id;
 mod lengths;
 mod magnet;
 pub mod merkle;
+mod piece_hash;
 pub mod sha1;
 pub mod sha256;
 mod torrent;
@@ -18,6 +19,7 @@ pub use files::{FileInfo, FileInfos};
 pub use id::{Id20, Id32};
 pub use lengths::{CHUNK_SIZE, ChunkInfo, Lengths, PieceInfo, ValidPieceIndex};
 pub use magnet::Magnet;
+pub use piece_hash::PieceHasher;
 pub use torrent::{
     FileDetails, FileDetailsAttrs, FileDetailsExt, FileName, PieceLayers, TorrentFile, TorrentInfo,
     torrent_from_bytes,

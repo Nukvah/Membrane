@@ -4,7 +4,6 @@
 use anyhow::{Context, bail};
 use tracing::warn;
 
-use crate::meta::sha1::Sha1;
 use crate::meta::{ChunkInfo, FileInfo, TorrentInfo, ValidPieceIndex};
 use crate::storage::TorrentStorage;
 use crate::wire::msg::{Piece, Split};
@@ -78,19 +77,19 @@ impl<'a> FileOps<'a> {
         let lengths = self.info.lengths();
         let len = lengths.piece_length(piece) as usize;
         let mut buf = vec![0u8; len.min(64 * 1024)];
-        let mut hash = Sha1::new();
+        let mut hash = self.info.piece_hasher();
         for (i, f, mut offset, mut left) in
             spans(self.file_infos, lengths.piece_offset(piece), len as u64)
         {
             while left > 0 {
                 let n = left.min(buf.len());
                 self.read(i, f, offset, &mut buf[..n])?;
-                hash.update(&buf[..n]);
+                hash.update(&buf[..n], f.attrs.padding);
                 offset += n as u64;
                 left -= n;
             }
         }
-        match self.info.compare_hash(piece.get(), hash.finish()) {
+        match self.info.piece_matches(piece.get(), hash) {
             Some(true) => Ok(true),
             Some(false) => {
                 warn!(%piece, "piece hash does not match");
