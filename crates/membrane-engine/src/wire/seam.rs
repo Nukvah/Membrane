@@ -115,7 +115,16 @@ pub trait WireConnect: Send + Sync {
             Ok((k, r, w, false))
         })
     }
+
+    /// Waits for this dial's turn at `addr`, if dials there take turns; the turn lasts as
+    /// long as what it returns (see `net::connect::DialTurns`).
+    fn turn(&self, _addr: SocketAddr) -> BoxFuture<'_, Option<DialTurnGuard<'_>>> {
+        Box::pin(async { None })
+    }
 }
+
+/// Held while a dial has its turn at an address.
+pub type DialTurnGuard<'a> = Box<dyn Send + 'a>;
 
 impl WireConnect for crate::net::connect::Connector {
     fn connect(
@@ -124,6 +133,10 @@ impl WireConnect for crate::net::connect::Connector {
     ) -> BoxFuture<'_, crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)>>
     {
         Box::pin(crate::net::connect::Connector::connect(self, addr))
+    }
+
+    fn turn(&self, addr: SocketAddr) -> BoxFuture<'_, Option<DialTurnGuard<'_>>> {
+        Box::pin(async move { Some(Box::new(self.turn(addr).await) as DialTurnGuard<'_>) })
     }
 }
 
@@ -147,6 +160,10 @@ impl WireConnect for crate::net::connect::Punch<'_> {
         crate::wire::Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite, bool)>,
     > {
         Box::pin(self.0.punch(addr))
+    }
+
+    fn turn(&self, addr: SocketAddr) -> BoxFuture<'_, Option<DialTurnGuard<'_>>> {
+        Box::pin(async move { Some(Box::new(self.0.turn(addr).await) as DialTurnGuard<'_>) })
     }
 }
 

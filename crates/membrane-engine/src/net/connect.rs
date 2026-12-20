@@ -4,6 +4,7 @@
 //! others where to find us, and only uTP can be hole punched (BEP 55, [`Connector::punch`]).
 
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     sync::{
         Arc,
@@ -62,6 +63,47 @@ const HEAD_START: Duration = Duration::from_secs(1);
 
 type Halves = (BoxAsyncReadVectored, BoxAsyncWrite);
 
+/// Dials to one address take turns, from connecting until the BitTorrent handshake is
+/// done, whichever torrents they are for. Our uTP dials all leave from one port, so to the
+/// peer two of them come from the same address, and some clients (Transmission) close an
+/// incoming connection from an address that is still in its handshake. The encrypted
+/// handshake takes several round trips, so two torrents dialing the same client at once
+/// often lost one connection, and its retry waited out the backoff (10-20 s).
+#[derive(Debug, Default)]
+pub(crate) struct DialTurns(parking_lot::Mutex<HashMap<SocketAddr, Arc<tokio::sync::Mutex<()>>>>);
+
+impl DialTurns {
+    async fn take(&self, addr: SocketAddr) -> DialTurn<'_> {
+        let lock = self.0.lock().entry(addr).or_default().clone();
+        DialTurn {
+            turns: self,
+            addr,
+            held: Some(lock.lock_owned().await),
+        }
+    }
+}
+
+/// One dial's turn at an address; the next one's starts when this is dropped.
+pub(crate) struct DialTurn<'a> {
+    turns: &'a DialTurns,
+    addr: SocketAddr,
+    held: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for DialTurn<'_> {
+    fn drop(&mut self) {
+        drop(self.held.take());
+        let mut map = self.turns.0.lock();
+        // Nobody else holds or waits for it: forget the address.
+        if map
+            .get(&self.addr)
+            .is_some_and(|l| Arc::strong_count(l) == 1)
+        {
+            map.remove(&self.addr);
+        }
+    }
+}
+
 /// Dials peers for every torrent of a session.
 #[derive(Debug)]
 pub(crate) struct Connector {
@@ -71,6 +113,8 @@ pub(crate) struct Connector {
     ipv4_only: bool,
     /// A peer on the internet connected to our TCP port: we are reachable.
     reached: AtomicBool,
+    /// One dial at a time to each address, across torrents (see [`DialTurns`]).
+    turns: DialTurns,
 }
 
 impl Connector {
@@ -84,7 +128,14 @@ impl Connector {
             utp,
             ipv4_only,
             reached: AtomicBool::new(false),
+            turns: DialTurns::default(),
         })
+    }
+
+    /// Waits until no other dial to `addr` is between connecting and the end of its
+    /// handshake; the turn lasts as long as the returned guard.
+    pub async fn turn(&self, addr: SocketAddr) -> DialTurn<'_> {
+        self.turns.take(addr).await
     }
 
     /// Dials go out over TCP (else uTP only).
@@ -308,5 +359,31 @@ mod tests {
         // Without TCP there is nothing to put second.
         let utp_only = Connector::new(false, c.utp.clone(), false).unwrap();
         assert!(!utp_only.utp_first(internet));
+    }
+
+    #[tokio::test]
+    async fn dials_to_one_address_take_turns() {
+        let turns = DialTurns::default();
+        let a: SocketAddr = "198.51.100.7:6881".parse().unwrap();
+        let b: SocketAddr = "198.51.100.8:6881".parse().unwrap();
+        let first = turns.take(a).await;
+        // Another address doesn't wait.
+        let other = tokio::time::timeout(Duration::from_millis(50), turns.take(b)).await;
+        assert!(other.is_ok());
+        drop(other);
+        // The same address waits for the first turn to end.
+        let second = turns.take(a);
+        tokio::pin!(second);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut second)
+                .await
+                .is_err()
+        );
+        drop(first);
+        let second = tokio::time::timeout(Duration::from_millis(50), second)
+            .await
+            .expect("its turn once the first ended");
+        drop(second);
+        assert!(turns.0.lock().is_empty(), "addresses are forgotten after");
     }
 }

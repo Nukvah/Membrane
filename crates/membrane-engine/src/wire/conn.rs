@@ -138,6 +138,9 @@ impl Conn<'_> {
         outgoing: Outgoing,
         haves: Haves,
     ) -> Result<()> {
+        // Held until the handshake is done, so another torrent's dial to this address
+        // waits (see `net::connect::DialTurns`).
+        let turn = connector.turn(self.addr).await;
         let started = Instant::now();
         let (kind, read, write, answer) = with_timeout(
             "connecting",
@@ -158,11 +161,13 @@ impl Conn<'_> {
             )
             .await
             .map_err(Error::Anyhow)?;
+            drop(turn);
             return self.incoming(outgoing, kind, accepted, haves).await;
         }
         async {
-            let open = self.dial_handshake(connector, kind, read, write).await?;
-            self.run(open, outgoing, haves).await
+            let open = self.dial_handshake(connector, kind, read, write).await;
+            drop(turn);
+            self.run(open?, outgoing, haves).await
         }
         .instrument(trace_span!("", %kind))
         .await
