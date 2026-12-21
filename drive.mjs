@@ -22,7 +22,12 @@ const pill = (label) => `(() => { const b = [...document.querySelectorAll("butto
 await sleep(6);
 let ws = await page();
 console.log(await run(ws, pill("Skip"))); await sleep(2);
-console.log(await run(ws, `window.__TAURI_INTERNALS__.invoke("view_all").then(v => { const i = v["torrents"].findIndex(t => t.name === "Moonforge Archive"); window.__TAURI_INTERNALS__.invoke("view_call", { name: "row-pressed", args: [v["torrents"][i].id, false, false] }); return "torrents " + v["torrents"].length + " picked " + i; })`));
+console.log(await run(ws, `window.__TAURI_INTERNALS__.invoke("view_all").then(async v => { const t = v["torrents"].find(t => t.name === "Moonforge Archive"); const r = await window.__TAURI_INTERNALS__.invoke("view_call", { name: "row-pressed", args: [t.id, false, false] }).catch((e) => "failed: " + e); return "torrents " + v["torrents"].length + " picked " + JSON.stringify(t).slice(0, 200) + " " + r; })`));
+await sleep(2);
+if (String(await run(ws, `[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Files")`)) !== "true")
+  console.log(await run(ws, `(async () => { const s = document.querySelector(".scroll") ?? document.scrollingElement; for (let k = 0; k < 40; k++) { const r = [...document.querySelectorAll(".row")].find((r) => r.textContent.includes("Moonforge Archive")); if (r) { r.click(); return "clicked the row"; } for (const e of document.querySelectorAll("*")) if (e.scrollHeight > e.clientHeight + 50 && getComputedStyle(e).overflowY === "auto") e.scrollTop += 400; await new Promise((r) => setTimeout(r, 100)); } return "row not found"; })()`));
+await sleep(2);
+console.log("torrents buttons:", await run(ws, `[...document.querySelectorAll("button")].map((b) => b.textContent.trim() || b.ariaLabel).join("|").slice(0, 900) + " url " + location.href`));
 await sleep(2); mem("start");
 for (let v = 1; v <= 3; v++) {
   console.log(await run(ws, pill("Files"))); await sleep(4); mem("files page " + v);
