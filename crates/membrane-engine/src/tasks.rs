@@ -60,6 +60,9 @@ pub fn spawn<E: std::fmt::Display + Send + 'static>(
     task: impl Future<Output = Result<(), E>> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
     let name = name.into();
+    // Boxed: each async wrapper around a future keeps a copy of its size, so a 2 KB loop
+    // spawned through `spawn_until` took a 12 KB task. Boxed, the task holds a pointer.
+    let task = Box::pin(task);
     let logged = async move {
         if let Err(e) = task.await {
             tracing::error!("{name} finished with error: {e:#}");
@@ -76,6 +79,8 @@ pub fn spawn_until<E: std::fmt::Display + Send + 'static>(
     cancel: CancellationToken,
     task: impl Future<Output = Result<(), E>> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
+    // Boxed first, or `run_until_cancelled` would keep two copies of it.
+    let task = Box::pin(task);
     spawn(span, name, async move {
         cancel.run_until_cancelled(task).await.unwrap_or(Ok(()))
     })

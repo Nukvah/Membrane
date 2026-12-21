@@ -499,6 +499,10 @@ impl DownloadLoop {
         let mut choke = tokio::time::interval(CHOKE_ROUND);
         choke.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            // With no peer and nothing to dial, the timers have nothing to do: the loop then
+            // sleeps until an event (a peer connecting in, an address to dial). A library
+            // of idle seeds would otherwise wake 40 times a second per torrent.
+            let idle = self.is_idle();
             tokio::select! {
                 ev = self.rx.recv() => {
                     let Some(ev) = ev else { return Ok(()) };
@@ -508,14 +512,26 @@ impl DownloadLoop {
                         self.on_event(ev)?;
                     }
                 }
-                _ = tick.tick() => self.on_tick()?,
-                _ = housekeeping.tick() => {
+                _ = tick.tick(), if !idle => self.on_tick()?,
+                _ = housekeeping.tick(), if !idle => {
                     self.record_second();
                     self.on_housekeeping();
                 }
-                _ = choke.tick() => self.choke_round(true),
+                _ = choke.tick(), if !idle => self.choke_round(true),
             }
         }
+    }
+
+    /// Nothing for the timers to do: no peer, nobody to dial now or later, no block being
+    /// written or request waiting to go out, nothing to publish, no recording.
+    fn is_idle(&self) -> bool {
+        self.peers.is_empty()
+            && self.dial.is_empty()
+            && self.reconnects.is_empty()
+            && self.paced.is_empty()
+            && self.writing.is_empty()
+            && !self.inflight_changed
+            && self.rec.is_none()
     }
 
     fn on_event(&mut self, ev: DlEvent) -> crate::wire::Result<()> {
@@ -999,11 +1015,15 @@ impl DownloadLoop {
         self.dial_queued();
         // Paced requests whose time has come.
         let now = tokio::time::Instant::now();
+        let mut released = Vec::new();
         while let Some(&(at, addr, chunk)) = self.paced.front() {
             if at > now {
                 break;
             }
             self.paced.pop_front();
+            if !released.contains(&addr) {
+                released.push(addr);
+            }
             if let Some(p) = self.peers.get(&addr)
                 && p.requests.contains(&chunk)
             {
@@ -1015,6 +1035,16 @@ impl DownloadLoop {
                 if let Some(rec) = &mut self.rec {
                     rec.asked(addr, &chunk);
                 }
+            }
+        }
+        // `fill` asks a peer for nothing more while one of its requests waits here. Once
+        // the last has left, ask again: a waiting request whose block came from another
+        // peer meanwhile leaves nothing in flight, and no block would arrive to ask
+        // again. The download then sat still until something else happened (a pause
+        // test stalled for 3 s at a time, with both seeds unchoked).
+        for addr in released {
+            if !self.paced.iter().any(|(_, a, _)| *a == addr) {
+                self.fill(addr)?;
             }
         }
         if let Some(rec) = &mut self.rec {
@@ -1137,10 +1167,18 @@ impl DownloadLoop {
             return;
         };
         let became = interested && !p.peer_interested;
+        let lost = !interested && p.peer_interested;
         p.peer_interested = interested;
         // Unchoke it now if there is a free slot.
         if became {
             self.choke_round(false);
+        }
+        if lost
+            && let Some(ss) = &mut self.superseed
+            && let Some(p) = self.peers.get(&addr)
+        {
+            let step = ss.on_not_interested(addr, Instant::now(), |i| p.has(i));
+            self.super_step(step);
         }
     }
 
