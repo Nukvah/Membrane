@@ -38,6 +38,7 @@ fn seed(e: &Engine, base: &Path) {
     let (tx, rx) = mpsc::channel();
     let _task = e.create_torrent(
         CreateRequest {
+            version: membrane_core::TorrentVersion::Hybrid,
             path: folder,
             trackers: vec![],
             web_seeds: Vec::new(),

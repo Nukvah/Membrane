@@ -557,6 +557,15 @@ impl TorrentInfo {
         })
     }
 
+    /// The bytes of the torrent's files, padding left out.
+    pub fn files_length(&self) -> u64 {
+        self.files
+            .iter()
+            .filter(|f| !f.attrs.padding)
+            .map(|f| f.len)
+            .sum()
+    }
+
     pub fn iter_file_lengths(&self) -> impl Iterator<Item = u64> + '_ {
         self.files.iter().map(|f| f.len)
     }

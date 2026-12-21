@@ -14,7 +14,7 @@ mod torrent;
 #[cfg(test)]
 mod v2_tests;
 
-pub use create::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
+pub use create::{CreateTorrentOptions, CreateTorrentResult, TorrentVersion, create_torrent};
 pub use files::{FileInfo, FileInfos};
 pub use id::{Id20, Id32};
 pub use lengths::{CHUNK_SIZE, ChunkInfo, Lengths, PieceInfo, ValidPieceIndex};

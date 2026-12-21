@@ -69,6 +69,7 @@ fn make_library(out: &Path, count: usize, big_files: usize) -> anyhow::Result<Ve
                 progress: None,
                 web_seeds: Vec::new(),
                 similar: Vec::new(),
+                version: Default::default(),
             },
             &blocking,
         ))?;

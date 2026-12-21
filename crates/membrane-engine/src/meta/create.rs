@@ -1,4 +1,5 @@
-//! Making a .torrent from a file or a folder (Create torrent, and the tests' swarms).
+//! Making a .torrent from a file or a folder (Create torrent, and the tests' swarms): v1,
+//! v2 (BEP 52) or hybrid (both in one).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -9,14 +10,37 @@ use bytes::Bytes;
 
 use crate::bencode::Encoder;
 use crate::meta::sha1::Sha1;
-use crate::meta::{Id20, TorrentFile};
+use crate::meta::sha256::Sha256;
+use crate::meta::{CHUNK_SIZE, Id20, TorrentFile, merkle};
 use crate::tasks::Blocking;
 
 /// Piece length when none is given.
 const DEFAULT_PIECE_LENGTH: u32 = 2 * 1024 * 1024;
 
+/// Which BitTorrent versions a new torrent is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TorrentVersion {
+    /// SHA-1 pieces only (BEP 3).
+    #[default]
+    V1,
+    /// Merkle trees only (BEP 52): clients without v2 can't read it.
+    V2,
+    /// Both: every client can use it, and v2 clients get per-file hashes.
+    Hybrid,
+}
+
+impl TorrentVersion {
+    fn v1(self) -> bool {
+        self != Self::V2
+    }
+    fn v2(self) -> bool {
+        self != Self::V1
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CreateTorrentOptions<'a> {
+    pub version: TorrentVersion,
     /// The torrent's name; the file's or folder's name if not given.
     pub name: Option<&'a str>,
     pub trackers: Vec<String>,
@@ -77,46 +101,203 @@ fn input_files(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Hashes the files as one run of bytes cut into pieces. Returns each file's length and
-/// the piece hashes; the last piece may be short.
+/// A file's v2 hashes: its piece layer (empty when it fits in one piece) and its root
+/// (`None` when it is empty).
+#[derive(Default)]
+struct FileTree {
+    layer: Vec<u8>,
+    root: Option<[u8; 32]>,
+}
+
+/// Builds one file's Merkle tree a block at a time, keeping one piece's leaves at most.
+struct TreeBuilder {
+    per_piece: usize,
+    piece_length: u32,
+    block: Sha256,
+    in_block: usize,
+    leaves: Vec<u8>,
+    layer: Vec<u8>,
+}
+
+impl TreeBuilder {
+    fn new(piece_length: u32) -> Self {
+        let per_piece = (piece_length / CHUNK_SIZE) as usize;
+        Self {
+            per_piece,
+            piece_length,
+            block: Sha256::new(),
+            in_block: 0,
+            leaves: Vec::with_capacity(per_piece * merkle::HASH_LEN),
+            layer: Vec::new(),
+        }
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        while !data.is_empty() {
+            if self.in_block == 0 && self.leaves.len() == self.per_piece * merkle::HASH_LEN {
+                self.layer
+                    .extend_from_slice(&merkle::root_of_layer(&self.leaves, [0; 32]));
+                self.leaves.clear();
+            }
+            let n = data.len().min(CHUNK_SIZE as usize - self.in_block);
+            self.block.update(&data[..n]);
+            self.in_block += n;
+            data = &data[n..];
+            if self.in_block == CHUNK_SIZE as usize {
+                let leaf = std::mem::replace(&mut self.block, Sha256::new()).finish();
+                self.leaves.extend_from_slice(&leaf);
+                self.in_block = 0;
+            }
+        }
+    }
+
+    fn finish(mut self) -> FileTree {
+        if self.in_block > 0 {
+            self.leaves.extend_from_slice(&self.block.finish());
+        }
+        if self.leaves.is_empty() {
+            return FileTree::default();
+        }
+        if self.layer.is_empty() {
+            // One piece: the root is over its own blocks.
+            let root = merkle::root_of_layer(&self.leaves, [0; 32]);
+            return FileTree {
+                layer: Vec::new(),
+                root: Some(root),
+            };
+        }
+        self.leaves.resize(self.per_piece * merkle::HASH_LEN, 0);
+        self.layer
+            .extend_from_slice(&merkle::root_of_layer(&self.leaves, [0; 32]));
+        let root = merkle::root_of_piece_layer(&self.layer, self.piece_length);
+        FileTree {
+            layer: self.layer,
+            root: Some(root),
+        }
+    }
+}
+
+/// What hashing the files gives.
+struct Hashed {
+    lengths: Vec<u64>,
+    /// v1 piece hashes, over the files with padding between them for a hybrid.
+    pieces: Vec<u8>,
+    /// One per file, for v2 and hybrid.
+    trees: Vec<FileTree>,
+}
+
+/// Padding after a file of `len` bytes so the next one starts a piece (hybrid v1 layout).
+fn padding_after(len: u64, piece_length: u32) -> u64 {
+    match len % piece_length as u64 {
+        0 => 0,
+        rem => piece_length as u64 - rem,
+    }
+}
+
+/// Hashes the files in one pass: v1 pieces over the files as one run of bytes (the last
+/// piece may be short), and for v2 each file's tree.
 fn hash_files(
     files: &[PathBuf],
     piece_length: u32,
+    version: TorrentVersion,
     progress: Option<&AtomicU64>,
-) -> anyhow::Result<(Vec<u64>, Vec<u8>)> {
+) -> anyhow::Result<Hashed> {
     let mut buf = vec![0u8; 256 * 1024];
-    let mut hashes = Vec::new();
-    let mut lengths = Vec::with_capacity(files.len());
+    let mut out = Hashed {
+        lengths: Vec::with_capacity(files.len()),
+        pieces: Vec::new(),
+        trees: Vec::new(),
+    };
     let mut piece = Sha1::new();
     let mut in_piece = 0u32;
-    for file in files {
+    let v1_bytes = |data: &[u8], piece: &mut Sha1, in_piece: &mut u32, out: &mut Hashed| {
+        let mut data = data;
+        while !data.is_empty() {
+            let n = data.len().min((piece_length - *in_piece) as usize);
+            piece.update(&data[..n]);
+            *in_piece += n as u32;
+            data = &data[n..];
+            if *in_piece == piece_length {
+                out.pieces
+                    .extend_from_slice(&std::mem::replace(piece, Sha1::new()).finish());
+                *in_piece = 0;
+            }
+        }
+    };
+    for (i, file) in files.iter().enumerate() {
         let mut f = std::fs::File::open(file).with_context(|| format!("error opening {file:?}"))?;
+        let mut tree = version.v2().then(|| TreeBuilder::new(piece_length));
         let mut len = 0u64;
         loop {
-            let want = ((piece_length - in_piece) as usize).min(buf.len());
             let n = f
-                .read(&mut buf[..want])
+                .read(&mut buf)
                 .with_context(|| format!("error reading {file:?}"))?;
             if n == 0 {
                 break;
             }
-            piece.update(&buf[..n]);
+            if version.v1() {
+                v1_bytes(&buf[..n], &mut piece, &mut in_piece, &mut out);
+            }
+            if let Some(t) = &mut tree {
+                t.update(&buf[..n]);
+            }
             len += n as u64;
-            in_piece += n as u32;
             if let Some(p) = progress {
                 p.fetch_add(n as u64, Ordering::Relaxed);
             }
-            if in_piece == piece_length {
-                hashes.extend_from_slice(&std::mem::replace(&mut piece, Sha1::new()).finish());
-                in_piece = 0;
-            }
         }
-        lengths.push(len);
+        out.lengths.push(len);
+        out.trees.extend(tree.map(TreeBuilder::finish));
+        if version == TorrentVersion::Hybrid && i + 1 < files.len() {
+            let zeros = vec![0u8; padding_after(len, piece_length) as usize];
+            v1_bytes(&zeros, &mut piece, &mut in_piece, &mut out);
+        }
     }
     if in_piece > 0 {
-        hashes.extend_from_slice(&piece.finish());
+        out.pieces.extend_from_slice(&piece.finish());
     }
-    Ok((lengths, hashes))
+    Ok(out)
+}
+
+/// The v2 `file tree`: folders as dicts, each file as `{"": {length, pieces root}}`. `paths`
+/// come in sorted order, as `input_files` lists them, so each folder is written once.
+fn write_file_tree(
+    w: &mut Vec<u8>,
+    paths: &[Vec<Vec<u8>>],
+    lengths: &[u64],
+    trees: &[FileTree],
+) -> anyhow::Result<()> {
+    w.dict()?;
+    let mut open: &[Vec<u8>] = &[];
+    for ((parts, len), tree) in paths.iter().zip(lengths).zip(trees) {
+        let (name, folders) = parts.split_last().context("a file with no name")?;
+        let common = open.iter().zip(folders).take_while(|(a, b)| a == b).count();
+        for _ in common..open.len() {
+            w.end()?;
+        }
+        for f in &folders[common..] {
+            w.bytes(f)?;
+            w.dict()?;
+        }
+        open = folders;
+        w.bytes(name)?;
+        w.dict()?;
+        w.bytes(b"")?;
+        w.dict()?;
+        w.key("length")?;
+        w.int(*len as i64)?;
+        if let Some(root) = &tree.root {
+            w.key("pieces root")?;
+            w.bytes(root)?;
+        }
+        w.end()?;
+        w.end()?;
+    }
+    for _ in 0..open.len() {
+        w.end()?;
+    }
+    w.end()?;
+    Ok(())
 }
 
 /// Makes a torrent of `path` (a file or a folder).
@@ -144,44 +325,88 @@ pub async fn create_torrent<'a>(
     };
     let files = input_files(path);
     let piece_length = options.piece_length.unwrap_or(DEFAULT_PIECE_LENGTH);
-    let (lengths, hashes) = {
+    let version = options.version;
+    if version.v2() && (piece_length < CHUNK_SIZE || !piece_length.is_power_of_two()) {
+        anyhow::bail!("a v2 torrent's piece length must be a power of two of at least 16 KiB");
+    }
+    let hashed = {
         let _slot = blocking.slots().acquire_owned().await?;
-        blocking.now(|| hash_files(&files, piece_length, options.progress))?
+        blocking.now(|| hash_files(&files, piece_length, version, options.progress))?
+    };
+    let lengths = &hashed.lengths;
+    // Each file's path inside the torrent; a single file is named by the torrent's name.
+    let paths: Vec<Vec<Vec<u8>>> = if folder {
+        files
+            .iter()
+            .map(|file| {
+                file.strip_prefix(path)
+                    .context("a file outside the folder")?
+                    .components()
+                    .map(|c| name_bytes(c.as_os_str()))
+                    .collect()
+            })
+            .collect::<anyhow::Result<_>>()?
+    } else {
+        vec![vec![name.clone()]]
     };
 
     // The info dictionary, keys in sorted order as bencode asks.
     let mut info = Vec::new();
     info.dict()?;
-    if folder {
-        info.key("files")?;
-        info.list()?;
-        for (file, len) in files.iter().zip(&lengths) {
-            info.dict()?;
-            info.key("length")?;
-            info.int(*len as i64)?;
-            info.key("path")?;
+    if version.v2() {
+        info.key("file tree")?;
+        write_file_tree(&mut info, &paths, lengths, &hashed.trees)?;
+    }
+    if version.v1() {
+        if folder {
+            info.key("files")?;
             info.list()?;
-            for part in file
-                .strip_prefix(path)
-                .context("a file outside the folder")?
-                .components()
-            {
-                info.bytes(&name_bytes(part.as_os_str())?)?;
+            let last = files.len().saturating_sub(1);
+            for (i, (parts, len)) in paths.iter().zip(lengths).enumerate() {
+                info.dict()?;
+                info.key("length")?;
+                info.int(*len as i64)?;
+                info.key("path")?;
+                info.list()?;
+                for part in parts {
+                    info.bytes(part)?;
+                }
+                info.end()?;
+                info.end()?;
+                let pad = padding_after(*len, piece_length);
+                if version == TorrentVersion::Hybrid && i < last && pad > 0 {
+                    // BEP 47 padding, named as libtorrent names it.
+                    info.dict()?;
+                    info.key("attr")?;
+                    info.bytes(b"p")?;
+                    info.key("length")?;
+                    info.int(pad as i64)?;
+                    info.key("path")?;
+                    info.list()?;
+                    info.bytes(b".pad")?;
+                    info.bytes(pad.to_string().as_bytes())?;
+                    info.end()?;
+                    info.end()?;
+                }
             }
             info.end()?;
-            info.end()?;
+        } else {
+            info.key("length")?;
+            info.int(lengths.first().copied().unwrap_or(0) as i64)?;
         }
-        info.end()?;
-    } else {
-        info.key("length")?;
-        info.int(lengths.first().copied().unwrap_or(0) as i64)?;
+    }
+    if version.v2() {
+        info.key("meta version")?;
+        info.int(2)?;
     }
     info.key("name")?;
     info.bytes(&name)?;
     info.key("piece length")?;
     info.int(piece_length.into())?;
-    info.key("pieces")?;
-    info.bytes(&hashes)?;
+    if version.v1() {
+        info.key("pieces")?;
+        info.bytes(&hashed.pieces)?;
+    }
     if options.private {
         info.key("private")?;
         info.int(1)?;
@@ -225,6 +450,23 @@ pub async fn create_torrent<'a>(
     t.bytes(b"utf-8")?;
     t.key("info")?;
     t.raw(&info)?;
+    if version.v2() {
+        let mut layers: Vec<(&[u8; 32], &[u8])> = hashed
+            .trees
+            .iter()
+            .filter(|t| !t.layer.is_empty())
+            .filter_map(|t| Some((t.root.as_ref()?, &t.layer[..])))
+            .collect();
+        layers.sort_by_key(|(r, _)| *r);
+        layers.dedup_by_key(|(r, _)| *r);
+        t.key("piece layers")?;
+        t.dict()?;
+        for (root, layer) in layers {
+            t.bytes(root)?;
+            t.bytes(layer)?;
+        }
+        t.end()?;
+    }
     if !options.web_seeds.is_empty() {
         t.key("url-list")?;
         t.list()?;
@@ -249,7 +491,7 @@ pub async fn create_torrent<'a>(
 mod tests {
     use std::path::Path;
 
-    use super::{CreateTorrentOptions, create_torrent};
+    use super::{CreateTorrentOptions, TorrentVersion, create_torrent};
     use crate::tasks::Blocking;
 
     const PIECE: u32 = 32 * 1024;
@@ -332,5 +574,123 @@ mod tests {
         let hashes = pieces(&folder).await;
         let want: Vec<u8> = a.chunks(PIECE as usize).flat_map(sha1).collect();
         assert_eq!(hashes, want);
+    }
+
+    async fn make(path: &Path, version: TorrentVersion) -> crate::meta::TorrentFile {
+        let t = create_torrent(
+            path,
+            CreateTorrentOptions {
+                piece_length: Some(PIECE),
+                version,
+                ..Default::default()
+            },
+            &Blocking::new(1),
+        )
+        .await
+        .unwrap();
+        // Reading it back checks the piece layers and, for a hybrid, that both halves agree.
+        crate::meta::torrent_from_bytes(&t.as_bytes().unwrap()).unwrap()
+    }
+
+    /// A folder with files of several sizes, one empty, one in a subfolder.
+    fn atlas(dir: &Path) -> std::path::PathBuf {
+        let folder = dir.join("Atlas");
+        std::fs::create_dir_all(folder.join("maps")).unwrap();
+        std::fs::write(folder.join("a.bin"), data(2 * PIECE + 100, 1)).unwrap();
+        std::fs::write(folder.join("maps").join("b.bin"), data(700, 2)).unwrap();
+        std::fs::write(folder.join("maps").join("c.bin"), b"").unwrap();
+        std::fs::write(folder.join("z.bin"), data(PIECE, 3)).unwrap();
+        folder
+    }
+
+    /// Hashes every piece from the files on disk, padding marked, as the checks do.
+    fn check(info: &crate::meta::TorrentInfo, folder: &Path) -> Vec<Option<bool>> {
+        let mut bytes: Vec<(u8, bool)> = Vec::new();
+        for f in info.iter_file_details() {
+            if f.attrs().padding {
+                bytes.extend(std::iter::repeat_n((0, true), f.len as usize));
+            } else {
+                let d = std::fs::read(folder.join(f.filename.to_pathbuf())).unwrap();
+                bytes.extend(d.into_iter().map(|b| (b, false)));
+            }
+        }
+        (0..info.lengths().total_pieces())
+            .map(|p| {
+                let mut h = info.piece_hasher();
+                let start = p as usize * PIECE as usize;
+                let end = (start + PIECE as usize).min(bytes.len());
+                for (b, pad) in &bytes[start..end] {
+                    h.update(&[*b], *pad);
+                }
+                info.piece_matches(p, h)
+            })
+            .collect()
+    }
+
+    fn roots(t: &crate::meta::TorrentFile) -> Vec<(String, Option<[u8; 32]>)> {
+        t.info
+            .iter_file_details()
+            .filter(|f| !f.attrs().padding)
+            .map(|f| (f.filename.to_string(), f.pieces_root().copied()))
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn v2_and_hybrid_torrents_check_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = atlas(dir.path());
+
+        let v2 = make(&folder, TorrentVersion::V2).await;
+        assert!(v2.info.is_v2() && !v2.info.is_v1());
+        // a.bin is the only file bigger than a piece.
+        assert_eq!(v2.piece_layers.len(), 1);
+        let mut info = v2.info.clone();
+        info.attach_piece_layers(v2.piece_layers.clone());
+        assert!(info.has_all_piece_layers());
+        let got = check(&info, &folder);
+        assert!(got.iter().all(|c| *c == Some(true)), "{got:?}");
+
+        let hybrid = make(&folder, TorrentVersion::Hybrid).await;
+        assert!(hybrid.info.is_v2() && hybrid.info.is_v1());
+        assert_eq!(roots(&hybrid), roots(&v2));
+        assert_eq!(
+            hybrid.info.lengths().total_pieces(),
+            v2.info.lengths().total_pieces()
+        );
+        let got = check(&hybrid.info, &folder);
+        assert!(got.iter().all(|c| *c == Some(true)), "{got:?}");
+        // Each file starts a piece in the v1 layout too.
+        let starts: Vec<u64> = hybrid
+            .info
+            .iter_file_details_ext()
+            .filter(|f| !f.details.attrs().padding && f.details.len > 0)
+            .map(|f| f.offset)
+            .collect();
+        assert_eq!(starts, [0, 3 * PIECE as u64, 4 * PIECE as u64]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_single_file_v2_torrent_is_named_by_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Starfall.iso");
+        std::fs::write(&file, data(3 * PIECE + 5, 4)).unwrap();
+        for version in [TorrentVersion::V2, TorrentVersion::Hybrid] {
+            let t = make(&file, version).await;
+            assert!(!t.info.is_multi_file());
+            let names: Vec<_> = roots(&t).into_iter().map(|(n, _)| n).collect();
+            assert_eq!(names, ["Starfall.iso"]);
+        }
+        // v2 needs a piece length that is a power of two.
+        let bad = create_torrent(
+            &file,
+            CreateTorrentOptions {
+                piece_length: Some(40000),
+                version: TorrentVersion::Hybrid,
+                ..Default::default()
+            },
+            &Blocking::new(1),
+        )
+        .await;
+        assert!(bad.is_err());
     }
 }

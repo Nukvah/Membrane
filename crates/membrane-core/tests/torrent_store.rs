@@ -47,6 +47,7 @@ fn seed_album(e: &Engine, base: &Path) -> PathBuf {
     let (tx, rx) = mpsc::channel();
     let _task = e.create_torrent(
         CreateRequest {
+            version: membrane_core::TorrentVersion::V1,
             path: album.clone(),
             trackers: vec![],
             web_seeds: Vec::new(),

@@ -39,6 +39,7 @@ fn pieces_arrive_in_order() {
     let torrent = base.join("Starfall.torrent");
     let _task = seeder.create_torrent(
         CreateRequest {
+            version: membrane_core::TorrentVersion::Hybrid,
             path: file.clone(),
             trackers: vec![],
             web_seeds: Vec::new(),

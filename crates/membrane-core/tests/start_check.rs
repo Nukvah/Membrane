@@ -50,7 +50,8 @@ fn saved_progress_changed_files_and_missing_files() {
     let _ = std::fs::remove_dir_all(&base);
     let folder = base.join("Mirelle sample set");
     std::fs::create_dir_all(&folder).unwrap();
-    // Sizes that don't line up with pieces, so pieces span both files.
+    // Sizes that don't line up with pieces. Create torrent makes a hybrid, so the second
+    // file still starts a piece of its own (padding fills the first file's last piece).
     let first = folder.join("a.bin");
     let second = folder.join("b.bin");
     std::fs::write(&first, noise(700_001, 1)).unwrap();
@@ -62,6 +63,7 @@ fn saved_progress_changed_files_and_missing_files() {
     let (tx, rx) = mpsc::channel();
     let _task = engine.create_torrent(
         CreateRequest {
+            version: membrane_core::TorrentVersion::Hybrid,
             path: folder.clone(),
             trackers: vec![],
             web_seeds: Vec::new(),
@@ -102,7 +104,7 @@ fn saved_progress_changed_files_and_missing_files() {
     let row = wait_for(&engine, "the full check after a changed file", 60, |r| {
         r.status != Status::Checking && r.status != Status::Queued && r.total_bytes > 0
     });
-    let piece_start = 700_001 / u64::from(PIECE) * u64::from(PIECE);
+    let piece_start = 700_001u64.div_ceil(u64::from(PIECE)) * u64::from(PIECE);
     assert_eq!(
         row.done_bytes,
         total - u64::from(PIECE),
@@ -121,17 +123,13 @@ fn saved_progress_changed_files_and_missing_files() {
     assert_eq!(std::fs::metadata(&first).map_or(0, |m| m.len()), 0);
 
     // Resumed anyway: the user wants it fetched again, so the full check runs and finds
-    // only the pieces wholly in the second file (no peers here to fetch the rest).
+    // the second file but its changed first piece: no piece of it holds bytes of the first
+    // file (no peers here to fetch the rest).
     engine.resume(&[row.id]);
     let row = wait_for(&engine, "the full check after resuming", 60, |r| {
         !matches!(r.status, Status::Checking | Status::Queued | Status::Error)
     });
-    let whole_in_second = (total / u64::from(PIECE)) - 700_001u64.div_ceil(u64::from(PIECE));
-    assert_eq!(
-        row.done_bytes,
-        whole_in_second * u64::from(PIECE) + total % u64::from(PIECE),
-        "{row:?}"
-    );
+    assert_eq!(row.done_bytes, 300_123 - u64::from(PIECE), "{row:?}");
     drop(engine);
 
     let _ = std::fs::remove_dir_all(&base);

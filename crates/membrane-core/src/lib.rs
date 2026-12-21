@@ -115,6 +115,7 @@ impl EngineOptions {
     }
 }
 
+pub use membrane_engine::meta::TorrentVersion;
 pub use membrane_engine::session::ReuseFile;
 pub use membrane_engine::wire::Encryption;
 
@@ -276,7 +277,7 @@ pub fn torrent_summary(bytes: &[u8]) -> anyhow::Result<TorrentSummary> {
             .unwrap_or_else(|| "torrent-content".into()),
         piece_length: lengths.default_piece_length(),
         piece_count: lengths.total_pieces(),
-        total_bytes: lengths.total_length(),
+        total_bytes: info.files_length(),
         files,
     })
 }
@@ -1181,6 +1182,7 @@ impl Engine {
             let result = async {
                 let blocking = membrane_engine::tasks::Blocking::new(1);
                 let opts = membrane_engine::meta::CreateTorrentOptions {
+                    version: req.version,
                     name: req.name.as_deref(),
                     trackers: req.trackers.clone(),
                     piece_length: req.piece_length,
@@ -1467,6 +1469,9 @@ pub struct CreateRequest {
     pub save_to: PathBuf,
     /// Add it to the list and seed it.
     pub seed: bool,
+    /// v1, v2 or hybrid. The app makes hybrids: every client can use them, and v2 clients
+    /// also get per-file hashes.
+    pub version: TorrentVersion,
 }
 
 /// Move `files` (paths inside the torrent) from one folder to another, then remove the
