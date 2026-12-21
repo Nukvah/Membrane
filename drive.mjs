@@ -21,7 +21,8 @@ const run = (ws, js) => new Promise((r) => { const id = ++n; const t = setTimeou
 const pill = (label) => `(() => { const b = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)} || b.ariaLabel === ${JSON.stringify(label)}); b?.click(); return ${JSON.stringify(label)} + (b ? " ok" : " MISSING"); })()`;
 await sleep(6);
 let ws = await page();
-console.log(await run(ws, pill("Skip"))); await sleep(2);
+for (let i = 0; i < 30; i++) { const r = await run(ws, pill("Skip")); if (r.endsWith("ok")) { console.log(r); break; } await sleep(1); }
+await sleep(3);
 console.log(await run(ws, `window.__TAURI_INTERNALS__.invoke("view_all").then(async v => { const t = v["torrents"].find(t => t.name === "Moonforge Archive"); const r = await window.__TAURI_INTERNALS__.invoke("view_call", { name: "row-pressed", args: [t.id, false, false] }).catch((e) => "failed: " + e); return "torrents " + v["torrents"].length + " picked " + JSON.stringify(t).slice(0, 200) + " " + r; })`));
 await sleep(2);
 if (String(await run(ws, `[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Files")`)) !== "true")
