@@ -31,6 +31,21 @@ pub enum WriterRequest {
     Disconnect(anyhow::Result<()>),
 }
 
+impl WriterRequest {
+    /// How much of what we owe the peer this pays off (see `WireHandler::on_answered`): 1 for
+    /// an answer to something it asked, more for hashes by their size, as those are held in
+    /// memory until sent. 0 for what we send of our own accord.
+    pub fn answer_cost(&self) -> usize {
+        match self {
+            Self::ReadChunkRequest(_)
+            | Self::Message(Message::Reject(_) | Message::HashReject(_))
+            | Self::UtMetadata(MetadataOut::Data { .. } | MetadataOut::Reject(_)) => 1,
+            Self::Hashes(_, h) => 1 + h.len() / 128,
+            _ => 0,
+        }
+    }
+}
+
 /// How a connection is encrypted (MSE/PE).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WireCrypto {
@@ -71,6 +86,8 @@ pub trait WireHandler: Send + Sync {
     fn on_uploaded_bytes(&self, bytes: u32);
     /// A block of piece data went out (after [`Self::on_uploaded_bytes`]).
     fn on_block_sent(&self, _chunk: &ChunkInfo) {}
+    /// Answers to what the peer asked went out ([`WriterRequest::answer_cost`]).
+    fn on_answered(&self, _cost: usize) {}
     /// Reads a block we send, from disk (off the async threads).
     fn read_chunk<'a>(
         &'a self,

@@ -8,7 +8,7 @@ use std::{
     num::NonZeroU32,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -32,6 +32,7 @@ use crate::wire::{BoxFuture, WireHandler, WirePeerInfo, WriterRequest};
 use super::{
     LiveTorrent,
     download::DlEvent,
+    limits::{Owed, Rate},
     peers::{PeerCountersAtomic, PeerState, PeerTx},
 };
 
@@ -50,8 +51,20 @@ pub(super) struct PeerHandler {
     pub(super) client_name: String,
     /// We dialed it to punch a hole (BEP 55), at a relay's word.
     pub(super) punch: bool,
-    /// Hash requests answered in the current second, and when it began.
-    hash_answers: parking_lot::Mutex<(std::time::Instant, u32)>,
+    /// Hash requests answered.
+    hash_answers: Rate,
+    /// Peer exchange and hole punching messages listened to.
+    pex_heard: Rate,
+    punches_heard: Rate,
+    /// It is being sent our peers.
+    pex_started: AtomicBool,
+    /// What it asked and hasn't been sent an answer to.
+    owed: Arc<Owed>,
+    /// Extension handshakes, and messages with all its pieces, it sent.
+    handshakes: AtomicU32,
+    bitfields: AtomicU32,
+    /// Events passed to the download loop since it last caught up with us.
+    events: AtomicU32,
     /// It is asked for the piece layers a hybrid lacks (`super::layers`): it speaks v2 and
     /// hasn't refused one.
     asks_layers: AtomicBool,
@@ -62,6 +75,21 @@ pub(super) struct PeerHandler {
 /// Hash requests answered per peer and second, at most: about 1 MiB of hashes, a whole
 /// layer of a big torrent in a few seconds. Past it they're refused.
 const HASH_ANSWERS_PER_SEC: u32 = 64;
+
+/// Peer exchange messages listened to in a minute: BEP 11 allows one, some clients send a
+/// few early on. The rest are ignored, or one peer could fill our table with made-up peers.
+const PEX_PER_MIN: u32 = 10;
+/// Hole punching messages listened to in a minute: each has us or another peer send packets.
+const PUNCHES_PER_MIN: u32 = 60;
+/// Extension handshakes one connection may bring. More than one is allowed (BEP 10: a
+/// client's settings changed), an endless row of them is not.
+const MAX_HANDSHAKES: u32 = 64;
+/// Bitfields, "have all" and "have none" one connection may bring: one, by BEP 3 and 6. Each
+/// costs us work and memory for every piece of the torrent, for 5 bytes of theirs.
+const MAX_BITFIELDS: u32 = 4;
+/// After this many events the connection waits for the download loop to catch up, or a peer
+/// that sends small messages faster than the loop takes them would fill memory.
+const EVENTS_AHEAD: u32 = 256;
 
 impl PeerHandler {
     pub(super) fn new(
@@ -81,7 +109,14 @@ impl PeerHandler {
             cancel: state.cancellation_token.child_token(),
             client_name: state.shared.client_name_and_version().to_owned(),
             punch: false,
-            hash_answers: parking_lot::Mutex::new((std::time::Instant::now(), 0)),
+            hash_answers: Rate::new(HASH_ANSWERS_PER_SEC, Duration::from_secs(1)),
+            pex_heard: Rate::new(PEX_PER_MIN, Duration::from_secs(60)),
+            punches_heard: Rate::new(PUNCHES_PER_MIN, Duration::from_secs(60)),
+            pex_started: AtomicBool::new(false),
+            owed: Default::default(),
+            handshakes: AtomicU32::new(0),
+            bitfields: AtomicU32::new(0),
+            events: AtomicU32::new(0),
             asks_layers: AtomicBool::new(false),
             layers_asked: parking_lot::Mutex::new(Vec::new()),
         }
@@ -144,14 +179,7 @@ impl PeerHandler {
 
     /// Answers a hash request (BEP 52) from our piece layers, or refuses it.
     fn on_hash_request(&self, q: crate::meta::HashRequest) -> anyhow::Result<()> {
-        let within_limit = {
-            let mut a = self.hash_answers.lock();
-            if a.0.elapsed() >= Duration::from_secs(1) {
-                *a = (std::time::Instant::now(), 0);
-            }
-            a.1 += 1;
-            a.1 <= HASH_ANSWERS_PER_SEC
-        };
+        let within_limit = self.hash_answers.take() && self.owed.has_room();
         let answer = within_limit
             .then(|| self.state.metadata.info.answer_hashes(&q))
             .flatten();
@@ -162,6 +190,7 @@ impl PeerHandler {
                 WriterRequest::Message(Message::HashReject(q))
             }
         };
+        self.owed.add(msg.answer_cost())?;
         self.tx.send(msg).context("the connection is gone")?;
         Ok(())
     }
@@ -172,11 +201,23 @@ impl PeerHandler {
 
     /// Passes an event to the download loop.
     fn dl(&self, ev: DlEvent) {
+        self.events.fetch_add(1, Ordering::Relaxed);
         let _ = self.state.dl_tx.send(ev);
     }
 
+    /// Waits until the download loop has taken what we passed it, once that is a lot.
+    async fn let_loop_catch_up(&self) {
+        if self.events.load(Ordering::Relaxed) < EVENTS_AHEAD {
+            return;
+        }
+        self.events.store(0, Ordering::Relaxed);
+        let (reply, caught_up) = tokio::sync::oneshot::channel();
+        let _ = self.state.dl_tx.send(DlEvent::Sync { reply });
+        let _ = caught_up.await;
+    }
+
     fn warn_private(&self, what: &str) {
-        warn!(
+        debug!(
             id = self.state.shared.id,
             info_hash = ?self.state.shared.info_hash,
             "{} sent {what} for a private torrent, ignoring it", self.addr
@@ -260,6 +301,7 @@ impl PeerHandler {
             PeerState::NotNeeded => {
                 entry.value_mut().set_state(PeerState::NotNeeded, peers);
                 drop(entry);
+                self.forget_if_full();
                 self.dl(DlEvent::PeerGone {
                     addr,
                     why: why_left(error.as_ref()),
@@ -280,11 +322,15 @@ impl PeerHandler {
         // We let it go: kept, in case it is needed again.
         if error.is_none() {
             entry.value_mut().set_state(PeerState::NotNeeded, peers);
+            drop(entry);
+            self.forget_if_full();
             return Ok(());
         }
         self.counters.errors.fetch_add(1, Ordering::Relaxed);
         if self.state.is_finished() {
             entry.value_mut().set_state(PeerState::NotNeeded, peers);
+            drop(entry);
+            self.forget_if_full();
             return Ok(());
         }
         entry.value_mut().set_state(PeerState::Dead, peers);
@@ -310,6 +356,14 @@ impl PeerHandler {
         Ok(())
     }
 
+    /// A peer that connected to us and left is kept while the table has room: a seeding
+    /// torrent would otherwise keep every one that ever came.
+    fn forget_if_full(&self) {
+        if self.incoming {
+            self.state.peers.drop_if_full(self.addr);
+        }
+    }
+
     /// It asks us for a block.
     fn on_request(&self, request: Request) -> anyhow::Result<()> {
         // A peer we choke may have sent this before our choke reached it (BEP 3): dropped,
@@ -321,6 +375,7 @@ impl PeerHandler {
                 .with_live(self.addr, |l| l.fast)
                 .unwrap_or(false)
             {
+                self.owed.add(1)?;
                 let _ = self
                     .tx
                     .send(WriterRequest::Message(Message::Reject(request)));
@@ -333,6 +388,7 @@ impl PeerHandler {
         if !self.state.published.has(chunk.piece_index.get()) {
             anyhow::bail!("peer asked for a block of a piece we don't have: {chunk:?}");
         }
+        self.owed.add(1)?;
         self.state
             .upload_tx
             .send(super::upload::UploadRequest {
@@ -340,6 +396,7 @@ impl PeerHandler {
                 counters: self.counters.clone(),
                 tx: self.tx.clone(),
                 chunk,
+                owed: self.owed.clone(),
             })
             .context("the upload queue is gone")?;
         Ok(())
@@ -354,15 +411,15 @@ impl PeerHandler {
         hide
     }
 
-    fn on_have(&self, piece: u32) {
+    fn on_have(&self, piece: u32) -> anyhow::Result<()> {
         let total = self.total_pieces();
+        self.check_piece_index(piece)?;
         self.state.peers.with_live_mut(self.addr, "have", |live| {
             // A peer with nothing may skip its bitfield.
             if live.bitfield.is_empty() {
                 live.bitfield = super::make_piece_bitfield(&self.state.lengths);
             }
             let Some(mut bit) = live.bitfield.get_mut(piece as usize) else {
-                warn!(id = self.state.shared.id, addr = ?self.addr, piece, "have for a piece out of range");
                 return;
             };
             // Counted once for rarest first.
@@ -377,11 +434,29 @@ impl PeerHandler {
             addr: self.addr,
             piece,
         });
+        Ok(())
+    }
+
+    fn check_piece_index(&self, piece: u32) -> anyhow::Result<()> {
+        self.state
+            .lengths
+            .validate_piece_index(piece)
+            .with_context(|| format!("peer named piece {piece}, which the torrent doesn't have"))?;
+        Ok(())
+    }
+
+    /// It said which pieces it has, all at once.
+    fn count_bitfield(&self) -> anyhow::Result<()> {
+        if self.bitfields.fetch_add(1, Ordering::Relaxed) >= MAX_BITFIELDS {
+            anyhow::bail!("peer says which pieces it has over and over");
+        }
+        Ok(())
     }
 
     /// It no longer has a piece (BEP 54): gone from its bitfield and the rarity counts.
-    fn on_dont_have(&self, piece: u32) {
+    fn on_dont_have(&self, piece: u32) -> anyhow::Result<()> {
         let total = self.total_pieces();
+        self.check_piece_index(piece)?;
         let had = self
             .state
             .peers
@@ -405,6 +480,7 @@ impl PeerHandler {
                 piece,
             });
         }
+        Ok(())
     }
 
     fn set_bitfield(&self, bitfield: BF) {
@@ -516,6 +592,7 @@ impl PeerHandler {
                 data: info.slice(start as usize..end as usize),
             }
         };
+        self.owed.add(1)?;
         self.tx
             .send(WriterRequest::UtMetadata(msg))
             .context("the connection is gone")?;
@@ -561,6 +638,12 @@ impl PeerHandler {
     }
 
     async fn on_message(&self, message: Message<'_>) -> anyhow::Result<()> {
+        self.handle(message).await?;
+        self.let_loop_catch_up().await;
+        Ok(())
+    }
+
+    async fn handle(&self, message: Message<'_>) -> anyhow::Result<()> {
         // The first message is the bitfield ("have all", "have none"). A peer with
         // nothing may send none (BEP 3): it has nothing yet.
         let first = !self.first_message.swap(true, Ordering::Relaxed);
@@ -580,7 +663,7 @@ impl PeerHandler {
             Message::Request(r) => self.on_request(r)?,
             Message::Piece(p) => self.on_piece(p).await?,
             Message::Have(piece) => {
-                self.on_have(piece);
+                self.on_have(piece)?;
                 // Now and then, so a range left with a slow peer goes to another.
                 self.ask_layers()?;
             }
@@ -589,10 +672,12 @@ impl PeerHandler {
                 if bits.len() != want {
                     anyhow::bail!("bitfield of {} bytes, expected {want}", bits.len());
                 }
+                self.count_bitfield()?;
                 self.set_bitfield(BF::from_boxed_slice(bits.into()));
             }
             // The fast extension (BEP 6).
             Message::HaveAll | Message::HaveNone => {
+                self.count_bitfield()?;
                 let mut bits = super::make_piece_bitfield(&self.state.lengths);
                 if matches!(message, Message::HaveAll) {
                     bits[..self.total_pieces()].fill(true);
@@ -630,11 +715,11 @@ impl PeerHandler {
             Message::Extended(ExtendedMessage::UtPex(pex)) => {
                 if self.state.metadata.info.private() {
                     self.warn_private("peer exchange");
-                } else if self.pex_allowed() {
+                } else if self.pex_allowed() && self.pex_heard.take() {
                     self.on_pex(&pex);
                 }
             }
-            Message::Extended(ExtendedMessage::DontHave(piece)) => self.on_dont_have(piece),
+            Message::Extended(ExtendedMessage::DontHave(piece)) => self.on_dont_have(piece)?,
             Message::HashRequest(q) => self.on_hash_request(q)?,
             Message::Hashes(h) => self.on_hashes(&h.req, &h.to_vec())?,
             Message::HashReject(q) => self.on_hash_reject(&q),
@@ -646,10 +731,13 @@ impl PeerHandler {
                     .peers
                     .with_live(addr, |l| l.holepunch)
                     .unwrap_or(false);
-                if speaks {
+                if speaks && self.punches_heard.take() {
                     self.state.on_holepunch(addr, h);
                 } else {
-                    trace!(?addr, "ignoring {h:?}: hole punching is off with it");
+                    trace!(
+                        ?addr,
+                        "ignoring {h:?}: hole punching is off with it, or it asks too often"
+                    );
                 }
             }
             other => trace!(?addr, "ignoring {other:?}"),
@@ -740,6 +828,9 @@ impl WireHandler for PeerHandler {
     }
 
     fn on_extended_handshake(&self, hs: &ExtendedHandshake<'_>) -> anyhow::Result<()> {
+        if self.handshakes.fetch_add(1, Ordering::Relaxed) >= MAX_HANDSHAKES {
+            anyhow::bail!("peer sends extension handshakes over and over");
+        }
         if let Some(max) = hs.reqq.and_then(|n| usize::try_from(n).ok())
             && max > 0
         {
@@ -759,6 +850,8 @@ impl WireHandler for PeerHandler {
         if hs.m.ut_pex.is_some()
             && self.pex_allowed()
             && let Some(session) = self.state.shared.session.upgrade()
+            // Once, however many handshakes it sends.
+            && !self.pex_started.swap(true, Ordering::Relaxed)
         {
             spawn_until(
                 debug_span!(parent: self.state.shared.span.clone(), "pex_to_peer", peer = ?self.addr),
@@ -810,6 +903,10 @@ impl WireHandler for PeerHandler {
                 l.bitfield.get(id.get_usize()).is_some_and(|b| *b)
             })
             .unwrap_or(false)
+    }
+
+    fn on_answered(&self, cost: usize) {
+        self.owed.paid(cost);
     }
 
     fn on_block_sent(&self, chunk: &ChunkInfo) {

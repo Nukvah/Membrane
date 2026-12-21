@@ -4,7 +4,7 @@
 //! is dropped at once. Peers that connect to us for the info hash meanwhile are asked too,
 //! and kept for the torrent (see `held`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +32,9 @@ use crate::wire::{
 
 /// Peers asked at the same time.
 const AT_ONCE: usize = 128;
+/// Peers being asked or waiting for their turn: no more are taken from the DHT and the
+/// trackers until some are done.
+const MAX_WAITING: usize = 4 * AT_ONCE;
 
 /// How long one peer gets, from connecting to the last piece.
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -143,7 +146,7 @@ async fn search(fetch: MetadataFetch) -> MetadataFetched {
                 }
                 Err(e) => debug!("{e:#}"),
             },
-            next = peers.next(), if more_peers => match next {
+            next = peers.next(), if more_peers && asking.len() < MAX_WAITING => match next {
                 Some(addr) => {
                     if seen.insert(addr) {
                         dialed.push(addr);
@@ -237,8 +240,11 @@ impl Search {
 /// The pieces of the info dictionary received so far.
 pub(crate) struct Received {
     size: u32,
-    /// Grows as pieces arrive: a peer may claim a size it never sends.
+    /// The pieces from the first on. Grows as they arrive: a peer may claim a size it never
+    /// sends.
     data: Vec<u8>,
+    /// Pieces that came before one that goes in front of them.
+    early: HashMap<u32, Vec<u8>>,
     got: Vec<bool>,
     missing: usize,
 }
@@ -252,6 +258,7 @@ impl Received {
         Ok(Self {
             size,
             data: Vec::new(),
+            early: HashMap::new(),
             got: vec![false; pieces],
             missing: pieces,
         })
@@ -283,11 +290,20 @@ impl Received {
                 end - start
             );
         }
-        if self.data.len() < end {
-            self.data.resize(end, 0);
-        }
-        d.copy_to_slice(&mut self.data[start..end]);
         *got = true;
+        if self.data.len() == start {
+            self.data.resize(end, 0);
+            d.copy_to_slice(&mut self.data[start..end]);
+            let mut next = piece + 1;
+            while let Some(p) = self.early.remove(&next) {
+                self.data.extend_from_slice(&p);
+                next += 1;
+            }
+        } else {
+            let mut p = vec![0; end - start];
+            d.copy_to_slice(&mut p);
+            self.early.insert(piece, p);
+        }
         self.missing -= 1;
         if self.missing > 0 {
             return Ok(None);
@@ -352,9 +368,15 @@ impl WireHandler for Asker {
         let size = hs
             .metadata_size
             .context("peer didn't say the metadata size")?;
+        let mut asked = self.received.lock();
+        if asked.is_some() {
+            // It says hello again (its settings changed): it was asked already.
+            return Ok(());
+        }
         let received = Received::new(size)?;
         let pieces = received.piece_count();
-        *self.received.lock() = Some(received);
+        *asked = Some(received);
+        drop(asked);
         for piece in 0..pieces {
             self.writer
                 .send(WriterRequest::UtMetadata(MetadataOut::Request(piece)))?;
@@ -418,6 +440,42 @@ mod tests {
         assert!(add(&mut r, 0, 0..16384).is_none());
         let done = add(&mut r, 1, 16384..32768);
         assert_eq!(done.unwrap().as_ref(), &data[..]);
+    }
+
+    #[test]
+    fn a_late_piece_alone_takes_no_room_for_the_ones_before_it() {
+        let block = vec![3u8; CHUNK_SIZE as usize];
+        let mut r = Received::new(MAX_SIZE).unwrap();
+        let last = r.piece_count() - 1;
+        let hash = info_hash_of(b"Moonforge");
+        assert!(
+            r.add(&piece(last, MAX_SIZE, &block), &hash)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(r.data.capacity(), 0);
+    }
+
+    #[test]
+    fn a_peer_that_says_hello_again_is_not_asked_again() {
+        let (writer, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let asker = Asker {
+            check: info_hash_of(b"Starfall"),
+            client_name: String::new(),
+            writer,
+            received: Mutex::new(None),
+            done: Mutex::new(None),
+        };
+        let mut hs = ExtendedHandshake {
+            metadata_size: Some(3 * CHUNK_SIZE),
+            ..Default::default()
+        };
+        hs.m.ut_metadata = Some(2);
+        for _ in 0..5 {
+            asker.on_extended_handshake(&hs).unwrap();
+        }
+        let requests = std::iter::from_fn(|| asked.try_recv().ok()).count();
+        assert_eq!(requests, 3);
     }
 
     #[test]

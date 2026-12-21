@@ -285,3 +285,77 @@ fn interested_only_once_the_peer_has_something_we_need() {
     std::mem::forget(rt);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Sends `msg` over and over without reading what comes back. Whether the session hung up
+/// within `limit`: a write to a closed connection fails.
+fn hangs_up_on(s: &mut TcpStream, id: u8, payload: &[u8], limit: Duration) -> bool {
+    let mut many = Vec::new();
+    for _ in 0..256 {
+        many.extend_from_slice(&((payload.len() + 1) as u32).to_be_bytes());
+        many.push(id);
+        many.extend_from_slice(payload);
+    }
+    s.set_write_timeout(Some(limit)).unwrap();
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        if let Err(e) = s.write_all(&many) {
+            use std::io::ErrorKind::{TimedOut, WouldBlock};
+            return !matches!(e.kind(), TimedOut | WouldBlock);
+        }
+    }
+    false
+}
+
+// Each of these cost Membrane memory or work for as long as the peer went on.
+#[test]
+fn a_peer_that_floods_us_is_let_go() {
+    let base = base("flood");
+    let rt = runtime();
+    let info_hash = session(&rt, &base, 17536, true);
+    let extended: &[u8] = b"\0d1:md11:ut_metadatai2e6:ut_pexi1eee";
+    let floods: [(&str, u8, Vec<u8>); 5] = [
+        // Answered with a reject each, which the peer never reads.
+        ("requests", REQUEST, request(0, 0, 16384)),
+        ("have all", HAVE_ALL, vec![]),
+        ("bitfields", BITFIELD, vec![0xff]),
+        ("extension handshakes", EXTENDED_MSG, extended.to_vec()),
+        ("a piece out of range", HAVE, 8u32.to_be_bytes().to_vec()),
+    ];
+    for (what, id, payload) in floods {
+        let (mut s, _) = connect(17536, info_hash, true);
+        // Under the 10 s after which a peer that takes nothing is let go anyway.
+        assert!(
+            hangs_up_on(&mut s, id, &payload, Duration::from_secs(8)),
+            "still listening to a flood of {what}"
+        );
+    }
+
+    std::mem::forget(rt);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The limits must leave a busy but honest peer alone.
+#[test]
+fn a_peer_with_many_requests_open_gets_an_answer_to_each() {
+    let base = base("many-open");
+    let rt = runtime();
+    let info_hash = session(&rt, &base, 17537, true);
+    let (mut s, _) = connect(17537, info_hash, true);
+    send(&mut s, HAVE_NONE, &[]);
+    // Choked, so each is rejected.
+    for _ in 0..10 {
+        let mut out = s.try_clone().unwrap();
+        let asking = std::thread::spawn(move || {
+            for _ in 0..2000 {
+                send(&mut out, REQUEST, &request(0, 0, 16384));
+            }
+        });
+        for _ in 0..2000 {
+            wait_for(&mut s, REJECT);
+        }
+        asking.join().unwrap();
+    }
+
+    std::mem::forget(rt);
+    let _ = std::fs::remove_dir_all(&base);
+}

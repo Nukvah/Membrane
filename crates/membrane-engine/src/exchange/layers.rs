@@ -30,6 +30,9 @@ use crate::wire::{
 
 /// Peers asked at the same time.
 const AT_ONCE: usize = 16;
+/// Peers being asked or waiting for their turn, before more are taken from the DHT and the
+/// trackers.
+const MAX_WAITING: usize = 4 * AT_ONCE;
 
 /// Requests open with one peer at once.
 pub(crate) const PER_PEER: usize = 8;
@@ -150,7 +153,7 @@ pub async fn fetch(f: LayersFetch) -> anyhow::Result<LayersFetched> {
                     debug!("{e:#}");
                 }
             }
-            next = peers.next(), if more_peers => match next {
+            next = peers.next(), if more_peers && asking.len() < MAX_WAITING => match next {
                 Some(addr) => {
                     if seen.insert(addr) {
                         dialed.push(addr);

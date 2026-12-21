@@ -30,6 +30,7 @@ use std::{
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 use tracing::{debug, error, info_span, trace, warn};
 
+use crate::exchange::pex::connectable;
 use crate::meta::{CHUNK_SIZE, ChunkInfo, ValidPieceIndex};
 use crate::picker::{Pick, PickRequest, PiecePicker};
 use crate::pieces::Written;
@@ -149,6 +150,10 @@ pub(crate) enum DlEvent {
     },
     /// Which pieces we want changed (files picked): look for work again.
     Refresh,
+    /// A connection that sent many events waits for this one to come up.
+    Sync {
+        reply: oneshot::Sender<()>,
+    },
     /// Files in download order, and how many of them go first.
     FileOrder(super::FileOrder),
     /// A peer to dial: new (where we heard of it), or not needed before (`None`).
@@ -174,6 +179,8 @@ const RETRY_TAKE_OVER: Duration = Duration::from_millis(250);
 const HELP_RETRY: Duration = Duration::from_millis(50);
 /// How often idle peers are looked at, and the paced requests sent.
 const TICK: Duration = Duration::from_millis(25);
+/// Events taken in a row before the timers get their turn.
+const EVENTS_AT_ONCE: usize = 1024;
 /// How often a full choke round runs (see `crate::choke`).
 const CHOKE_ROUND: Duration = Duration::from_secs(10);
 /// How often finished torrents look for peers to drop.
@@ -507,8 +514,10 @@ impl DownloadLoop {
                 ev = self.rx.recv() => {
                     let Some(ev) = ev else { return Ok(()) };
                     self.on_event(ev)?;
-                    // Take what else is waiting before looking at timers.
-                    while let Ok(ev) = self.rx.try_recv() {
+                    // Take what else is waiting before looking at timers, but not without
+                    // end: a peer that never stops talking would hold the timers up.
+                    for _ in 0..EVENTS_AT_ONCE {
+                        let Ok(ev) = self.rx.try_recv() else { break };
                         self.on_event(ev)?;
                     }
                 }
@@ -781,6 +790,9 @@ impl DownloadLoop {
                     .push(Reverse((Instant::now() + after, addr)));
             }
             DlEvent::Punch { addr } => self.punch(addr),
+            DlEvent::Sync { reply } => {
+                let _ = reply.send(());
+            }
             DlEvent::FileOrder(order) => {
                 self.order = order;
                 self.wake_idle();
@@ -922,14 +934,19 @@ impl DownloadLoop {
         while let Some(&addr) = self.dial.front() {
             // A web seed's made-up IPv6 address is no network address (see `crate::webseed`).
             let v6 = addr.is_ipv6() && !crate::webseed::is_web_seed(addr);
-            if (session.ipv4_only && v6) || addr.port() == 0 {
+            if (session.ipv4_only && v6)
+                || !(connectable(addr) || crate::webseed::is_web_seed(addr))
+            {
                 trace!(?addr, "not dialing");
                 self.dial.pop_front();
+                // Left in the table it would take up room for good.
+                self.state.peers.drop_queued(addr);
                 continue;
             }
             if self.state.is_banned(addr.ip()) {
                 debug!(?addr, "skipping peer that sent bad data");
                 self.dial.pop_front();
+                self.state.peers.drop_queued(addr);
                 continue;
             }
             let Some(permit) = self.state.try_acquire_dial_permit() else {

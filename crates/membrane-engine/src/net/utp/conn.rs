@@ -62,6 +62,9 @@ pub const ONE_SYN: &[Duration] = &[Duration::from_secs(16)];
 const KEEPALIVE: Duration = Duration::from_secs(20);
 /// Packets after a gap kept for later.
 const MAX_OOO: u16 = 1024;
+/// Packets waiting for the reader at most: each costs memory of its own, so a megabyte that
+/// came one byte at a time would take many.
+const MAX_UNREAD: usize = 4096;
 /// A closed connection's last data gets this long to be acked.
 const LINGER: Duration = Duration::from_secs(30);
 /// Base delays: the lowest one-way delay of each of the last 10 minutes (RFC 6817).
@@ -262,6 +265,9 @@ impl Conn {
     }
 
     fn recv_window(&self) -> usize {
+        if self.recv_buf.len() >= MAX_UNREAD {
+            return 0;
+        }
         RECV_BUF.saturating_sub(self.recv_len + self.ooo_bytes)
     }
 
@@ -770,6 +776,30 @@ impl Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packets_of_one_byte_do_not_pile_up() {
+        let mut n = Net::new(Duration::from_millis(1), 0);
+        let first = n.b.ack_nr;
+        for i in 1..=20_000u16 {
+            let p = packet::Packet {
+                kind: Kind::Data,
+                h: packet::Header {
+                    seq: first.wrapping_add(i),
+                    ..Default::default()
+                },
+                payload: &[7],
+                sack: None,
+            };
+            n.b.on_data(&p);
+        }
+        assert_eq!(n.b.recv_buf.len(), MAX_UNREAD);
+        assert_eq!(n.b.recv_window(), 0);
+        // Once read, more is taken.
+        let mut buf = vec![0; 8192];
+        assert_eq!(n.b.read(&mut [IoSliceMut::new(&mut buf)]), MAX_UNREAD);
+        assert_eq!(n.b.recv_window(), RECV_BUF);
+    }
 
     /// Two connections and a network between them that loses chosen packets and delays all
     /// by `delay`.

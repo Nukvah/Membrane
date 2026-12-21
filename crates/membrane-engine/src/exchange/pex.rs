@@ -52,7 +52,7 @@ fn shared_with(peer: SocketAddr, addr: SocketAddr) -> bool {
 }
 
 /// An address someone could connect to.
-fn connectable(addr: SocketAddr) -> bool {
+pub(crate) fn connectable(addr: SocketAddr) -> bool {
     let ip = addr.ip();
     let broadcast = matches!(ip, IpAddr::V4(a) if a.is_broadcast());
     addr.port() != 0 && !ip.is_unspecified() && !ip.is_multicast() && !broadcast

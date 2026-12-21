@@ -26,6 +26,7 @@ use crate::wire::msg::{Message, Request};
 
 use super::{
     LiveTorrent,
+    limits::Owed,
     peers::{PeerCountersAtomic, PeerTx},
 };
 
@@ -35,6 +36,8 @@ pub(crate) struct UploadRequest {
     pub counters: Arc<PeerCountersAtomic>,
     pub tx: PeerTx,
     pub chunk: ChunkInfo,
+    /// What we owe the peer: a request dropped here without an answer is taken off it.
+    pub owed: Arc<Owed>,
 }
 
 pub(crate) type UploadTx = tokio::sync::mpsc::UnboundedSender<UploadRequest>;
@@ -51,6 +54,7 @@ const RATE_SPAN: f64 = 10.0;
 struct PeerQueue {
     counters: Arc<PeerCountersAtomic>,
     tx: PeerTx,
+    owed: Arc<Owed>,
     blocks: VecDeque<ChunkInfo>,
     /// Where its last block ended, in virtual time (bytes over weight): where its next one
     /// starts.
@@ -76,6 +80,7 @@ impl Turns {
             fetched: r.counters.fetched_bytes.load(Ordering::Relaxed),
             counters: r.counters.clone(),
             tx: r.tx.clone(),
+            owed: r.owed.clone(),
             blocks: VecDeque::new(),
             finish: 0.0,
             rate: 0.0,
@@ -85,6 +90,7 @@ impl Turns {
             // The peer came back on a new connection.
             q.tx = r.tx;
             q.counters = r.counters;
+            q.owed = r.owed;
             q.fetched = q.counters.fetched_bytes.load(Ordering::Relaxed);
             q.blocks.clear();
         }
@@ -114,6 +120,7 @@ impl Turns {
                         let _ = q.tx.send(WriterRequest::Message(Message::Reject(reject)));
                     }
                 }
+                q.owed.paid(q.blocks.len());
                 q.blocks.clear();
             }
             true
@@ -202,6 +209,7 @@ pub(super) async fn run(
         };
         let tx = q.tx.clone();
         let counters = q.counters.clone();
+        let owed = q.owed.clone();
         q.finish = start + f64::from(chunk.size) / q.weight;
         turns.now = start;
         let Some(len) = NonZeroU32::new(chunk.size) else {
@@ -222,6 +230,8 @@ pub(super) async fn run(
             if state.peers.with_live(addr, |l| l.fast).unwrap_or(false) {
                 let reject = Request::new(chunk.piece_index.get(), chunk.offset, chunk.size);
                 let _ = tx.send(WriterRequest::Message(Message::Reject(reject)));
+            } else {
+                owed.paid(1);
             }
             continue;
         }
@@ -272,6 +282,7 @@ mod tests {
                     counters: counters.clone(),
                     tx: tx.clone(),
                     chunk,
+                    owed: Default::default(),
                 });
             }
         }

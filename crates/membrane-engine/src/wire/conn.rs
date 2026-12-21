@@ -406,6 +406,7 @@ impl Conn<'_> {
         trace!("sending: {req:?}");
         let ids = &move || ids;
         let mut buf = PooledBuf::take();
+        let answered = req.answer_cost();
         let (len, block) = match req {
             WriterRequest::Message(msg) => (msg.serialize(&mut *buf, ids)?, None),
             WriterRequest::UtMetadata(m) => (
@@ -434,6 +435,9 @@ impl Conn<'_> {
             WriterRequest::Disconnect(Err(e)) => return Err(Error::DisconnectWithSource(e)),
         };
         self.write(write, "writing", &buf[..len]).await?;
+        if answered > 0 {
+            self.handler.on_answered(answered);
+        }
         if let Some(chunk) = block {
             self.handler.on_uploaded_bytes(chunk.size);
             self.handler.on_block_sent(&chunk);
