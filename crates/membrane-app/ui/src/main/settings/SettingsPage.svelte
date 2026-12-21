@@ -12,12 +12,14 @@
   import GeneralPage from "./GeneralPage.svelte";
   import RemotePage from "./RemotePage.svelte";
   import ImportPage from "./ImportPage.svelte";
+  import FeedsSettingsPage from "./FeedsSettingsPage.svelte";
   import AboutPage from "./AboutPage.svelte";
 
   const pages: [IconName, string][] = [
     ["bolt", "Speed & data"],
     ["gear", "General"],
     ["monitor", "Remote"],
+    ["rss", "Feeds"],
     ["download", "Import"],
     ["info", "About"],
   ];
@@ -62,7 +64,8 @@
     {#if page === 0}<SpeedPage />
     {:else if page === 1}<GeneralPage />
     {:else if page === 2}<RemotePage />
-    {:else if page === 3}<ImportPage />
+    {:else if page === 3}<FeedsSettingsPage />
+    {:else if page === 4}<ImportPage />
     {:else}<AboutPage />{/if}
   </div>
 

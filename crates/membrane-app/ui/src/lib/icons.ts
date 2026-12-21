@@ -52,6 +52,9 @@ export const icons = {
   "clock": "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4.5l3 2",
   "edit": "M4.5 19.5h4l10-10-4-4-10 10zM13.5 6.5l4 4",
   "expand": "M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6",
+  "rss": "M5.5 4.5a14 14 0 0 1 14 14M5.5 10.5a8 8 0 0 1 8 8M6.5 16.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3",
+  "funnel": "M4.5 5.5h15l-5.75 7v5.5l-3.5 1.5v-7z",
+  "more": "M6 12h.01M12 12h.01M18 12h.01",
 } as const;
 
 export type IconName = keyof typeof icons;

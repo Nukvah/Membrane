@@ -94,6 +94,7 @@
 
   <div class="rule"></div>
   <nav>
+    <button class:on={current === 4} onclick={() => show(4)}><Icon name="rss" /><span class="label">Feeds</span>{#if view["FeedsData.fresh"]}<span class="n fresh">{view["FeedsData.fresh"]} new</span>{/if}</button>
     <button class:on={current === 2} onclick={() => call("create-torrent")}><Icon name="file-plus" /><span class="label">Create torrent</span></button>
     <button class:on={current === 3} onclick={() => show(3)}><Icon name="chart" /><span class="label">Statistics</span></button>
   </nav>
@@ -198,6 +199,7 @@
   nav button.on { background: var(--side-on); font-weight: 500; }
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .n { color: var(--ink-faint); font-size: 12px; }
+  .n.fresh { color: var(--accent); font-weight: 500; }
   h6 { margin: 18px 10px 6px; color: var(--ink-faint); font: 400 12px var(--font); }
   .rule { height: 1px; margin: 10px 8px; background: var(--line); }
   .grow { flex: 1; }
