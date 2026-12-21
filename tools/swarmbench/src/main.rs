@@ -159,6 +159,9 @@ struct Stats {
     /// When each peer that wants pieces had them all.
     peer_done: Vec<Option<f64>>,
     meta_sent: Vec<bool>,
+    /// Hash requests answered and refused (BEP 52).
+    hashes_sent: u64,
+    hashes_rejected: u64,
     metadata_at: Option<f64>,
     /// Blocks sent wrong, and when the first wrong piece was whole at the client.
     bad_bytes: u64,
@@ -198,6 +201,8 @@ struct Swarm {
     counts: Mutex<Vec<u16>>,
     /// The info dictionary, for metadata requests.
     info: Vec<u8>,
+    /// A v2 torrent's Merkle tree from the piece layer up, for hash requests (BEP 52).
+    tree: Vec<Vec<[u8; 32]>>,
     stats: Mutex<Stats>,
 }
 
@@ -666,6 +671,10 @@ async fn serve_halves(
     if spec.fast {
         reserved[7] |= 0x04;
     }
+    if sw.sc.version != data::Version::V1 {
+        // Speaks v2 (BEP 52): answers hash requests.
+        reserved[7] |= 0x10;
+    }
     ours.extend(reserved);
     ours.extend(sw.info_hash);
     ours.extend(b"-SB0001-");
@@ -913,9 +922,53 @@ async fn reader(sw: &Swarm, idx: usize, mut rd: Rd, conn: &Conn) -> anyhow::Resu
                 }
             }
             20 if len >= 2 => on_extended(sw, conn, &body[1..]),
+            // HASH REQUEST (BEP 52): root, base layer, index, length, proof layers.
+            21 if len >= 49 => {
+                let m = hashes(sw, &body[1..49]);
+                {
+                    let mut s = sw.stats.lock().unwrap();
+                    if m[4] == 22 {
+                        s.hashes_sent += 1;
+                    } else {
+                        s.hashes_rejected += 1;
+                    }
+                }
+                let _ = conn.tx.send(m);
+            }
             _ => {}
         }
     }
+}
+
+/// The answer to a hash request: HASHES with the piece layer's range and its proof, as
+/// libtorrent gives it (the uncles from the range's own subtree up to `proof_layers`), or
+/// HASH REJECT. Only ranges of the piece layer, as Membrane asks.
+fn hashes(sw: &Swarm, req: &[u8]) -> Vec<u8> {
+    let be = |i: usize| u32::from_be_bytes(req[i..i + 4].try_into().unwrap());
+    let (base, index, count, proof) = (be(32), be(36), be(40), be(44));
+    let piece_levels = (sw.sc.piece_len / BLOCK).trailing_zeros();
+    let tree = &sw.tree;
+    let ok = !tree.is_empty()
+        && req[..32] == tree.last().unwrap()[0]
+        && base == piece_levels
+        && count.is_power_of_two()
+        && (2..=512).contains(&count)
+        && (count as usize) <= tree[0].len()
+        && index.is_multiple_of(count)
+        && (index as usize) < tree[0].len()
+        && (proof as usize) < tree.len() - 1;
+    if !ok {
+        return msg(23, req);
+    }
+    let mut out = req.to_vec();
+    let from = index as usize;
+    for h in &tree[0][from..from + count as usize] {
+        out.extend(h);
+    }
+    for level in count.trailing_zeros()..=proof {
+        out.extend(tree[level as usize][(from >> level) ^ 1]);
+    }
+    msg(22, &out)
 }
 
 /// Extension messages (BEP 10): the client's handshake, and metadata requests (BEP 9).
@@ -1422,13 +1475,20 @@ async fn run(
         Some((_, l)) => Some(format!("http://127.0.0.1:{}/", l.local_addr()?.port())),
         None => None,
     };
-    let (torrent, info, info_hash) = data::torrent(
+    let data::Torrent {
+        file: torrent,
+        info,
+        info_hash,
+        info_hash_v2,
+        tree,
+    } = data::torrent(
         seed,
         &file_name,
         sc.size,
         sc.piece_len,
         &announce,
         url_list.as_deref(),
+        sc.version,
     );
     let torrent_path = dir.join("bench.torrent");
     std::fs::write(&torrent_path, torrent)?;
@@ -1501,6 +1561,7 @@ async fn run(
         peers,
         counts: Mutex::new(counts),
         info,
+        tree,
         sc,
         seed,
         info_hash,
@@ -1556,12 +1617,20 @@ async fn run(
         }
         None => None,
     };
-    let hex: String = info_hash.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = |h: &[u8]| -> String { h.iter().map(|b| format!("{b:02x}")).collect() };
+    // A v2-only torrent is known by its whole v2 hash (BEP 52), a hybrid by both.
+    let xt = match (sw.sc.version, info_hash_v2) {
+        (data::Version::V2, Some(v2)) => format!("urn:btmh:1220{}", hex(&v2)),
+        (data::Version::Hybrid, Some(v2)) => {
+            format!("urn:btih:{}&xt=urn:btmh:1220{}", hex(&info_hash), hex(&v2))
+        }
+        _ => format!("urn:btih:{}", hex(&info_hash)),
+    };
     let magnet = match dht {
         // No tracker: the DHT is the only way to the peers.
-        Some(_) => format!("magnet:?xt=urn:btih:{hex}&dn={file_name}"),
+        Some(_) => format!("magnet:?xt={xt}&dn={file_name}"),
         None => format!(
-            "magnet:?xt=urn:btih:{hex}&dn={file_name}&tr={}",
+            "magnet:?xt={xt}&dn={file_name}&tr={}",
             announce.replace(':', "%3A").replace('/', "%2F")
         ),
     };
@@ -1701,6 +1770,8 @@ async fn run(
         "first_block_s": s.first_block.map(r2),
         "first_piece_s": if sc.client_seeds { None } else { got.iter().copied().reduce(f64::min).map(r2) },
         "metadata_s": s.metadata_at.map(r2),
+        "hash_requests": s.hashes_sent,
+        "hash_rejects": s.hashes_rejected,
         "t50_s": quantile(got.clone(), 0.5).filter(|_| got.len() * 2 >= n).map(r2),
         "t90_s": quantile(got.clone(), 0.9).filter(|_| got.len() * 10 >= n * 9).map(r2),
         "pieces_done": got.len(),

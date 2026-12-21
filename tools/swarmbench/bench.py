@@ -386,7 +386,7 @@ def start_swarm(scenario, seed, work: Path, i=0):
     # From a magnet link the client connects out: some clients take no incoming peers before
     # they have the metadata. `startin` is the same swarm with the peers connecting in, as
     # peers behind a router do.
-    listen = ["--listen"] if scenario == "start" else []
+    listen = ["--listen"] if scenario in ("start", "v2-start") else []
     if scenario == "startin":
         scenario = "start"
     swarm = subprocess.Popen(
@@ -446,7 +446,7 @@ def run_once(client_cls, scenario, seed, out: Path, args):
         else:
             swarms = [start_swarm(scenario, seed, work)]
             _, torrent, magnet, *_ = swarms[0]
-            sources = [magnet if scenario in ("start", "startin") or is_dht(scenario) else torrent]
+            sources = [magnet if scenario in ("start", "startin", "v2-start") or is_dht(scenario) else torrent]
     except Exception:
         for sw, *_ in swarms:
             sw.kill()
@@ -542,6 +542,10 @@ def add_gaps(r):
 EXTRA = {
     "rare": ["t90_s", "rare_done_s", "rare_before_gone"],
     "mixed": ["t90_s"],
+    "v2-mixed": ["t90_s"],
+    "hybrid-mixed": ["t90_s"],
+    "v2-start": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch",
+                 "hash_requests", "hash_rejects"],
     "slowtail": ["t90_s"],
     "tft": ["client_up_mib", "tft_unchoked_share"],
     "start": ["handshake_s", "metadata_s_launch", "first_block_s_launch", "first_piece_s_launch"],

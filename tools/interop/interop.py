@@ -2,7 +2,7 @@
 """Interop swarm: Membrane against other torrent clients, without any internet traffic.
 
     python3 tools/interop/interop.py [--keep] [--work DIR] [--size-mb N] [--encryption off|allowed|required]
-                                     [--tcp-only | --utp-only]
+                                     [--tcp-only | --utp-only] [--version v1|v2|hybrid]
 
 Starts qBittorrent and Transmission in Docker containers (host network, so everything is on
 127.0.0.1), a tiny HTTP tracker in this script, and Membrane's engine through the
@@ -76,11 +76,54 @@ def bencode(v) -> bytes:
 # ---------------------------------------------------------------- made-up torrents
 
 
-def make_torrent(base: Path, name: str, files: list[tuple[str, int]], piece: int, seed: int):
+BLOCK = 16 << 10
+
+
+def _pair(a: bytes, b: bytes) -> bytes:
+    return hashlib.sha256(a + b).digest()
+
+
+def _root(nodes: list[bytes], pad: bytes) -> bytes:
+    """The root over nodes padded to a power of two with pad (BEP 52)."""
+    while len(nodes) > 1:
+        if len(nodes) % 2:
+            nodes = nodes + [pad]
+        nodes = [_pair(nodes[i], nodes[i + 1]) for i in range(0, len(nodes), 2)]
+        pad = _pair(pad, pad)
+    return nodes[0]
+
+
+def _zero_root(levels: int) -> bytes:
+    h = bytes(32)
+    for _ in range(levels):
+        h = _pair(h, h)
+    return h
+
+
+def merkle(path: Path, piece: int) -> tuple[bytes, bytes]:
+    """A file's pieces root and piece layer (empty when it fits in one piece)."""
+    leaves = []
+    with open(path, "rb") as f:
+        while block := f.read(BLOCK):
+            leaves.append(hashlib.sha256(block).digest())
+    per = piece // BLOCK
+    if len(leaves) <= per:
+        return _root(leaves, bytes(32)), b""
+    layer = [_root(leaves[i:i + per] + [bytes(32)] * (per - len(leaves[i:i + per])), bytes(32))
+             for i in range(0, len(leaves), per)]
+    return _root(layer, _zero_root(per.bit_length() - 1)), b"".join(layer)
+
+
+def make_torrent(base: Path, name: str, files: list[tuple[str, int]], piece: int, seed: int,
+                 version: str = "v1"):
     """Writes the files under base/name (or base/name itself for one file) and returns
-    (torrent bytes, info hash hex, {relative path: sha256})."""
+    (torrent bytes, wire info hash hex, {relative path: sha256}). `version` v2 or hybrid makes
+    a BEP 52 torrent; the wire hash is then the v1 one (hybrid) or the v2 one cut to 20 bytes."""
     rnd = random.Random(seed)
     single = len(files) == 1 and files[0][0] == ""
+    if version != "v1":
+        # A v2 file tree is a dictionary, so in sorted order; a hybrid's v1 list must match it.
+        files = sorted(files, key=lambda f: [p.encode() for p in f[0].split("/")])
     paths, sums = [], {}
     for rel, size in files:
         p = base / name if single else base / name / rel
@@ -95,23 +138,52 @@ def make_torrent(base: Path, name: str, files: list[tuple[str, int]], piece: int
                 left -= len(chunk)
         paths.append(p)
         sums[name if single else f"{name}/{rel}"] = h.hexdigest()
+    # A hybrid pads every file but the last to a piece boundary (BEP 47), so its v1 pieces
+    # line up with each file's v2 tree.
+    hybrid = version == "hybrid"
     pieces, buf = [], b""
-    for p in paths:
+    v1_files = []
+    for i, (p, (rel, size)) in enumerate(zip(paths, files)):
+        v1_files.append({"length": size, "path": rel.split("/")})
         with open(p, "rb") as f:
             while chunk := f.read(1 << 20):
                 buf += chunk
                 while len(buf) >= piece:
                     pieces.append(hashlib.sha1(buf[:piece]).digest())
                     buf = buf[piece:]
+        pad = (-size) % piece
+        if hybrid and pad and i < len(files) - 1:
+            v1_files.append({"length": pad, "path": [".pad", str(pad)], "attr": "p"})
+            buf += bytes(pad)
+            while len(buf) >= piece:
+                pieces.append(hashlib.sha1(buf[:piece]).digest())
+                buf = buf[piece:]
     if buf:
         pieces.append(hashlib.sha1(buf).digest())
-    info = {"name": name, "piece length": piece, "pieces": b"".join(pieces)}
-    if single:
-        info["length"] = files[0][1]
-    else:
-        info["files"] = [{"length": s, "path": r.split("/")} for r, s in files]
+    info = {"name": name, "piece length": piece}
+    if version != "v2":
+        info["pieces"] = b"".join(pieces)
+        if single:
+            info["length"] = files[0][1]
+        else:
+            info["files"] = v1_files
     meta = {"announce": f"http://127.0.0.1:{TRACKER_PORT}/announce", "info": info}
-    return bencode(meta), hashlib.sha1(bencode(info)).hexdigest(), sums
+    if version != "v1":
+        tree, layers = {}, {}
+        for p, (rel, size) in zip(paths, files):
+            root, layer = merkle(p, piece)
+            if layer:
+                layers[root] = layer
+            node = tree
+            for part in ([name] if single else rel.split("/"))[:-1]:
+                node = node.setdefault(part, {})
+            node[name if single else rel.split("/")[-1]] = {"": {"length": size, "pieces root": root}}
+        info["meta version"] = 2
+        info["file tree"] = tree
+        meta["piece layers"] = layers
+    raw_info = bencode(info)
+    wire = hashlib.sha256(raw_info).hexdigest()[:40] if version == "v2" else hashlib.sha1(raw_info).hexdigest()
+    return bencode(meta), wire, sums
 
 
 # ---------------------------------------------------------------- tracker
@@ -384,6 +456,9 @@ def main():
     proto.add_argument("--utp-only", action="store_true", help="Membrane over uTP only, no TCP either way")
     ap.add_argument("--json", type=Path, help="also write the result here")
     ap.add_argument("--keep", action="store_true", help="leave the containers and files afterwards")
+    ap.add_argument("--version", choices=["v1", "v2", "hybrid"], default="v1",
+                    help="BitTorrent version of the made-up torrents (BEP 52). Transmission has no v2: "
+                         "with v2 only Membrane and qBittorrent swarm")
     ap.add_argument("--encryption", choices=["off", "allowed", "required"], default="allowed",
                     help="Membrane's Encryption setting (qBittorrent and Transmission keep theirs: allow, prefer)")
     a = ap.parse_args()
@@ -404,7 +479,7 @@ def main():
     tdir.mkdir(parents=True)
     mb = 1 << 20
     n = a.size_mb
-    print(f"making 4 torrents in {work}…", flush=True)
+    print(f"making the torrents ({a.version}) in {work}…", flush=True)
     specs = {
         # name: (folder name, files, piece size, seeders)
         "from-membrane": ("Moonforge sample set", [
@@ -415,9 +490,13 @@ def main():
         "from-both": ("Kestrel engine assets", [
             ("textures.pak", 2 * n * mb), ("readme.txt", 4321)], 256 << 10, ["qbit", "tr"]),
     }
+    # Transmission has no v2: a v2-only run is Membrane and qBittorrent alone.
+    use_tr = a.version != "v2"
+    if not use_tr:
+        specs = {k: v for k, v in specs.items() if "tr" not in v[3]}
     torrents = {}
     for i, (key, (name, files, piece, seeders)) in enumerate(specs.items()):
-        raw, ih, sums = make_torrent(orig, name, files, piece, seed=1000 + i)
+        raw, ih, sums = make_torrent(orig, name, files, piece, seed=1000 + i, version=a.version)
         (tdir / f"{key}.torrent").write_bytes(raw)
         torrents[key] = {"name": name, "hash": ih, "sums": sums, "raw": raw, "seeders": seeders,
                          "size": sum(s for _, s in files)}
@@ -437,11 +516,13 @@ def main():
 
     print("starting qBittorrent and Transmission…", flush=True)
     start_qbit(work, a.tcp_only)
-    start_tr(work, a.tcp_only)
+    if use_tr:
+        start_tr(work, a.tcp_only)
     wait_for("qBittorrent", lambda: qbit("app/version"))
-    tr = TrRpc()
-    wait_for("Transmission", lambda: tr("session-get"))
-    versions = {"qBittorrent": qbit("app/version"), "Transmission": tr("session-get")["version"]}
+    tr = TrRpc() if use_tr else None
+    if tr:
+        wait_for("Transmission", lambda: tr("session-get"))
+    versions = {"qBittorrent": qbit("app/version"), "Transmission": tr("session-get")["version"] if tr else "-"}
 
     t0 = time.time()
     for key, t in torrents.items():
@@ -449,7 +530,7 @@ def main():
             continue  # only Transmission has it, as seeder; qBittorrent stays out
         qbit("torrents/add", {"savepath": "/downloads"}, {"torrents": (f"{key}.torrent", t["raw"])})
     for key, t in torrents.items():
-        if key == "from-qbit":
+        if key == "from-qbit" or not tr:
             continue
         tr("torrent-add", metainfo=base64.b64encode(t["raw"]).decode(), **{"download-dir": "/downloads"})
     mem = Membrane(exe, homes["membrane"], [tdir / f"{k}.torrent" for k in torrents],
@@ -460,6 +541,7 @@ def main():
         ("qbit", "from-membrane"), ("tr", "from-membrane"),
         ("membrane", "from-qbit"), ("membrane", "from-tr"), ("membrane", "from-both"),
     }
+    want = {(w, k) for w, k in want if k in torrents and (use_tr or w != "tr")}
     finished: dict[tuple[str, str], float] = {}
     failed = []
     print("swarming…", flush=True)
@@ -468,10 +550,14 @@ def main():
             time.sleep(0.5)
             now = time.time() - t0
             for q in qbit("torrents/info"):
-                key = next(k for k, t in torrents.items() if t["hash"] == q["hash"])
+                # qBittorrent names a hybrid by its v2 hash cut to 20 bytes; its v1 one is
+                # beside it.
+                ids = {q["hash"], q.get("infohash_v1") or ""}
+                key = next(k for k, t in torrents.items() if t["hash"] in ids)
                 if ("qbit", key) in want and ("qbit", key) not in finished and q["progress"] >= 1:
                     finished[("qbit", key)] = now
-            for r in tr("torrent-get", fields=["hashString", "percentDone", "errorString"])["torrents"]:
+            for r in (tr("torrent-get", fields=["hashString", "percentDone", "errorString"])["torrents"]
+                      if tr else []):
                 key = next(k for k, t in torrents.items() if t["hash"] == r["hashString"])
                 if r["errorString"]:
                     failed.append(f"Transmission {key}: {r['errorString']}")
@@ -533,6 +619,7 @@ def main():
     result["tcp_only"] = a.tcp_only
     result["utp_only"] = a.utp_only
     result["size_mb"] = a.size_mb
+    result["version"] = a.version
     (work / "result.json").write_text(json.dumps(result, indent=1))
     if a.json:
         a.json.write_text(json.dumps(result, indent=1))
@@ -550,7 +637,7 @@ def main():
 
     tracker.shutdown()
     if not a.keep:
-        docker("rm", "-f", QBIT_NAME, TR_NAME, check=False)
+        docker("rm", "-f", QBIT_NAME, *([TR_NAME] if use_tr else []), check=False)
         shutil.rmtree(work, ignore_errors=True)
     sys.exit(1 if failed else 0)
 

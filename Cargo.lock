@@ -4182,6 +4182,7 @@ dependencies = [
  "librqbit-utp",
  "serde_json",
  "sha1_smol",
+ "sha2",
  "tokio",
  "zstd",
 ]

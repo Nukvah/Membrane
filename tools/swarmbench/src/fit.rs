@@ -508,6 +508,7 @@ pub fn from_profile(
         announce_s: 10,
         ratio: None,
         dht: None,
+        version: crate::data::Version::V1,
         utp: None,
     }
 }
@@ -583,6 +584,7 @@ pub fn replay(path: &str, size_mib: u64) -> anyhow::Result<Scenario> {
         announce_s: 10,
         ratio: None,
         dht: None,
+        version: crate::data::Version::V1,
         utp: None,
     })
 }

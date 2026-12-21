@@ -57,6 +57,8 @@ pub enum B {
     Bytes(Vec<u8>),
     List(Vec<B>),
     Dict(Vec<(&'static str, B)>),
+    /// A dictionary with keys made at run time (file names, Merkle roots).
+    Map(Vec<(Vec<u8>, B)>),
 }
 
 impl B {
@@ -86,6 +88,16 @@ impl B {
                 }
                 out.push(b'e');
             }
+            B::Map(d) => {
+                let mut d: Vec<_> = d.iter().collect();
+                d.sort_by(|a, b| a.0.cmp(&b.0));
+                out.push(b'd');
+                for (k, v) in d {
+                    B::Bytes(k.clone()).encode(out);
+                    v.encode(out);
+                }
+                out.push(b'e');
+            }
         }
     }
 
@@ -96,8 +108,72 @@ impl B {
     }
 }
 
-/// The `.torrent` file, the info dictionary (for peers that hand out metadata) and the
-/// info hash.
+/// Which BitTorrent version the made-up torrent is (BEP 52).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Version {
+    /// SHA-1 piece hashes only.
+    #[default]
+    V1,
+    /// A Merkle tree per file only; the wire uses the SHA-256 info hash cut to 20 bytes.
+    V2,
+    /// Both: the wire uses the v1 info hash.
+    Hybrid,
+}
+
+/// The made-up `.torrent` file and what the peers need to stand for it.
+pub struct Torrent {
+    pub file: Vec<u8>,
+    /// The info dictionary, for peers that hand out metadata.
+    pub info: Vec<u8>,
+    /// The info hash on the wire: v1, or the v2 one cut to 20 bytes for a v2-only torrent.
+    pub info_hash: [u8; 20],
+    /// The whole v2 info hash, for a `btmh` magnet link.
+    pub info_hash_v2: Option<[u8; 32]>,
+    /// The file's Merkle tree from the piece layer up (padded to a power of two), for
+    /// answering hash requests: `tree[0]` is the piece layer, the last level the root.
+    pub tree: Vec<Vec<[u8; 32]>>,
+}
+
+const BLOCK_LEN: usize = 16 * 1024;
+
+fn sha256(b: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(b).into()
+}
+
+pub fn hash_pair(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+    let mut buf = [0u8; 64];
+    buf[..32].copy_from_slice(a);
+    buf[32..].copy_from_slice(b);
+    sha256(&buf)
+}
+
+/// The root of `levels` levels of all-zero leaves: the pad of a piece layer.
+pub fn zero_root(levels: u32) -> [u8; 32] {
+    (0..levels).fold([0; 32], |h, _| hash_pair(&h, &h))
+}
+
+/// The tree over `nodes`, padded to a power of two with `pad` (itself hashed up a level at
+/// a time): every level, the root last.
+fn tree_over(nodes: Vec<[u8; 32]>, pad: [u8; 32]) -> Vec<Vec<[u8; 32]>> {
+    let width = nodes.len().next_power_of_two();
+    let mut level = nodes;
+    level.resize(width, pad);
+    let mut out = vec![level];
+    while out.last().unwrap().len() > 1 {
+        let up = out
+            .last()
+            .unwrap()
+            .chunks(2)
+            .map(|p| hash_pair(&p[0], &p[1]))
+            .collect();
+        out.push(up);
+    }
+    out
+}
+
+/// The `.torrent` file of `version`, the info dictionary (for peers that hand out
+/// metadata) and the info hashes.
 pub fn torrent(
     seed: u64,
     name: &str,
@@ -105,30 +181,86 @@ pub fn torrent(
     piece_len: u32,
     announce: &str,
     url_list: Option<&str>,
-) -> (Vec<u8>, Vec<u8>, [u8; 20]) {
+    version: Version,
+) -> Torrent {
     let pieces = size.div_ceil(u64::from(piece_len));
     let mut hashes = Vec::with_capacity(pieces as usize * 20);
+    let mut layer = Vec::with_capacity(pieces as usize);
+    let blocks_per_piece = piece_len as usize / BLOCK_LEN;
+    let piece_levels = blocks_per_piece.trailing_zeros();
     let mut buf = vec![0u8; piece_len as usize];
     for p in 0..pieces {
         let off = p * u64::from(piece_len);
         let len = (size - off).min(u64::from(piece_len)) as usize;
         fill(seed, off, &mut buf[..len]);
-        hashes.extend(sha1_smol::Sha1::from(&buf[..len]).digest().bytes());
+        if version != Version::V2 {
+            hashes.extend(sha1_smol::Sha1::from(&buf[..len]).digest().bytes());
+        }
+        if version != Version::V1 {
+            // Leaves past the end of the file are zeros, not hashes of zeros (BEP 52).
+            let leaves = buf[..len].chunks(BLOCK_LEN).map(sha256).collect();
+            let mut t = tree_over(leaves, [0; 32]);
+            while t.len() <= piece_levels as usize {
+                let top = *t.last().unwrap().last().unwrap();
+                let pad = zero_root(t.len() as u32 - 1);
+                t.push(vec![hash_pair(&top, &pad)]);
+            }
+            layer.push(t[piece_levels as usize][0]);
+        }
     }
-    let info = B::Dict(vec![
+    let tree = if version == Version::V1 {
+        Vec::new()
+    } else {
+        tree_over(layer.clone(), zero_root(piece_levels))
+    };
+    let mut info = vec![
         ("name", B::str(name)),
-        ("length", B::Int(size as i64)),
         ("piece length", B::Int(i64::from(piece_len))),
-        ("pieces", B::Bytes(hashes)),
-    ]);
+    ];
+    if version != Version::V2 {
+        info.push(("length", B::Int(size as i64)));
+        info.push(("pieces", B::Bytes(hashes)));
+    }
+    if version != Version::V1 {
+        let root = tree.last().unwrap()[0];
+        let leaf = B::Dict(vec![
+            ("length", B::Int(size as i64)),
+            ("pieces root", B::Bytes(root.to_vec())),
+        ]);
+        info.push(("meta version", B::Int(2)));
+        info.push((
+            "file tree",
+            B::Map(vec![(
+                name.as_bytes().to_vec(),
+                B::Map(vec![(Vec::new(), leaf)]),
+            )]),
+        ));
+    }
+    let info = B::Dict(info);
     let info_bytes = info.to_vec();
-    let hash = sha1_smol::Sha1::from(&info_bytes).digest().bytes();
+    let v2 = (version != Version::V1).then(|| sha256(&info_bytes));
+    let info_hash = match (version, v2) {
+        (Version::V2, Some(h)) => h[..20].try_into().unwrap(),
+        _ => sha1_smol::Sha1::from(&info_bytes).digest().bytes(),
+    };
     let mut top = vec![("announce", B::str(announce)), ("info", info)];
     if let Some(u) = url_list {
         top.push(("url-list", B::str(u)));
     }
-    let meta = B::Dict(top);
-    (meta.to_vec(), info_bytes, hash)
+    if let (Some(root), true) = (tree.last(), pieces > 1) {
+        let flat: Vec<u8> = layer.iter().flatten().copied().collect();
+        top.push((
+            "piece layers",
+            B::Map(vec![(root[0].to_vec(), B::Bytes(flat))]),
+        ));
+    }
+    Torrent {
+        file: B::Dict(top).to_vec(),
+        info: info_bytes,
+        info_hash,
+        info_hash_v2: v2,
+        tree,
+    }
 }
 
 /// A decoded bencode value, as much as the extension messages need.

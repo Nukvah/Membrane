@@ -251,8 +251,11 @@ fn torrent_file(
 /// The folder a torrent of several files gets inside the session's folder: its name, else
 /// the magnet link's, else the name of its biggest file. `None` for a single file.
 fn own_folder(info: &TorrentInfo, magnet_name: Option<&str>) -> anyhow::Result<Option<PathBuf>> {
+    // Padding doesn't count: a one-file v2 torrent has padding after its file, and still
+    // goes straight into the download folder, as other clients put it.
     let files: Vec<(PathBuf, u64)> = info
         .iter_file_details()
+        .filter(|f| !f.attrs().padding)
         .map(|f| (f.filename.to_pathbuf(), f.len))
         .collect();
     if files.len() < 2 {
@@ -764,5 +767,27 @@ mod tests {
         assert!(text.contains("8:announce25:http://t.example/announce"));
         assert!(text.contains("4:infod4:name7:Starfalle"));
         assert!(text.contains("8:url-listl23:http://s.example/files/e"));
+    }
+
+    #[test]
+    fn a_one_file_v2_torrent_goes_straight_into_the_folder() {
+        for (name, raw) in [
+            (
+                "v2",
+                &include_bytes!("../meta/testdata/libtorrent-v2single.torrent")[..],
+            ),
+            (
+                "hybrid",
+                &include_bytes!("../meta/testdata/libtorrent-hybridsingle.torrent")[..],
+            ),
+        ] {
+            let t = crate::meta::torrent_from_bytes(&bytes::Bytes::from_static(raw)).unwrap();
+            assert_eq!(own_folder(&t.info, None).unwrap(), None, "{name}");
+        }
+        let t = crate::meta::torrent_from_bytes(&bytes::Bytes::from_static(include_bytes!(
+            "../meta/testdata/libtorrent-v2.torrent"
+        )))
+        .unwrap();
+        assert!(own_folder(&t.info, None).unwrap().is_some());
     }
 }
