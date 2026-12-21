@@ -279,6 +279,39 @@ impl SuperSeed {
         self.fill(addr, now, has)
     }
 
+    /// A peer we offered pieces to lost interest in us: it wants none of what it knows we
+    /// have, so it has every piece we offered, or wants none of them. Its offers are done,
+    /// and it is offered more. It may have fetched part of a piece from another peer: we
+    /// then sent it only some blocks, and a client tells no peer about a piece that peer
+    /// said it has (Membrane doesn't), so neither the last block nor a HAVE would come and
+    /// the peer would wait on us for good.
+    pub(super) fn on_not_interested(
+        &mut self,
+        addr: SocketAddr,
+        now: Instant,
+        has: impl Fn(u32) -> bool,
+    ) -> Step {
+        let Some(peer) = self.peers.get_mut(&addr) else {
+            return Step::Nothing;
+        };
+        if peer.offers.is_empty() {
+            return Step::Nothing;
+        }
+        let offered: Vec<u32> = peer.offers.iter().map(|o| o.piece).collect();
+        for piece in offered {
+            if !has(piece)
+                && self
+                    .peers
+                    .get_mut(&addr)
+                    .is_some_and(|p| p.given.insert(piece))
+            {
+                self.add(piece);
+            }
+            self.finish(&addr, piece, now);
+        }
+        self.fill(addr, now, has)
+    }
+
     /// A peer left, with these pieces.
     pub(super) fn on_gone(&mut self, addr: SocketAddr, had: impl Iterator<Item = u32>) {
         for p in had {
@@ -345,6 +378,25 @@ mod tests {
             s.on_have(addr(1), b, false, later, |p| p == a || p == b),
             Step::Nothing
         );
+    }
+
+    #[test]
+    fn a_peer_that_loses_interest_is_offered_more() {
+        // Two seeds offered it the same piece and each sent part of it: neither sends the
+        // last block, and the peer tells no seed about a piece it said it has.
+        let t = Instant::now();
+        let mut s = SuperSeed::new(8);
+        let first = offered(s.on_bitfield(addr(1), std::iter::empty(), &[], t, |_| false));
+        assert_eq!(first.len(), 1);
+        let p = first[0];
+        let later = t + Duration::from_millis(500);
+        assert_eq!(s.on_sent(addr(1), p, 0, 4, later, |_| false), Step::Nothing);
+        let next = offered(s.on_not_interested(addr(1), later, |_| false));
+        assert!(!next.is_empty(), "nothing more offered");
+        assert!(!next.contains(&p), "{next:?}");
+        // Not interested before it was offered anything: nothing to do.
+        let mut s = SuperSeed::new(8);
+        assert_eq!(s.on_not_interested(addr(2), t, |_| false), Step::Nothing);
     }
 
     #[test]
