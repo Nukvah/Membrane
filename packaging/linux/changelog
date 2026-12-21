@@ -1,3 +1,15 @@
+membrane (0.5.0-1) unstable; urgency=medium
+
+  * BitTorrent v2 (BEP 52): v2-only and hybrid torrents, from .torrent files and
+    btmh magnet links; pieces checked by Merkle tree, piece layers from peers.
+  * Hybrids announce and use the DHT under both info hashes.
+  * Create torrent makes v1, v2 or hybrid torrents (hybrid by default).
+  * Info page shows the BitTorrent version, both info hashes and magnet links;
+    the Add torrent window shows the version.
+  * Optional check of hybrid pieces against both hashes; files reused by v2 root.
+
+ -- Membrane contributors <noreply@github.com>  Mon, 21 Dec 2026 16:00:00 +0000
+
 membrane (0.4.0-1) unstable; urgency=medium
 
   * Web seeds (BEP 19, BEP 17): download from HTTP servers, add and remove them.
