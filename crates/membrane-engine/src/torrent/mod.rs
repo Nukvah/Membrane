@@ -103,7 +103,7 @@ pub struct TorrentMetadata {
 }
 
 impl TorrentMetadata {
-    pub(crate) fn new(mut info: TorrentInfo, torrent_bytes: Bytes) -> anyhow::Result<Self> {
+    pub(crate) fn new(info: TorrentInfo, torrent_bytes: Bytes) -> anyhow::Result<Self> {
         // A v2-only torrent without all its piece layers gets them from peers before it
         // starts (see `exchange::layers`).
         if info.is_v2() {

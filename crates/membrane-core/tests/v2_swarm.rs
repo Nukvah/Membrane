@@ -407,3 +407,146 @@ fn a_hybrid_takes_peers_that_know_it_by_either_info_hash() {
         }
     });
 }
+
+#[test]
+fn a_hybrid_from_a_magnet_link_gets_its_piece_layers_while_it_runs() {
+    use membrane_engine::meta::{CreateTorrentOptions, TorrentVersion};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let base = base("hybrid-magnet");
+    let folder = base.join("Moonforge");
+    std::fs::create_dir_all(&folder).unwrap();
+    let data = noise(40 * PIECE as usize + 77, 41);
+    std::fs::write(folder.join("Moonforge.bin"), &data).unwrap();
+    std::fs::write(folder.join("Note.txt"), noise(300, 42)).unwrap();
+    let (seed_port, leech_port) = (free_port(), free_port());
+    let rt = runtime();
+    rt.block_on(async {
+        let seeder = session(&base.join("a"), Some(seed_port)).await;
+        let (made, seeding) = seeder
+            .create_and_seed(
+                &folder,
+                CreateTorrentOptions {
+                    piece_length: Some(PIECE),
+                    version: TorrentVersion::Hybrid,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        until_finished(&seeding, "the seed's check", 30).await;
+        let info = &made.torrent.info;
+        let v1 = info.info_hash();
+        let root = *info
+            .iter_file_details()
+            .find_map(|f| f.pieces_root().filter(|_| f.len > PIECE as u64))
+            .unwrap();
+
+        // By its v1 hash alone: the metadata has no piece layers.
+        let store = Arc::new(
+            membrane_engine::store::TorrentStore::open(base.join("b").join("state")).unwrap(),
+        );
+        let leecher = Session::start(SessionOptions {
+            dht: None,
+            lsd: false,
+            ipv4_only: true,
+            store: Some(store.clone()),
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpOnly,
+                listen_addr: ([127, 0, 0, 1], leech_port).into(),
+                ipv4_only: true,
+                ..Default::default()
+            }),
+            ..SessionOptions::new(
+                base.join("b").join("downloads"),
+                Parts::standard(membrane_core::Encryption::Allowed),
+            )
+        })
+        .await
+        .unwrap();
+        let down = base.join("down");
+        let getting = leecher
+            .add(
+                AddFrom::Link(format!(
+                    "magnet:?xt=urn:btih:{}&dn=Moonforge",
+                    v1.as_string()
+                )),
+                AddOptions {
+                    folder: Some(down.clone()),
+                    peers: vec![SocketAddr::from(([127, 0, 0, 1], seed_port))],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .torrent();
+        until_finished(&getting, "the download", 60).await;
+        assert!(std::fs::read(down.join("Moonforge.bin")).unwrap() == data);
+        let start = Instant::now();
+        while !getting
+            .with_metadata(|m| m.info.has_v2_piece_layers())
+            .unwrap()
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the piece layers never came"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // And keeps them, to have them when restored.
+        let start = Instant::now();
+        loop {
+            use membrane_engine::store::SessionStore;
+            let saved = store.load_all().await.unwrap();
+            let bytes = &saved[0].torrent_bytes;
+            let back = membrane_engine::meta::torrent_from_bytes(bytes).unwrap();
+            if back.piece_layers.len() == 1 {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "the saved .torrent file has no piece layers"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Now it answers a v2 peer's hash request for them.
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", leech_port))
+            .await
+            .unwrap();
+        let mut hs = vec![19u8];
+        hs.extend_from_slice(b"BitTorrent protocol");
+        hs.extend_from_slice(&[0, 0, 0, 0, 0, 0x10, 0, 0x14]);
+        hs.extend_from_slice(&v1.0);
+        hs.extend_from_slice(b"-ZZ0000-mirelle00001");
+        s.write_all(&hs).await.unwrap();
+        let mut back = [0u8; 68];
+        tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut back))
+            .await
+            .expect("no handshake back")
+            .unwrap();
+        // Hash request (21): the whole piece layer of 40 pieces (64 wide), base 1 (two
+        // blocks a piece), uncles up to below the root.
+        let mut q = vec![0, 0, 0, 49, 21];
+        q.extend_from_slice(&root);
+        for n in [1u32, 0, 64, 5] {
+            q.extend_from_slice(&n.to_be_bytes());
+        }
+        s.write_all(&q).await.unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let mut len = [0u8; 4];
+                s.read_exact(&mut len).await.unwrap();
+                let mut msg = vec![0u8; u32::from_be_bytes(len) as usize];
+                s.read_exact(&mut msg).await.unwrap();
+                if matches!(msg.first(), Some(22 | 23)) {
+                    return msg;
+                }
+            }
+        })
+        .await
+        .expect("no answer to the hash request");
+        assert_eq!(answer[0], 22, "the hash request was refused");
+        // The request back, then 64 hashes (no uncles: the layer is the whole tree).
+        assert_eq!(answer.len(), 1 + 48 + 64 * 32);
+    });
+}

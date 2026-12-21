@@ -9,7 +9,7 @@
 //! that passes one check and fails the other shows the torrent's two halves describe
 //! different data ([`PieceVerdict::Inconsistent`]).
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use bytes::Bytes;
 
@@ -71,7 +71,23 @@ pub enum PieceVerdict {
     Inconsistent,
 }
 
-/// What a v2-only torrent needs to check its pieces: the piece layers, and the file each
+/// A torrent's [`V2Check`], set once its piece layers are in (maybe while it runs).
+#[derive(Default)]
+pub(crate) struct V2Slot(pub(super) arc_swap::ArcSwapOption<V2Check>);
+
+impl Clone for V2Slot {
+    fn clone(&self) -> Self {
+        Self(arc_swap::ArcSwapOption::new(self.0.load_full()))
+    }
+}
+
+impl std::fmt::Debug for V2Slot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("V2Slot").field(&self.0.load()).finish()
+    }
+}
+
+/// What a v2 torrent needs to check its pieces: the piece layers, and the file each
 /// piece belongs to.
 #[derive(Debug, Clone)]
 pub(super) struct V2Check {
@@ -98,7 +114,7 @@ impl PieceLayers {
 impl TorrentInfo {
     /// Gives a v2 torrent the piece layers it checks its pieces with (v2-only) and answers
     /// peers' hash requests with (v2 and hybrid).
-    pub fn attach_piece_layers(&mut self, layers: PieceLayers) {
+    pub fn attach_piece_layers(&self, layers: PieceLayers) {
         if !self.is_v2() {
             return;
         }
@@ -108,16 +124,25 @@ impl TorrentInfo {
             .filter(|(_, f)| f.details.pieces_root().is_some())
             .map(|(i, f)| (f.pieces.start, i as u32))
             .collect();
-        self.v2_check = Some(Box::new(V2Check { layers, starts }));
+        self.v2_check
+            .0
+            .store(Some(Arc::new(V2Check { layers, starts })));
     }
 
     /// Every file bigger than a piece has its piece layer, so every piece can be checked.
-    /// Always true for v1 and hybrid torrents.
+    /// Always true for v1 and hybrid torrents, which can check them with SHA-1.
     pub fn has_all_piece_layers(&self) -> bool {
-        if self.is_v1() {
-            return true;
+        self.is_v1() || self.has_v2_piece_layers()
+    }
+
+    /// Every file bigger than a piece has its piece layer, hybrids too: false for a
+    /// hybrid fetched by magnet until it got them from peers.
+    pub fn has_v2_piece_layers(&self) -> bool {
+        if !self.is_v2() {
+            return false;
         }
-        let Some(c) = &self.v2_check else {
+        let c = self.v2_check.0.load();
+        let Some(c) = c.as_ref() else {
             return false;
         };
         let piece = self.lengths().default_piece_length() as u64;
@@ -136,7 +161,7 @@ impl TorrentInfo {
     }
 
     pub fn piece_hasher(&self) -> PieceHasher {
-        if self.is_v1() && self.check_both && self.v2_check.is_some() {
+        if self.is_v1() && self.check_both && self.v2_check.0.load().is_some() {
             PieceHasher::Both(Box::new((PieceHasher::V1(Sha1::new()), self.v2_hasher())))
         } else if self.is_v1() {
             PieceHasher::V1(Sha1::new())
@@ -207,7 +232,8 @@ impl TorrentInfo {
     }
 
     fn v2_piece_matches(&self, piece: u32, mut leaves: Vec<[u8; 32]>) -> Option<bool> {
-        let c = self.v2_check.as_ref()?;
+        let c = self.v2_check.0.load();
+        let c = c.as_ref()?;
         let at = c.starts.partition_point(|(first, _)| *first <= piece);
         let (first, idx) = *c.starts.get(at.checked_sub(1)?)?;
         let f = self.file_details(idx as usize)?;

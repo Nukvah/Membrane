@@ -644,7 +644,7 @@ mod tests {
         assert!(v2.info.is_v2() && !v2.info.is_v1());
         // a.bin is the only file bigger than a piece.
         assert_eq!(v2.piece_layers.len(), 1);
-        let mut info = v2.info.clone();
+        let info = v2.info.clone();
         info.attach_piece_layers(v2.piece_layers.clone());
         assert!(info.has_all_piece_layers());
         let got = check(&info, &folder);

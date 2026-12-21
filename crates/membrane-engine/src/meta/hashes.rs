@@ -61,7 +61,8 @@ impl TorrentInfo {
     /// not one of our files' piece layers, or out of range. Only ranges of the piece layer
     /// are answered (the leaves aren't kept), [`MAX_HASHES`] at most.
     pub fn answer_hashes(&self, q: &HashRequest) -> Option<Vec<u8>> {
-        let layer = self.v2_check.as_ref()?.layers.layer(&q.root)?;
+        let c = self.v2_check.0.load();
+        let layer = c.as_ref()?.layers.layer(&q.root)?;
         let piece_levels = merkle::piece_levels(self.lengths().default_piece_length());
         let n = layer.hashes.len() / merkle::HASH_LEN;
         let width = n.next_power_of_two();
@@ -93,7 +94,7 @@ impl TorrentInfo {
 }
 
 /// The piece layers a v2 torrent lacks, put together from peers' answers.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct LayersWanted {
     files: Vec<Wanted>,
     base: u32,
@@ -113,16 +114,19 @@ struct Wanted {
 }
 
 impl LayersWanted {
-    /// What `info` lacks: a layer for each file bigger than a piece, once per root.
+    /// What `info` lacks: a layer for each file bigger than a piece, once per root (v2 and
+    /// hybrid torrents).
     pub fn of(info: &TorrentInfo) -> Self {
         let piece_length = info.lengths().default_piece_length();
         let have = |root: &[u8; 32]| {
             info.v2_check
+                .0
+                .load()
                 .as_ref()
                 .is_some_and(|c| c.layers.get(root).is_some())
         };
         let mut files: Vec<Wanted> = Vec::new();
-        if info.is_v2() && !info.is_v1() {
+        if info.is_v2() {
             for f in info.iter_file_details() {
                 let Some(root) = f.pieces_root() else {
                     continue;
@@ -309,7 +313,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn info_of(t: &Bytes) -> TorrentInfo {
-        let mut info = torrent_from_bytes(t).unwrap().info;
+        let info = torrent_from_bytes(t).unwrap().info;
         info.attach_piece_layers(super::super::PieceLayers::from_torrent(t, &info).unwrap());
         info
     }
