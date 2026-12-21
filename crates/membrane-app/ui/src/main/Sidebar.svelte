@@ -21,14 +21,14 @@
     if (pop && !(e.target as Element).closest?.("[data-pop]")) pop = null;
   }
 
-  // The window owns which view shows (1 settings, 2 create torrent, 3 statistics); the app is told after.
+  // The window owns which view shows (1 settings, 2 create torrent, 3 statistics, 4 feeds); the app is told after.
   function show(v: number) {
     set("view", v);
     call("view-changed", v);
   }
-  // Settings' About page (SettingsPage numbers it 4).
+  // Settings' About page (SettingsPage numbers it 5).
   function about() {
-    set("SettingsData.page", 4);
+    set("SettingsData.page", 5);
     show(1);
   }
   import type { IconName } from "../lib/icons";

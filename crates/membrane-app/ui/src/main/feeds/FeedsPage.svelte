@@ -1,298 +1,246 @@
-<!-- Feeds (RSS / Atom), DESIGN MOCKUP: a page in the main area like Statistics, opened from
-     the sidebar. A glass top bar with Items and Rules, Search and Add feed (New rule on Rules).
-     Items: a rail of feeds on the left, the items of the picked feed (or all) on the right,
+<!-- Feeds (RSS / Atom), docs/design/feeds: a page in the main area like Statistics, opened from
+     the sidebar. A glass top bar with Items and Rules, a search, and Add feed (New rule on
+     Rules). Items: the feeds on the left, the items of the picked feed (or all) on the right,
      by day. Rules: the rules on the left, the picked rule's editor and a live preview. -->
 <script lang="ts">
   import "../settings/settings.css";
-  import { view } from "../../view.svelte";
-  import { CaptionButtons, Icon, Menu, NumberBox, PillButton, Toggle, dragWindow } from "../../lib/controls";
-  import { FEEDS, ITEMS, RULES, PREVIEW, type Item } from "./mock";
-  import AddFeedDialog from "./AddFeedDialog.svelte";
+  import { view, call, set } from "../../view.svelte";
+  import { CaptionButtons, Icon, Menu, PillButton, Toggle, dragWindow, type MenuItem } from "../../lib/controls";
+  import FeedDialog from "./FeedDialog.svelte";
+  import RuleEditor from "./RuleEditor.svelte";
+  import { tint, type Feed, type Item, type RuleRow } from "./feeds";
 
+  const feeds = $derived((view["FeedsData.feeds"] ?? []) as Feed[]);
+  const allItems = $derived((view["FeedsData.items"] ?? []) as Item[]);
+  const rules = $derived((view["FeedsData.rules"] ?? []) as RuleRow[]);
+  const status = $derived((view["FeedsData.status"] ?? {}) as { next?: string; checked?: string; allOk?: boolean });
   const tab = $derived(Number(view["FeedsData.tab"] ?? 0));
-  const feed = $derived(Number(view["FeedsData.feed"] ?? -1));
-  const empty = $derived(!!view["FeedsData.empty"]);
-  const menuAt = $derived(view["FeedsData.menu"] as number | undefined);
-  const hover = $derived(view["FeedsData.hover"] as number | undefined);
+  const feedId = $derived(Number(view["FeedsData.feed"] ?? -1));
   const show = $derived(Number(view["FeedsData.show"] ?? 0));
+  const ruleId = $derived(Number(view["FeedsData.rule"] ?? 0));
+  const fresh = $derived(Number(view["FeedsData.fresh"] ?? 0));
 
-  const items = $derived(ITEMS.filter((i) => feed < 0 || i.feed === feed));
-  const fresh = FEEDS.reduce((n, f) => n + f.fresh, 0);
-  const counts = $derived([items.length, items.filter((i) => i.state === 0).length, items.filter((i) => i.state === 1 || i.state === 2).length, items.filter((i) => i.state === 3).length]);
+  const feed = $derived(feeds.find((f) => f.id === feedId));
+  const byId = $derived(new Map(feeds.map((f) => [f.id, f])));
 
-  const tint = (h: number) => (h === 0 ? "var(--ink-faint)" : `hsl(${h} 62% 46%)`);
-  const mono = (n: string) => n.slice(0, 1);
+  let query = $state("");
+  const q = $derived(query.trim().toLowerCase());
+  const inFeed = $derived(allItems.filter((i) => !feed || i.feed === feed.id));
+  const shows = [
+    (_: Item) => true,
+    (i: Item) => i.state === 0,
+    (i: Item) => i.state === 1 || i.state === 2,
+    (i: Item) => i.state === 3,
+  ];
+  const counts = $derived(shows.map((f) => inFeed.filter(f).length));
+  const items = $derived(inFeed.filter(shows[show] ?? shows[0]).filter((i) => !q || i.title.toLowerCase().includes(q)));
+  const shownRules = $derived(rules.filter((r) => !q || r.name.toLowerCase().includes(q)));
 
-  function why(i: Item): string {
-    switch (i.state) {
-      case 1: return `Added by ${i.note}`;
-      case 2: return "Added";
-      case 3: return `Skipped by Moonforge 1080p · ${i.note}`;
-      case 5: return `Couldn't add · ${i.note}`;
-      default: return "";
-    }
+  function put(key: string, v: unknown) {
+    set("FeedsData." + key, v);
+    call("FeedsData.changed");
   }
+  const mono = (n: string) => (n.trim()[0] ?? "?").toUpperCase();
 
-  // Highlights the words a rule matched in an item's title.
-  function marked(t: string, hits: string[]): { s: string; hit: boolean }[] {
-    const re = new RegExp(`(${hits.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
-    return t.split(re).filter(Boolean).map((s) => ({ s, hit: hits.some((h) => h.toLowerCase() === s.toLowerCase()) }));
-  }
+  // The Add feed / Edit feed card.
+  let dialog: { edit?: Feed } | null = $state(null);
 
-  let rowEls: HTMLElement[] = $state([]);
-  const menuPos = $derived.by(() => {
-    if (menuAt === undefined || !rowEls[menuAt]) return undefined;
-    const r = rowEls[menuAt].getBoundingClientRect();
-    return { x: r.left + 260, y: r.top + 30 };
+  // The right-click menu of an item.
+  type ItemMenu = { at: { x: number; y: number }; it: Item };
+  let menu = $state<ItemMenu | null>(null);
+  const menuItems = $derived.by((): MenuItem[] => {
+    const m = menu as ItemMenu | null;
+    return m
+      ? [
+          { label: "Download", icon: "download", strong: true },
+          { label: "Download to…", icon: "folder" },
+          { label: "Make a rule like this", icon: "funnel", separator: true },
+          { label: "Open the item's page", icon: "globe", separator: true, disabled: !m.it.page },
+          { label: "Copy link", icon: "link" },
+          { label: "Mark as seen", icon: "check", separator: true, disabled: m.it.state !== 0 },
+        ]
+      : [];
   });
+  function pickMenu(i: number) {
+    if (!menu) return;
+    const it = menu.it;
+    menu = null;
+    const a = [it.feed, it.key];
+    if (i === 0) call("FeedsData.download", ...a);
+    else if (i === 1) call("FeedsData.download-to", ...a);
+    else if (i === 2) call("FeedsData.make-rule", ...a);
+    else if (i === 3) call("FeedsData.open-page", ...a);
+    else if (i === 4) navigator.clipboard?.writeText(it.link);
+    else if (i === 5) call("FeedsData.seen", ...a);
+  }
+
+  function act(it: Item) {
+    if (it.state === 1 || it.state === 2) call("FeedsData.show-in-list", it.feed, it.key);
+    else call("FeedsData.download", it.feed, it.key);
+  }
 </script>
 
 <section class="page feeds">
   <div class="body">
-    {#if empty}
+    {#if !feeds.length}
       <div class="first">
         <div class="ic"><Icon name="rss" size={23} /></div>
         <h2>No feeds yet</h2>
         <p>Add the RSS or Atom feed of a site that posts torrents. Membrane checks it now and then and lists what is new; rules can download matches on their own.</p>
         <div class="acts">
-          <PillButton icon="plus" label="Add feed" accent />
+          <PillButton icon="plus" label="Add feed" accent onclick={() => (dialog = {})} />
         </div>
         <div class="where"><Icon name="info" size={14} />Nothing runs while there are no feeds</div>
       </div>
     {:else if tab === 0}
-      <!-- The feeds -->
-      <nav class="rail">
-        <button class="feed" class:on={feed < 0}>
+      <nav class="rail" aria-label="Feeds">
+        <button class="feed" class:on={!feed} onclick={() => put("feed", -1)}>
           <span class="mono all"><Icon name="rss" size={13} weight={2.4} /></span>
           <span class="fn">All feeds</span>
           {#if fresh}<span class="n new">{fresh} new</span>{/if}
         </button>
         <h6>Feeds</h6>
-        {#each FEEDS as f, i}
-          <button class="feed" class:on={feed === i} class:err={!!f.error}>
-            <span class="mono" style:--h={tint(f.hue)}>{mono(f.name)}</span>
-            <span class="fn">{f.name}{#if f.error}<small>{f.error}</small>{/if}</span>
+        {#each feeds as f (f.id)}
+          <button class="feed" class:on={feed?.id === f.id} class:err={!!f.error} onclick={() => put("feed", f.id)}
+            ondblclick={() => (dialog = { edit: f })}>
+            <span class="mono" style:--h={tint(f)}>{mono(f.name)}</span>
+            <span class="fn">{f.name}{#if f.error}<small>{f.error}</small>{:else if f.busy}<small>Reading…</small>{/if}</span>
             {#if f.error}<span class="n bad"><Icon name="alert" size={14} /></span>
             {:else if f.fresh}<span class="n new">{f.fresh}</span>
             {:else}<span class="n">{f.items}</span>{/if}
           </button>
         {/each}
-        <button class="feed add"><span class="pi"><Icon name="plus" size={15} /></span>Add feed</button>
+        <button class="feed add" onclick={() => (dialog = {})}><span class="pi"><Icon name="plus" size={15} /></span>Add feed</button>
         <span class="grow"></span>
         <div class="next">
           <Icon name="clock" size={14} />
-          <span>Next check 16:51</span>
-          <button class="rf" title="Check all feeds now"><Icon name="refresh" size={14} /></button>
+          <span>{status.next ?? ""}</span>
+          <button class="rf" title="Check all feeds now" aria-label="Check all feeds now" onclick={() => call("FeedsData.check", -1)}><Icon name="refresh" size={14} /></button>
         </div>
       </nav>
 
-      <!-- The items -->
-      <div class="list">
+      <div class="list" role="list">
         <div class="strip">
-          {#if feed >= 0}
-            {@const f = FEEDS[feed]}
-            <span class="mono big" style:--h={tint(f.hue)}>{mono(f.name)}</span>
+          {#if feed}
+            <span class="mono big" style:--h={tint(feed)}>{mono(feed.name)}</span>
             <div class="fh">
-              <b>{f.name}</b>
-              <small>{f.url} · {f.every} · {f.checked}</small>
+              <b>{feed.name}</b>
+              <small>{feed.url} · {feed.every} · {feed.checked}</small>
             </div>
             <span class="grow"></span>
-            <button class="quiet"><Icon name="refresh" size={14} />Check now</button>
-            <button class="quiet"><Icon name="edit" size={14} />Edit</button>
+            <button class="quiet" disabled={feed.busy} onclick={() => call("FeedsData.check", feed.id)}><Icon name="refresh" size={14} />{feed.busy ? "Reading…" : "Check now"}</button>
+            <button class="quiet" onclick={() => (dialog = { edit: feed })}><Icon name="edit" size={14} />Edit</button>
           {:else}
-            <span class="seg">
+            <span class="seg" role="radiogroup" aria-label="Show">
               {#each ["All", "New", "Added", "Skipped"] as s, i}
-                <button class:on={show === i}>{s}<small>{counts[i]}</small></button>
+                <button role="radio" aria-checked={show === i} class:on={show === i} onclick={() => put("show", i)}>{s}<small>{counts[i]}</small></button>
               {/each}
             </span>
             <span class="grow"></span>
-            <span class="hint"><Icon name="check" size={14} />Checked 16:21 · 4 of 5 feeds OK</span>
+            {#if status.checked}<span class="hint" class:warn={!status.allOk}><Icon name={status.allOk ? "check" : "alert"} size={14} />{status.checked}</span>{/if}
           {/if}
         </div>
-        {#each items as it, i}
+        {#each items as it, i (it.feed + ":" + it.key)}
           {#if it.day !== items[i - 1]?.day}
             <div class="label"><Icon name="calendar" size={13} />{it.day}</div>
           {/if}
-          {@const f = FEEDS[it.feed]}
-          <div class="item s{it.state}" class:hover={hover === i} class:menu={menuAt === i} bind:this={rowEls[i]}>
-            <span class="mono" style:--h={tint(f.hue)}>{mono(f.name)}{#if it.state === 0}<i class="dot"></i>{/if}</span>
+          {@const f = byId.get(it.feed)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="item s{it.state}" class:menu={menu?.it === it} role="listitem"
+            ondblclick={() => act(it)}
+            oncontextmenu={(e) => { e.preventDefault(); menu = { at: { x: e.clientX + 2, y: e.clientY + 2 }, it }; }}>
+            <span class="mono" style:--h={f ? tint(f) : "var(--ink-faint)"}>{mono(f?.name ?? "")}{#if it.state === 0}<i class="dot"></i>{/if}</span>
             <div class="tx">
-              <span class="name">{it.title}</span>
+              <span class="name" title={it.title}>{it.title}</span>
               <span class="meta">
-                <span>{[feed < 0 ? f.name : "", it.size, it.time].filter(Boolean).join(" · ")}</span>
-                {#if why(it)}
+                <span>{[feed ? "" : f?.name ?? "", it.size, it.time].filter(Boolean).join(" · ")}</span>
+                {#if it.tag}
                   <span class="tag t{it.state}">
-                    <Icon name={it.state === 1 ? "bolt" : it.state === 2 ? "check" : it.state === 3 ? "funnel" : "alert"} size={12} weight={2.2} />{why(it)}
+                    <Icon name={it.state === 1 ? "bolt" : it.state === 2 ? "check" : it.state === 3 ? "funnel" : it.state === 6 ? "clock" : it.state === 5 ? "alert" : "info"} size={12} weight={2.2} />{it.tag}
                   </span>
                 {/if}
               </span>
             </div>
             <span class="act">
               {#if it.state === 0 || it.state === 4}
-                <button class="dl"><Icon name="download" size={14} />Download</button>
+                <button class="dl" onclick={() => call("FeedsData.download", it.feed, it.key)}><Icon name="download" size={14} />Download</button>
               {:else if it.state === 3}
-                <button class="dl soft"><Icon name="download" size={14} />Download anyway</button>
+                <button class="dl soft" onclick={() => call("FeedsData.download", it.feed, it.key)}><Icon name="download" size={14} />Download anyway</button>
               {:else if it.state === 5}
-                <button class="dl"><Icon name="refresh" size={14} />Try again</button>
-              {:else}
-                <button class="lnk"><Icon name="list" size={14} />Show in list</button>
+                <button class="dl" onclick={() => call("FeedsData.download", it.feed, it.key)}><Icon name="refresh" size={14} />Try again</button>
+              {:else if it.state === 1 || it.state === 2}
+                <button class="lnk" onclick={() => call("FeedsData.show-in-list", it.feed, it.key)}><Icon name="list" size={14} />Show in list</button>
               {/if}
             </span>
           </div>
         {/each}
-        <p class="end">Older items are forgotten after 200 per feed. Rules remember what they added.</p>
+        {#if !items.length}
+          <p class="none">{q ? "No item matches" : feed?.error ? feed.error : feed?.busy ? "Reading the feed…" : "Nothing here yet"}</p>
+        {:else}
+          <p class="end">Older items are forgotten after {view["FeedsData.settings"]?.keep ?? 50} per feed. Rules remember what they added.</p>
+        {/if}
       </div>
     {:else}
-      <!-- The rules -->
-      <nav class="rail">
+      <nav class="rail" aria-label="Rules">
         <h6 class="first-h">Rules</h6>
-        {#each RULES as r, i}
-          <button class="feed rule" class:on={i === 0} class:paused={!r.on}>
-            <span class="fn">{r.name}<small>{r.added} · {r.feeds}</small></span>
-            <Toggle on={r.on} label="Rule on" />
-          </button>
+        {#each shownRules as r (r.id)}
+          <div class="feed rule" class:on={ruleId === r.id} class:paused={!r.on}>
+            <button class="pickr" onclick={() => put("rule", r.id)}>
+              <span class="fn">{r.name}<small>{r.sub}</small></span>
+            </button>
+            <Toggle on={r.on} label="Rule on" onchange={(on) => call("FeedsData.rule-toggle", r.id, on)} />
+          </div>
         {/each}
-        <button class="feed add"><span class="pi"><Icon name="plus" size={15} /></span>New rule</button>
+        <button class="feed add" onclick={() => call("FeedsData.rule-new")}><span class="pi"><Icon name="plus" size={15} /></span>New rule</button>
         <span class="grow"></span>
         <div class="next"><Icon name="info" size={14} /><span>Rules run on new items as each check comes in</span></div>
       </nav>
 
       <div class="list settings">
-        <div class="col">
-          <div class="rhead">
-            <span class="mono fun big"><Icon name="funnel" size={17} weight={2.1} /></span>
-            <div class="fh"><b>Moonforge 1080p</b><small>12 added since Nov 2 · last at 16:12</small></div>
-            <span class="grow"></span>
-            <button class="quiet"><Icon name="copy" size={14} />Duplicate</button>
-            <button class="ibtn" title="Delete rule"><Icon name="trash" size={15} /></button>
-            <Toggle on label="Rule on" />
+        {#if view["FeedsData.editor"]}
+          <RuleEditor {feeds} />
+        {:else}
+          <div class="first slim">
+            <div class="ic"><Icon name="funnel" size={22} /></div>
+            <h2>No rules yet</h2>
+            <p>A rule downloads new items whose titles match it, from the feeds you pick. Right-click an item and choose Make a rule like this, or start from scratch.</p>
+            <div class="acts"><PillButton icon="plus" label="New rule" accent onclick={() => call("FeedsData.rule-new")} /></div>
           </div>
-
-          <section class="sec">
-            <h3><span class="hi"><Icon name="funnel" size={16} /></span>Match<span class="h">every field must agree</span></h3>
-            <div class="row">
-              <div class="t"><b>Name</b></div>
-              <div class="c"><label class="field w"><Icon name="edit" size={15} /><input value="Moonforge 1080p" /></label></div>
-            </div>
-            <div class="row">
-              <div class="t"><b>In feeds</b><small>Or All feeds, also ones added later</small></div>
-              <div class="c">
-                <span class="fchip on"><span class="mono s" style:--h={tint(222)}>M</span>Moonforge Releases<Icon name="close" size={12} weight={2} /></span>
-                <button class="quiet"><Icon name="plus" size={14} />Feed</button>
-              </div>
-            </div>
-            <div class="row">
-              <div class="t"><b>Must contain</b><small>Every word · <code>a | b</code> either · <code>*</code> any text</small></div>
-              <div class="c"><label class="field w focus"><Icon name="check" size={15} /><input value="moonforge 1080p" /></label></div>
-            </div>
-            <div class="row">
-              <div class="t"><b>Must not contain</b><small>Any one of these skips the item</small></div>
-              <div class="c"><label class="field w"><Icon name="close" size={15} /><input value="720p | 2160p | cam" /></label></div>
-            </div>
-            <div class="row">
-              <div class="t"><b>Size</b><small>Empty for any</small></div>
-              <div class="c">
-                <NumberBox label="At least" value="" placeholder="–" suffix="GB" width={92} />
-                <span class="to">to</span>
-                <NumberBox label="At most" value="4" suffix="GB" width={92} />
-              </div>
-            </div>
-            <div class="row">
-              <div class="t"><b>Use regular expressions</b><small>For the two text fields; for experts</small></div>
-              <div class="c"><Toggle on={false} label="Use regular expressions" /></div>
-            </div>
-          </section>
-
-          <section class="sec">
-            <h3><span class="hi"><Icon name="list" size={16} /></span>Episodes</h3>
-            <div class="row">
-              <div class="t"><b>Download each episode once</b><small>Knows S02E06, 2x06 and dates like 2026-12-21; the first release wins</small></div>
-              <div class="c"><Toggle on label="Download each episode once" /></div>
-            </div>
-            <div class="row">
-              <div class="t"><b>Starting from</b><small>Older episodes are left alone</small></div>
-              <div class="c"><label class="field s"><input value="S02E01" /></label></div>
-            </div>
-          </section>
-
-          <section class="sec">
-            <h3><span class="hi"><Icon name="download" size={16} /></span>Then</h3>
-            <div class="row">
-              <div class="t"><b>Save to</b><small>A favourite folder, or any other</small></div>
-              <div class="c">
-                <span class="folderbox"><Icon name="heart" size={15} filled />Shows<small>D:\Media\Shows</small></span>
-                <button class="btn">Change…</button>
-              </div>
-            </div>
-            <div class="row">
-              <div class="t"><b>Start</b></div>
-              <div class="c">
-                <span class="choice"><button class="on"><Icon name="play" size={14} />Right away</button><button><Icon name="pause" size={14} />Paused</button></span>
-              </div>
-            </div>
-            <div class="row">
-              <div class="t"><b>Notify when it adds something</b></div>
-              <div class="c"><Toggle on label="Notify" /></div>
-            </div>
-          </section>
-
-          <section class="sec">
-            <h3><span class="hi"><Icon name="search" size={16} /></span>In the feed now<span class="h">3 of 48 items match · follows what you type</span></h3>
-            <div class="prev">
-              {#each PREVIEW as p}
-                <div class="pv" class:take={p.take}>
-                  <span class="pk"><Icon name={p.take ? "check" : "dash"} size={14} weight={2.4} /></span>
-                  <span class="pt">{#each marked(p.title, p.hits) as m}{#if m.hit}<mark>{m.s}</mark>{:else}{m.s}{/if}{/each}</span>
-                  <span class="pw">{p.why}</span>
-                </div>
-              {/each}
-            </div>
-            <div class="gnote"><Icon name="info" size={15} />A new rule only takes items that arrive after it is made. The preview then offers "Download the 3 matches already here".</div>
-          </section>
-        </div>
+        {/if}
       </div>
     {/if}
   </div>
 
   <header class="glass top" use:dragWindow>
     <h1>Feeds</h1>
-    {#if !empty}
+    {#if feeds.length}
       <div class="pages" role="tablist">
-        <button role="tab" class:on={tab === 0}><Icon name="rss" size={15} />Items<small>{fresh} new</small></button>
-        <button role="tab" class:on={tab === 1}><Icon name="funnel" size={15} />Rules<small>{RULES.length}</small></button>
+        <button role="tab" aria-selected={tab === 0} class:on={tab === 0} onclick={() => put("tab", 0)}><Icon name="rss" size={15} />Items{#if fresh}<small>{fresh} new</small>{/if}</button>
+        <button role="tab" aria-selected={tab === 1} class:on={tab === 1} onclick={() => put("tab", 1)}><Icon name="funnel" size={15} />Rules<small>{rules.length}</small></button>
       </div>
     {/if}
     <span class="grow"></span>
-    {#if !empty}
-      <label class="search"><Icon name="search" size={15} /><input placeholder={tab === 0 ? "Search items" : "Search rules"} /></label>
+    {#if feeds.length}
+      <label class="search">
+        <Icon name="search" size={15} />
+        <input bind:value={query} placeholder={tab === 0 ? "Search items" : "Search rules"} aria-label="Search"
+          onkeydown={(e) => e.key === "Escape" && (query = "")} />
+      </label>
       {#if tab === 0}
-        <PillButton icon="plus" label="Add feed" accent />
+        <PillButton icon="plus" label="Add feed" accent onclick={() => (dialog = {})} />
       {:else}
-        <PillButton icon="plus" label="New rule" accent />
+        <PillButton icon="plus" label="New rule" accent onclick={() => call("FeedsData.rule-new")} />
       {/if}
     {/if}
     <div class="captions"><CaptionButtons /></div>
   </header>
 </section>
 
-{#if menuPos}
-  <Menu
-    at={menuPos}
-    width={236}
-    items={[
-      { label: "Download", icon: "download", strong: true },
-      { label: "Download to…", icon: "folder" },
-      { label: "Make a rule like this", icon: "funnel", separator: true },
-      { label: "Open the item's page", icon: "globe", separator: true },
-      { label: "Copy link", icon: "link" },
-      { label: "Mark as seen", icon: "check", separator: true },
-    ]}
-    onpick={() => {}}
-    onclose={() => {}}
-  />
+{#if menu}
+  <Menu at={menu.at} width={236} items={menuItems} onpick={pickMenu} onclose={() => (menu = null)} />
 {/if}
 
-{#if view["FeedsData.add"]}<AddFeedDialog />{/if}
+{#if dialog}<FeedDialog edit={dialog.edit} onclose={() => (dialog = null)} />{/if}
 
 <style>
   .page { position: relative; flex: 1; min-width: 0; }
@@ -321,6 +269,7 @@
     border-radius: 999px; background: var(--pill); color: var(--ink-faint);
     box-shadow: inset 0 0 0 1px var(--pill-line), var(--pill-shadow);
   }
+  .search:focus-within { box-shadow: inset 0 0 0 1px var(--accent), var(--pill-shadow); }
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); }
   .search input::placeholder { color: var(--ink-faint); font-weight: 300; }
 
@@ -350,6 +299,9 @@
   .next span { flex: 1; }
   .rf { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 13px; background: none; color: var(--ink-dim); }
   .rf:hover { background: var(--field); }
+  .rule { padding: 4px 8px 4px 4px; }
+  .pickr { display: flex; flex: 1; min-width: 0; padding: 2px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  .rule :global(.switch) { transform: scale(0.85); }
 
   /* Feed monogram: the first letter on a soft tint of its colour (no site icons are fetched). */
   .mono {
@@ -358,12 +310,10 @@
     font-size: 12.5px; font-weight: 600;
   }
   .mono.all { background: var(--row-icon-selected); color: var(--accent); }
-  .mono.fun { background: var(--field); color: var(--ink-dim); }
   .mono.big { width: 34px; height: 34px; border-radius: 9px; font-size: 15px; }
-  .mono.s { width: 18px; height: 18px; border-radius: 5px; font-size: 10.5px; }
   .dot { position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 5px; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
 
-  .list { flex: 1; min-width: 0; overflow-y: auto; }
+  .list { flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; }
   .strip { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 10px 24px; border-bottom: 1px solid var(--line); }
   .fh { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .fh b { font-size: 14px; font-weight: 500; }
@@ -372,73 +322,56 @@
     display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px 0 8px; border: 0; border-radius: 14px;
     background: none; color: var(--ink-dim); font-size: 12.5px; font-weight: 400; white-space: nowrap;
   }
-  .quiet:hover { background: var(--field); color: var(--ink); }
+  .quiet:hover:not(:disabled) { background: var(--field); color: var(--ink); }
+  .quiet:disabled { opacity: 0.6; }
   .seg { display: inline-flex; height: 30px; padding: 2px; border-radius: 8px; background: var(--field); }
   .seg button { display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--ink-dim); font-size: 12.5px; font-weight: 400; }
   .seg button.on { border-color: var(--line); background: var(--surface); color: var(--ink); font-weight: 500; }
   .seg small { color: var(--ink-faint); font-size: 11.5px; font-weight: 400; }
   .hint { display: flex; align-items: center; gap: 6px; color: var(--ink-faint); font-size: 12.5px; }
   .hint :global(svg) { color: var(--up); }
+  .hint.warn :global(svg) { color: var(--warn); }
   .label { display: flex; align-items: flex-end; gap: 7px; height: 36px; padding: 0 24px 7px; border-bottom: 1px solid var(--line-soft); color: var(--ink-faint); font-size: 12px; }
 
   /* An item: the feed's monogram (a blue dot while new), the title, then the feed, size, time
      and what a rule did; on the right its one action. */
-  .item { display: flex; align-items: center; gap: 14px; padding: 10px 24px; border-bottom: 1px solid var(--line-soft); }
-  .item:hover, .item.hover { background: var(--surface-soft); }
+  .item { display: flex; align-items: center; gap: 14px; padding: 10px 24px; border-bottom: 1px solid var(--line-soft); cursor: default; }
+  .item:hover { background: var(--surface-soft); }
   .item.menu { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface-soft); }
   .tx { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
   .name { overflow: hidden; font-size: 13.5px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
   .s0 .name { font-weight: 500; }
   .s3 .name, .s4 .name { color: var(--ink-dim); }
   .s3 .mono, .s4 .mono { opacity: 0.55; }
-  .meta { display: flex; align-items: center; gap: 8px; height: 20px; color: var(--ink-faint); font-size: 12px; white-space: nowrap; }
-  .tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px 0 6px; border-radius: 10px; font-size: 11.5px; }
+  .meta { display: flex; align-items: center; gap: 8px; height: 20px; color: var(--ink-faint); font-size: 12px; white-space: nowrap; min-width: 0; }
+  .tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px 0 6px; border-radius: 10px; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+  .tag.t0, .tag.t4 { background: var(--peach-strong); color: var(--warn); }
   .tag.t1 { background: var(--pill-ok); color: var(--up); font-weight: 500; }
   .tag.t2 { background: var(--field); color: var(--ink-dim); }
   .tag.t3 { background: var(--field); color: var(--ink-faint); }
   .tag.t5 { background: var(--pill-error); color: var(--danger); }
+  .tag.t6 { background: var(--field); color: var(--ink-dim); }
   .act { flex: none; display: flex; justify-content: flex-end; width: 150px; }
   .dl {
     display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 10px; border: 0; border-radius: 14px;
     background: var(--pill); color: var(--ink); font-size: 12.5px; font-weight: 400;
     box-shadow: inset 0 0 0 1px var(--pill-line), 0 1px 2px #0000000f;
   }
+  .dl:hover { background: var(--pill-hover); }
   .dl :global(svg) { color: var(--accent); }
   .s4 .dl, .dl.soft { opacity: 0; }
-  .item:hover .dl, .item.hover .dl { opacity: 1; }
+  .item:hover .dl, .dl:focus-visible { opacity: 1; }
   .lnk { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 400; }
+  .lnk:hover { text-decoration: underline; }
   .end { margin: 18px 24px 30px; color: var(--ink-faint); font-size: 12px; text-align: center; }
+  .none { margin: 70px 24px; color: var(--ink-faint); text-align: center; }
 
-  /* Rules */
-  .rule { padding-left: 12px; }
-  .rule :global(.switch) { transform: scale(0.85); }
-  .settings .col { padding-top: 18px; }
-  .rhead { display: flex; align-items: center; gap: 12px; padding-bottom: 6px; }
-  .field.w { width: 300px; }
-  .field.s { width: 110px; }
-  .field.focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-  code { padding: 0 4px; border-radius: 4px; background: var(--field); font: 400 11.5px "Roboto Mono", monospace; }
-  .fchip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px 0 6px; border-radius: 15px; background: var(--row-icon-selected); font-weight: 400; }
-  .fchip > :global(svg) { color: var(--ink-faint); }
-  .folderbox { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 10px; border-radius: 8px; background: var(--field); font-weight: 400; }
-  .folderbox :global(svg) { color: var(--fav); }
-  .folderbox small { color: var(--ink-faint); font-size: 12px; }
-  .prev { margin: 10px 0 4px; padding: 4px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); }
-  .pv { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 7px; color: var(--ink-faint); }
-  .pv.take { color: var(--ink); }
-  .pk { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 10px; background: var(--field); color: var(--ink-faint); }
-  .take .pk { background: var(--pill-ok); color: var(--up); }
-  .pt { flex: 1; min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-  mark { padding: 0 2px; border-radius: 3px; background: var(--hit); color: inherit; }
-  .pv:not(.take) mark { background: color-mix(in srgb, var(--hit) 45%, transparent); }
-  .pw { flex: none; font-size: 12px; }
-  .take .pw { color: var(--up); }
-
-  /* No feeds yet */
+  /* No feeds yet, no rules yet */
   .first {
     display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 520px; margin: 110px auto 0; padding: 34px 28px 28px;
     border: 1.5px dashed color-mix(in srgb, var(--ink-faint) 40%, transparent); border-radius: 16px; text-align: center; height: fit-content;
   }
+  .first.slim { margin-top: 80px; }
   .first .ic { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 2px; border-radius: 13px; background: var(--row-icon-selected); color: var(--accent); }
   .first h2 { margin: 0; font-size: 16px; font-weight: 500; }
   .first p { max-width: 420px; margin: 0; color: var(--ink-dim); line-height: 1.5; }

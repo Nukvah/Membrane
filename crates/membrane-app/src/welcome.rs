@@ -232,7 +232,7 @@ impl App {
         if let Some(c) = client {
             let _ = self.import.pick_client(c);
         }
-        ui.global::<SettingsData>().set_page(3);
+        ui.global::<SettingsData>().set_page(4);
         ui.set_view(1);
         self.import_opened(ui);
     }

@@ -1,6 +1,6 @@
 <!-- Settings (docs/design/source/settings-page): the app's sidebar stays, the page fills the
      main area under a glass top bar with one pill to switch pages (Speed & data, General,
-     Remote, Import, About) and a search. Every change applies at once. -->
+     Remote, Feeds, Import, About) and a search. Every change applies at once. -->
 <script lang="ts">
   import "./settings.css";
   import { tick } from "svelte";
@@ -28,7 +28,7 @@
   // Import reads the other apps' folders when it opens.
   let opened = -1;
   $effect(() => {
-    if (page === 3 && opened !== 3) call("ImportData.opened");
+    if (page === 4 && opened !== 4) call("ImportData.opened");
     opened = page;
   });
 
