@@ -33,7 +33,12 @@ pub struct Want {
 #[derive(Debug, Clone, Default)]
 pub struct Detail {
     pub id: usize,
+    /// Hex v1 info hash; for a v2-only torrent, the truncated v2 one peers use on the wire.
     pub info_hash: String,
+    /// Hex v2 info hash (SHA-256, 64 digits) of a v2 or hybrid torrent, else empty.
+    pub info_hash_v2: String,
+    /// v1, v2 only or hybrid. V1 while a magnet link is still fetching the metadata.
+    pub version: crate::TorrentVersion,
     /// Where the files are (the torrent's own folder for multi-file torrents).
     pub save_path: PathBuf,
     pub total_pieces: u32,
@@ -316,6 +321,12 @@ pub(crate) fn build(
     let mut d = Detail {
         id,
         info_hash: t.info_hash().as_string(),
+        info_hash_v2: t
+            .with_metadata(|m| m.info.info_hash_v2().map(|h| h.as_string()))
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        version: t.with_metadata(|m| m.info.version()).unwrap_or_default(),
         save_path: save_path(t),
         private: t.with_metadata(|m| m.info.private()).unwrap_or(false),
         file_count: t

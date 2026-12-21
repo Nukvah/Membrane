@@ -226,7 +226,12 @@ pub struct InfoCard {
     pub completed: SharedString,
     pub save: SharedString,
     pub private: SharedString,
+    /// The v1 info hash (for a v2-only torrent, the truncated v2 one).
     pub hash: SharedString,
+    /// The v2 info hash, 64 hex digits; empty for v1 torrents.
+    pub hash_v2: SharedString,
+    /// "v1", "v2" or "hybrid".
+    pub version: SharedString,
     /// Over the piece map card: "1 square = 3 pieces", or "2,016 pieces" when each has one.
     pub map_note: SharedString,
 }
