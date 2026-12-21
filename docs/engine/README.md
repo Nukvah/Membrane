@@ -55,7 +55,9 @@ its `mod.rs`) says what it does in detail; this is the map.
 - **`traffic`**: speed caps and byte counts, per torrent and for the session.
 - **`storage`**: the files on disk, opened only while used, never locked against other
   programs, checked at start.
-- **`tracker`**: HTTP and UDP announces, each tracker on its own schedule.
+- **`tracker`**: HTTP and UDP announces, each tracker on its own schedule. A hybrid torrent
+  announces, looks itself up in the DHT and is scraped under both info hashes, and takes
+  peers that connect with either (BEP 52).
 - **`exchange`**: what peers swap besides pieces: a magnet link's metadata (BEP 9), a v2
   torrent's missing piece layers (BEP 52 hash requests, `exchange/layers.rs`; each range is
   proven against its file's root, and the layers are written into the kept .torrent) and

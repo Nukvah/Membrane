@@ -1,5 +1,6 @@
 //! Where a torrent finds peers: the DHT, local discovery, its trackers and the peers it
-//! was given, merged into one stream.
+//! was given, merged into one stream. A hybrid torrent asks the DHT and its trackers under
+//! both info hashes (BEP 52).
 
 use std::{collections::HashSet, net::SocketAddr, sync::Arc};
 
@@ -47,6 +48,8 @@ impl TorrentStatsProvider for StatsOf {
 /// What [`Session::peer_stream`] needs to know of a torrent.
 pub(super) struct PeerSources {
     pub info_hash: Id20,
+    /// A hybrid's v2 info hash cut to 20 bytes.
+    pub info_hash_v2: Option<Id20>,
     pub trackers: Vec<url::Url>,
     /// Tell trackers, the DHT and local discovery our port (we take connections for it).
     pub announce: bool,
@@ -62,6 +65,7 @@ impl Session {
     pub(crate) fn peers_for(self: &Arc<Self>, t: &Torrent, announce: bool) -> Option<PeerStream> {
         self.peer_stream(PeerSources {
             info_hash: t.info_hash(),
+            info_hash_v2: t.shared().info_hash_v2,
             trackers: t.shared().trackers.read().iter().cloned().collect(),
             announce,
             given: t.shared().options.initial_peers.clone(),
@@ -74,6 +78,7 @@ impl Session {
     pub(super) fn announce_to(
         self: &Arc<Self>,
         info_hash: Id20,
+        info_hash_v2: Option<Id20>,
         trackers: HashSet<url::Url>,
         kept: &Kept,
     ) -> Option<PeerStream> {
@@ -82,6 +87,7 @@ impl Session {
         }
         self.trackers.start(TrackerStart {
             info_hash,
+            info_hash_v2,
             peer_id: self.peer_id,
             trackers,
             stats: Box::new(StatsOf {
@@ -99,6 +105,7 @@ impl Session {
     pub(super) fn peer_stream(self: &Arc<Self>, of: PeerSources) -> Option<PeerStream> {
         let PeerSources {
             info_hash,
+            info_hash_v2,
             mut trackers,
             announce,
             given,
@@ -120,10 +127,12 @@ impl Session {
                             && s.is_completed()
                     })
                 });
-                sources.push((
-                    PeerSource::Dht,
-                    dht.get_peers(info_hash, port, Some(seed)).boxed(),
-                ));
+                for h in std::iter::once(info_hash).chain(info_hash_v2) {
+                    sources.push((
+                        PeerSource::Dht,
+                        dht.get_peers(h, port, Some(seed.clone())).boxed(),
+                    ));
+                }
             }
             if let Some(lsd) = &self.lsd {
                 sources.push((PeerSource::Lsd, lsd.announce(info_hash, port).boxed()));
@@ -137,7 +146,8 @@ impl Session {
             );
             trackers.truncate(1);
         }
-        if let Some(s) = self.announce_to(info_hash, trackers.into_iter().collect(), &kept) {
+        let trackers = trackers.into_iter().collect();
+        if let Some(s) = self.announce_to(info_hash, info_hash_v2, trackers, &kept) {
             sources.push((PeerSource::Tracker, s));
         }
         if !given.is_empty() {

@@ -212,7 +212,7 @@ impl Session {
         self.torrents
             .read()
             .values()
-            .find(|t| t.info_hash() == info_hash)
+            .find(|t| t.has_info_hash(info_hash))
             .cloned()
     }
 

@@ -94,7 +94,7 @@ impl Session {
             .torrents
             .read()
             .values()
-            .map(|t| t.info_hash())
+            .flat_map(|t| std::iter::once(t.info_hash()).chain(t.shared().info_hash_v2))
             .collect();
         ours.extend(self.fetching.lock().keys().copied());
         let accepted = self

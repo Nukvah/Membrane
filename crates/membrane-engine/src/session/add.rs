@@ -186,6 +186,14 @@ impl Found {
     }
 }
 
+/// A hybrid torrent's v2 info hash, cut to 20 bytes as the wire, trackers and the DHT use it.
+fn hybrid_v2_hash(info: &TorrentInfo) -> Option<Id20> {
+    info.is_v1()
+        .then(|| info.info_hash_v2())
+        .flatten()
+        .map(|h| h.truncate())
+}
+
 async fn download(http: &reqwest::Client, url: &str) -> anyhow::Result<Bytes> {
     let response = http
         .get(url)
@@ -334,6 +342,7 @@ impl Session {
                 let peer_stream = self
                     .peer_stream(PeerSources {
                         info_hash: found.info_hash,
+                        info_hash_v2: None,
                         trackers: found.trackers.clone(),
                         announce: false,
                         given: peers,
@@ -398,8 +407,10 @@ impl Session {
         }
 
         let private = metadata.as_ref().is_some_and(|m| m.info.private());
+        let hybrid_v2 = metadata.as_ref().and_then(|m| hybrid_v2_hash(&m.info));
         let sources = || PeerSources {
             info_hash,
+            info_hash_v2: hybrid_v2,
             trackers: trackers.clone(),
             announce: !opts.paused,
             given: opts.peers.clone(),
@@ -472,8 +483,10 @@ impl Session {
         }
 
         let metadata = Arc::new(metadata);
+        let info_hash_v2 = hybrid_v2_hash(&metadata.info);
         let shared = Arc::new(TorrentShared {
             id,
+            info_hash_v2,
             span: debug_span!(parent: None, "torrent", id),
             info_hash,
             trackers: RwLock::new(trackers.into_iter().collect()),

@@ -347,3 +347,53 @@ fn a_v2_magnet_link_gets_the_metadata_then_the_piece_layers() {
         assert_eq!(back.piece_layers.len(), 1);
     });
 }
+
+#[test]
+fn a_hybrid_takes_peers_that_know_it_by_either_info_hash() {
+    use membrane_engine::meta::{CreateTorrentOptions, TorrentVersion};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let base = base("hybrid-hashes");
+    let folder = base.join("Atlas");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Atlas.bin"), noise(3 * PIECE as usize + 5, 31)).unwrap();
+    std::fs::write(folder.join("Note.txt"), noise(200, 32)).unwrap();
+    let port = 40000 + ((std::process::id() + 32749) % 20000) as u16;
+    let rt = runtime();
+    rt.block_on(async {
+        let seeder = session(&base.join("a"), Some(port)).await;
+        let (made, seeding) = seeder
+            .create_and_seed(
+                &folder,
+                CreateTorrentOptions {
+                    piece_length: Some(PIECE),
+                    version: TorrentVersion::Hybrid,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        until_finished(&seeding, "the seed's check", 30).await;
+        let info = &made.torrent.info;
+        let v1 = info.info_hash();
+        let v2 = info.info_hash_v2().unwrap().truncate();
+        assert_eq!(seeding.info_hash(), v1);
+        for asked in [v1, v2] {
+            let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            let mut hs = vec![19u8];
+            hs.extend_from_slice(b"BitTorrent protocol");
+            hs.extend_from_slice(&[0, 0, 0, 0, 0, 0x10, 0, 0x14]);
+            hs.extend_from_slice(&asked.0);
+            hs.extend_from_slice(b"-ZZ0000-starfall0001");
+            s.write_all(&hs).await.unwrap();
+            let mut back = [0u8; 68];
+            tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut back))
+                .await
+                .expect("no handshake back")
+                .unwrap();
+            assert_eq!(&back[28..48], &asked.0[..], "answered under another hash");
+            assert_eq!(back[27] & 0x10, 0x10, "no v2 bit");
+        }
+    });
+}

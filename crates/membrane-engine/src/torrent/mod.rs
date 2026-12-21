@@ -161,6 +161,9 @@ impl TorrentMetadata {
 pub struct TorrentShared {
     pub id: TorrentId,
     pub info_hash: Id20,
+    /// A hybrid torrent's v2 info hash cut to 20 bytes: it is also announced under it, and
+    /// peers that know it by that one connect with it (BEP 52).
+    pub info_hash_v2: Option<Id20>,
     pub(crate) blocking: Blocking,
     /// Behind a lock so trackers can be added while it runs.
     pub trackers: RwLock<HashSet<url::Url>>,
@@ -240,6 +243,11 @@ impl Torrent {
 
     pub fn info_hash(&self) -> Id20 {
         self.shared.info_hash
+    }
+
+    /// Known by this info hash: its own, or a hybrid's v2 one.
+    pub fn has_info_hash(&self, h: Id20) -> bool {
+        self.shared.info_hash == h || self.shared.info_hash_v2 == Some(h)
     }
 
     pub fn shared(&self) -> &TorrentShared {
