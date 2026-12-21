@@ -21,7 +21,7 @@ pub use hashes::{HashRequest, LayersWanted, MAX_HASHES, with_piece_layers};
 pub use id::{Id20, Id32};
 pub use lengths::{CHUNK_SIZE, ChunkInfo, Lengths, PieceInfo, ValidPieceIndex};
 pub use magnet::Magnet;
-pub use piece_hash::PieceHasher;
+pub use piece_hash::{PieceHasher, PieceVerdict};
 pub use torrent::{
     FileDetails, FileDetailsAttrs, FileDetailsExt, FileName, PieceLayers, TorrentFile, TorrentInfo,
     torrent_from_bytes,

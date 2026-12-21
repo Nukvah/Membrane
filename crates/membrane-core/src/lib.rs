@@ -76,6 +76,9 @@ pub struct EngineOptions {
     pub enable_lsd: bool,
     /// Reserve each file's full size on disk when a torrent starts.
     pub preallocate: bool,
+    /// Hybrid torrents check each piece against their v2 hashes too, and stop if the two
+    /// halves disagree. Off: SHA-1 alone, half the hashing.
+    pub check_both_hashes: bool,
     /// Encrypted peer connections: off, allowed (the default) or required.
     pub encryption: Encryption,
     /// The app's version, shown to peers and trackers as "Membrane 0.1.0" and in the
@@ -107,6 +110,7 @@ impl EngineOptions {
             enable_pex: true,
             enable_lsd: true,
             preallocate: false,
+            check_both_hashes: false,
             encryption: Encryption::Allowed,
             client_version: env!("CARGO_PKG_VERSION").to_owned(),
             record_swarm: None,
@@ -520,6 +524,7 @@ impl Engine {
                 )),
                 record_swarm: opts.record_swarm.clone(),
                 slow_writes: opts.slow_writes,
+                check_both_hashes: opts.check_both_hashes,
                 // The DHT routing table goes in the state folder with everything else, which
                 // an uninstall knows about.
                 dht: opts

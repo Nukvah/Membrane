@@ -46,6 +46,7 @@ impl Session {
             blocking_at_once,
             record_swarm,
             no_super_seed,
+            check_both_hashes,
             slow_writes,
         } = opts;
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -148,6 +149,7 @@ impl Session {
             peer_limit_total,
             record_swarm,
             no_super_seed,
+            check_both_hashes,
             slow_writes,
             _cancel_on_drop: cancel.clone().drop_guard(),
             cancel,

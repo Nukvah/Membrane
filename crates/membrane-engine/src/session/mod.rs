@@ -115,6 +115,8 @@ pub struct Session {
     pub(crate) peer_limit_total: Option<usize>,
     pub(crate) record_swarm: Option<PathBuf>,
     pub(crate) no_super_seed: bool,
+    /// Hybrids check pieces against both hashes (`SessionOptions::check_both_hashes`).
+    pub(crate) check_both_hashes: bool,
     pub(crate) slow_writes: Option<Duration>,
 
     cancel: CancellationToken,

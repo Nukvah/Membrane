@@ -211,6 +211,8 @@ pub struct Downloads {
     pub separate_unfinished: bool,
     pub start_now: bool,
     pub preallocate: bool,
+    /// Hybrid torrents are checked against their v2 hashes too, not SHA-1 alone.
+    pub check_both_hashes: bool,
 }
 
 impl Default for Downloads {
@@ -220,6 +222,7 @@ impl Default for Downloads {
             separate_unfinished: false,
             start_now: true,
             preallocate: false,
+            check_both_hashes: false,
         }
     }
 }

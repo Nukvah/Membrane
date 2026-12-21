@@ -58,6 +58,7 @@
     <Row label="Keep unfinished files in a separate folder" hint={S("separate-note") ?? ""}><Sw k="separate" label="Keep unfinished files in a separate folder" /></Row>
     <Row label="Start torrents right away" hint="Otherwise they are added paused"><Sw k="start-now" label="Start torrents right away" /></Row>
     <Row label="Pre-allocate disk space" hint="Reserves the full size up front"><Sw k="preallocate" label="Pre-allocate disk space" /></Row>
+    <Row label="Check hybrid torrents against both hashes" hint="Also checks v2 hashes and stops a torrent whose two halves disagree; about twice the hashing"><Sw k="check-both" label="Check hybrid torrents against both hashes" /></Row>
   </Sec>
 
   <Sec icon="globe" title="Network" hint="how peers find and reach you" groups={[6]}>

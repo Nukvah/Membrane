@@ -4,7 +4,7 @@
 use anyhow::{Context, bail};
 use tracing::warn;
 
-use crate::meta::{ChunkInfo, FileInfo, TorrentInfo, ValidPieceIndex};
+use crate::meta::{ChunkInfo, FileInfo, PieceVerdict, TorrentInfo, ValidPieceIndex};
 use crate::storage::TorrentStorage;
 use crate::wire::msg::{Piece, Split};
 
@@ -89,13 +89,18 @@ impl<'a> FileOps<'a> {
                 left -= n;
             }
         }
-        match self.info.piece_matches(piece.get(), hash) {
-            Some(true) => Ok(true),
-            Some(false) => {
+        match self.info.piece_verdict(piece.get(), hash) {
+            PieceVerdict::Good => Ok(true),
+            PieceVerdict::Bad => {
                 warn!(%piece, "piece hash does not match");
                 Ok(false)
             }
-            None => bail!("no hash for piece {piece}"),
+            PieceVerdict::Unknown => bail!("no hash for piece {piece}"),
+            // Downloading it again would fail the same way: the torrent stops.
+            PieceVerdict::Inconsistent => bail!(
+                "piece {piece} matches one of this hybrid torrent's hashes and not the other: \
+                 its v1 and v2 halves describe different data"
+            ),
         }
     }
 

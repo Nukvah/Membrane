@@ -40,7 +40,7 @@ const TILE_WORDS: [&str; 13] = [
     "upload limit speed cap rate",
     "scheduled limits schedule hours days working time night alternative",
     "connections peers per torrent total active downloads queue at once",
-    "favourite favorite folders heart default downloads save folder location unfinished incomplete separate start right away paused pre-allocate preallocate disk space",
+    "favourite favorite folders heart default downloads save folder location unfinished incomplete separate start right away paused pre-allocate preallocate disk space hybrid v2 hashes check both sha-1 sha-256 verify",
     "network listening port upnp router dht peer exchange pex local discovery lsd encryption",
     "seeding ratio days stop seed pause remove goal",
     "app open at login startup autostart close to tray notify notification finished theme dark light appearance interface size scale scaling zoom dpi magnet links torrent files default handler association",
@@ -147,6 +147,7 @@ impl SettingsView {
         ));
         d.set_start_now(s.downloads.start_now);
         d.set_preallocate(s.downloads.preallocate);
+        d.set_check_both(s.downloads.check_both_hashes);
 
         d.set_port(if s.network.port == 0 {
             SharedString::new()
@@ -248,6 +249,7 @@ impl SettingsView {
         s.downloads.separate_unfinished = d.get_separate();
         s.downloads.start_now = d.get_start_now();
         s.downloads.preallocate = d.get_preallocate();
+        s.downloads.check_both_hashes = d.get_check_both();
 
         let port = d.get_port();
         if port.trim().is_empty() {

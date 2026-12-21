@@ -3,6 +3,11 @@
 //!
 //! A v2 piece holds bytes of one file only, then padding up to the piece's end. Padding isn't
 //! hashed in v2; in v1 it is, as zeros.
+//!
+//! A hybrid torrent is checked by SHA-1 alone, unless asked to check both
+//! ([`TorrentInfo::set_check_both`]): then a piece is also hashed into its v2 tree, and one
+//! that passes one check and fails the other shows the torrent's two halves describe
+//! different data ([`PieceVerdict::Inconsistent`]).
 
 use std::collections::HashSet;
 
@@ -14,6 +19,8 @@ use crate::bencode;
 /// Hashes a piece's bytes, given in order.
 pub enum PieceHasher {
     V1(Sha1),
+    /// A hybrid checked both ways: the SHA-1, and the v2 leaves.
+    Both(Box<(PieceHasher, PieceHasher)>),
     V2 {
         /// One SHA-256 per full block so far.
         leaves: Vec<[u8; 32]>,
@@ -27,6 +34,10 @@ impl PieceHasher {
     pub fn update(&mut self, mut data: &[u8], padding: bool) {
         match self {
             Self::V1(h) => h.update(data),
+            Self::Both(b) => {
+                b.0.update(data, padding);
+                b.1.update(data, padding);
+            }
             Self::V2 { .. } if padding => {}
             Self::V2 {
                 leaves,
@@ -46,6 +57,18 @@ impl PieceHasher {
             }
         }
     }
+}
+
+/// How a piece's check came out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PieceVerdict {
+    Good,
+    Bad,
+    /// Nothing to compare with.
+    Unknown,
+    /// A hybrid's piece passed one check and failed the other: the torrent's v1 and v2
+    /// halves describe different data.
+    Inconsistent,
 }
 
 /// What a v2-only torrent needs to check its pieces: the piece layers, and the file each
@@ -106,24 +129,69 @@ impl TorrentInfo {
             .all(|r| c.layers.get(r).is_some())
     }
 
+    /// Checks hybrid pieces against both their SHA-1 and their v2 tree (when its piece
+    /// layers are known), not SHA-1 alone.
+    pub fn set_check_both(&mut self, on: bool) {
+        self.check_both = on;
+    }
+
     pub fn piece_hasher(&self) -> PieceHasher {
-        if self.is_v1() {
+        if self.is_v1() && self.check_both && self.v2_check.is_some() {
+            PieceHasher::Both(Box::new((PieceHasher::V1(Sha1::new()), self.v2_hasher())))
+        } else if self.is_v1() {
             PieceHasher::V1(Sha1::new())
         } else {
-            PieceHasher::V2 {
-                leaves: Vec::with_capacity(
-                    (self.lengths().default_piece_length() / CHUNK_SIZE) as usize,
-                ),
-                block: Sha256::new(),
-                in_block: 0,
-            }
+            self.v2_hasher()
+        }
+    }
+
+    fn v2_hasher(&self) -> PieceHasher {
+        PieceHasher::V2 {
+            leaves: Vec::with_capacity(
+                (self.lengths().default_piece_length() / CHUNK_SIZE) as usize,
+            ),
+            block: Sha256::new(),
+            in_block: 0,
         }
     }
 
     /// Whether the piece hashed to what it must; `None` if there's nothing to compare with
-    /// (a piece past the end, a v2 piece layer not known).
+    /// (a piece past the end, a v2 piece layer not known). A hybrid's piece whose two
+    /// checks disagree doesn't match.
     pub fn piece_matches(&self, piece: u32, hasher: PieceHasher) -> Option<bool> {
+        match self.piece_verdict(piece, hasher) {
+            PieceVerdict::Good => Some(true),
+            PieceVerdict::Bad | PieceVerdict::Inconsistent => Some(false),
+            PieceVerdict::Unknown => None,
+        }
+    }
+
+    /// Like [`Self::piece_matches`], telling a hybrid whose halves disagree apart.
+    pub fn piece_verdict(&self, piece: u32, hasher: PieceHasher) -> PieceVerdict {
+        let one = |h| match self.piece_matches_one(piece, h) {
+            Some(true) => PieceVerdict::Good,
+            Some(false) => PieceVerdict::Bad,
+            None => PieceVerdict::Unknown,
+        };
         match hasher {
+            PieceHasher::Both(b) => {
+                let (v1, v2) = *b;
+                match (one(v1), one(v2)) {
+                    (a, b) if a == b => a,
+                    (PieceVerdict::Good, PieceVerdict::Bad)
+                    | (PieceVerdict::Bad, PieceVerdict::Good) => PieceVerdict::Inconsistent,
+                    // One half has nothing to compare with: the other decides.
+                    (PieceVerdict::Unknown, x) | (x, PieceVerdict::Unknown) => x,
+                    _ => PieceVerdict::Bad,
+                }
+            }
+            h => one(h),
+        }
+    }
+
+    fn piece_matches_one(&self, piece: u32, hasher: PieceHasher) -> Option<bool> {
+        match hasher {
+            PieceHasher::Both(_) => None,
             PieceHasher::V1(h) => self.compare_hash(piece, h.finish()),
             PieceHasher::V2 {
                 mut leaves,

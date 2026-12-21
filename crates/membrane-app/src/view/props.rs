@@ -1311,6 +1311,7 @@ pub struct SettingsDataProps {
     pub separate_note: Slot<SharedString>,
     pub start_now: Slot<bool>,
     pub preallocate: Slot<bool>,
+    pub check_both: Slot<bool>,
     pub port: Slot<SharedString>,
     pub port_state: Slot<i32>,
     pub port_label: Slot<SharedString>,
@@ -1423,6 +1424,7 @@ impl SettingsDataProps {
             .collect("SettingsData.separate-note", out);
         self.start_now.collect("SettingsData.start-now", out);
         self.preallocate.collect("SettingsData.preallocate", out);
+        self.check_both.collect("SettingsData.check-both", out);
         self.port.collect("SettingsData.port", out);
         self.port_state.collect("SettingsData.port-state", out);
         self.port_label.collect("SettingsData.port-label", out);
@@ -1544,6 +1546,7 @@ impl SettingsDataProps {
             "SettingsData.separate-note" => self.separate_note.apply(value),
             "SettingsData.start-now" => self.start_now.apply(value),
             "SettingsData.preallocate" => self.preallocate.apply(value),
+            "SettingsData.check-both" => self.check_both.apply(value),
             "SettingsData.port" => self.port.apply(value),
             "SettingsData.port-state" => self.port_state.apply(value),
             "SettingsData.port-label" => self.port_label.apply(value),
@@ -5678,6 +5681,12 @@ impl SettingsData<'_> {
     }
     pub fn get_preallocate(&self) -> bool {
         self.0.props().settings_data.preallocate.get()
+    }
+    pub fn set_check_both(&self, v: bool) {
+        self.0.props().settings_data.check_both.set(v)
+    }
+    pub fn get_check_both(&self) -> bool {
+        self.0.props().settings_data.check_both.get()
     }
     pub fn set_port(&self, v: SharedString) {
         self.0.props().settings_data.port.set(v)
