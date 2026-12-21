@@ -213,6 +213,7 @@ fn run(
     let mut stream = trackers
         .start(TrackerStart {
             info_hash: Id20::new(INFO_HASH),
+            info_hash_v2: None,
             peer_id: Id20::new(PEER_ID),
             trackers: urls.iter().map(|u| Url::parse(u).unwrap()).collect(),
             stats: Box::new(stats),
@@ -427,6 +428,7 @@ async fn nothing_to_announce_to() {
     let report = Arc::new(TrackerReport::default());
     let none = t.start(TrackerStart {
         info_hash: Id20::new(INFO_HASH),
+        info_hash_v2: None,
         peer_id: Id20::new(PEER_ID),
         trackers: HashSet::from([Url::parse("wss://tracker.starfall.invalid/announce").unwrap()]),
         stats: Box::new(()),
@@ -490,4 +492,46 @@ fn scraped_counts_go_into_the_report_until_an_announce() {
     report.remove(url);
     report.scraped(url, ScrapeCounts::default());
     assert!(report.snapshot().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hybrid_announces_under_both_info_hashes() {
+    const V2: [u8; 20] = *b"atlas-v2-cut-to-20b!";
+    let (addr, mut announces) = http_tracker(200).await;
+    let url = format!("http://{addr}/announce");
+    let report = Arc::new(TrackerReport::default());
+    let t = trackers().await;
+    let mut stream = t
+        .start(TrackerStart {
+            info_hash: Id20::new(INFO_HASH),
+            info_hash_v2: Some(Id20::new(V2)),
+            peer_id: Id20::new(PEER_ID),
+            trackers: HashSet::from([Url::parse(&url).unwrap()]),
+            stats: Box::new(Stats::new(30)),
+            force_interval: None,
+            announce_port: PORT,
+            report: report.clone(),
+        })
+        .unwrap();
+    // The stream runs the announces while it is read.
+    let (peers_tx, mut peers) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(p) = stream.next().await {
+            let _ = peers_tx.send(p);
+        }
+    });
+    let hash_of = |q: &str| query_value(q, "info_hash").unwrap().to_owned();
+    let first = recv(&mut announces).await;
+    let second = recv(&mut announces).await;
+    assert_ne!(hash_of(&first), hash_of(&second));
+    assert_eq!(http_announce(&first).event, "started");
+    assert_eq!(http_announce(&second).event, "started");
+    // Both answers hand out the same peer: it comes once.
+    assert_eq!(recv(&mut peers).await, SocketAddr::from(PEER));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), peers.recv())
+            .await
+            .is_err()
+    );
+    working(&report, &url).await;
 }

@@ -1,7 +1,8 @@
 //! Scrapes for torrents that aren't running: a paused or queued torrent announces to
 //! nobody, so its trackers (BEP 48, BEP 15) and the DHT (BEP 33) are asked for the swarm's
 //! counts instead, every 30 minutes, all of a tracker's torrents in one request where it
-//! takes them.
+//! takes them. A hybrid torrent is asked for under both info hashes, and the larger counts
+//! kept: peers that announce under both are in both.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use url::Url;
 
 use super::Session;
 use crate::meta::Id20;
-use crate::tracker::TrackerReport;
+use crate::tracker::{ScrapeCounts, TrackerReport};
 
 /// The first scrape waits for the saved torrents to come back.
 const FIRST: Duration = Duration::from_secs(30);
@@ -69,9 +70,9 @@ impl Session {
                     if fresh || failed.contains_key(url) {
                         continue;
                     }
-                    due.entry(url.clone())
-                        .or_default()
-                        .push((t.info_hash(), report.clone()));
+                    let hashes = std::iter::once(t.info_hash()).chain(t.shared().info_hash_v2);
+                    let entry = due.entry(url.clone()).or_default();
+                    entry.extend(hashes.map(|h| (h, report.clone())));
                 }
             }
             due
@@ -101,10 +102,24 @@ impl Session {
         });
         futures::stream::iter(due)
             .for_each_concurrent(DHT_AT_ONCE, |t| async move {
-                let got = tokio::time::timeout(DHT_TIMEOUT, dht.scrape(t.info_hash()))
-                    .await
-                    .ok()
-                    .flatten();
+                let ask = |h| async move {
+                    tokio::time::timeout(DHT_TIMEOUT, dht.scrape(h))
+                        .await
+                        .ok()
+                        .flatten()
+                };
+                let mut got = ask(t.info_hash()).await;
+                if let Some(v2) = t.shared().info_hash_v2
+                    && let Some(b) = ask(v2).await
+                {
+                    got = Some(match got {
+                        Some(a) => crate::dht::DhtScrape {
+                            seeds: a.seeds.max(b.seeds),
+                            peers: a.peers.max(b.peers),
+                        },
+                        None => b,
+                    });
+                }
                 debug!(info_hash = ?t.info_hash(), ?got, "DHT scrape");
                 let mut slot = t.shared().kept.dht_scrape.lock();
                 // Nothing this time: the old counts stay, timed now, so it waits its turn.
@@ -124,10 +139,22 @@ impl Session {
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("timed out")));
                 match r {
                     Ok(counts) => {
+                        // One torrent's counts under both of a hybrid's hashes: the larger.
+                        let mut by_report: Vec<(&Arc<TrackerReport>, ScrapeCounts)> = Vec::new();
                         for (hash, c) in counts {
                             for (_, report) in torrents.iter().filter(|(h, _)| *h == hash) {
-                                report.scraped(url.as_str(), c);
+                                match by_report.iter_mut().find(|(r, _)| Arc::ptr_eq(r, report)) {
+                                    Some((_, m)) => {
+                                        m.seeders = m.seeders.max(c.seeders);
+                                        m.completed = m.completed.max(c.completed);
+                                        m.leechers = m.leechers.max(c.leechers);
+                                    }
+                                    None => by_report.push((report, c)),
+                                }
                             }
+                        }
+                        for (report, c) in by_report {
+                            report.scraped(url.as_str(), c);
                         }
                         None
                     }

@@ -4,6 +4,9 @@
 //! tracker come out as one stream, and each answer goes into the torrent's
 //! [`TrackerReport`] for the Trackers tab.
 //!
+//! A hybrid torrent announces under both info hashes, one right after the other: peers
+//! that know only one of them still find us, and we them.
+//!
 //! Each tracker gets "started" on its first announce, "completed" once when the download
 //! finishes, and "stopped" when the torrent stops (paused or removed), so it drops us from
 //! its list right away.
@@ -215,6 +218,7 @@ pub(super) async fn scrape(
 /// What every tracker task of one torrent shares.
 pub(super) struct Announcer {
     info_hash: Id20,
+    info_hash_v2: Option<Id20>,
     peer_id: Id20,
     key: u32,
     port: u16,
@@ -278,6 +282,7 @@ impl Announcer {
     ) -> Option<BoxStream<'static, SocketAddr>> {
         let TrackerStart {
             info_hash,
+            info_hash_v2,
             peer_id,
             trackers,
             stats,
@@ -311,6 +316,7 @@ impl Announcer {
             let _stop = StopOnDrop { report: report.clone(), urls };
             let a = Arc::new(Self {
                 info_hash,
+                info_hash_v2,
                 peer_id,
                 key: rand::random(),
                 port: announce_port,
@@ -375,8 +381,8 @@ impl Announcer {
         }
     }
 
-    /// One announce. For a UDP tracker with an IPv4 and an IPv6 address, to both at once,
-    /// their peers merged; it fails only if both do.
+    /// One announce, and for a hybrid a second one under its v2 info hash: that one may
+    /// fail (a tracker that doesn't know the hash), and adds its peers and counts.
     async fn announce(
         &self,
         url: &Url,
@@ -384,8 +390,39 @@ impl Announcer {
         stats: &TrackerStats,
         addrs: &mut Vec<SocketAddr>,
     ) -> anyhow::Result<Answer> {
+        let mut answer = self
+            .announce_one(self.info_hash, url, event, stats, addrs)
+            .await?;
+        if let Some(v2) = self.info_hash_v2 {
+            match self.announce_one(v2, url, event, stats, addrs).await {
+                Ok(a) => {
+                    answer.seeders = answer.seeders.max(a.seeders);
+                    answer.leechers = answer.leechers.max(a.leechers);
+                    for p in a.peers {
+                        if !answer.peers.contains(&p) {
+                            answer.peers.push(p);
+                        }
+                    }
+                    answer.external_ip = answer.external_ip.or(a.external_ip);
+                }
+                Err(e) => debug!("announce under the v2 info hash failed: {e:#}"),
+            }
+        }
+        Ok(answer)
+    }
+
+    /// One announce under `info_hash`. For a UDP tracker with an IPv4 and an IPv6
+    /// address, to both at once, their peers merged; it fails only if both do.
+    async fn announce_one(
+        &self,
+        info_hash: Id20,
+        url: &Url,
+        event: Event,
+        stats: &TrackerStats,
+        addrs: &mut Vec<SocketAddr>,
+    ) -> anyhow::Result<Answer> {
         let r = Request {
-            info_hash: self.info_hash,
+            info_hash,
             peer_id: self.peer_id,
             port: self.port,
             uploaded: stats.uploaded_bytes,

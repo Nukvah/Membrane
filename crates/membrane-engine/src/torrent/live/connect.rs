@@ -170,7 +170,11 @@ impl LiveTorrent {
                     .kept
                     .wire
                     .incoming(
-                        state.wire_peer(addr),
+                        // The hash it asked for: a hybrid's v1 or v2 one.
+                        WirePeer {
+                            info_hash: checked.accepted.handshake.info_hash,
+                            ..state.wire_peer(addr)
+                        },
                         &handler,
                         checked.kind,
                         checked.accepted,

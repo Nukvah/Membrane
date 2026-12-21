@@ -191,6 +191,7 @@ impl Session {
         }
         let Some(mut rx) = self.announce_to(
             handle.info_hash(),
+            handle.shared().info_hash_v2,
             HashSet::from([url]),
             &handle.shared().kept,
         ) else {

@@ -60,6 +60,9 @@ impl TorrentStatsProvider for () {
 /// One torrent's announces.
 pub struct TrackerStart {
     pub info_hash: Id20,
+    /// A hybrid torrent's v2 info hash cut to 20 bytes: each announce goes under it too
+    /// (BEP 52), its peers merged, its counts the larger.
+    pub info_hash_v2: Option<Id20>,
     pub peer_id: Id20,
     pub trackers: HashSet<Url>,
     pub stats: Box<dyn TorrentStatsProvider>,
