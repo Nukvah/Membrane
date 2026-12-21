@@ -8,7 +8,7 @@ until the draft is.
 
 | | Windows | Debian |
 |---|---|---|
-| File | `Membrane-0.4.0-setup-x64.exe` | `membrane_0.4.0-1_amd64.deb` |
+| File | `Membrane-0.5.0-setup-x64.exe` | `membrane_0.5.0-1_amd64.deb` |
 | Tool | NSIS 3 (`makensis`, runs on Linux too) | `cargo-deb` |
 | Licence list | `cargo-about` 0.9.3 | `cargo-about` 0.9.3 |
 
