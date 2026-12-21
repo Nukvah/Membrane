@@ -22,8 +22,8 @@ use tracing::{Instrument, trace, trace_span};
 use super::bufpool::PooledBuf;
 use super::crypto::{DecryptRead, EncryptWrite, Encryption};
 use super::msg::{
-    ExtendedHandshake, ExtendedMessage, HANDSHAKE_LEN, Handshake, Message, PeerExtendedMessageIds,
-    piece_preamble,
+    ExtendedHandshake, ExtendedMessage, HANDSHAKE_LEN, Handshake, Hashes, Message,
+    PeerExtendedMessageIds, piece_preamble,
 };
 use super::reader::MsgReader;
 use super::{
@@ -45,10 +45,14 @@ const UTP_KEEP_ALIVE: Duration = Duration::from_secs(20);
 type Outgoing = mpsc::UnboundedReceiver<WriterRequest>;
 type Haves = broadcast::Receiver<ValidPieceIndex>;
 
-/// Our handshake: extension protocol (BEP 10) and fast extension (BEP 6).
-fn our_handshake(info_hash: Id20, peer_id: Id20) -> [u8; HANDSHAKE_LEN] {
+/// Our handshake: extension protocol (BEP 10), fast extension (BEP 6) and, for a v2 or
+/// hybrid torrent, v2 (BEP 52).
+fn our_handshake(info_hash: Id20, peer_id: Id20, v2: bool) -> [u8; HANDSHAKE_LEN] {
     let mut h = Handshake::new(info_hash, peer_id);
     h.reserved |= Handshake::FAST;
+    if v2 {
+        h.reserved |= Handshake::V2;
+    }
     let mut buf = [0u8; HANDSHAKE_LEN];
     let _ = h.serialize_unchecked_len(&mut buf);
     buf
@@ -111,7 +115,7 @@ impl Conn<'_> {
         haves: Haves,
     ) -> Result<()> {
         self.check(&accepted.handshake)?;
-        let ours = our_handshake(self.info_hash, self.peer_id);
+        let ours = our_handshake(self.info_hash, self.peer_id, self.options.v2);
         with_timeout("writing handshake", self.rw_timeout(), async {
             accepted
                 .writer
@@ -184,7 +188,7 @@ impl Conn<'_> {
         mut write: BoxAsyncWrite,
     ) -> Result<Open> {
         let rw = self.rw_timeout();
-        let ours = our_handshake(self.info_hash, self.peer_id);
+        let ours = our_handshake(self.info_hash, self.peer_id, self.options.v2);
         let mut crypto = WireCrypto::Plain;
         let mut first = Vec::new();
         let mut sent = false;
@@ -406,6 +410,10 @@ impl Conn<'_> {
             WriterRequest::Message(msg) => (msg.serialize(&mut *buf, ids)?, None),
             WriterRequest::UtMetadata(m) => (
                 Message::Extended(ExtendedMessage::MetadataOut(&m)).serialize(&mut *buf, ids)?,
+                None,
+            ),
+            WriterRequest::Hashes(q, hashes) => (
+                Message::Hashes(Hashes::from_data(q, &hashes)).serialize(&mut *buf, ids)?,
                 None,
             ),
             WriterRequest::UtPex(p) => (

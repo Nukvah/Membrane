@@ -6,7 +6,7 @@
 
 use parking_lot::Mutex;
 
-/// Holds one whole message (`MAX_MSG_LEN`, about 16.1 KiB).
+/// Holds one whole message (`MAX_MSG_LEN`, just under 17 KiB).
 pub(crate) const BUFLEN: usize = 17 * 1024;
 const _: () = assert!(BUFLEN >= super::msg::MAX_MSG_LEN);
 

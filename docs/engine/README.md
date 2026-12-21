@@ -56,8 +56,12 @@ its `mod.rs`) says what it does in detail; this is the map.
 - **`storage`**: the files on disk, opened only while used, never locked against other
   programs, checked at start.
 - **`tracker`**: HTTP and UDP announces, each tracker on its own schedule.
-- **`exchange`**: what peers swap besides pieces: a magnet link's metadata (BEP 9) and peer
-  lists (BEP 11), with each peer's flags (seed, uTP, hole punching, reachable).
+- **`exchange`**: what peers swap besides pieces: a magnet link's metadata (BEP 9), a v2
+  torrent's missing piece layers (BEP 52 hash requests, `exchange/layers.rs`; each range is
+  proven against its file's root, and the layers are written into the kept .torrent) and
+  peer lists (BEP 11), with each peer's flags (seed, uTP, hole punching, reachable). A running
+  v2 or hybrid torrent answers peers' hash requests from its piece layers (`meta/hashes.rs`),
+  64 a second per peer at most.
 - **`net`**: dual-stack TCP and UDP sockets, uTP (`net/utp/`, one UDP port with the DHT),
   the TCP and uTP listeners, dialling (TCP, then
   uTP; uTP first to internet peers while nobody from the internet has reached our TCP port;

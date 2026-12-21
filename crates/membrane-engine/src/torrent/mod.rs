@@ -104,13 +104,10 @@ pub struct TorrentMetadata {
 
 impl TorrentMetadata {
     pub(crate) fn new(mut info: TorrentInfo, torrent_bytes: Bytes) -> anyhow::Result<Self> {
-        if !info.is_v1() {
+        // A v2-only torrent without all its piece layers gets them from peers before it
+        // starts (see `exchange::layers`).
+        if info.is_v2() {
             info.attach_piece_layers(PieceLayers::from_torrent(&torrent_bytes, &info)?);
-            if !info.has_all_piece_layers() {
-                anyhow::bail!(
-                    "this v2 torrent has no piece layers; getting them from peers isn't supported yet"
-                );
-            }
         }
         let file_infos = info
             .iter_file_details_ext()

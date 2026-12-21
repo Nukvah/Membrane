@@ -25,6 +25,8 @@ pub enum WriterRequest {
     Message(Message<'static>),
     UtMetadata(MetadataOut),
     UtPex(PexOut),
+    /// Our answer to a hash request: the range and its proof.
+    Hashes(crate::meta::HashRequest, Vec<u8>),
     ReadChunkRequest(ChunkInfo),
     Disconnect(anyhow::Result<()>),
 }

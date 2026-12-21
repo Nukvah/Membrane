@@ -647,7 +647,16 @@ fn walk_tree(
 /// root is its piece's hash).
 #[derive(Debug, Clone, Default)]
 pub struct PieceLayers {
-    layers: Vec<([u8; 32], Bytes)>,
+    layers: Vec<PieceLayer>,
+}
+
+/// One file's piece layer, with the few nodes of its tree that answering peers' hash
+/// requests needs most (see [`merkle::UPPER_FROM`]).
+#[derive(Debug, Clone)]
+pub(super) struct PieceLayer {
+    pub root: [u8; 32],
+    pub hashes: Bytes,
+    pub upper: Box<[[u8; 32]]>,
 }
 
 impl PieceLayers {
@@ -658,7 +667,7 @@ impl PieceLayers {
         v: Option<&Value>,
         info: &TorrentInfo,
     ) -> Result<Self, MetaError> {
-        let mut layers: Vec<([u8; 32], Bytes)> = Vec::new();
+        let mut layers = Vec::new();
         let (Some(v), true) = (v, info.is_v2()) else {
             return Ok(Self { layers });
         };
@@ -681,10 +690,20 @@ impl PieceLayers {
                 continue;
             };
             let want = f.len.div_ceil(piece_length as u64) as usize * merkle::HASH_LEN;
-            if layer.len() != want || merkle::root_of_piece_layer(layer, piece_length) != *root {
-                return Err(MetaError::BadPieceLayer(f.filename.to_string()));
+            let bad = || MetaError::BadPieceLayer(f.filename.to_string());
+            if layer.len() != want {
+                return Err(bad());
             }
-            layers.push((*root, bytes.slice_ref(layer)));
+            let pad = merkle::zero_root(merkle::piece_levels(piece_length));
+            let (got, upper) = merkle::layer_tree(layer, pad);
+            if got != *root {
+                return Err(bad());
+            }
+            layers.push(PieceLayer {
+                root: *root,
+                hashes: bytes.slice_ref(layer),
+                upper: upper.into(),
+            });
         }
         layers.shrink_to_fit();
         Ok(Self { layers })
@@ -692,7 +711,11 @@ impl PieceLayers {
 
     /// The piece layer of the file whose tree has this root.
     pub fn get(&self, root: &[u8; 32]) -> Option<&Bytes> {
-        self.layers.iter().find(|(r, _)| r == root).map(|(_, l)| l)
+        self.layer(root).map(|l| &l.hashes)
+    }
+
+    pub(super) fn layer(&self, root: &[u8; 32]) -> Option<&PieceLayer> {
+        self.layers.iter().find(|l| l.root == *root)
     }
 
     pub fn len(&self) -> usize {
