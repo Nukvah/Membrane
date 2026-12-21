@@ -237,9 +237,14 @@ impl TorrentStore {
     /// The `.torrent` file of a saved torrent, if it is there and reads as one.
     async fn read_torrent_file(&self, info_hash: &Id20) -> bytes::Bytes {
         let file = self.torrent_file(info_hash);
-        match tokio::fs::read(&file).await {
-            Ok(buf) => {
-                let bytes = bytes::Bytes::from(buf);
+        let read = {
+            let file = file.clone();
+            tokio::task::spawn_blocking(move || map_or_read(&file))
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+        };
+        match read {
+            Ok(bytes) => {
                 match crate::meta::torrent_from_bytes(&bytes) {
                     Ok(_) => bytes,
                     Err(e) => {
@@ -253,6 +258,41 @@ impl TorrentStore {
                 warn!(error = ?e, ?file, "error reading the torrent file");
                 Default::default()
             }
+        }
+    }
+}
+
+/// Files smaller than this are read: mapping them saves nothing worth a mapping.
+const MAP_AT: u64 = 64 * 1024;
+
+/// A saved `.torrent` file's bytes, mapped from disk if it is big.
+///
+/// A torrent of many pieces is mostly piece hashes (20 bytes each: 9 MB for 456,000 pieces),
+/// which a paused or seeding torrent rarely reads. Mapped, they stay on disk until read, and
+/// even then the system can drop those pages again: they never count as the app's own
+/// memory. Opened so the file can still be deleted or renamed while mapped (removing the
+/// torrent deletes it); nothing in Membrane writes into a saved `.torrent` file in place.
+fn map_or_read(path: &Path) -> std::io::Result<bytes::Bytes> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        options.share_mode(0x1 | 0x2 | 0x4);
+    }
+    let file = options.open(path)?;
+    let len = file.metadata()?.len();
+    if len < MAP_AT {
+        return std::fs::read(path).map(bytes::Bytes::from);
+    }
+    // SAFETY: the map is read-only and only Membrane writes saved .torrent files, by writing
+    // a new file and renaming it over the old one, which leaves a mapped old file intact.
+    match unsafe { memmap2::Mmap::map(&file) } {
+        Ok(map) => Ok(bytes::Bytes::from_owner(map)),
+        Err(e) => {
+            debug!(error = ?e, ?path, "can't map, reading instead");
+            std::fs::read(path).map(bytes::Bytes::from)
         }
     }
 }

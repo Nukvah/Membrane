@@ -282,3 +282,58 @@ fn a_restored_torrent_is_not_written_again() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A big .torrent file comes back mapped from disk: removing the torrent still deletes the
+/// file while the mapping lives, and adding it again writes a new one (on Windows a mapped
+/// file can't be deleted unless it was opened for that).
+#[test]
+fn a_mapped_torrent_file_can_be_removed_and_added_again() {
+    let dir = folder("mapped");
+    // 4,000 pieces: 80 KB of hashes, over the size that gets mapped.
+    let mut big =
+        b"d4:infod6:lengthi65536000e4:name12:Starfall.bin12:piece lengthi16384e6:pieces80000:"
+            .to_vec();
+    big.extend((0..80_000u32).map(|i| i as u8));
+    big.extend_from_slice(b"ee");
+    let big = bytes::Bytes::from(big);
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        s.store(SavedTorrent {
+            torrent_bytes: big.clone(),
+            ..saved(1, 1)
+        })
+        .await
+        .unwrap();
+        drop(s);
+        let s = TorrentStore::open(&dir).unwrap();
+        let back = s.load_all().await.unwrap();
+        assert_eq!(back[0].torrent_bytes, big);
+        let mapped = back[0].torrent_bytes.clone();
+        s.delete(hash(1)).await.unwrap();
+        assert!(!s.torrent_file(&hash(1)).exists(), "deleted while mapped");
+        s.store(SavedTorrent {
+            torrent_bytes: big.clone(),
+            ..saved(2, 1)
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(s.torrent_file(&hash(1))).unwrap(), big);
+        // Written over while mapped (a new file renamed over it), with different bytes.
+        let remapped = TorrentStore::open(&dir).unwrap().load_all().await.unwrap()[0]
+            .torrent_bytes
+            .clone();
+        let mut other = big.to_vec();
+        other[100] ^= 0xff;
+        s.store(SavedTorrent {
+            torrent_bytes: other.clone().into(),
+            ..saved(2, 1)
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(s.torrent_file(&hash(1))).unwrap(), other);
+        // The old mappings still read what they read.
+        assert_eq!(mapped, big);
+        assert_eq!(remapped, big);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
