@@ -8,6 +8,12 @@
   BitTorrent client for Windows and Linux<br>
 </p>
 
+<div align="center">
+
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/membrane/)
+
+</div>
+
 ## Licences
 
 Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
