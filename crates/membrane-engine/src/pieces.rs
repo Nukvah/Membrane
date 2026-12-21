@@ -113,6 +113,9 @@ pub(crate) struct PieceMap {
     partial: HashMap<u32, Bits>,
     /// Verified bytes per file.
     per_file: Vec<u64>,
+    /// Bytes of padding files in each piece that holds any: not counted as the torrent's
+    /// bytes in the totals.
+    padding: HashMap<u32, u32>,
     totals: Totals,
     /// Bytes verified since the have-bitfield was last saved.
     unsaved: u64,
@@ -148,8 +151,16 @@ impl PieceMap {
                     .sum()
             })
             .collect();
+        let mut padding: HashMap<u32, u32> = HashMap::new();
+        for f in files.iter().filter(|f| f.attrs.padding) {
+            for p in f.piece_range.clone() {
+                *padding.entry(p).or_default() +=
+                    lengths.size_of_piece_in_file(p, f.offset_in_torrent, f.len) as u32;
+            }
+        }
         let mut map = Self {
             published: std::sync::Arc::new(Published::new(pieces, files.len())),
+            padding,
             lengths,
             have,
             selected,
@@ -302,7 +313,7 @@ impl PieceMap {
             self.have.bits_mut().set(i as usize, true);
             self.published
                 .set_bit(&self.published.have, i as usize, true);
-            let len = u64::from(self.lengths.piece_length(piece));
+            let len = self.data_len(i, self.lengths.piece_length(piece));
             self.totals.have_bytes += len;
             if wanted {
                 self.totals.needed_bytes -= len;
@@ -357,12 +368,17 @@ impl PieceMap {
         Ok(())
     }
 
+    /// A piece's bytes that belong to files, padding left out.
+    fn data_len(&self, piece: u32, len: u32) -> u64 {
+        u64::from(len - self.padding.get(&piece).copied().unwrap_or(0).min(len))
+    }
+
     fn recount(&mut self) {
         let mut t = Totals::default();
         let have = self.have.bits();
         for p in self.lengths.iter_piece_infos() {
             let i = p.piece_index.get_usize();
-            let len = u64::from(p.len);
+            let len = self.data_len(p.piece_index.get(), p.len);
             if have[i] {
                 t.have_bytes += len;
             }
@@ -658,6 +674,29 @@ mod tests {
         assert!(!m.queued()[0], "being checked");
         m.piece_verified(p, &files);
         assert!(!m.queued()[0], "a piece we have is never handed out again");
+    }
+
+    #[test]
+    fn padding_is_not_counted_in_the_totals() {
+        // A file of 100 bytes, padding to the end of its piece, then a file of a piece.
+        let pl = CHUNK_SIZE;
+        let l = Lengths::new(2 * u64::from(pl), pl).unwrap();
+        let mut pad = file(".pad", 100, 0..1, u64::from(pl) - 100);
+        pad.attrs.padding = true;
+        let files = vec![
+            file("a", 0, 0..1, 100),
+            pad,
+            file("b", u64::from(pl), 1..2, u64::from(pl)),
+        ];
+        let m = PieceMap::new(
+            Box::new(zeros(2)),
+            selected_pieces(&l, &files, |_| true),
+            l,
+            &files,
+        )
+        .unwrap();
+        assert_eq!(m.totals.selected_bytes, 100 + u64::from(pl));
+        assert_eq!(m.totals.needed_bytes, 100 + u64::from(pl));
     }
 
     #[test]

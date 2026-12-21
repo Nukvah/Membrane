@@ -887,6 +887,7 @@ impl App {
         let comment = c.get_comment().trim().to_owned();
         let name = c.get_name().trim().to_owned();
         let req = CreateRequest {
+            version: membrane_core::TorrentVersion::Hybrid,
             path: source.clone(),
             trackers: trackers.clone(),
             web_seeds,

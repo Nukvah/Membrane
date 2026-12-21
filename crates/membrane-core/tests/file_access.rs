@@ -74,6 +74,7 @@ fn files_stay_free_for_other_programs() {
     let (tx, rx) = mpsc::channel();
     let _task = engine.create_torrent(
         CreateRequest {
+            version: membrane_core::TorrentVersion::Hybrid,
             path: folder.clone(),
             trackers: vec![],
             web_seeds: Vec::new(),

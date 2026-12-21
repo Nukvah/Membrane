@@ -473,7 +473,7 @@ impl Torrent {
                 .metadata
                 .load()
                 .as_ref()
-                .map_or(0, |m| m.lengths().total_length()),
+                .map_or(0, |m| m.info.files_length()),
             file_progress: Vec::new(),
             state: S::Error,
             error: None,
