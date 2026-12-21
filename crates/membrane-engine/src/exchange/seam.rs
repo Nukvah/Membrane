@@ -10,7 +10,7 @@ use std::fmt::Debug;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use crate::meta::Id20;
+use crate::meta::{Id20, Id32};
 use crate::wire::msg::UtPex;
 use crate::wire::msg::ext::PexPeerInfo;
 use bytes::Bytes;
@@ -26,6 +26,9 @@ use crate::wire::{
 /// Fetching one magnet link's metadata.
 pub struct MetadataFetch {
     pub info_hash: Id20,
+    /// A v2-only magnet link's info hash: the metadata is checked against it (SHA-256)
+    /// instead of `info_hash` (its first 20 bytes).
+    pub info_hash_v2: Option<Id32>,
     pub peer_id: Id20,
     /// Peers from the DHT, trackers and the magnet link itself, as they are found.
     pub peers: BoxStream<'static, SocketAddr>,
@@ -69,7 +72,7 @@ pub struct IncomingPeer {
 }
 
 pub enum MetadataFetched {
-    /// The info dictionary, its SHA-1 checked against the info hash.
+    /// The info dictionary, its SHA-1 (SHA-256 for v2-only) checked against the info hash.
     Found {
         info_bytes: Bytes,
         /// The rest of the peer stream, for the torrent to go on with.

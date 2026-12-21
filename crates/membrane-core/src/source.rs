@@ -69,13 +69,13 @@ impl Source {
         }
     }
 
-    /// A magnet link's v1 info hash, in hex as [`crate::TorrentRow::info_hash`] has it.
+    /// A magnet link's info hash (a v2-only link's cut to 20 bytes), in hex as
+    /// [`crate::TorrentRow::info_hash`] has it.
     pub fn magnet_hash(&self) -> Option<String> {
         match self {
-            Self::Link(l) if self.is_magnet() => Magnet::parse(l)
-                .ok()
-                .and_then(|m| m.as_id20())
-                .map(|h| h.as_string()),
+            Self::Link(l) if self.is_magnet() => {
+                Magnet::parse(l).ok().map(|m| m.info_hash().as_string())
+            }
             _ => None,
         }
     }

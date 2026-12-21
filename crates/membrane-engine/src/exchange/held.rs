@@ -21,7 +21,7 @@ use tokio::sync::{broadcast, mpsc::UnboundedSender, oneshot};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{Instrument, debug_span, trace};
 
-use super::metadata::Received;
+use super::metadata::{InfoCheck, Received};
 use crate::exchange::{HeldPeer, IncomingPeer, PeerLink};
 use crate::meta::{ChunkInfo, Id20, ValidPieceIndex};
 use crate::wire::msg::{
@@ -53,6 +53,7 @@ impl Held {
     pub fn start(
         peer: IncomingPeer,
         info_hash: Id20,
+        check: InfoCheck,
         peer_id: Id20,
         options: PeerConnectionOptions,
         wire: Arc<dyn PeerWire>,
@@ -62,7 +63,7 @@ impl Held {
         let (writer, writer_rx) = tokio::sync::mpsc::unbounded_channel();
         let (haves_tx, haves_rx) = broadcast::channel(64);
         let relay = Arc::new(Relay {
-            info_hash,
+            check,
             writer: writer.clone(),
             client_name,
             haves: haves_tx,
@@ -210,7 +211,7 @@ enum Stage {
 }
 
 struct Relay {
-    info_hash: Id20,
+    check: InfoCheck,
     writer: UnboundedSender<WriterRequest>,
     client_name: String,
     haves: broadcast::Sender<ValidPieceIndex>,
@@ -293,7 +294,7 @@ impl Relay {
                 let Some(received) = f.received.as_mut() else {
                     return;
                 };
-                match received.add(&d, &self.info_hash) {
+                match received.add(&d, &self.check) {
                     Ok(None) => {}
                     Ok(Some(bytes)) => {
                         f.received = None;

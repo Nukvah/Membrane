@@ -291,3 +291,59 @@ fn piece_layers_come_from_the_seed_when_the_torrent_has_none() {
         assert_eq!(&kept[..], &torrent[..]);
     });
 }
+
+#[test]
+fn a_v2_magnet_link_gets_the_metadata_then_the_piece_layers() {
+    let base = base("magnet");
+    let files = [
+        ("Atlas.bin", noise(40 * PIECE as usize + 123, 21)),
+        ("Note.txt", noise(300, 22)),
+    ];
+    let torrent = v2_torrent("Atlas", &files);
+    let v2 = membrane_engine::meta::torrent_from_bytes(&torrent.clone().into())
+        .unwrap()
+        .info
+        .info_hash_v2()
+        .unwrap();
+    let seed_dir = base.join("seed");
+    std::fs::create_dir_all(&seed_dir).unwrap();
+    for (n, d) in &files {
+        std::fs::write(seed_dir.join(n), d).unwrap();
+    }
+    let port = 40000 + ((std::process::id() + 24593) % 20000) as u16;
+    let rt = runtime();
+    rt.block_on(async {
+        let seeder = session(&base.join("a"), Some(port)).await;
+        let seeding = add(&seeder, &torrent, &seed_dir, Vec::new()).await;
+        until_finished(&seeding, "the seed's check", 30).await;
+
+        let leecher = session(&base.join("b"), None).await;
+        let down = base.join("down");
+        let getting = leecher
+            .add(
+                AddFrom::Link(format!(
+                    "magnet:?xt=urn:btmh:1220{}&dn=Atlas",
+                    v2.as_string()
+                )),
+                AddOptions {
+                    folder: Some(down.clone()),
+                    peers: vec![SocketAddr::from(([127, 0, 0, 1], port))],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .torrent();
+        until_finished(&getting, "the download", 60).await;
+        for (n, d) in &files {
+            let got = std::fs::read(down.join(n)).unwrap();
+            assert!(got == *d, "{n} differs");
+        }
+        assert_eq!(getting.info_hash(), seeding.info_hash());
+        // What is kept to restore it has the info dictionary and the piece layers.
+        let kept = getting.with_metadata(|m| m.torrent_bytes.clone()).unwrap();
+        let back = membrane_engine::meta::torrent_from_bytes(&kept).unwrap();
+        assert_eq!(back.info.info_hash_v2(), Some(v2));
+        assert_eq!(back.piece_layers.len(), 1);
+    });
+}
