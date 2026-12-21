@@ -14,6 +14,9 @@ async-trait = "0.1"
 backon = "1.5"
 bitvec = "1"
 bytes = "1"
+# Saved .torrent files are mapped, not read: a paused torrent's piece hashes then stay on
+# disk until it starts (see store::read_torrent_file).
+memmap2 = "0.9"
 chardetng = "1"
 dashmap = "6"
 fs4 = { version = "0.13", features = ["sync"] }
