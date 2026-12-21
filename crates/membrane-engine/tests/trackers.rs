@@ -535,3 +535,96 @@ async fn a_hybrid_announces_under_both_info_hashes() {
     );
     working(&report, &url).await;
 }
+
+/// A tracker that answers every request with `body`, and with `then` over and over after it.
+async fn hostile_tracker(body: Vec<u8>, then: Option<Vec<u8>>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let (body, then) = (body.clone(), then.clone());
+            tokio::spawn(async move {
+                let mut asked = [0u8; 4096];
+                let _ = s.read(&mut asked).await;
+                let _ = s
+                    .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                    .await;
+                let _ = s.write_all(&body).await;
+                while let Some(more) = &then {
+                    if s.write_all(more).await.is_err() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+        }
+    });
+    format!("http://{addr}/announce")
+}
+
+/// Announces to `url` and returns its status once it has answered or failed.
+async fn first_result(url: &str) -> membrane_engine::tracker::TrackerStatus {
+    let t = trackers().await;
+    let report = Arc::new(TrackerReport::default());
+    let (_peers, _stop) = run(&*t, &[url], Stats::new(10), report.clone());
+    for _ in 0..500 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // Reading the list panics if the announce task panicked while it held it.
+        let s = report.snapshot().remove(0);
+        if s.state != TrackerState::Updating {
+            return s;
+        }
+    }
+    panic!("no result from {url}");
+}
+
+#[tokio::test]
+async fn an_interval_past_the_end_of_time_is_cut() {
+    let body = format!("d8:intervali{}e5:peers0:e", i64::MAX);
+    let s = first_result(&hostile_tracker(body.into(), None).await).await;
+    assert_eq!(s.state, TrackerState::Working);
+    assert!(s.next_announce.is_some());
+    assert!(s.interval <= Duration::from_secs(7 * 24 * 3600));
+}
+
+#[tokio::test]
+async fn a_retry_in_past_the_end_of_time_is_cut() {
+    let body = format!("d14:failure reason4:busy8:retry ini{}ee", i64::MAX);
+    let s = first_result(&hostile_tracker(body.into(), None).await).await;
+    assert!(matches!(s.state, TrackerState::Error(_)));
+    assert!(s.next_announce.is_some());
+}
+
+#[tokio::test]
+async fn an_answer_without_end_is_given_up() {
+    let url = hostile_tracker(b"d5:peers".to_vec(), Some(vec![b'1'; 64 * 1024])).await;
+    let s = first_result(&url).await;
+    assert!(
+        matches!(&s.state, TrackerState::Error(e) if e.contains("too long")),
+        "{s:?}"
+    );
+}
+
+#[tokio::test]
+async fn only_so_many_peers_of_one_answer_are_taken() {
+    let peers: Vec<u8> = (0..100_000u32)
+        .flat_map(|i| [10, (i >> 16) as u8, (i >> 8) as u8, i as u8, 0x1a, 0xe1])
+        .collect();
+    let mut body = format!("d8:intervali1800e5:peers{}:", peers.len()).into_bytes();
+    body.extend_from_slice(&peers);
+    body.push(b'e');
+    let s = first_result(&hostile_tracker(body, None).await).await;
+    assert_eq!(s.state, TrackerState::Working);
+    assert!(s.peers <= 2000, "{}", s.peers);
+}
+
+#[tokio::test]
+async fn a_long_failure_reason_is_cut() {
+    let reason = "é".repeat(50_000);
+    let body = format!("d14:failure reason{}:{reason}e", reason.len());
+    let s = first_result(&hostile_tracker(body.into(), None).await).await;
+    let TrackerState::Error(e) = s.state else {
+        panic!("{s:?}");
+    };
+    assert!(e.chars().count() < 400, "{}", e.len());
+}

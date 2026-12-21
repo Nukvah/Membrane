@@ -37,6 +37,19 @@ const STOPPED_TIMEOUT: Duration = Duration::from_secs(5);
 /// The shortest wait between two announces to one tracker, whatever it asks.
 const MIN_INTERVAL: Duration = Duration::from_secs(5);
 
+/// The longest wait a tracker can ask for. The time of its next announce is worked out from
+/// it, and a number near the largest there is would be past what a clock can hold.
+const MAX_INTERVAL: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// The longest answer read from an HTTP tracker: real ones are a few KiB.
+const MAX_ANSWER: usize = 2 * 1024 * 1024;
+
+/// How long an HTTP tracker may take for a whole answer.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Peers taken from one answer at most; trackers send 50 to 200.
+pub(super) const MAX_PEERS: usize = 2000;
+
 /// HTTP scrapes ask for this many torrents at most: some servers refuse long URLs.
 const HTTP_SCRAPE: usize = 50;
 
@@ -106,7 +119,7 @@ fn retry_after(e: &anyhow::Error, backoff: &mut Backoff) -> Option<Duration> {
         Some(http::RetryIn::Never) => None,
         Some(http::RetryIn::Minutes(m)) => {
             backoff.reset();
-            Some(Duration::from_secs(m.saturating_mul(60)).max(MIN_INTERVAL))
+            Some(Duration::from_secs(m.saturating_mul(60)).clamp(MIN_INTERVAL, MAX_INTERVAL))
         }
         None => Some(backoff.next()),
     }
@@ -176,13 +189,21 @@ async fn udp_addrs(url: &Url) -> anyhow::Result<Vec<SocketAddr>> {
     Ok(addrs)
 }
 
-async fn http_get(client: &reqwest::Client, url: Url) -> anyhow::Result<bytes::Bytes> {
-    let response = client.get(url).send().await?;
+async fn http_get(client: &reqwest::Client, url: Url) -> anyhow::Result<Vec<u8>> {
+    let mut response = client.get(url).timeout(HTTP_TIMEOUT).send().await?;
     let status = response.status();
     if !status.is_success() {
         bail!("tracker answered HTTP {status}");
     }
-    Ok(response.bytes().await?)
+    // Read piece by piece: an answer can be longer than it says, or never end.
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > MAX_ANSWER {
+            bail!("the tracker's answer is too long");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// Scrapes one tracker (BEP 48 over HTTP, BEP 15 over UDP), in as many requests as it
@@ -465,7 +486,7 @@ impl Announcer {
         let interval = self
             .force_interval
             .unwrap_or(Duration::from_secs(answer.interval))
-            .max(MIN_INTERVAL);
+            .clamp(MIN_INTERVAL, MAX_INTERVAL);
         self.report.ok(
             url.as_str(),
             answer.seeders,

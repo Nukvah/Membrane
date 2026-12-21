@@ -37,6 +37,7 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
+use crate::exchange::pex::is_local;
 use crate::meta::Id20;
 use crate::net::socket::UdpSocket;
 use krpc::{Message, Query};
@@ -68,6 +69,14 @@ const REFRESH_EVERY: Duration = Duration::from_secs(15 * 60);
 const REFRESH_SMALL: Duration = Duration::from_secs(60);
 const TOKEN_EVERY: Duration = Duration::from_secs(5 * 60);
 const TICK: Duration = Duration::from_millis(100);
+/// Peers kept in mind per search, so each is handed on once. Past it the search forgets them:
+/// one handed on again costs nothing.
+const MAX_FOUND: usize = 4096;
+/// Queries of other nodes answered a second. We are read-only, so few come; answers are
+/// longer than queries, and one with a made-up sender must not have us flood someone.
+const ANSWERS_PER_SEC: u32 = 50;
+/// Queries waiting for their answer at once: a query is told apart by a 16-bit number.
+const MAX_PENDING: usize = 60_000;
 /// Nodes that must name the same address before we take it as ours.
 pub const SEEN_AS_VOTES: usize = 3;
 
@@ -210,6 +219,7 @@ impl Dht {
             next_token: now + TOKEN_EVERY,
             path,
             next_save: now + SAVE_EVERY,
+            answered: (now, 0),
         };
         tokio::spawn(worker.run(rx, cfg.cancel));
         Ok(Self {
@@ -425,6 +435,14 @@ struct Worker {
     next_token: Instant,
     path: Option<PathBuf>,
     next_save: Instant,
+    /// Queries of others answered in the current second, and when it began.
+    answered: (Instant, u32),
+}
+
+/// Whether a node may tell us about `addr`: a node on the internet has nothing to say about
+/// addresses on our own network, and would only have us knock on our router's doors.
+fn told_by(from: SocketAddr, addr: SocketAddr) -> bool {
+    is_local(from.ip()) || !is_local(addr.ip())
 }
 
 impl Worker {
@@ -463,7 +481,7 @@ impl Worker {
     }
 
     fn send(&mut self, addr: SocketAddr, q: &Query<'_>, lookup: Option<u64>, seed: bool) -> bool {
-        if fam(&addr) >= self.families {
+        if fam(&addr) >= self.families || self.pending.len() >= MAX_PENDING {
             return false;
         }
         let mut tid = self.next_tid;
@@ -754,6 +772,13 @@ impl Worker {
             Some(Message::Response(tid, r)) => self.on_answer(tid, from, Some(r)),
             Some(Message::Error(tid)) => self.on_answer(tid, from, None),
             Some(Message::Query(q)) => {
+                if self.answered.0.elapsed() >= Duration::from_secs(1) {
+                    self.answered = (Instant::now(), 0);
+                }
+                self.answered.1 += 1;
+                if self.answered.1 > ANSWERS_PER_SEC {
+                    return;
+                }
                 let out = self.answer(&q, from);
                 let _ = self.sock.try_send_to(&out, from);
             }
@@ -761,7 +786,7 @@ impl Worker {
         }
     }
 
-    fn on_answer(&mut self, tid: u16, from: SocketAddr, r: Option<krpc::Response>) {
+    fn on_answer(&mut self, tid: u16, from: SocketAddr, mut r: Option<krpc::Response>) {
         match self.pending.get(&tid) {
             Some(p) if p.addr == from => {}
             _ => return,
@@ -772,7 +797,9 @@ impl Worker {
         if let Some(ip) = r.as_ref().and_then(|r| r.ip) {
             self.vote(ip.ip());
         }
-        if let Some(r) = &r {
+        if let Some(r) = &mut r {
+            r.nodes.retain(|(_, a)| told_by(from, *a));
+            r.values.retain(|a| told_by(from, *a));
             self.tables[fam(&from)].add(r.id, from, true);
             for &(id, addr) in &r.nodes {
                 if fam(&addr) < self.families {
@@ -815,6 +842,9 @@ impl Worker {
                         }
                     }
                     for v in r.values {
+                        if s.found.len() >= MAX_FOUND {
+                            s.found.clear();
+                        }
                         if s.found.insert(v)
                             && let Some(tx) = &s.tx
                         {
@@ -1194,5 +1224,51 @@ mod tests {
             dht.public_ips(),
             vec!["203.0.113.5".parse::<IpAddr>().unwrap()]
         );
+    }
+
+    #[test]
+    fn a_node_on_the_internet_says_nothing_about_our_network() {
+        let (far, near) = (
+            "203.0.113.9:6881".parse().unwrap(),
+            "192.168.1.7:6881".parse().unwrap(),
+        );
+        let router = "192.168.1.1:80".parse().unwrap();
+        let peer = "198.51.100.4:6881".parse().unwrap();
+        assert!(!told_by(far, router));
+        assert!(!told_by(far, "127.0.0.1:9000".parse().unwrap()));
+        assert!(told_by(far, peer));
+        assert!(told_by(near, router));
+        assert!(told_by(near, peer));
+    }
+
+    /// Someone who sends queries in another's name gets few answers sent there.
+    #[tokio::test]
+    async fn a_flood_of_queries_gets_few_answers() {
+        let dht = Dht::start(DhtConfig {
+            bootstrap: Some(Vec::new()),
+            port: None,
+            ipv4_only: true,
+            persistence: None,
+            cancel: CancellationToken::new(),
+            shared: None,
+        })
+        .await
+        .unwrap();
+        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let q = krpc::query(1, &Id20([7; 20]), &Query::FindNode(&Id20([1; 20])));
+        for _ in 0..400 {
+            sock.send_to(&q, ("127.0.0.1", dht.port())).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+        let mut answers = 0;
+        let mut buf = [0u8; 1500];
+        while tokio::time::timeout(Duration::from_millis(300), sock.recv_from(&mut buf))
+            .await
+            .is_ok()
+        {
+            answers += 1;
+        }
+        // The burst may fall into two of our seconds.
+        assert!((1..=2 * ANSWERS_PER_SEC).contains(&answers), "{answers}");
     }
 }
