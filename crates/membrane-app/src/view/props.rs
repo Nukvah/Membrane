@@ -1943,12 +1943,65 @@ impl WelcomeDataProps {
     }
 }
 
+/// Feeds (RSS / Atom): the Feeds page and Settings › Feeds (feeds_view.rs fills them). The
+/// lists go over as plain JSON, shaped in feeds_view.rs.
+#[derive(Default)]
+pub struct FeedsDataProps {
+    /// Unseen items, for the sidebar.
+    pub fresh: Slot<i32>,
+    /// The page's tab: 0 items, 1 rules.
+    pub tab: Slot<i32>,
+    /// The feed picked in the rail, by id; -1 for all.
+    pub feed: Slot<i32>,
+    /// Items filter: 0 all, 1 new, 2 added, 3 skipped.
+    pub show: Slot<i32>,
+    /// The rule picked, by id; 0 for none.
+    pub rule: Slot<i32>,
+    pub feeds: Slot<serde_json::Value>,
+    pub items: Slot<serde_json::Value>,
+    pub rules: Slot<serde_json::Value>,
+    pub editor: Slot<serde_json::Value>,
+    pub preview: Slot<serde_json::Value>,
+    pub status: Slot<serde_json::Value>,
+    pub settings: Slot<serde_json::Value>,
+    pub probe: Slot<serde_json::Value>,
+}
+
+impl FeedsDataProps {
+    pub fn collect(&self, out: &mut PropSet) {
+        self.fresh.collect("FeedsData.fresh", out);
+        self.tab.collect("FeedsData.tab", out);
+        self.feed.collect("FeedsData.feed", out);
+        self.show.collect("FeedsData.show", out);
+        self.rule.collect("FeedsData.rule", out);
+        self.feeds.collect("FeedsData.feeds", out);
+        self.items.collect("FeedsData.items", out);
+        self.rules.collect("FeedsData.rules", out);
+        self.editor.collect("FeedsData.editor", out);
+        self.preview.collect("FeedsData.preview", out);
+        self.status.collect("FeedsData.status", out);
+        self.settings.collect("FeedsData.settings", out);
+        self.probe.collect("FeedsData.probe", out);
+    }
+    /// The window changed a two-way property.
+    pub fn apply(&self, key: &str, value: serde_json::Value) -> bool {
+        match key {
+            "FeedsData.tab" => self.tab.apply(value),
+            "FeedsData.feed" => self.feed.apply(value),
+            "FeedsData.show" => self.show.apply(value),
+            "FeedsData.rule" => self.rule.apply(value),
+            _ => false,
+        }
+    }
+}
+
 /// Everything the window shows, kept on the app's side.
 #[derive(Default)]
 pub struct Props {
     pub root: RootProps,
     pub create_data: CreateDataProps,
     pub detail_data: DetailDataProps,
+    pub feeds_data: FeedsDataProps,
     pub import_data: ImportDataProps,
     pub options_data: OptionsDataProps,
     pub settings_data: SettingsDataProps,
@@ -1964,6 +2017,7 @@ impl Props {
         self.root.collect(out);
         self.create_data.collect(out);
         self.detail_data.collect(out);
+        self.feeds_data.collect(out);
         self.import_data.collect(out);
         self.options_data.collect(out);
         self.settings_data.collect(out);
@@ -1976,6 +2030,7 @@ impl Props {
         self.root.apply(key, value.clone())
             || self.create_data.apply(key, value.clone())
             || self.detail_data.apply(key, value.clone())
+            || self.feeds_data.apply(key, value.clone())
             || self.import_data.apply(key, value.clone())
             || self.options_data.apply(key, value.clone())
             || self.settings_data.apply(key, value.clone())

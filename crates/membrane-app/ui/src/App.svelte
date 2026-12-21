@@ -16,6 +16,7 @@
   import TrackersPage from "./main/TrackersPage.svelte";
   import InfoPage from "./main/InfoPage.svelte";
   import PieceMapPage from "./main/PieceMapPage.svelte";
+  import FeedsPage from "./main/feeds/FeedsPage.svelte";
   import SettingsPage from "./main/settings/SettingsPage.svelte";
   import RemoveDialog from "./main/menus/RemoveDialog.svelte";
   import PromptDialog from "./main/menus/PromptDialog.svelte";
@@ -90,7 +91,9 @@
 
 <div class="main">
   <div class="page">
-  {#if other === 3}
+  {#if other === 4}
+    <FeedsPage />
+  {:else if other === 3}
     <StatisticsPage onopen={openInfo} />
   {:else if other === 2}
     <CreatePage onopen={openInfo} />

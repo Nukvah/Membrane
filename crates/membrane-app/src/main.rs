@@ -28,6 +28,8 @@
 
 mod autostart;
 mod detail_view;
+mod feeds;
+mod feeds_view;
 mod file_icons;
 mod format;
 mod geo;
@@ -306,6 +308,7 @@ fn main() -> anyhow::Result<()> {
         sched_skip: false,
         space_open: false,
         space_at: None,
+        feeds: feeds::Feeds::load(state.as_deref(), env!("CARGO_PKG_VERSION")),
     };
     drop(engine);
     step("app state loaded");
@@ -346,9 +349,11 @@ fn main() -> anyhow::Result<()> {
     APP.with(|a| *a.borrow_mut() = Some((app, ui.as_weak())));
     wire(&ui);
     welcome::wire(&ui);
+    feeds_view::wire(&ui);
     instance.listen(|args| with_app_later(move |app, ui| app.incoming(ui, args)));
     with_app(|app, ui| {
         app.refresh(ui);
+        app.push_feeds(ui);
         app.check_handler(ui);
         update_view::Updater::start(app, ui);
     });
@@ -1240,6 +1245,8 @@ struct App {
     sched_skip: bool,
     /// The Free space popover is open: its drives are read every second.
     space_open: bool,
+    /// RSS and Atom feeds and their rules.
+    feeds: feeds::Feeds,
     /// When the drives were last read for the sidebar's Free space warning.
     space_at: Option<Instant>,
 }
@@ -1251,6 +1258,7 @@ impl App {
 
     fn refresh(&mut self, ui: &AppWindow) {
         self.sync_logo(ui);
+        self.feeds_tick();
         let rows = self.engine().snapshot();
         let rows = self.tick(ui, rows);
         self.local_mut().set_rows(rows);
@@ -4609,8 +4617,9 @@ fn wire_settings(ui: &AppWindow) {
     });
     ui.on_view_changed(|view| {
         with_app(move |app, ui| {
+            app.feeds_view_changed(ui, view);
             if view == 1 {
-                if ui.global::<SettingsData>().get_page() == 3 {
+                if ui.global::<SettingsData>().get_page() == 4 {
                     app.import_opened(ui);
                 }
                 let down: f64 = app.local().all().iter().map(|r| r.down_speed).sum();

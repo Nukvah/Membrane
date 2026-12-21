@@ -27,14 +27,15 @@ fn page_of(group: usize) -> usize {
         0..=4 => 0,
         5..=8 => 1,
         9..=10 => 2,
-        11 => 3,
-        _ => 4,
+        13 => 3,
+        11 => 4,
+        _ => 5,
     }
 }
 
 /// Words each group answers to in the settings search, by number (a section's `groups` in
 /// ui/src/main/settings; the speed limits group answers to both 1 and 2).
-const TILE_WORDS: [&str; 13] = [
+const TILE_WORDS: [&str; 14] = [
     "monthly data cap usage month limit pause slow notify count uploads warn",
     "download limit speed cap rate",
     "upload limit speed cap rate",
@@ -48,6 +49,7 @@ const TILE_WORDS: [&str; 13] = [
     "linked pair pairing remote control another computer name code password sign in web interface webui browser server address port network",
     "import qbittorrent transmission move migrate switch bring over other app client torrents fastresume resume",
     "about version updates update check release notes source code ko-fi kofi support licenses licence tauri svelte funnel sans roboto mono fonts credits files folder settings data usage",
+    "feeds feed rss atom rules automatic auto download check every refresh interval keep items articles per check notify subscriptions",
 ];
 
 impl SettingsView {
@@ -362,7 +364,7 @@ impl SettingsView {
         let on_page = |p: usize| hits.iter().enumerate().any(|(i, h)| *h && page_of(i) == p);
         if !words.is_empty()
             && !on_page(page)
-            && let Some(p) = (0..5).find(|&p| on_page(p))
+            && let Some(p) = (0..6).find(|&p| on_page(p))
         {
             d.set_page(p as i32);
         }
