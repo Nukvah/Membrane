@@ -152,8 +152,14 @@ so it is all Membrane's own code, under Membrane's licence, with no librqbit cra
   1.2 times what it got, while two rival uploaders serve the same leechers and most leechers
   arrive late. It measures the time to ratio 1.2 and 1.0, against uploading 1.2 copies at the
   full upload line.
+  `v2-mixed` and `hybrid-mixed` are `mixed` with a v2-only and a hybrid torrent (BEP 52), the
+  same swarm, so their times read against `mixed`'s. `v2-start` is `start` from a `btmh`
+  magnet link: the metadata has no piece layers, so the client asks the seeds for them with
+  hash requests first; it shows how many it sent (`hash_requests`, one per range of 512 is
+  ideal).
 - **`tools/interop`**: real qBittorrent and Transmission in Docker, transferring both ways,
-  byte for byte.
+  byte for byte. `--version v2` or `hybrid` makes the torrents BEP 52 ones (Transmission has
+  no v2, so a v2 run is Membrane and qBittorrent alone).
 - **`tools/interop/holepunch.py`**: two made-up home routers (Linux NAT) in Docker, a relay on a
   made-up internet, and a seed and a downloader behind the routers that can only meet by
   punching a hole; each role played by Membrane or qBittorrent.

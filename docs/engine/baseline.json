@@ -1,7 +1,7 @@
 {
  "about": "Membrane alone, swarmbench scenarios, written by tools/swarmbench/gate.py --save",
- "commit": "dcc7e9a",
- "date": "2026-12-17",
+ "commit": "c6c8c5f",
+ "date": "2026-12-21",
  "seeds": [
   1,
   2,
@@ -1064,6 +1064,171 @@
    "gap_pct": 1.0,
    "best_possible_s": 25.14,
    "peak_pss_mib": 8.1,
+   "self_checks": 0,
+   "self_check_first": null
+  },
+  "v2-mixed": {
+   "time_s": 42.91,
+   "per_seed_s": {
+    "1": 42.91,
+    "2": 42.86,
+    "3": 42.93
+   },
+   "band_s": 0.86,
+   "metrics": {
+    "finish_s": {
+     "value": 42.91,
+     "per_seed": {
+      "1": 42.91,
+      "2": 42.86,
+      "3": 42.93
+     },
+     "band": 0.86
+    },
+    "t90_s": {
+     "value": 39.93,
+     "per_seed": {
+      "1": 39.42,
+      "2": 39.93,
+      "3": 40.06
+     },
+     "band": 0.8
+    },
+    "first_block_s": {
+     "value": 0.06,
+     "per_seed": {
+      "1": 0.06,
+      "2": 0.06,
+      "3": 0.06
+     },
+     "band": 0.05
+    },
+    "first_piece_s": {
+     "value": 1.43,
+     "per_seed": {
+      "1": 1.58,
+      "2": 1.43,
+      "3": 1.21
+     },
+     "band": 0.14
+    }
+   },
+   "gap_pct": 0.6,
+   "best_possible_s": 42.68,
+   "peak_pss_mib": 8.0,
+   "self_checks": 0,
+   "self_check_first": null
+  },
+  "v2-start": {
+   "time_s": 36.16,
+   "per_seed_s": {
+    "1": 32.11,
+    "2": 38.61,
+    "3": 36.16
+   },
+   "band_s": 0.72,
+   "metrics": {
+    "finish_s": {
+     "value": 36.16,
+     "per_seed": {
+      "1": 32.11,
+      "2": 38.61,
+      "3": 36.16
+     },
+     "band": 0.72
+    },
+    "t90_s": {
+     "value": 32.57,
+     "per_seed": {
+      "1": 28.93,
+      "2": 34.77,
+      "3": 32.57
+     },
+     "band": 0.65
+    },
+    "metadata_s_launch": {
+     "value": 0.04,
+     "per_seed": {
+      "1": 0.03,
+      "2": 0.04,
+      "3": 0.04
+     },
+     "band": 0.05
+    },
+    "first_block_s_launch": {
+     "value": 0.15,
+     "per_seed": {
+      "1": 0.15,
+      "2": 0.15,
+      "3": 0.17
+     },
+     "band": 0.05
+    },
+    "first_piece_s_launch": {
+     "value": 0.15,
+     "per_seed": {
+      "1": 0.15,
+      "2": 0.15,
+      "3": 0.17
+     },
+     "band": 0.05
+    }
+   },
+   "gap_pct": 0.3,
+   "best_possible_s": 32.03,
+   "peak_pss_mib": 7.5,
+   "self_checks": 0,
+   "self_check_first": null
+  },
+  "hybrid-mixed": {
+   "time_s": 42.87,
+   "per_seed_s": {
+    "1": 42.88,
+    "2": 42.84,
+    "3": 42.87
+   },
+   "band_s": 0.86,
+   "metrics": {
+    "finish_s": {
+     "value": 42.87,
+     "per_seed": {
+      "1": 42.88,
+      "2": 42.84,
+      "3": 42.87
+     },
+     "band": 0.86
+    },
+    "t90_s": {
+     "value": 39.92,
+     "per_seed": {
+      "1": 39.39,
+      "2": 39.92,
+      "3": 40.06
+     },
+     "band": 0.8
+    },
+    "first_block_s": {
+     "value": 0.06,
+     "per_seed": {
+      "1": 0.06,
+      "2": 0.06,
+      "3": 0.06
+     },
+     "band": 0.05
+    },
+    "first_piece_s": {
+     "value": 1.43,
+     "per_seed": {
+      "1": 1.59,
+      "2": 1.43,
+      "3": 1.22
+     },
+     "band": 0.14
+    }
+   },
+   "gap_pct": 0.5,
+   "best_possible_s": 42.68,
+   "peak_pss_mib": 8.2,
    "self_checks": 0,
    "self_check_first": null
   }
