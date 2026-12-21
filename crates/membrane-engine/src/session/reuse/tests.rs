@@ -287,3 +287,60 @@ fn place_links_exact_and_copies_guesses() {
         );
     }
 }
+
+/// A v2-only info dict with these files (top-level names, sorted) and their roots.
+fn v2_info(name: &str, files: &[(&str, u64, [u8; 32])], piece_length: u32) -> TorrentInfo {
+    let mut w = Vec::new();
+    w.dict().unwrap();
+    w.key("file tree").unwrap();
+    w.dict().unwrap();
+    for (path, len, root) in files {
+        w.bytes(path.as_bytes()).unwrap();
+        w.dict().unwrap();
+        w.key("").unwrap();
+        w.dict().unwrap();
+        w.key("length").unwrap();
+        w.int(*len as i64).unwrap();
+        w.key("pieces root").unwrap();
+        w.bytes(root).unwrap();
+        w.end().unwrap();
+        w.end().unwrap();
+    }
+    w.end().unwrap();
+    w.key("meta version").unwrap();
+    w.int(2).unwrap();
+    w.key("name").unwrap();
+    w.bytes(name.as_bytes()).unwrap();
+    w.key("piece length").unwrap();
+    w.int(piece_length.into()).unwrap();
+    w.end().unwrap();
+    TorrentInfo::from_bytes(w.into()).unwrap()
+}
+
+#[test]
+fn the_same_v2_root_is_exact_whatever_the_piece_length_or_name() {
+    // A small file, after another one, under another name and piece length: only the
+    // root says it is the same.
+    let old = v2_info("Old", &[("Starfall.bin", 40 * KIB, [7; 32])], 16 * 1024);
+    let new = v2_info(
+        "New",
+        &[
+            ("Atlas.txt", 5 * KIB, [1; 32]),
+            ("Mirelle.bin", 40 * KIB, [7; 32]),
+            ("Other.bin", 40 * KIB, [8; 32]),
+        ],
+        64 * 1024,
+    );
+    let (of, nf) = (file_infos(&old), file_infos(&new));
+    let found = find(&new, &nf, &[], &[have(2, &old, &of, true)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    // Padding sits between v2 files: find it by name.
+    let mirelle = nf
+        .iter()
+        .position(|f| f.relative_filename.ends_with("Mirelle.bin"))
+        .unwrap();
+    assert_eq!((found[0].file, found[0].exact), (mirelle, true));
+    assert_eq!(found[0].source, PathBuf::from("/old/2/Starfall.bin"));
+    // Not finished: not offered.
+    assert!(find(&new, &nf, &[], &[have(2, &old, &of, false)]).is_empty());
+}

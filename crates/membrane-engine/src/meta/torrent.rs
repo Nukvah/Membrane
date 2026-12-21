@@ -557,6 +557,12 @@ impl TorrentInfo {
         })
     }
 
+    /// The root of file `idx`'s v2 Merkle tree: the same bytes give the same root in any
+    /// torrent, whatever its piece length. `None` for v1 torrents, padding and empty files.
+    pub fn pieces_root_of(&self, idx: usize) -> Option<[u8; 32]> {
+        self.file_details(idx)?.pieces_root().copied()
+    }
+
     /// The bytes of the torrent's files, padding left out.
     pub fn files_length(&self) -> u64 {
         self.files
