@@ -13,7 +13,8 @@ use std::{
 
 use crate::view::{Color, Image, ModelRc, SharedString, StyledText, VecModel};
 use membrane_core::{
-    Detail, Engine, PieceMark, Priority, Status, TorrentRow, Tracker, TrackerStatus, Want,
+    Detail, Engine, PieceMark, Priority, Status, TorrentRow, TorrentVersion, Tracker,
+    TrackerStatus, Want,
 };
 
 use crate::{
@@ -444,6 +445,13 @@ impl DetailView {
             save: save_text(row, detail),
             private: if detail.private { "Yes" } else { "No" }.to_owned(),
             hash: detail.info_hash.clone(),
+            hash_v2: detail.info_hash_v2.clone(),
+            version: match detail.version {
+                TorrentVersion::V1 => "v1",
+                TorrentVersion::V2 => "v2",
+                TorrentVersion::Hybrid => "hybrid",
+            }
+            .into(),
             map_note,
         });
     }

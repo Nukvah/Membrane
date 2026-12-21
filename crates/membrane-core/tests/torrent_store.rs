@@ -141,7 +141,9 @@ fn what_is_set_on_a_torrent_survives_a_restart() {
     assert_eq!(set[mirelle].1, Priority::High, "{set:?}");
     assert_eq!(set[cover].1, Priority::Skip);
     assert_eq!(set[starfall].1, Priority::Max);
-    let magnet = e.magnet_link(id).unwrap();
+    let magnet = e
+        .magnet_link(id, membrane_core::TorrentVersion::Hybrid)
+        .unwrap();
     assert!(magnet.starts_with("magnet:?xt=urn:btih:"), "{magnet}");
     // A tracker and a web seed added by hand: the .torrent file names neither, so they come
     // back from the saved list, not from the file.

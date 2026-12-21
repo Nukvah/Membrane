@@ -104,6 +104,16 @@ fn v2_torrent_with(name: &str, files: &[(&str, Vec<u8>)], with_layers: bool) -> 
     encode(&Value::Dict(top))
 }
 
+/// A port the system has free right now. A port worked out from the process id can land in
+/// a range Windows reserves (Hyper-V), where binding fails with "access forbidden".
+fn free_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
 async fn session(base: &Path, listen: Option<u16>) -> Arc<Session> {
     Session::start(SessionOptions {
         dht: None,
@@ -179,7 +189,7 @@ fn a_v2_only_torrent_downloads_between_two_membranes() {
     for (n, d) in &files {
         std::fs::write(seed_dir.join(n), d).unwrap();
     }
-    let port = 40000 + (std::process::id() % 20000) as u16;
+    let port = free_port();
     let rt = runtime();
     rt.block_on(async {
         let seeder = session(&base.join("a"), Some(port)).await;
@@ -226,7 +236,7 @@ fn a_changed_byte_fails_the_check_and_is_downloaded_again() {
     std::fs::write(down.join("Atlas.bin"), &bad).unwrap();
     std::fs::write(down.join("Note.txt"), &files[1].1).unwrap();
 
-    let port = 40000 + ((std::process::id() + 7919) % 20000) as u16;
+    let port = free_port();
     let rt = runtime();
     rt.block_on(async {
         let seeder = session(&base.join("a"), Some(port)).await;
@@ -265,7 +275,7 @@ fn piece_layers_come_from_the_seed_when_the_torrent_has_none() {
     for (n, d) in &files {
         std::fs::write(seed_dir.join(n), d).unwrap();
     }
-    let port = 40000 + ((std::process::id() + 15731) % 20000) as u16;
+    let port = free_port();
     let rt = runtime();
     rt.block_on(async {
         let seeder = session(&base.join("a"), Some(port)).await;
@@ -310,7 +320,7 @@ fn a_v2_magnet_link_gets_the_metadata_then_the_piece_layers() {
     for (n, d) in &files {
         std::fs::write(seed_dir.join(n), d).unwrap();
     }
-    let port = 40000 + ((std::process::id() + 24593) % 20000) as u16;
+    let port = free_port();
     let rt = runtime();
     rt.block_on(async {
         let seeder = session(&base.join("a"), Some(port)).await;
@@ -357,7 +367,7 @@ fn a_hybrid_takes_peers_that_know_it_by_either_info_hash() {
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("Atlas.bin"), noise(3 * PIECE as usize + 5, 31)).unwrap();
     std::fs::write(folder.join("Note.txt"), noise(200, 32)).unwrap();
-    let port = 40000 + ((std::process::id() + 32749) % 20000) as u16;
+    let port = free_port();
     let rt = runtime();
     rt.block_on(async {
         let seeder = session(&base.join("a"), Some(port)).await;

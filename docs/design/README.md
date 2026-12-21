@@ -8,7 +8,7 @@ it first (with `source/`) and get it approved.
 
 | Screen | Mockups |
 |---|---|
-| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `piece-map-page` |
+| Main window | `main-overview`, `main-scrolled` (glass bars over the list), `files-page`, `peers-page`, `info-page`, `info-v2-hybrid`, `piece-map-page` |
 | Swarm page | clickable source in [`source/swarm-page/prototype.html`](source/swarm-page/prototype.html); since Dec 2026 docked under the Peers list with a black sky and slow orbit: [`source/peers-swarm/prototype.html`](source/peers-swarm/prototype.html) (approved and built) |
 | Trackers page | clickable source in [`source/trackers-page/prototype.html`](source/trackers-page/prototype.html) |
 | Add torrent | floating window in [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html) (approved and built Dec 2026; the `add-torrent*` mockups are the old dialog) |
@@ -128,7 +128,10 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   as tall as the card. The Swarm map lives on the Peers page only.
   Then Details, two columns of label and
   value: size, uploaded, ratio, peers, availability, pieces, added, completed, save folder
-  (with Open), private, info hash (with Copy).
+  (with Open), private, BitTorrent version ("v1", "v2 only", "Hybrid · v1 and v2"), the info
+  hash with Copy (a hybrid has two rows, Info hash v1 and Info hash v2; a v2-only torrent only
+  the v2 one), and Magnet link: Copy gives the link with every hash the torrent has, and a
+  hybrid adds quieter "v1 only" and "v2 only" links (approved Dec 2026, `info-v2-hybrid`).
 - **Completion in the top bar** (approved Dec 2026,
   [`source/completion-bar/prototype.html`](source/completion-bar/prototype.html)): Files, Peers,
   Trackers, Info and the Piece map show the torrent's completion right after the page title,

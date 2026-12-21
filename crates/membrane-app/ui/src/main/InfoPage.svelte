@@ -34,6 +34,10 @@
     save: string;
     private: string;
     hash: string;
+    /** The v2 info hash (SHA-256, 64 hex) of a v2 or hybrid torrent, else empty. */
+    "hash-v2": string;
+    /** "v1", "v2" or "hybrid". */
+    version: string;
     "map-note": string;
   };
 
@@ -80,14 +84,23 @@
     set("DetailData.pieces-capacity", CELLS);
   });
 
-  let copied = $state(false);
-  async function copyHash() {
-    if (!info.hash) return;
-    await navigator.clipboard.writeText(info.hash);
-    copied = true;
-    setTimeout(() => (copied = false), 1500);
+  /** Which Copy link just copied, so it reads "Copied" for a moment. */
+  let copied = $state("");
+  async function copy(what: string, text: string | undefined) {
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    copied = what;
+    setTimeout(() => (copied = copied === what ? "" : copied), 1500);
   }
-  const shortHash = $derived(info.hash ? `${info.hash.slice(0, 4)}…${info.hash.slice(-4)}` : "–");
+  /** The magnet link with both hashes ("both"), or only one ("v1", "v2"). */
+  async function copyMagnet(which: string) {
+    copy(`magnet-${which}`, (await call("DetailData.magnet-link", which)) as string);
+  }
+  const short = (h: string | undefined) => (h ? `${h.slice(0, 4)}…${h.slice(-4)}` : "–");
+  const version = $derived(info.version ?? "v1");
+  const versionText = $derived(
+    version === "hybrid" ? "Hybrid · v1 and v2" : version === "v2" ? "v2 only" : "v1",
+  );
 </script>
 
 <section class="page">
@@ -167,9 +180,32 @@
           <dd><span class="path" title={info.save}>{info.save ?? ""}</span><button class="lnk" onclick={() => call("open-folder-selected")}>Open</button></dd>
         </div>
         <div><dt>Private</dt><dd>{info.private ?? "–"}</dd></div>
+        <div><dt>BitTorrent version</dt><dd>{versionText}</dd></div>
+        {#if version !== "v2"}
+          <div>
+            <dt>Info hash{version === "hybrid" ? " v1" : ""}</dt>
+            <dd><span class="mono" title={info.hash}>{short(info.hash)}</span><button class="lnk" onclick={() => copy("v1", info.hash)}>{copied === "v1" ? "Copied" : "Copy"}</button></dd>
+          </div>
+        {/if}
+        {#if version !== "v1"}
+          <div>
+            <dt>Info hash v2</dt>
+            <dd><span class="mono" title={info["hash-v2"]}>{short(info["hash-v2"])}</span><button class="lnk" onclick={() => copy("v2", info["hash-v2"])}>{copied === "v2" ? "Copied" : "Copy"}</button></dd>
+          </div>
+        {/if}
         <div>
-          <dt>Info hash</dt>
-          <dd><span class="mono" title={info.hash}>{shortHash}</span><button class="lnk" onclick={copyHash}>{copied ? "Copied" : "Copy"}</button></dd>
+          <dt>Magnet link</dt>
+          <dd>
+            {#if version === "hybrid"}
+              <button class="lnk first" title="Works with every client" onclick={() => copyMagnet("both")}>{copied === "magnet-both" ? "Copied" : "Copy"}</button>
+              <span class="faint sep">·</span>
+              <button class="lnk quiet" title="For clients that only know v1" onclick={() => copyMagnet("v1")}>{copied === "magnet-v1" ? "Copied" : "v1 only"}</button>
+              <span class="faint sep">·</span>
+              <button class="lnk quiet" title="Only the v2 hash" onclick={() => copyMagnet("v2")}>{copied === "magnet-v2" ? "Copied" : "v2 only"}</button>
+            {:else}
+              <button class="lnk first" onclick={() => copyMagnet("both")}>{copied === "magnet-both" ? "Copied" : "Copy"}</button>
+            {/if}
+          </dd>
         </div>
       </dl>
     </div>
@@ -306,5 +342,8 @@
   .mono { color: var(--ink-dim); font-family: "Roboto Mono", ui-monospace, monospace; font-size: 12px; user-select: text; }
   .lnk { flex: none; margin-left: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
   .lnk:hover { text-decoration: underline; }
+  .lnk.first { margin-left: 0; }
+  .lnk.quiet { margin-left: 0; color: var(--ink-dim); }
+  .sep { margin: 0 6px; }
 
 </style>

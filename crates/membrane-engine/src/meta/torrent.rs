@@ -485,6 +485,15 @@ impl TorrentInfo {
         self.v2
     }
 
+    /// v1, v2 only, or hybrid (both).
+    pub fn version(&self) -> super::TorrentVersion {
+        match (self.is_v1(), self.v2) {
+            (true, true) => super::TorrentVersion::Hybrid,
+            (false, true) => super::TorrentVersion::V2,
+            _ => super::TorrentVersion::V1,
+        }
+    }
+
     /// The name as written (not decoded), for web seed URLs.
     pub fn name_bytes(&self) -> Option<&[u8]> {
         self.name.as_ref().map(|n| self.bytes(n))

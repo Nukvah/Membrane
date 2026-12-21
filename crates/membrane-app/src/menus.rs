@@ -14,7 +14,9 @@ use std::{
 };
 
 use crate::view::{CreateFile, ModelRc, SharedString, VecModel};
-use membrane_core::{CreateRequest, Engine, PreviewTask, Priority, Status, TorrentRow};
+use membrane_core::{
+    CreateRequest, Engine, PreviewTask, Priority, Status, TorrentRow, TorrentVersion,
+};
 
 use crate::{
     App, AppWindow, CreateData, DetailData, OptionsData, after, format, open,
@@ -1439,7 +1441,7 @@ impl App {
             .list
             .selected_rows()
             .filter(|r| !r.pending)
-            .filter_map(|r| engine.magnet_link(r.id))
+            .filter_map(|r| engine.magnet_link(r.id, TorrentVersion::Hybrid))
             .collect();
         match links.len() {
             0 => {}
@@ -1447,6 +1449,27 @@ impl App {
             n => self.notice(ui, format!("{n} magnet links copied.")),
         }
         links.join("\n")
+    }
+
+    /// The Info page's Magnet link row: the selected torrent's link with both hashes
+    /// ("both"), or a hybrid's v1 or v2 hash alone ("v1", "v2").
+    pub fn magnet_link(&mut self, ui: &AppWindow, which: &str) -> String {
+        if !self.local_only(ui) {
+            return String::new();
+        }
+        let hashes = match which {
+            "v1" => TorrentVersion::V1,
+            "v2" => TorrentVersion::V2,
+            _ => TorrentVersion::Hybrid,
+        };
+        let Some(id) = self.list.selected_rows().find(|r| !r.pending).map(|r| r.id) else {
+            return String::new();
+        };
+        let link = self.engine().magnet_link(id, hashes).unwrap_or_default();
+        if !link.is_empty() {
+            self.notice(ui, "Magnet link copied.".into());
+        }
+        link
     }
 
     /// Right-click on a Files page line: it becomes the selection unless it is in it.
@@ -1623,6 +1646,10 @@ pub fn wire_context_menus(ui: &AppWindow) {
         Ok(serde_json::Value::Null)
     });
     cb.register("magnet-links", |_| answer(|app, ui| app.magnet_links(ui)));
+    cb.register("DetailData.magnet-link", |v| {
+        let (which,): (String,) = args(v)?;
+        answer(move |app, ui| app.magnet_link(ui, &which))
+    });
     cb.register("DetailData.file-menu-info", |v| {
         let (line,): (i32,) = args(v)?;
         let line = line.max(0) as usize;

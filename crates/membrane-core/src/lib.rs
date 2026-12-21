@@ -896,12 +896,27 @@ impl Engine {
         }
     }
 
-    /// A magnet link for a torrent: its info hash, name and trackers. `None` for unknown
+    /// A magnet link for a torrent: its info hashes, name and trackers. `None` for unknown
     /// or pending ids.
-    pub fn magnet_link(&self, id: usize) -> Option<String> {
+    ///
+    /// `hashes` picks which info hashes a hybrid's link carries: `Hybrid` both (every client
+    /// can use it), `V1` or `V2` only that one. A v1 torrent always gets its `btih`, a v2-only
+    /// one its `btmh`.
+    pub fn magnet_link(&self, id: usize, hashes: TorrentVersion) -> Option<String> {
         let t = self.torrents(&[id]).pop()?;
         let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
-        let mut link = format!("magnet:?xt=urn:btih:{}", t.info_hash().as_string());
+        let v2 = t.with_metadata(|m| m.info.info_hash_v2()).ok().flatten();
+        let has_v1 = t.with_metadata(|m| m.info.is_v1()).unwrap_or(true);
+        let mut xts = Vec::new();
+        if has_v1 && (v2.is_none() || hashes != TorrentVersion::V2) {
+            xts.push(format!("urn:btih:{}", t.info_hash().as_string()));
+        }
+        if let Some(v2) = v2
+            && (!has_v1 || hashes != TorrentVersion::V1)
+        {
+            xts.push(format!("urn:btmh:1220{}", v2.as_string()));
+        }
+        let mut link = format!("magnet:?xt={}", xts.join("&xt="));
         if let Some(name) = t.name() {
             link.push_str("&dn=");
             link.push_str(&enc(&name));
