@@ -52,6 +52,11 @@ pub(super) struct PeerHandler {
     pub(super) punch: bool,
     /// Hash requests answered in the current second, and when it began.
     hash_answers: parking_lot::Mutex<(std::time::Instant, u32)>,
+    /// It is asked for the piece layers a hybrid lacks (`super::layers`): it speaks v2 and
+    /// hasn't refused one.
+    asks_layers: AtomicBool,
+    /// Hash requests sent to it and not answered yet.
+    layers_asked: parking_lot::Mutex<Vec<crate::meta::HashRequest>>,
 }
 
 /// Hash requests answered per peer and second, at most: about 1 MiB of hashes, a whole
@@ -77,6 +82,63 @@ impl PeerHandler {
             client_name: state.shared.client_name_and_version().to_owned(),
             punch: false,
             hash_answers: parking_lot::Mutex::new((std::time::Instant::now(), 0)),
+            asks_layers: AtomicBool::new(false),
+            layers_asked: parking_lot::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Asks it for piece layers the torrent still lacks, up to a few ranges open at once.
+    fn ask_layers(&self) -> anyhow::Result<()> {
+        let Some(l) = &self.state.layers else {
+            return Ok(());
+        };
+        if !self.asks_layers.load(Ordering::Relaxed) || l.is_done() {
+            return Ok(());
+        }
+        let mut asked = self.layers_asked.lock();
+        for q in l.pick(&asked) {
+            asked.push(q);
+            self.tx
+                .send(WriterRequest::Message(Message::HashRequest(q)))
+                .context("the connection is gone")?;
+        }
+        Ok(())
+    }
+
+    /// Takes our hash request out of the open ones: whether we sent it.
+    fn layers_answered(&self, q: &crate::meta::HashRequest) -> bool {
+        let mut asked = self.layers_asked.lock();
+        let Some(at) = asked.iter().position(|a| a == q) else {
+            return false;
+        };
+        asked.swap_remove(at);
+        true
+    }
+
+    fn on_hashes(&self, q: &crate::meta::HashRequest, hashes: &[u8]) -> anyhow::Result<()> {
+        let Some(l) = &self.state.layers else {
+            return Ok(());
+        };
+        if !self.layers_answered(q) {
+            trace!(addr = ?self.addr, ?q, "ignoring hashes we didn't ask for");
+            return Ok(());
+        }
+        match l.add(q, hashes) {
+            Ok(Some(layers)) => self.state.piece_layers_in(layers),
+            Ok(None) => {}
+            Err(_) => anyhow::bail!("sent hashes that don't prove out to the file's root"),
+        }
+        self.ask_layers()
+    }
+
+    fn on_hash_reject(&self, q: &crate::meta::HashRequest) {
+        if let Some(l) = &self.state.layers
+            && self.layers_answered(q)
+        {
+            l.back(q);
+            // It may not have them (a peer that got the torrent by v1 alone): ask others.
+            self.asks_layers.store(false, Ordering::Relaxed);
+            trace!(addr = ?self.addr, ?q, "peer refused a hash request");
         }
     }
 
@@ -517,7 +579,11 @@ impl PeerHandler {
         match message {
             Message::Request(r) => self.on_request(r)?,
             Message::Piece(p) => self.on_piece(p).await?,
-            Message::Have(piece) => self.on_have(piece),
+            Message::Have(piece) => {
+                self.on_have(piece);
+                // Now and then, so a range left with a slow peer goes to another.
+                self.ask_layers()?;
+            }
             Message::Bitfield(bits) => {
                 let want = self.state.lengths.piece_bitfield_bytes();
                 if bits.len() != want {
@@ -570,6 +636,8 @@ impl PeerHandler {
             }
             Message::Extended(ExtendedMessage::DontHave(piece)) => self.on_dont_have(piece),
             Message::HashRequest(q) => self.on_hash_request(q)?,
+            Message::Hashes(h) => self.on_hashes(&h.req, &h.to_vec())?,
+            Message::HashReject(q) => self.on_hash_reject(&q),
             // Only from a peer that named it in its extension handshake: one that didn't
             // couldn't be answered.
             Message::Extended(ExtendedMessage::UtHolepunch(h)) => {
@@ -587,6 +655,17 @@ impl PeerHandler {
             other => trace!(?addr, "ignoring {other:?}"),
         }
         Ok(())
+    }
+}
+
+impl Drop for PeerHandler {
+    /// The hash requests it still had open go to other peers.
+    fn drop(&mut self) {
+        if let Some(l) = &self.state.layers {
+            for q in self.layers_asked.get_mut().drain(..) {
+                l.back(&q);
+            }
+        }
     }
 }
 
@@ -653,6 +732,10 @@ impl WireHandler for PeerHandler {
             fast,
             flags,
         });
+        if handshake.supports_v2() && self.state.layers.is_some() {
+            self.asks_layers.store(true, Ordering::Relaxed);
+            self.ask_layers()?;
+        }
         Ok(())
     }
 

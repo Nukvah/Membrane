@@ -83,8 +83,9 @@ pub struct TorrentInfo {
     similar: Vec<Id20>,
     /// BEP 38 `collections` named inside the info dict, as spans of `raw`.
     collections: Vec<Range<u32>>,
-    /// For a v2-only torrent, once given its piece layers.
-    pub(super) v2_check: Option<Box<super::piece_hash::V2Check>>,
+    /// Once given its piece layers: they check a v2-only torrent's pieces, and answer
+    /// peers' hash requests. A hybrid fetched by magnet gets them while it runs.
+    pub(super) v2_check: super::piece_hash::V2Slot,
     /// A hybrid checks each piece against its v2 tree too (see `piece_hash`).
     pub(super) check_both: bool,
 }
@@ -354,7 +355,7 @@ impl TorrentInfo {
             lengths,
             similar,
             collections,
-            v2_check: None,
+            v2_check: Default::default(),
             check_both: false,
         };
         info.check_paths()?;

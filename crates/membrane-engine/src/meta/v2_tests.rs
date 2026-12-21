@@ -518,7 +518,7 @@ mod libtorrent {
 
 /// Hashes every piece the way the checks do: the torrent's bytes in order, padding marked.
 fn check_all(tf: &super::TorrentFile, files: &[F]) -> Vec<Option<bool>> {
-    let mut info = tf.info.clone();
+    let info = tf.info.clone();
     info.attach_piece_layers(tf.piece_layers.clone());
     let mut bytes: Vec<(u8, bool)> = Vec::new();
     let mut data = files.iter();
@@ -554,7 +554,7 @@ fn v2_pieces_check_by_merkle_tree() {
     );
     let tf = torrent_from_bytes(&bytes).unwrap();
     assert!(!tf.info.has_all_piece_layers());
-    let mut info = tf.info.clone();
+    let info = tf.info.clone();
     info.attach_piece_layers(tf.piece_layers.clone());
     assert!(info.has_all_piece_layers());
     let n = info.lengths().total_pieces() as usize;

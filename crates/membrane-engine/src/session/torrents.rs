@@ -28,6 +28,22 @@ impl Session {
         }
     }
 
+    /// Saves the torrent with this id with a new .torrent file (a hybrid's, once its piece
+    /// layers came from peers), so it has it when restored. Its metadata keeps the old one.
+    pub(crate) async fn save_torrent_file(&self, id: super::TorrentId, torrent: bytes::Bytes) {
+        if let Some(store) = &self.store
+            && let Some(t) = self.get(id)
+        {
+            let saved = SavedTorrent {
+                torrent_bytes: torrent,
+                ..SavedTorrent::of(&t)
+            };
+            if let Err(e) = store.store(saved).await {
+                warn!(id, "error saving the torrent file: {e:#}")
+            }
+        }
+    }
+
     /// [`Session::save`] for the torrent with this id, if it is still listed.
     pub(crate) async fn save_id(&self, id: super::TorrentId) {
         if let Some(t) = self.get(id) {

@@ -16,6 +16,7 @@ mod detail;
 pub(crate) mod download;
 mod handler;
 mod holepunch;
+pub(crate) mod layers;
 pub mod peers;
 pub mod stats;
 mod superseed;
@@ -152,9 +153,44 @@ pub struct LiveTorrent {
     /// Super-seeding (`superseed`): new connections don't hear what we have. Set here when
     /// the torrent starts with every piece; the download loop clears it when it ends.
     super_seeding: std::sync::atomic::AtomicBool,
+    /// A hybrid added by magnet link getting its piece layers from its peers (`layers`).
+    layers: Option<layers::LiveLayers>,
 }
 
 impl LiveTorrent {
+    /// A hybrid's piece layers came from its peers (see `layers`): from now on it answers
+    /// hash requests with them (and checks pieces against both hashes, if set), and its
+    /// saved .torrent file keeps them.
+    fn piece_layers_in(&self, layers: Vec<([u8; 32], Vec<u8>)>) {
+        let m = &self.metadata;
+        let attached = crate::meta::with_piece_layers(&m.torrent_bytes, &layers).and_then(|t| {
+            let l = crate::meta::PieceLayers::from_torrent(&t, &m.info)?;
+            Ok((t, l))
+        });
+        let torrent = match attached {
+            Ok((t, l)) => {
+                m.info.attach_piece_layers(l);
+                t
+            }
+            Err(e) => {
+                warn!(
+                    id = self.shared.id,
+                    "piece layers from peers not taken: {e:#}"
+                );
+                return;
+            }
+        };
+        debug!(
+            id = self.shared.id,
+            all = m.info.has_v2_piece_layers(),
+            "got the hybrid's piece layers from peers"
+        );
+        if let Some(session) = self.shared.session.upgrade() {
+            let id = self.shared.id;
+            tokio::spawn(async move { session.save_torrent_file(id, torrent).await });
+        }
+    }
+
     pub(crate) fn new(
         paused: PausedTorrent,
         fatal_errors_tx: tokio::sync::oneshot::Sender<anyhow::Error>,
@@ -208,6 +244,7 @@ impl LiveTorrent {
             session_traffic: Some(session.traffic.clone()),
             recording: Default::default(),
             super_seeding: std::sync::atomic::AtomicBool::new(all_had && !session.no_super_seed),
+            layers: layers::LiveLayers::of(&paused.metadata.info),
         });
 
         state.spawn(

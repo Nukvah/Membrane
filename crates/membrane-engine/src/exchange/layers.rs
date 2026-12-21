@@ -32,7 +32,7 @@ use crate::wire::{
 const AT_ONCE: usize = 16;
 
 /// Requests open with one peer at once.
-const PER_PEER: usize = 8;
+pub(crate) const PER_PEER: usize = 8;
 
 /// How long a range waits on one peer before another may be asked for it too.
 const SECOND_AFTER: Duration = Duration::from_secs(2);
@@ -62,18 +62,26 @@ pub struct LayersFetched {
     pub seen: Vec<SocketAddr>,
 }
 
-/// What the peers being asked share.
-struct Shared {
-    want: Mutex<LayersWanted>,
+/// What the peers being asked share (here, and in a running hybrid: `torrent::live::layers`).
+pub(crate) struct Shared {
+    pub(crate) want: Mutex<LayersWanted>,
     /// How many peers each range is out with now, and since when.
     out: Mutex<HashMap<HashRequest, (u32, Instant)>>,
     done: Notify,
 }
 
 impl Shared {
+    pub(crate) fn new(want: LayersWanted) -> Self {
+        Self {
+            want: Mutex::new(want),
+            out: Mutex::new(HashMap::new()),
+            done: Notify::new(),
+        }
+    }
+
     /// Up to `room` ranges for a peer that has `mine` open: ranges nobody has asked for,
     /// in order; once there are none, a range out with one peer for [`SECOND_AFTER`].
-    fn pick(&self, mine: &[HashRequest], room: usize) -> Vec<HashRequest> {
+    pub(crate) fn pick(&self, mine: &[HashRequest], room: usize) -> Vec<HashRequest> {
         let wanted = self.want.lock().requests();
         let mut out = self.out.lock();
         let now = Instant::now();
@@ -102,7 +110,7 @@ impl Shared {
     }
 
     /// A range is no longer out with one peer.
-    fn back(&self, q: &HashRequest) {
+    pub(crate) fn back(&self, q: &HashRequest) {
         let mut out = self.out.lock();
         if let Some((n, _)) = out.get_mut(q) {
             *n -= 1;
@@ -121,11 +129,7 @@ pub async fn fetch(f: LayersFetch) -> anyhow::Result<LayersFetched> {
             MAX_BYTES >> 20
         );
     }
-    let shared = Arc::new(Shared {
-        want: Mutex::new(f.want),
-        out: Mutex::new(HashMap::new()),
-        done: Notify::new(),
-    });
+    let shared = Arc::new(Shared::new(f.want));
     let slots = Arc::new(Semaphore::new(AT_ONCE));
     let mut peers = f.peers;
     let mut seen = HashSet::new();
