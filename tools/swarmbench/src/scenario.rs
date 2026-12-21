@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::data::Rng;
+use crate::data::{Rng, Version};
 use crate::dht::DhtSpec;
 use crate::utp::UtpSpec;
 
@@ -112,6 +112,8 @@ pub struct Scenario {
     /// The peers speak only uTP, over a network with delay, loss and a queue in front of the
     /// line (utp.rs); the client has to dial them.
     pub utp: Option<UtpSpec>,
+    /// BitTorrent v1, v2 or hybrid (BEP 52).
+    pub version: Version,
 }
 
 pub const NAMES: &[(&str, &str)] = &[
@@ -194,6 +196,18 @@ pub const NAMES: &[(&str, &str)] = &[
     (
         "seed12",
         "64 MiB, then seeding to ratio 1.2. Nobody can connect to the client (CGNAT): it dials what the tracker hands out every 30 s. 3 seeds for its download; 40 leechers (4 at the start, 36 over the first 90 s, 192 KiB/s down each) that trade among themselves; 2 rival uploaders at 1 MiB/s that serve the same leechers. 6 MiB/s down, 1 MiB/s up.",
+    ),
+    (
+        "v2-mixed",
+        "mixed with a v2-only torrent (BEP 52): every piece checked against its file's Merkle tree.",
+    ),
+    (
+        "hybrid-mixed",
+        "mixed with a hybrid torrent (v1 and v2 in one): the swarm knows it by its v1 info hash.",
+    ),
+    (
+        "v2-start",
+        "start with a v2-only torrent from a btmh magnet link: the metadata carries no piece layers, so the client asks the seeds for them (hash requests) before it can check a piece.",
     ),
 ];
 
@@ -282,6 +296,21 @@ fn dht(dead: f64, rtt_ms: (f64, f64), loss: f64, bootstrap: usize) -> DhtSpec {
 }
 
 pub fn build(name: &str, seed: u64) -> Option<Scenario> {
+    // v2 and hybrid twins of v1 scenarios: the same swarm, the torrent's version changed.
+    let twin = |base: &str, version: Version| {
+        let mut s = build(base, seed)?;
+        let (name, about) = NAMES.iter().find(|(n, _)| *n == name)?;
+        s.name = name;
+        s.about = about;
+        s.version = version;
+        Some(s)
+    };
+    match name {
+        "v2-mixed" => return twin("mixed", Version::V2),
+        "hybrid-mixed" => return twin("mixed", Version::Hybrid),
+        "v2-start" => return twin("start", Version::V2),
+        _ => {}
+    }
     let mut rng = Rng::new(
         seed ^ name
             .bytes()
@@ -345,6 +374,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -389,6 +419,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -426,6 +457,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -451,6 +483,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -492,6 +525,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -523,6 +557,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -570,6 +605,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -604,6 +640,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -635,6 +672,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -667,6 +705,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -747,6 +786,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -788,6 +828,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: Some(dht),
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -831,6 +872,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: Some(UtpSpec {
                     loss: if loss { 0.02 } else { 0.0 },
                     down_queue_ms: 100.0,
@@ -867,6 +909,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 10,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: Some(UtpSpec {
                     loss: 0.0,
                     down_queue_ms: 100.0,
@@ -918,6 +961,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 30,
                 ratio: None,
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }
@@ -970,6 +1014,7 @@ pub fn build(name: &str, seed: u64) -> Option<Scenario> {
                 announce_s: 30,
                 ratio: Some(1.2),
                 dht: None,
+                version: Version::V1,
                 utp: None,
             }
         }

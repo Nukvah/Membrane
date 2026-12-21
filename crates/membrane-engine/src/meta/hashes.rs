@@ -18,7 +18,7 @@ use crate::bencode::{self, Encoder};
 pub const MAX_HASHES: u32 = 512;
 
 /// A range of one layer of a file's tree, asked for, answered or refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HashRequest {
     /// The file's `pieces root`.
     pub root: [u8; 32],
@@ -267,12 +267,12 @@ pub fn with_piece_layers(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::meta::{CreateTorrentOptions, TorrentVersion, create_torrent, torrent_from_bytes};
 
     /// A v2 torrent of one file of `pieces` 16 KiB pieces and a bit, made by us.
-    fn made(pieces: usize) -> (tempfile::TempDir, Bytes) {
+    pub(crate) fn made(pieces: usize) -> (tempfile::TempDir, Bytes) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Atlas.bin");
         let data: Vec<u8> = (0..pieces * 16384 - 900).map(|i| (i % 253) as u8).collect();
@@ -293,7 +293,7 @@ mod tests {
         (dir, t)
     }
 
-    fn without_layers(t: &[u8]) -> Bytes {
+    pub(crate) fn without_layers(t: &[u8]) -> Bytes {
         let mut out = Vec::new();
         let _ = out.dict();
         bencode::for_each_entry::<MetaError>(t, |k, v| {
@@ -308,7 +308,7 @@ mod tests {
         out.into()
     }
 
-    fn info_of(t: &Bytes) -> TorrentInfo {
+    pub(crate) fn info_of(t: &Bytes) -> TorrentInfo {
         let mut info = torrent_from_bytes(t).unwrap().info;
         info.attach_piece_layers(super::super::PieceLayers::from_torrent(t, &info).unwrap());
         info

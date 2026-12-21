@@ -12,5 +12,6 @@ anyhow = "1"
 librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "f119a999657d66fe2c2322613428241ce8a69f23" }
 serde_json = "1"
 sha1_smol = "1"
+sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "sync"] }
 zstd = { version = "0.13", default-features = false }

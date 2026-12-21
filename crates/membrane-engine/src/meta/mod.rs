@@ -3,7 +3,7 @@
 
 mod create;
 mod files;
-mod hashes;
+pub(crate) mod hashes;
 mod id;
 mod lengths;
 mod magnet;
