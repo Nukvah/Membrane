@@ -263,6 +263,8 @@ impl View {
             self.remember_geometry(&w);
             w.destroy()?;
         }
+        // Of no use without a window; the next one is sent everything.
+        self.0.sent.borrow_mut().clear();
         Ok(())
     }
 

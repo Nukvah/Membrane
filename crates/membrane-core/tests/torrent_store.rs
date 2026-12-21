@@ -97,8 +97,12 @@ fn files(e: &Engine, id: usize) -> Vec<(String, Priority)> {
         .unwrap();
     let mut f: Vec<_> = d
         .files
-        .into_iter()
-        .map(|f| (f.index, f.path.join("/"), f.priority))
+        .iter()
+        .enumerate()
+        .map(|(k, f)| {
+            let path: Vec<_> = d.paths.get(k).collect();
+            (f.index, path.join("/"), f.priority)
+        })
         .collect();
     f.sort_by_key(|(i, ..)| *i);
     f.into_iter().map(|(_, p, pr)| (p, pr)).collect()

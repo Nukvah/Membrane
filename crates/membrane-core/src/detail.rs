@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::Paths;
 use membrane_engine::session::Session;
 use membrane_engine::torrent::Torrent;
 use membrane_engine::torrent::info::{PeerSource, PieceState, SwarmDetail, TrackerState};
@@ -61,6 +62,8 @@ pub struct Detail {
     pub web_seeds: Vec<WebSeed>,
     pub sources: Sources,
     pub files: Vec<File>,
+    /// Path of each of `files` inside the torrent. Empty unless asked for.
+    pub paths: Paths,
     pub private: bool,
     /// Always filled, for the tab labels.
     pub file_count: usize,
@@ -262,8 +265,6 @@ pub enum Priority {
 pub struct File {
     /// Index in the torrent, as `Engine::set_priority` expects it.
     pub index: usize,
-    /// Path inside the torrent, one entry per folder level.
-    pub path: Vec<String>,
     pub len: u64,
     pub done: u64,
     pub priority: Priority,
@@ -509,12 +510,10 @@ pub(crate) fn build(
     }
 
     if want.files {
-        let renamed = if want.file_paths {
-            t.shared().renamed_files()
-        } else {
-            HashMap::new()
-        };
-        d.files = files(t, (max, high), want.file_paths, &renamed);
+        d.files = files(t, (max, high));
+        if want.file_paths {
+            d.paths = file_paths(t);
+        }
     }
     d
 }
@@ -800,12 +799,25 @@ pub fn tracker_error(e: &str) -> String {
     crate::friendly_error(e)
 }
 
-fn files(
-    t: &Torrent,
-    (max, high): (&[usize], &[usize]),
-    paths: bool,
-    renamed: &HashMap<usize, std::path::PathBuf>,
-) -> Vec<File> {
+/// Where each file is inside the torrent, in the order of [`files`].
+fn file_paths(t: &Torrent) -> Paths {
+    let renamed = t.shared().renamed_files();
+    let mut paths = Paths::default();
+    let _ = t.with_metadata(|m| {
+        for (index, fd) in m.info.iter_file_details().enumerate() {
+            if fd.attrs().padding {
+                continue;
+            }
+            match renamed.get(&index) {
+                Some(p) => paths.push(p.components().map(|c| c.as_os_str().to_string_lossy())),
+                None => paths.push(fd.filename.iter_components()),
+            }
+        }
+    });
+    paths
+}
+
+fn files(t: &Torrent, (max, high): (&[usize], &[usize])) -> Vec<File> {
     let stats = t.stats();
     // Look-up tables: `contains` on the lists would be quadratic for big torrents.
     let mark = |list: &[usize]| {
@@ -832,14 +844,6 @@ fn files(
                     .is_some_and(|o| !o.get(index).copied().unwrap_or(false));
                 File {
                     index,
-                    path: match (paths, renamed.get(&index)) {
-                        (false, _) => Vec::new(),
-                        (true, Some(p)) => p
-                            .components()
-                            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                            .collect(),
-                        (true, None) => fd.filename.to_vec(),
-                    },
                     len: fd.len,
                     done: stats.file_progress.get(index).copied().unwrap_or(0),
                     priority: if skipped {

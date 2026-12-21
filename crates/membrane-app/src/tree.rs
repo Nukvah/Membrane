@@ -1,10 +1,11 @@
 //! File tree with checkboxes, for the add dialog and the Files tab. Plain data, no UI types.
 
-use membrane_core::{File, PreviewFile, Priority};
+use membrane_core::{File, Paths, PreviewFile, Priority};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct Node {
-    name: String,
+    /// Where its name starts in `FileTree::names`, and how long it is.
+    name: (u32, u32),
     depth: usize,
     /// For a file: its index in the torrent. `None` for folders.
     file: Option<usize>,
@@ -89,6 +90,9 @@ impl FileSort {
 #[derive(Debug, Default)]
 pub struct FileTree {
     nodes: Vec<Node>,
+    /// Every node's name, one after the other: a string each would leave the heap in pieces
+    /// once a big tree goes (see [`Paths`]).
+    names: String,
     /// Node index of every visible line.
     lines: Vec<usize>,
     /// Search words, lower case. Empty when not searching.
@@ -105,144 +109,137 @@ pub struct FileTree {
     from: std::collections::HashMap<usize, String>,
 }
 
+/// A folder while the tree is built.
 #[derive(Default)]
-struct Build {
-    name: String,
-    folders: Vec<Build>,
+struct Build<'a> {
+    name: &'a str,
+    folders: Vec<Build<'a>>,
     /// Folder name to its place in `folders` (a linear search is quadratic in big folders).
-    index: std::collections::HashMap<String, usize>,
-    files: Vec<(String, usize, u64)>,
+    index: std::collections::HashMap<&'a str, usize>,
+    files: Vec<(&'a str, usize, u64)>,
 }
 
-impl Build {
-    fn insert(&mut self, path: &[String], index: usize, len: u64) {
-        match path {
-            [] => {}
-            [name] => self.files.push((name.clone(), index, len)),
-            [dir, rest @ ..] => {
-                let pos = match self.index.get(dir) {
-                    Some(&p) => p,
-                    None => {
-                        self.folders.push(Build {
-                            name: dir.clone(),
-                            ..Default::default()
-                        });
-                        self.index.insert(dir.clone(), self.folders.len() - 1);
-                        self.folders.len() - 1
-                    }
-                };
-                self.folders[pos].insert(rest, index, len);
-            }
+impl<'a> Build<'a> {
+    fn insert(&mut self, mut path: impl Iterator<Item = &'a str>, index: usize, len: u64) {
+        let Some(mut name) = path.next() else { return };
+        let mut at = self;
+        for next in path {
+            let pos = *at.index.entry(name).or_insert_with(|| {
+                at.folders.push(Build {
+                    name,
+                    ..Default::default()
+                });
+                at.folders.len() - 1
+            });
+            at = &mut at.folders[pos];
+            name = next;
         }
+        at.files.push((name, index, len));
     }
 
     /// Appends this folder's contents depth first, folders before files, A to Z.
-    fn flatten(mut self, depth: usize, expand: bool, out: &mut Vec<Node>) -> u64 {
-        self.folders.sort_by_key(|f| f.name.to_lowercase());
-        self.files.sort_by_key(|f| f.0.to_lowercase());
+    fn flatten(mut self, depth: usize, expand: bool, out: &mut FileTree) -> u64 {
+        self.folders.sort_by(|a, b| any_case(a.name, b.name));
+        self.files.sort_by(|a, b| any_case(a.0, b.0));
         let mut total = 0;
         for f in self.folders {
-            let at = out.len();
-            out.push(Node {
-                name: f.name.clone(),
-                depth,
-                file: None,
-                len: 0,
-                expanded: expand,
-                checked: true,
-                end: 0,
-                done: 0,
-                priority: Priority::Normal,
-                matched: false,
-                total: 0,
-                on: 0,
-                mixed: false,
-                selected: false,
-                cut: 0,
-            });
+            let at = out.nodes.len();
+            out.push(f.name, depth, None, 0, expand);
             let len = f.flatten(depth + 1, expand, out);
-            out[at].len = len;
-            out[at].end = out.len();
+            out.nodes[at].len = len;
+            out.nodes[at].end = out.nodes.len();
             total += len;
         }
         for (name, index, len) in self.files {
-            let end = out.len() + 1;
-            out.push(Node {
-                name,
-                depth,
-                file: Some(index),
-                len,
-                expanded: false,
-                checked: true,
-                end,
-                done: 0,
-                priority: Priority::Normal,
-                matched: false,
-                total: 0,
-                on: 0,
-                mixed: false,
-                selected: false,
-                cut: 0,
-            });
+            out.push(name, depth, Some(index), len, false);
             total += len;
         }
         total
     }
 }
 
+/// The name of `n`, one of the nodes `names` belongs to.
+fn name_in<'a>(names: &'a str, n: &Node) -> &'a str {
+    let (start, len) = (n.name.0 as usize, n.name.1 as usize);
+    &names[start..start + len]
+}
+
+/// A to Z in any case, without making lower-case copies.
+fn any_case(a: &str, b: &str) -> std::cmp::Ordering {
+    let lower = |c: char| c.to_lowercase();
+    a.chars().flat_map(lower).cmp(b.chars().flat_map(lower))
+}
+
 impl FileTree {
-    /// `root` names the torrent's own folder, if files go into one.
-    pub fn new(files: &[PreviewFile], root: Option<&str>) -> Self {
+    /// The tree of `files`, whose paths are `paths` in the same order. `root` names the
+    /// torrent's own folder, if files go into one.
+    pub fn new(files: &[PreviewFile], paths: &Paths, root: Option<&str>) -> Self {
+        Self::build(files.iter().map(|f| (f.index, f.len)), paths, root)
+    }
+
+    fn build(
+        files: impl ExactSizeIterator<Item = (usize, u64)>,
+        paths: &Paths,
+        root: Option<&str>,
+    ) -> Self {
+        let count = files.len();
         let mut b = Build::default();
-        for f in files {
-            match root {
-                Some(r) => {
-                    let mut p = Vec::with_capacity(f.path.len() + 1);
-                    p.push(r.to_owned());
-                    p.extend(f.path.iter().cloned());
-                    b.insert(&p, f.index, f.len);
-                }
-                None => b.insert(&f.path, f.index, f.len),
-            }
+        let mut ids = Vec::with_capacity(count);
+        for (k, (index, len)) in files.enumerate() {
+            b.insert(root.into_iter().chain(paths.get(k)), index, len);
+            ids.push(index);
         }
+        ids.sort_unstable();
+        let mut t = Self {
+            ids,
+            ..Default::default()
+        };
         // Small torrents open fully; big ones show the top level and let the user dig in.
-        let expand = files.len() <= 30;
-        let mut nodes = Vec::new();
-        b.flatten(0, expand, &mut nodes);
-        if let Some(first) = nodes.first_mut()
+        b.flatten(0, count <= 30, &mut t);
+        t.nodes.shrink_to_fit();
+        t.names.shrink_to_fit();
+        if let Some(first) = t.nodes.first_mut()
             && first.file.is_none()
         {
             first.expanded = true;
         }
-        shared_starts(&mut nodes);
-        let mut ids: Vec<usize> = files.iter().map(|f| f.index).collect();
-        ids.sort_unstable();
-        let mut t = Self {
-            nodes,
-            lines: Vec::new(),
-            words: Vec::new(),
-            matches: 0,
-            ids,
-            anchor: None,
-            picked: 0,
-            from: Default::default(),
-        };
+        shared_starts(&mut t.nodes, &t.names);
         t.recount();
         t.relayout();
         t
     }
 
+    /// Adds a node after the last one, with nothing under it yet.
+    fn push(&mut self, name: &str, depth: usize, file: Option<usize>, len: u64, expanded: bool) {
+        // The names come from a .torrent, which is nowhere near 4 GB.
+        let start = self.names.len() as u32;
+        self.names.push_str(name);
+        self.nodes.push(Node {
+            name: (start, name.len() as u32),
+            depth,
+            file,
+            len,
+            expanded,
+            checked: true,
+            end: self.nodes.len() + 1,
+            done: 0,
+            priority: Priority::Normal,
+            matched: false,
+            total: 0,
+            on: 0,
+            mixed: false,
+            selected: false,
+            cut: 0,
+        });
+    }
+
+    fn name(&self, i: usize) -> &str {
+        name_in(&self.names, &self.nodes[i])
+    }
+
     /// The Files tab's tree. Call [`FileTree::update`] to fill in progress.
-    pub fn from_files(files: &[File], root: Option<&str>) -> Self {
-        let preview: Vec<PreviewFile> = files
-            .iter()
-            .map(|f| PreviewFile {
-                index: f.index,
-                path: f.path.clone(),
-                len: f.len,
-            })
-            .collect();
-        let mut t = Self::new(&preview, root);
+    pub fn from_files(files: &[File], paths: &Paths, root: Option<&str>) -> Self {
+        let mut t = Self::build(files.iter().map(|f| (f.index, f.len)), paths, root);
         t.update(files);
         t
     }
@@ -348,7 +345,7 @@ impl FileTree {
                 let depth = self.nodes[i].depth;
                 path.truncate(depth);
                 stack.truncate(depth);
-                let lower = self.nodes[i].name.to_lowercase();
+                let lower = self.name(i).to_lowercase();
                 self.nodes[i].matched = false;
                 if self.nodes[i].file.is_none() {
                     path.push(lower);
@@ -463,14 +460,14 @@ impl FileTree {
         let n = &self.nodes[i];
         Some(Line {
             depth: n.depth,
-            name: n.name.clone(),
+            name: self.name(i).to_owned(),
             len: n.len,
             folder: n.file.is_none(),
             expanded: n.expanded || !self.words.is_empty(),
             checked: self.state(i),
             done: n.done,
             priority: self.priority(i),
-            hits: self.hits(&n.name),
+            hits: self.hits(self.name(i)),
             selected: n.selected,
             cut: if n.file.is_some() { n.cut } else { 0 },
             from: n.file.and_then(|f| self.from.get(&f).cloned()),
@@ -696,7 +693,7 @@ impl FileTree {
         self.nodes
             .iter()
             .find(|n| n.selected)
-            .map(|n| n.name.as_str())
+            .map(|n| name_in(&self.names, n))
     }
 
     /// For the one picked line: a torrent file at or under it, and how many folders up
@@ -747,7 +744,7 @@ impl FileTree {
         for (k, &i) in order.iter().enumerate() {
             new_of[i] = k;
         }
-        let mut nodes: Vec<Node> = order.iter().map(|&i| self.nodes[i].clone()).collect();
+        let mut nodes: Vec<Node> = order.iter().map(|&i| self.nodes[i]).collect();
         for (k, &i) in order.iter().enumerate() {
             // A subtree stays in one piece, so it ends where its last node now sits.
             let n = &self.nodes[i];
@@ -773,13 +770,7 @@ impl FileTree {
         }
         kids.sort_by(|&a, &b| {
             let (x, y) = (&self.nodes[a], &self.nodes[b]);
-            // Any case, without building lower-case copies (this runs every second).
-            let by_name = || {
-                x.name
-                    .chars()
-                    .flat_map(char::to_lowercase)
-                    .cmp(y.name.chars().flat_map(char::to_lowercase))
-            };
+            let by_name = || any_case(self.name(a), self.name(b));
             let o = match by {
                 FileSort::Name => {
                     // Folders before files either way.
@@ -877,7 +868,7 @@ impl FileTree {
 /// the start the files of each folder share, so the Files tab can say it once on the folder
 /// and show the rest. Only where at least two files share at least a few letters, ending at a
 /// break (a space, dash, dot, underscore or bracket), and each file keeps something of its own.
-fn shared_starts(nodes: &mut [Node]) {
+fn shared_starts(nodes: &mut [Node], names: &str) {
     const MIN: usize = 6;
     for i in 0..nodes.len() {
         if nodes[i].file.is_some() {
@@ -890,14 +881,15 @@ fn shared_starts(nodes: &mut [Node]) {
         if kids.len() < 2 {
             continue;
         }
-        let first = nodes[kids[0]].name.as_str();
+        let name = |k: usize| name_in(names, &nodes[k]);
+        let first = name(kids[0]);
         let mut common = first.len();
         for &k in &kids[1..] {
             let same = first
                 .char_indices()
-                .zip(nodes[k].name.chars())
+                .zip(name(k).chars())
                 .find(|((_, a), b)| a != b)
-                .map_or(first.len().min(nodes[k].name.len()), |((at, _), _)| at);
+                .map_or(first.len().min(name(k).len()), |((at, _), _)| at);
             common = common.min(same);
         }
         // Back to the last break, so a word or a number isn't cut in two.
@@ -907,7 +899,7 @@ fn shared_starts(nodes: &mut [Node]) {
             .map(|(at, c)| at + c.len_utf8())
             .next_back()
             .unwrap_or(0);
-        let keeps_some = kids.iter().all(|&k| nodes[k].name.len() > cut + 1);
+        let keeps_some = kids.iter().all(|&k| name(k).len() > cut + 1);
         if cut >= MIN && keeps_some && first[..cut].chars().count() >= MIN {
             nodes[i].cut = cut;
             for k in kids {
@@ -921,16 +913,23 @@ fn shared_starts(nodes: &mut [Node]) {
 mod tests {
     use super::*;
 
-    fn file(index: usize, path: &str, len: u64) -> PreviewFile {
-        PreviewFile {
-            index,
-            path: path.split('/').map(str::to_owned).collect(),
-            len,
-        }
+    fn file(index: usize, path: &str, len: u64) -> (PreviewFile, String) {
+        (PreviewFile { index, len }, path.to_owned())
+    }
+
+    fn paths<'a>(of: impl IntoIterator<Item = &'a str>) -> Paths {
+        let mut p = Paths::default();
+        of.into_iter().for_each(|path| p.push(path.split('/')));
+        p
+    }
+
+    fn new(files: &[(PreviewFile, String)], root: Option<&str>) -> FileTree {
+        let list: Vec<PreviewFile> = files.iter().map(|f| f.0.clone()).collect();
+        FileTree::new(&list, &paths(files.iter().map(|f| f.1.as_str())), root)
     }
 
     fn tree() -> FileTree {
-        FileTree::new(
+        new(
             &[
                 file(0, "images-train.tar", 24),
                 file(1, "previews/a.png", 1),
@@ -970,7 +969,7 @@ mod tests {
 
     #[test]
     fn shared_start_is_cut_off() {
-        let t = FileTree::new(
+        let t = new(
             &[
                 file(0, "[Moonforge] Starfall S2 - 01 - Embers (1080p).mkv", 1),
                 file(1, "[Moonforge] Starfall S2 - 02 - Ashes (1080p).mkv", 1),
@@ -995,7 +994,7 @@ mod tests {
 
     #[test]
     fn nothing_shared_between_different_names() {
-        let t = FileTree::new(
+        let t = new(
             &[file(0, "Mirelle.txt", 1), file(1, "Moonforge.txt", 1)],
             Some("Mix"),
         );
@@ -1073,21 +1072,26 @@ mod tests {
 
     #[test]
     fn files_tab_tree() {
-        let f = |index, path: &str, len, done, priority| File {
+        let f = |index, len, done, priority| File {
             index,
-            path: path.split('/').map(str::to_owned).collect(),
             len,
             done,
             priority,
             from: None,
         };
         let files = [
-            f(0, "starfall.iso", 100, 50, Priority::High),
-            f(1, "sums/SHA256SUMS", 2, 2, Priority::Normal),
-            f(2, "sums/SHA256SUMS.sig", 2, 2, Priority::Normal),
-            f(3, "notes.txt", 4, 0, Priority::Skip),
+            f(0, 100, 50, Priority::High),
+            f(1, 2, 2, Priority::Normal),
+            f(2, 2, 2, Priority::Normal),
+            f(3, 4, 0, Priority::Skip),
         ];
-        let mut t = FileTree::from_files(&files, Some("starfall"));
+        let paths = paths([
+            "starfall.iso",
+            "sums/SHA256SUMS",
+            "sums/SHA256SUMS.sig",
+            "notes.txt",
+        ]);
+        let mut t = FileTree::from_files(&files, &paths, Some("starfall"));
         let lines: Vec<_> = t.lines().collect();
         assert_eq!(lines[0].done, 54);
         assert_eq!(lines[0].priority, None); // mixed
@@ -1106,7 +1110,7 @@ mod tests {
 
     #[test]
     fn single_file() {
-        let t = FileTree::new(&[file(0, "Moonforge.iso", 9)], None);
+        let t = new(&[file(0, "Moonforge.iso", 9)], None);
         let l: Vec<_> = t.lines().collect();
         assert_eq!(l.len(), 1);
         assert!(!l[0].folder);
@@ -1120,7 +1124,7 @@ mod tests {
             file(2, "Moonforge.epub", 30),
             file(3, "Notes.txt", 5),
         ];
-        let mut t = FileTree::new(&files, Some("Mirelle"));
+        let mut t = new(&files, Some("Mirelle"));
         t.search("moonforge");
         let names: Vec<String> = t.lines().map(|l| l.name).collect();
         assert_eq!(
@@ -1151,7 +1155,7 @@ mod tests {
             file(2, "Moonforge.epub", 30),
             file(3, "Notes.txt", 5),
         ];
-        let mut t = FileTree::new(&files, Some("Mirelle"));
+        let mut t = new(&files, Some("Mirelle"));
         t.search("moonforge");
         t.toggle(1); // "Art", which shows only the Moonforge cover
         assert_eq!(t.only_files(), Some(vec![2, 3]));
@@ -1161,7 +1165,7 @@ mod tests {
 
     #[test]
     fn big_tree_stays_quick() {
-        let files: Vec<PreviewFile> = (0..60_000)
+        let files: Vec<_> = (0..60_000)
             .map(|i| {
                 file(
                     i,
@@ -1171,12 +1175,11 @@ mod tests {
             })
             .collect();
         let start = std::time::Instant::now();
-        let mut t = FileTree::new(&files, Some("Starfall"));
+        let mut t = new(&files, Some("Starfall"));
         let full: Vec<File> = files
             .iter()
-            .map(|f| File {
+            .map(|(f, _)| File {
                 index: f.index,
-                path: Vec::new(),
                 len: 1,
                 done: 1,
                 priority: Priority::Normal,

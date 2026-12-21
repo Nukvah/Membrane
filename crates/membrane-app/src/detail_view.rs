@@ -313,6 +313,25 @@ impl DetailView {
         }
     }
 
+    /// The window closed: forget what only it showed. The files of a big torrent are megabytes
+    /// that would otherwise sit in the tray until another torrent is picked. A new window
+    /// starts on the list (Overview's data), and its pages are filled again when opened.
+    pub fn window_closed(&mut self) {
+        self.show_tab(OVERVIEW);
+        self.clear();
+    }
+
+    /// The window shows another page. A search ends with the Files page: its box is empty the
+    /// next time, so the files must not still be filtered.
+    pub fn show_tab(&mut self, tab: usize) {
+        if self.tab == FILES && tab != FILES && !self.file_query.is_empty() {
+            self.file_query.clear();
+            self.models.files.tree.borrow_mut().search("");
+            self.models.files.reset();
+        }
+        self.tab = tab;
+    }
+
     fn clear(&mut self) {
         self.prev_have.clear();
         self.new_ticks.clear();
@@ -833,13 +852,15 @@ impl DetailView {
             self.tree_id != Some(row.id) || !model.tree.borrow().same_files(&detail.files);
         let (by, desc) = self.file_sort;
         if rebuild {
-            if detail.files.first().is_some_and(|f| f.path.is_empty()) {
+            if detail.paths.len() != detail.files.len() {
                 // A different file list arrived without paths: fetch them next time.
                 self.tree_id = None;
                 return;
             }
+            // The old tree goes first: two of a big torrent need twice the room.
+            *model.tree.borrow_mut() = FileTree::default();
             let root = (detail.files.len() > 1).then_some(row.name.as_str());
-            let mut t = FileTree::from_files(&detail.files, root);
+            let mut t = FileTree::from_files(&detail.files, &detail.paths, root);
             t.sort(by, desc);
             t.search(&self.file_query);
             *model.tree.borrow_mut() = t;
@@ -1686,6 +1707,43 @@ pub(crate) fn priority_code(p: Option<Priority>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_window_leaves_no_file_tree() {
+        let mut v = DetailView::new(SharedIcons::default());
+        let mut paths = membrane_core::Paths::default();
+        paths.push(["Volume 1", "page 1.png"]);
+        let files = [membrane_core::PreviewFile { index: 0, len: 9 }];
+        *v.models.files.tree.borrow_mut() = FileTree::new(&files, &paths, Some("Starfall"));
+        (v.tab, v.id, v.tree_id) = (FILES, Some(7), Some(7));
+        v.file_query = "page".into();
+        assert_eq!(v.models.files.total(), 3);
+        v.window_closed();
+        assert_eq!(v.models.files.total(), 0);
+        // Nor does a search outlive it.
+        assert!(v.file_query.is_empty());
+        // Showing the window again doesn't build it before the Files page is opened.
+        assert_eq!((v.tab, v.tree_id), (OVERVIEW, None));
+    }
+
+    #[test]
+    fn a_search_ends_with_the_files_page() {
+        let mut v = DetailView::new(SharedIcons::default());
+        let mut paths = membrane_core::Paths::default();
+        paths.push(["page 1.png"]);
+        paths.push(["notes.txt"]);
+        let files = [0, 1].map(|index| membrane_core::PreviewFile { index, len: 9 });
+        *v.models.files.tree.borrow_mut() = FileTree::new(&files, &paths, Some("Starfall"));
+        v.tab = FILES;
+        v.file_query = "page".into();
+        v.models.files.tree.borrow_mut().search("page");
+        assert_eq!(v.models.files.total(), 2);
+        v.show_tab(FILES);
+        assert_eq!(v.models.files.total(), 2);
+        v.show_tab(OVERVIEW);
+        assert_eq!(v.models.files.total(), 3);
+        assert!(v.file_query.is_empty());
+    }
 
     #[test]
     fn names_get_places_to_wrap() {

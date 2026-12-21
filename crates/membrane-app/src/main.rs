@@ -771,7 +771,7 @@ fn wire_detail(ui: &AppWindow) {
     let d = ui.global::<DetailData>();
     d.on_tab_changed(|tab| {
         with_app(move |app, ui| {
-            app.detail.tab = tab.clamp(0, 4) as usize;
+            app.detail.show_tab(tab.clamp(0, 4) as usize);
             app.push_detail(ui);
         })
     });
@@ -1798,8 +1798,11 @@ impl App {
         self.add.task = None;
         match result {
             Ok(p) => {
-                let mut tree =
-                    FileTree::new(&p.files, p.has_root_folder.then_some(p.name.as_str()));
+                let mut tree = FileTree::new(
+                    &p.files,
+                    &p.paths,
+                    p.has_root_folder.then_some(p.name.as_str()),
+                );
                 tree.set_from(
                     p.reuse
                         .iter()
@@ -4354,8 +4357,11 @@ impl App {
         if let Err(e) = ui.hide() {
             tracing::warn!("hiding the window: {e}");
         }
+        self.detail.window_closed();
         // Once the window and its web view are gone, hand the freed memory back.
-        after(Duration::from_millis(500), |_, _| release_free_memory());
+        after(Duration::from_millis(500), |_, _| {
+            membrane_core::give_back_free_memory()
+        });
         self.tell_about_tray();
     }
 
@@ -4789,17 +4795,6 @@ fn file_row(l: &Line, icons: &file_icons::SharedIcons) -> FileRow {
         folder: l.folder,
         expanded: l.expanded,
         reuse: l.from.is_some(),
-    }
-}
-
-/// glibc keeps freed memory (like a closed window's pixel buffer) for later use; give it back
-/// to the system so the app is small while it sits in the tray. Windows frees large blocks
-/// by itself.
-fn release_free_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: malloc_trim only walks the allocator's own free lists.
-    unsafe {
-        libc::malloc_trim(0);
     }
 }
 
