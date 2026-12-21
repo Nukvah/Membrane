@@ -1,8 +1,8 @@
 <!-- Settings › General: favourite folders (the same list and hearts as Add torrent),
      downloads, network, seeding, the app and its look. -->
 <script lang="ts">
-  import { call } from "../../view.svelte";
-  import { Icon } from "../../lib/controls";
+  import { call, set } from "../../view.svelte";
+  import { Icon, NumberBox, Toggle } from "../../lib/controls";
   import { S, put } from "./settings";
   import Sec from "./Sec.svelte";
   import Row from "./Row.svelte";
@@ -59,6 +59,19 @@
     <Row label="Start torrents right away" hint="Otherwise they are added paused"><Sw k="start-now" label="Start torrents right away" /></Row>
     <Row label="Pre-allocate disk space" hint="Reserves the full size up front"><Sw k="preallocate" label="Pre-allocate disk space" /></Row>
     <Row label="Check hybrid torrents against both hashes" hint="Also checks v2 hashes and stops a torrent whose two halves disagree; about twice the hashing"><Sw k="check-both" label="Check hybrid torrents against both hashes" /></Row>
+  </Sec>
+
+  <Sec icon="eye" title="Watched folders" hint={S("watch-count") ? `${S("watch-count")} folders; each has its own settings` : "none yet"} groups={[5]}>
+    {#snippet right()}<Toggle on={S("watch-on") ?? true} label="Watch folders" />{/snippet}
+    <Row label="Ask first when many arrive at once" hint="More than this in one go waits on the Watched folders page; guards against a folder full of old files">
+      <NumberBox label="Ask first above" value="20" width={110} suffix="files" />
+    </Row>
+    <Row label="Network drives" hint="Shares don't report new files reliably, so Membrane looks in them now and then">
+      <Choice label="Network drives" current={1} options={[{ label: "30 s" }, { label: "1 min" }, { label: "5 min" }]} onchange={() => {}} />
+    </Row>
+    <Row label="Notify when a folder adds a torrent"><Toggle on={false} label="Notify when a folder adds a torrent" /></Row>
+    <div class="gnote"><Icon name="info" size={15} />Membrane listens for the system's file notifications, so a quiet folder costs nothing; files are read once, shared, and never kept open.</div>
+    <div class="gnote"><button class="lnk" onclick={() => { set("view", 5); call("view-changed", 5); }}><Icon name="eye" size={14} />Open Watched folders</button></div>
   </Sec>
 
   <Sec icon="globe" title="Network" hint="how peers find and reach you" groups={[6]}>
