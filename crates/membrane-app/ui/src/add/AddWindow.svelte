@@ -7,7 +7,7 @@
   import { onMount, tick } from "svelte";
   import { view, call, set, frame, start } from "../view.svelte";
   import { followTheme } from "../lib/theme.svelte";
-  import { CaptionButtons, Check, FileIcon, Icon, Menu, PillButton, dragWindow } from "../lib/controls";
+  import { CaptionButtons, Check, FileIcon, Icon, Menu, PillButton, VersionTag, dragWindow } from "../lib/controls";
 
   followTheme();
 
@@ -48,6 +48,8 @@
   const waiting = $derived(!!view["add-waiting"]);
   const hasFiles = $derived(!!view["add-summary"]);
   const known = $derived(!!source.trim() && !hintBad);
+  /** "v1", "v2" or "hybrid" once the metadata is in; empty before. */
+  const version = $derived((view["add-version"] ?? "") as string);
   const files = $derived((view["add-files"] ?? []) as FileRow[]);
   const folders = $derived((view["add-favorites"] ?? []) as Folder[]);
   const other = $derived(!!view["add-other"]);
@@ -358,7 +360,10 @@
   <header class="glass top" use:dragWindow>
     <span class="tile"><Icon name="download" size={18} /></span>
     <div class="ttl">
-      <h1>Add torrent</h1>
+      <h1>
+        Add torrent
+        {#if known}<VersionTag {version} />{/if}
+      </h1>
       <span>{view["add-name"] || "Magnet link or .torrent file"}</span>
     </div>
     <span class="grow"></span>
@@ -453,7 +458,7 @@
     color: var(--accent);
   }
   .ttl { display: flex; flex: 0 1 auto; flex-direction: column; min-width: 0; line-height: 1.3; }
-  h1 { margin: 0; font-size: 15px; font-weight: 500; }
+  h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 500; }
   .ttl span { overflow: hidden; color: var(--ink-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 
   .pill {

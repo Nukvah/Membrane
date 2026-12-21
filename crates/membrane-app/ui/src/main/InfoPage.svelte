@@ -7,7 +7,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { view, call, set } from "../view.svelte";
-  import { CaptionButtons, Icon, PillButton, dragWindow } from "../lib/controls";
+  import { CaptionButtons, Icon, PillButton, VersionTag, dragWindow } from "../lib/controls";
   import Completion from "./Completion.svelte";
   import PieceGrid from "./PieceGrid.svelte";
 
@@ -214,7 +214,7 @@
   <header class="glass top" use:dragWindow>
     <PillButton round icon="arrow-left-long" label="Back" onclick={onback} />
     <div class="title">
-      <h1>Info</h1>
+      <h1>Info{#if info.version}<VersionTag version={info.version} />{/if}</h1>
       <span>{title}</span>
     </div>
     <Completion />
@@ -251,7 +251,7 @@
   }
   .captions { position: absolute; top: 0; right: 0; }
   .title { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
-  h1 { margin: 0; font-size: 15px; font-weight: 500; }
+  h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 500; }
   .title span { overflow: hidden; color: var(--ink-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
   .grow { flex: 1; }
 

@@ -1922,6 +1922,15 @@ impl App {
             (None, Some(s)) => s.magnet_name().unwrap_or_else(|| s.label()),
             (None, None) => String::new(),
         });
+        ui.set_add_version(
+            match a.preview.as_ref().map(|p| p.version) {
+                Some(membrane_core::TorrentVersion::V1) => "v1",
+                Some(membrane_core::TorrentVersion::V2) => "v2",
+                Some(membrane_core::TorrentVersion::Hybrid) => "hybrid",
+                None => "",
+            }
+            .into(),
+        );
         ui.set_add_waiting(
             a.preview.is_none()
                 && a.error.is_none()
