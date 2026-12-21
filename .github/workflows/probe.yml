@@ -1,0 +1,22 @@
+name: Memory probe
+on: { push: { branches: [probe-start-time] } }
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { ref: [main, files-page-memory] } }
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: probe }
+      - uses: actions/checkout@v5
+        with: { ref: "${{ matrix.ref }}", path: repo }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm run build
+        working-directory: repo/crates/membrane-app/ui
+      - run: cargo build --release --locked -p membrane-app
+        working-directory: repo
+      - run: |
+          mkdir -Force "$env:APPDATA/Membrane"
+          python probe/mk.py "$env:APPDATA/Membrane/session"
+          node probe/drive.mjs "$PWD/repo/target/release/membrane.exe"
