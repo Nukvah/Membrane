@@ -113,7 +113,7 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   row like any peer: a globe and "Web" in place of the flag, the server's host as the address
   (HTTPS or HTTP after it), "Web seed" as the client, "Web seed list" as how it was found.
 - **Info page** replaces the main area like Files and Peers (round Back pill, "Info" over the
-  torrent's name, the version tag beside "Info"), content in a centred column of up to 880 px. Top: the percentage at 40 px
+  torrent's name), content in a centred column of up to 880 px. Top: the percentage at 40 px
   light, "2.6 GB of 4.2 GB", and on the right the speeds and time left. Under it the pieces
   bar: one 8 px rounded bar where every piece you have is a green stripe at its place in the
   torrent and pieces arriving now are blue; neighbouring pieces merge into solid runs. A
@@ -233,7 +233,7 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   how many peers it is arriving), file, how many peers have it.
 - **Version tag** (approved Dec 2026, `add-version-tag`, `info-version-tag`): a torrent's
   BitTorrent version as a small rounded square beside the title of the Add torrent window
-  (once the metadata is in) and of the Info page: "v1" grey, "v2" in the accent (clients
+  (once the metadata is in) and as the value of the Info page's BitTorrent version row: "v1" grey, "v2" in the accent (clients
   without v2 can't use it), a hybrid one tag split "v1 | v2" with the v2 half tinted; a
   tooltip says what it means (`VersionTag.svelte`).
 - **Add torrent** (proposed, [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html)):
