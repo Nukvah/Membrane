@@ -99,6 +99,7 @@ impl LiveTorrent {
             peer_id: self.shared.peer_id,
             options: PeerConnectionOptions {
                 connect_timeout,
+                v2: self.metadata.info.is_v2(),
                 ..Default::default()
             },
         }

@@ -1,6 +1,6 @@
 //! A BitTorrent v2-only torrent (BEP 52) between two Membranes: the seed checks what is on
 //! disk by Merkle tree, the other downloads it, checking each piece against its file's piece
-//! layer.
+//! layer. A copy of the torrent without its piece layers gets them from the seed first.
 
 use std::{
     net::SocketAddr,
@@ -66,6 +66,10 @@ fn tree(data: &[u8]) -> (Vec<u8>, [u8; 32]) {
 
 /// A v2-only .torrent of a folder `name` holding `files` (top-level names, in sorted order).
 fn v2_torrent(name: &str, files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    v2_torrent_with(name, files, true)
+}
+
+fn v2_torrent_with(name: &str, files: &[(&str, Vec<u8>)], with_layers: bool) -> Vec<u8> {
     let trees: Vec<_> = files.iter().map(|(_, d)| tree(d)).collect();
     let file_tree = Value::Dict(
         files
@@ -93,10 +97,11 @@ fn v2_torrent(name: &str, files: &[(&str, Vec<u8>)]) -> Vec<u8> {
         (b"meta version", Value::Int(2)),
         (b"file tree", file_tree),
     ]);
-    encode(&Value::Dict(vec![
-        (b"info", info),
-        (b"piece layers", layers),
-    ]))
+    let mut top = vec![(&b"info"[..], info)];
+    if with_layers {
+        top.push((b"piece layers", layers));
+    }
+    encode(&Value::Dict(top))
 }
 
 async fn session(base: &Path, listen: Option<u16>) -> Arc<Session> {
@@ -241,5 +246,48 @@ fn a_changed_byte_fails_the_check_and_is_downloaded_again() {
         assert!(got == files[0].1, "the changed piece wasn't fetched again");
         // Only the bad piece came over the wire.
         assert!(seeding.stats().uploaded_bytes <= PIECE as u64 * 2);
+    });
+}
+
+#[test]
+fn piece_layers_come_from_the_seed_when_the_torrent_has_none() {
+    let base = base("layers");
+    // 600 pieces: the layer comes in two ranges of 512 hashes, each with its proof.
+    let files = [
+        ("Atlas.bin", noise(600 * PIECE as usize - 77, 11)),
+        ("Mirelle.png", noise(2 * PIECE as usize + 9, 12)),
+        ("Note.txt", noise(300, 13)),
+    ];
+    let torrent = v2_torrent("Atlas", &files);
+    let bare = v2_torrent_with("Atlas", &files, false);
+    let seed_dir = base.join("seed");
+    std::fs::create_dir_all(&seed_dir).unwrap();
+    for (n, d) in &files {
+        std::fs::write(seed_dir.join(n), d).unwrap();
+    }
+    let port = 40000 + ((std::process::id() + 15731) % 20000) as u16;
+    let rt = runtime();
+    rt.block_on(async {
+        let seeder = session(&base.join("a"), Some(port)).await;
+        let seeding = add(&seeder, &torrent, &seed_dir, Vec::new()).await;
+        until_finished(&seeding, "the seed's check", 30).await;
+
+        let leecher = session(&base.join("b"), None).await;
+        let down = base.join("down");
+        let getting = add(
+            &leecher,
+            &bare,
+            &down,
+            vec![SocketAddr::from(([127, 0, 0, 1], port))],
+        )
+        .await;
+        until_finished(&getting, "the download", 120).await;
+        for (n, d) in &files {
+            let got = std::fs::read(down.join(n)).unwrap();
+            assert!(got == *d, "{n} differs");
+        }
+        // The torrent kept is the whole one, layers and all.
+        let kept = getting.with_metadata(|m| m.torrent_bytes.clone()).unwrap();
+        assert_eq!(&kept[..], &torrent[..]);
     });
 }

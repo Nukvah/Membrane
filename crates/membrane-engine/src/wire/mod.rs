@@ -33,6 +33,8 @@ pub struct PeerConnectionOptions {
     pub keep_alive_interval: Option<Duration>,
     /// The most block requests to keep open per peer (never more than its reqq).
     pub max_request_window: Option<usize>,
+    /// A v2 or hybrid torrent: the handshake says we speak v2 (BEP 52).
+    pub v2: bool,
 }
 
 use std::time::Duration;

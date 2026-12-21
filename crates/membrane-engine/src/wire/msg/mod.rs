@@ -4,6 +4,7 @@
 //! - BEP 3: the handshake, choke, unchoke, interested, not interested, have, bitfield,
 //!   request, piece, cancel and keep-alive.
 //! - BEP 6, the fast extension: have all, have none, reject, suggest, allowed fast.
+//! - BEP 52 (BitTorrent v2): hash request, hashes and hash reject, for piece layers.
 //! - BEP 10, extended messages, with BEP 9 (magnet metadata), BEP 11 (peer exchange) and
 //!   BEP 55 (hole punching): see [`ext`].
 //!
@@ -14,7 +15,7 @@
 
 pub mod ext;
 
-use crate::meta::Id20;
+use crate::meta::{HashRequest, Id20, MAX_HASHES};
 
 pub use ext::{
     ExtendedHandshake, ExtendedMessage, Holepunch, HolepunchError, MetadataOut,
@@ -29,12 +30,25 @@ const PREAMBLE: usize = 5;
 /// A piece message before its block: the preamble, the index and the offset.
 pub const PIECE_PREAMBLE: usize = PREAMBLE + 8;
 
-/// The largest message we take or send: a metadata piece (16 KiB and its bencoded header) is
-/// the largest; a piece message is 13 bytes shorter.
-pub const MAX_MSG_LEN: usize = PREAMBLE
+/// A hash request's fields after the preamble: the root, base, index, count and proof layers.
+const HASH_REQUEST_LEN: usize = 32 + 16;
+
+/// Uncles a hashes message may carry: a tree of 2^32 pieces is 32 levels high.
+const MAX_UNCLES: usize = 30;
+
+const METADATA_MSG_LEN: usize = PREAMBLE
     + 1
     + b"d8:msg_typei1e5:piecei4294967295e10:total_sizei4294967295ee".len()
     + BLOCK as usize;
+const HASHES_MSG_LEN: usize = PREAMBLE + HASH_REQUEST_LEN + (MAX_HASHES as usize + MAX_UNCLES) * 32;
+
+/// The largest message we take or send: [`MAX_HASHES`] hashes with their proof, or a
+/// metadata piece (16 KiB and its bencoded header); a piece message is shorter.
+pub const MAX_MSG_LEN: usize = if HASHES_MSG_LEN > METADATA_MSG_LEN {
+    HASHES_MSG_LEN
+} else {
+    METADATA_MSG_LEN
+};
 
 const PSTR: &[u8; 19] = b"BitTorrent protocol";
 pub const HANDSHAKE_LEN: usize = 1 + 19 + 8 + 20 + 20;
@@ -55,6 +69,9 @@ mod id {
     pub const REJECT: u8 = 0x10;
     pub const ALLOWED_FAST: u8 = 0x11;
     pub const EXTENDED: u8 = 20;
+    pub const HASH_REQUEST: u8 = 21;
+    pub const HASHES: u8 = 22;
+    pub const HASH_REJECT: u8 = 23;
 
     pub fn name(id: u8) -> &'static str {
         match id {
@@ -73,6 +90,9 @@ mod id {
             REJECT => "reject",
             ALLOWED_FAST => "allowed fast",
             EXTENDED => "extended",
+            HASH_REQUEST => "hash request",
+            HASHES => "hashes",
+            HASH_REJECT => "hash reject",
             _ => "unknown",
         }
     }
@@ -172,6 +192,37 @@ impl std::fmt::Debug for Piece<'_> {
     }
 }
 
+/// Hashes received for a request: the range, then its proof, in one or two slices.
+#[derive(Clone, Copy)]
+pub struct Hashes<'a> {
+    pub req: HashRequest,
+    data: [&'a [u8]; 2],
+}
+
+impl<'a> Hashes<'a> {
+    pub fn from_data(req: HashRequest, hashes: &'a [u8]) -> Self {
+        Self {
+            req,
+            data: [hashes, &[]],
+        }
+    }
+
+    pub fn to_vec(&self) -> Vec<u8> {
+        self.data.concat()
+    }
+
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.data[0].len() + self.data[1].len()
+    }
+}
+
+impl std::fmt::Debug for Hashes<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Hashes {{ {:?}, {} bytes }}", self.req, self.len())
+    }
+}
+
 #[derive(Debug)]
 pub enum Message<'a> {
     KeepAlive,
@@ -190,6 +241,9 @@ pub enum Message<'a> {
     Reject(Request),
     AllowedFast(u32),
     Extended(ExtendedMessage<'a>),
+    HashRequest(HashRequest),
+    Hashes(Hashes<'a>),
+    HashReject(HashRequest),
 }
 
 /// The 68-byte handshake that opens every connection.
@@ -205,6 +259,9 @@ impl Handshake {
     pub const EXTENDED: u64 = 1 << 20;
     /// Reserved bit for the fast extension (BEP 6).
     pub const FAST: u64 = 0x04;
+    /// Reserved bit for BitTorrent v2 (BEP 52): set for v2 and hybrid torrents. On a hybrid
+    /// torrent's connection both sides having it lets them send hash requests.
+    pub const V2: u64 = 0x10;
 
     /// With the extended-messages bit set.
     pub fn new(info_hash: Id20, peer_id: Id20) -> Self {
@@ -221,6 +278,10 @@ impl Handshake {
 
     pub fn supports_fast(&self) -> bool {
         self.reserved & Self::FAST != 0
+    }
+
+    pub fn supports_v2(&self) -> bool {
+        self.reserved & Self::V2 != 0
     }
 
     /// Reads a handshake from the start of `b`; returns it and its length.
@@ -374,6 +435,13 @@ impl<'a> Message<'a> {
                 })
             }
         };
+        let hash_request = |r: &mut Split<'a>| HashRequest {
+            root: r.array().unwrap(),
+            base: r.u32().unwrap(),
+            index: r.u32().unwrap(),
+            count: r.u32().unwrap(),
+            proof_layers: r.u32().unwrap(),
+        };
         let request = |r: &mut Split<'a>| Request {
             index: r.u32().unwrap(),
             begin: r.u32().unwrap(),
@@ -428,6 +496,26 @@ impl<'a> Message<'a> {
                 Message::Piece(Piece { index, begin, data })
             }
             id::EXTENDED => Message::Extended(ExtendedMessage::deserialize(r)?),
+            id::HASH_REQUEST | id::HASH_REJECT => {
+                expect(HASH_REQUEST_LEN)?;
+                let q = hash_request(&mut r);
+                match msg_id {
+                    id::HASH_REQUEST => Message::HashRequest(q),
+                    _ => Message::HashReject(q),
+                }
+            }
+            id::HASHES => {
+                if body < HASH_REQUEST_LEN || !(body - HASH_REQUEST_LEN).is_multiple_of(32) {
+                    return Err(DecodeError::BadLength {
+                        name: "hashes",
+                        len: body,
+                        expected: HASH_REQUEST_LEN,
+                    });
+                }
+                let req = hash_request(&mut r);
+                let data = r.take(body - HASH_REQUEST_LEN).unwrap();
+                Message::Hashes(Hashes { req, data })
+            }
             other => return Err(DecodeError::UnknownId(other)),
         };
         Ok((msg, total))
@@ -454,6 +542,17 @@ impl<'a> Message<'a> {
                 }
                 Ok(total)
             };
+        let hash_request = |q: &HashRequest| {
+            let mut b = [0u8; HASH_REQUEST_LEN];
+            b[..32].copy_from_slice(&q.root);
+            for (i, n) in [q.base, q.index, q.count, q.proof_layers]
+                .iter()
+                .enumerate()
+            {
+                b[32 + 4 * i..36 + 4 * i].copy_from_slice(&n.to_be_bytes());
+            }
+            b
+        };
         let request = |q: &Request| {
             let mut b = [0u8; 12];
             b[..4].copy_from_slice(&q.index.to_be_bytes());
@@ -488,6 +587,13 @@ impl<'a> Message<'a> {
                     p.data[0],
                     p.data[1],
                 ],
+            ),
+            Message::HashRequest(q) => simple(out, id::HASH_REQUEST, &[&hash_request(q)]),
+            Message::HashReject(q) => simple(out, id::HASH_REJECT, &[&hash_request(q)]),
+            Message::Hashes(h) => simple(
+                out,
+                id::HASHES,
+                &[&hash_request(&h.req), h.data[0], h.data[1]],
             ),
             Message::Extended(e) => {
                 let body = out.get_mut(PREAMBLE..).ok_or(EncodeError::Full)?;
@@ -567,6 +673,42 @@ mod tests {
         round_trip(Message::Bitfield(&[0xff, 0x80]), |m| {
             assert!(matches!(m, Message::Bitfield(b) if *b == [0xff, 0x80]))
         });
+    }
+
+    #[test]
+    fn hash_messages_round_trip() {
+        let q = HashRequest {
+            root: [9; 32],
+            base: 2,
+            index: 512,
+            count: 512,
+            proof_layers: 11,
+        };
+        round_trip(Message::HashRequest(q), |m| {
+            assert!(matches!(m, Message::HashRequest(r) if *r == q))
+        });
+        round_trip(Message::HashReject(q), |m| {
+            assert!(matches!(m, Message::HashReject(r) if *r == q))
+        });
+        // The most a hashes message carries fits a buffer.
+        let hashes: Vec<u8> = (0..(MAX_HASHES as usize + MAX_UNCLES) * 32)
+            .map(|i| i as u8)
+            .collect();
+        round_trip(Message::Hashes(Hashes::from_data(q, &hashes)), |m| {
+            let Message::Hashes(h) = m else {
+                panic!("{m:?}")
+            };
+            assert_eq!((h.req, h.to_vec()), (q, hashes.clone()));
+        });
+        // Hashes must be whole.
+        let mut buf = [0u8; 200];
+        let n = Message::Hashes(Hashes::from_data(q, &[1; 33]))
+            .serialize(&mut buf, &none)
+            .unwrap();
+        assert!(matches!(
+            Message::deserialize(&buf[..n], &[]),
+            Err(DecodeError::BadLength { name: "hashes", .. })
+        ));
     }
 
     #[test]

@@ -52,7 +52,7 @@ impl PieceHasher {
 /// piece belongs to.
 #[derive(Debug, Clone)]
 pub(super) struct V2Check {
-    layers: PieceLayers,
+    pub(super) layers: PieceLayers,
     /// First piece and index (in the file list) of each file with data, by first piece.
     starts: Vec<(u32, u32)>,
 }
@@ -73,9 +73,10 @@ impl PieceLayers {
 }
 
 impl TorrentInfo {
-    /// Gives a v2-only torrent the piece layers it checks its pieces with.
+    /// Gives a v2 torrent the piece layers it checks its pieces with (v2-only) and answers
+    /// peers' hash requests with (v2 and hybrid).
     pub fn attach_piece_layers(&mut self, layers: PieceLayers) {
-        if self.is_v1() || !self.is_v2() {
+        if !self.is_v2() {
             return;
         }
         let starts = self

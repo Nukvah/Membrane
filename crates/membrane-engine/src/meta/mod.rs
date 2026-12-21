@@ -3,6 +3,7 @@
 
 mod create;
 mod files;
+mod hashes;
 mod id;
 mod lengths;
 mod magnet;
@@ -16,6 +17,7 @@ mod v2_tests;
 
 pub use create::{CreateTorrentOptions, CreateTorrentResult, TorrentVersion, create_torrent};
 pub use files::{FileInfo, FileInfos};
+pub use hashes::{HashRequest, LayersWanted, MAX_HASHES, with_piece_layers};
 pub use id::{Id20, Id32};
 pub use lengths::{CHUNK_SIZE, ChunkInfo, Lengths, PieceInfo, ValidPieceIndex};
 pub use magnet::Magnet;

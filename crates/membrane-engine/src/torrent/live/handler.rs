@@ -50,7 +50,13 @@ pub(super) struct PeerHandler {
     pub(super) client_name: String,
     /// We dialed it to punch a hole (BEP 55), at a relay's word.
     pub(super) punch: bool,
+    /// Hash requests answered in the current second, and when it began.
+    hash_answers: parking_lot::Mutex<(std::time::Instant, u32)>,
 }
+
+/// Hash requests answered per peer and second, at most: about 1 MiB of hashes, a whole
+/// layer of a big torrent in a few seconds. Past it they're refused.
+const HASH_ANSWERS_PER_SEC: u32 = 64;
 
 impl PeerHandler {
     pub(super) fn new(
@@ -70,7 +76,32 @@ impl PeerHandler {
             cancel: state.cancellation_token.child_token(),
             client_name: state.shared.client_name_and_version().to_owned(),
             punch: false,
+            hash_answers: parking_lot::Mutex::new((std::time::Instant::now(), 0)),
         }
+    }
+
+    /// Answers a hash request (BEP 52) from our piece layers, or refuses it.
+    fn on_hash_request(&self, q: crate::meta::HashRequest) -> anyhow::Result<()> {
+        let within_limit = {
+            let mut a = self.hash_answers.lock();
+            if a.0.elapsed() >= Duration::from_secs(1) {
+                *a = (std::time::Instant::now(), 0);
+            }
+            a.1 += 1;
+            a.1 <= HASH_ANSWERS_PER_SEC
+        };
+        let answer = within_limit
+            .then(|| self.state.metadata.info.answer_hashes(&q))
+            .flatten();
+        let msg = match answer {
+            Some(hashes) => WriterRequest::Hashes(q, hashes),
+            None => {
+                trace!(addr = ?self.addr, ?q, within_limit, "refusing a hash request");
+                WriterRequest::Message(Message::HashReject(q))
+            }
+        };
+        self.tx.send(msg).context("the connection is gone")?;
+        Ok(())
     }
 
     fn total_pieces(&self) -> usize {
@@ -538,6 +569,7 @@ impl PeerHandler {
                 }
             }
             Message::Extended(ExtendedMessage::DontHave(piece)) => self.on_dont_have(piece),
+            Message::HashRequest(q) => self.on_hash_request(q)?,
             // Only from a peer that named it in its extension handshake: one that didn't
             // couldn't be answered.
             Message::Extended(ExtendedMessage::UtHolepunch(h)) => {

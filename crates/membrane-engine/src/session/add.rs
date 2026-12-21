@@ -421,6 +421,19 @@ impl Session {
                 (fetched.metadata, Some(fetched.peers), fetched.held)
             }
         };
+        // A v2-only torrent checks its pieces against its piece layers: they come first.
+        let (metadata, peers) = if metadata.info.has_all_piece_layers() {
+            (metadata, peers)
+        } else {
+            let peers = match peers {
+                Some(p) => p,
+                None => self
+                    .peer_stream(sources())
+                    .context("no way to find peers (no DHT, no trackers, no peers given)")?,
+            };
+            let (metadata, peers) = self.fetch_layers(info_hash, peers, metadata).await?;
+            (metadata, Some(peers))
+        };
         trace!(info = ?metadata.info, "torrent metadata");
         check_only_files(&metadata.info, &only_files)?;
 
@@ -556,6 +569,40 @@ impl Session {
             peers: futures::stream::select(peers, futures::stream::iter(seen)).boxed(),
             held,
         })
+    }
+
+    /// Gets the piece layers a v2 torrent lacks from peers, and puts them in its .torrent
+    /// file (so it has them when restored).
+    async fn fetch_layers(
+        self: &Arc<Self>,
+        info_hash: Id20,
+        peers: PeerStream,
+        metadata: TorrentMetadata,
+    ) -> anyhow::Result<(TorrentMetadata, PeerStream)> {
+        let want = crate::meta::LayersWanted::of(&metadata.info);
+        debug!(bytes = want.bytes(), "getting the piece layers from peers");
+        let fetched = crate::exchange::layers::fetch(crate::exchange::layers::LayersFetch {
+            info_hash,
+            peer_id: self.peer_id,
+            peers,
+            wire: self.wire.clone(),
+            connect: self.dialer.clone(),
+            client_name: self.client_name.clone(),
+            want,
+        })
+        .await?;
+        let TorrentMetadata {
+            info,
+            torrent_bytes,
+            ..
+        } = metadata;
+        let torrent = crate::meta::with_piece_layers(&torrent_bytes, &fetched.layers)?;
+        let metadata = TorrentMetadata::new(info, torrent)?;
+        if !metadata.info.has_all_piece_layers() {
+            bail!("the piece layers from peers don't match the torrent");
+        }
+        let peers = futures::stream::select(fetched.peers, futures::stream::iter(fetched.seen));
+        Ok((metadata, peers.boxed()))
     }
 
     /// Makes a .torrent file of `path`, then adds it to seed what is there.
