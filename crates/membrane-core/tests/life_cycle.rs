@@ -182,8 +182,8 @@ impl TorrentStorage for Flaky {
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {
         self.inner.remove_directory_if_empty(path)
     }
-    fn ensure_file_length(&self, file_id: usize, length: u64) -> anyhow::Result<()> {
-        self.inner.ensure_file_length(file_id, length)
+    fn prepare_file(&self, file_id: usize, length: Option<u64>) -> anyhow::Result<()> {
+        self.inner.prepare_file(file_id, length)
     }
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         Ok(Box::new(Flaky {

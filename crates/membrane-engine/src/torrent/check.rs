@@ -264,7 +264,7 @@ impl CheckingTorrent {
             SF::new(t.selected_bytes)
         );
 
-        self.set_file_lengths().await?;
+        self.prepare_files().await?;
         self.paused_with(pieces, false)
     }
 
@@ -305,17 +305,19 @@ impl CheckingTorrent {
         Some(have)
     }
 
-    /// Sets each wanted file to its full length.
-    async fn set_file_lengths(&self) -> anyhow::Result<()> {
+    /// Makes sure every file is there, the wanted ones at their full length. (One not
+    /// wanted can still get the end of a piece it shares with its neighbour.)
+    async fn prepare_files(&self) -> anyhow::Result<()> {
         self.shared
             .blocking
             .run(|| {
                 for (i, fi) in self.metadata.file_infos.iter().enumerate() {
-                    if fi.attrs.padding || !self.wanted(i) {
+                    if fi.attrs.padding {
                         continue;
                     }
-                    if let Err(e) = self.files.ensure_file_length(i, fi.len) {
-                        warn!(id = ?self.shared.id, "can't set the length of {:?} to {}: {e:#}", fi.relative_filename, fi.len);
+                    let length = self.wanted(i).then_some(fi.len);
+                    if let Err(e) = self.files.prepare_file(i, length) {
+                        warn!(id = ?self.shared.id, "can't prepare {:?} ({} bytes): {e:#}", fi.relative_filename, fi.len);
                     }
                 }
                 Ok::<_, anyhow::Error>(())

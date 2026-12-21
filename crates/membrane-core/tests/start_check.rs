@@ -246,6 +246,27 @@ fn a_paused_torrent_is_checked_when_resumed() {
         !matches!(r.status, Status::Checking | Status::Queued | Status::Paused)
     });
     assert_eq!(row.done_bytes, total - u64::from(PIECE), "{row:?}");
+    engine.pause(&[row.id]);
+    wait_for(&engine, "paused after the check", 60, |r| {
+        r.status == Status::Paused
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    drop(engine);
+
+    // A file gone while it is paused: starting neither notices nor makes an empty one, and
+    // resuming stops with an error.
+    let gone = folder.join("page 200.bin");
+    std::fs::remove_file(&gone).unwrap();
+    let engine = start(&base);
+    let row = wait_for(&engine, "paused once more", 60, |r| {
+        r.status == Status::Paused && r.done_bytes > 0
+    });
+    assert!(!gone.exists());
+    engine.resume(&[row.id]);
+    let row = wait_for(&engine, "the missing-file error", 60, |r| {
+        r.status == Status::Error
+    });
+    assert_eq!(row.error.as_deref(), Some("Files missing"), "{row:?}");
     drop(engine);
     let _ = std::fs::remove_dir_all(&base);
 }

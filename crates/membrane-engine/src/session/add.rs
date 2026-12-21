@@ -513,9 +513,15 @@ impl Session {
         });
         // Making the files takes a while for a torrent of many thousands (seconds on
         // Windows): done before taking the list's lock, which the window reads every second.
-        let files = self
-            .blocking
-            .now(|| shared.storage_factory.create_and_init(&shared, &metadata))?;
+        // One that comes back at start has its files already: its check looks at them.
+        let files = self.blocking.now(|| {
+            if restored.is_none() {
+                return shared.storage_factory.create_and_init(&shared, &metadata);
+            }
+            let mut files = shared.storage_factory.create(&shared, &metadata)?;
+            files.init_later(&shared, &metadata)?;
+            Ok(files)
+        })?;
         let torrent = {
             let mut list = self.torrents.write();
             if let Some(t) = listed(&list) {
