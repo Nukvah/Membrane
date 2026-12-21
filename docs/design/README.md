@@ -231,6 +231,11 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   two files shows under both. Have green, arriving now blue (breathing), rare orange (missing,
   and only one connected peer has it), missing grey, skipped hatched. Hover a square: piece number, state (and from
   how many peers it is arriving), file, how many peers have it.
+- **Version tag** (approved Dec 2026, `add-version-tag`, `info-version-tag`): a torrent's
+  BitTorrent version as a small rounded square beside the title of the Add torrent window
+  (once the metadata is in) and in the Info page's BitTorrent version row (after the word "Hybrid" for hybrids): "v1" grey, "v2" in the accent (clients
+  without v2 can't use it), a hybrid one tag split "v1 | v2" with the v2 half tinted; a
+  tooltip says what it means (`VersionTag.svelte`).
 - **Add torrent** (proposed, [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html)):
   a floating window of its own, 760 × 640 (min 640 × 520, resizable, size remembered),
   opened centred on the main window; several can be open at once. Glass top bar with an

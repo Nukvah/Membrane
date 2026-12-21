@@ -327,6 +327,8 @@ pub struct Preview {
     pub web_seeds: Vec<String>,
     /// Multi-file torrents are saved in a folder named after the torrent.
     pub has_root_folder: bool,
+    /// v1, v2 only or hybrid (BEP 52).
+    pub version: TorrentVersion,
     /// Every file in the torrent, padding files left out.
     pub files: Vec<PreviewFile>,
     /// Files other torrents in the list already have on disk (BEP 38), to give to
@@ -822,7 +824,14 @@ impl Engine {
                 };
                 Ok(Preview {
                     reuse,
-                    has_root_folder: r.info.iter_file_details().count() > 1,
+                    // Padding doesn't count: a one-file v2 torrent has some after its file.
+                    has_root_folder: r
+                        .info
+                        .iter_file_details()
+                        .filter(|f| !f.attrs().padding)
+                        .count()
+                        > 1,
+                    version: r.info.version(),
                     name,
                     info_hash: r.info_hash.as_string(),
                     already_added,

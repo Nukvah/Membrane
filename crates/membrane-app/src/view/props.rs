@@ -525,6 +525,8 @@ pub struct RootProps {
     pub add_confirm_label: Slot<SharedString>,
     pub add_can_confirm: Slot<bool>,
     pub add_name: Slot<SharedString>,
+    /// "v1", "v2" or "hybrid" once the metadata is in, for the version tag.
+    pub add_version: Slot<SharedString>,
     pub add_waiting: Slot<bool>,
     pub add_dupe: Slot<bool>,
     pub add_dupe_note: Slot<SharedString>,
@@ -622,6 +624,7 @@ impl RootProps {
         self.add_confirm_label.collect("add-confirm-label", out);
         self.add_can_confirm.collect("add-can-confirm", out);
         self.add_name.collect("add-name", out);
+        self.add_version.collect("add-version", out);
         self.add_waiting.collect("add-waiting", out);
         self.add_dupe.collect("add-dupe", out);
         self.add_dupe_note.collect("add-dupe-note", out);
@@ -717,6 +720,7 @@ impl RootProps {
             "add-confirm-label" => self.add_confirm_label.apply(value),
             "add-can-confirm" => self.add_can_confirm.apply(value),
             "add-name" => self.add_name.apply(value),
+            "add-version" => self.add_version.apply(value),
             "add-waiting" => self.add_waiting.apply(value),
             "add-dupe" => self.add_dupe.apply(value),
             "add-dupe-note" => self.add_dupe_note.apply(value),
@@ -2412,6 +2416,9 @@ impl View {
     }
     pub fn get_add_name(&self) -> SharedString {
         self.props().root.add_name.get()
+    }
+    pub fn set_add_version(&self, v: SharedString) {
+        self.props().root.add_version.set(v)
     }
     pub fn set_add_waiting(&self, v: bool) {
         self.props().root.add_waiting.set(v)

@@ -19,5 +19,6 @@ export { default as Segmented } from "./Segmented.svelte";
 export { default as SettingRow } from "./SettingRow.svelte";
 export { default as TileTitle } from "./TileTitle.svelte";
 export { default as Toggle } from "./Toggle.svelte";
+export { default as VersionTag } from "./VersionTag.svelte";
 export { dragWindow } from "./drag";
 export { tooltip } from "./tooltip";

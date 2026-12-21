@@ -7,7 +7,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { view, call, set } from "../view.svelte";
-  import { CaptionButtons, Icon, PillButton, dragWindow } from "../lib/controls";
+  import { CaptionButtons, Icon, PillButton, VersionTag, dragWindow } from "../lib/controls";
   import Completion from "./Completion.svelte";
   import PieceGrid from "./PieceGrid.svelte";
 
@@ -98,9 +98,6 @@
   }
   const short = (h: string | undefined) => (h ? `${h.slice(0, 4)}…${h.slice(-4)}` : "–");
   const version = $derived(info.version ?? "v1");
-  const versionText = $derived(
-    version === "hybrid" ? "Hybrid · v1 and v2" : version === "v2" ? "v2 only" : "v1",
-  );
 </script>
 
 <section class="page">
@@ -180,7 +177,7 @@
           <dd><span class="path" title={info.save}>{info.save ?? ""}</span><button class="lnk" onclick={() => call("open-folder-selected")}>Open</button></dd>
         </div>
         <div><dt>Private</dt><dd>{info.private ?? "–"}</dd></div>
-        <div><dt>BitTorrent version</dt><dd>{versionText}</dd></div>
+        <div><dt>BitTorrent version</dt><dd>{#if version === "hybrid"}<span class="vtext">Hybrid</span>{/if}<VersionTag {version} /></dd></div>
         {#if version !== "v2"}
           <div>
             <dt>Info hash{version === "hybrid" ? " v1" : ""}</dt>
@@ -251,6 +248,7 @@
   }
   .captions { position: absolute; top: 0; right: 0; }
   .title { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+  .vtext { margin-right: 8px; }
   h1 { margin: 0; font-size: 15px; font-weight: 500; }
   .title span { overflow: hidden; color: var(--ink-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
   .grow { flex: 1; }
