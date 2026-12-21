@@ -233,7 +233,7 @@ Every screen has a `dark-` twin with the same layout. Mockups are `.webp` at 1x.
   how many peers it is arriving), file, how many peers have it.
 - **Version tag** (approved Dec 2026, `add-version-tag`, `info-version-tag`): a torrent's
   BitTorrent version as a small rounded square beside the title of the Add torrent window
-  (once the metadata is in) and as the value of the Info page's BitTorrent version row: "v1" grey, "v2" in the accent (clients
+  (once the metadata is in) and in the Info page's BitTorrent version row (after the word "Hybrid" for hybrids): "v1" grey, "v2" in the accent (clients
   without v2 can't use it), a hybrid one tag split "v1 | v2" with the v2 half tinted; a
   tooltip says what it means (`VersionTag.svelte`).
 - **Add torrent** (proposed, [`source/add-torrent/prototype.html`](source/add-torrent/prototype.html)):

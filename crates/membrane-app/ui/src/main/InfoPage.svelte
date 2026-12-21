@@ -177,7 +177,7 @@
           <dd><span class="path" title={info.save}>{info.save ?? ""}</span><button class="lnk" onclick={() => call("open-folder-selected")}>Open</button></dd>
         </div>
         <div><dt>Private</dt><dd>{info.private ?? "–"}</dd></div>
-        <div><dt>BitTorrent version</dt><dd><VersionTag {version} /></dd></div>
+        <div><dt>BitTorrent version</dt><dd>{#if version === "hybrid"}<span class="vtext">Hybrid</span>{/if}<VersionTag {version} /></dd></div>
         {#if version !== "v2"}
           <div>
             <dt>Info hash{version === "hybrid" ? " v1" : ""}</dt>
@@ -248,6 +248,7 @@
   }
   .captions { position: absolute; top: 0; right: 0; }
   .title { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+  .vtext { margin-right: 8px; }
   h1 { margin: 0; font-size: 15px; font-weight: 500; }
   .title span { overflow: hidden; color: var(--ink-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
   .grow { flex: 1; }
