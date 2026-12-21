@@ -183,7 +183,7 @@ mod tests {
         fn remove_directory_if_empty(&self, _: &Path) -> anyhow::Result<()> {
             Ok(())
         }
-        fn ensure_file_length(&self, _: usize, _: u64) -> anyhow::Result<()> {
+        fn prepare_file(&self, _: usize, _: Option<u64>) -> anyhow::Result<()> {
             Ok(())
         }
         fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {

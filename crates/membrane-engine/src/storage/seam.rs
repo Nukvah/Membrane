@@ -56,8 +56,19 @@ pub trait TorrentStorage: Send + Sync {
     /// Deletes the folder `path` if nothing is left in it.
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()>;
 
-    /// Makes file `file_id` exactly `length` bytes long.
-    fn ensure_file_length(&self, file_id: usize, length: u64) -> anyhow::Result<()>;
+    /// Makes file `file_id` ready for use at the end of a check: there (empty if it wasn't)
+    /// and, with `length`, exactly that long. Leaves it closed if it was.
+    fn prepare_file(&self, file_id: usize, length: Option<u64>) -> anyhow::Result<()>;
+
+    /// [`TorrentStorage::init`] for a torrent that comes back as the session starts: may
+    /// leave the files alone, for the torrent's check to prepare them.
+    fn init_later(
+        &mut self,
+        shared: &TorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<()> {
+        self.init(shared, metadata)
+    }
 
     /// Hands over the files to a new owner and leaves this one empty, so that whatever
     /// still holds it (a paused torrent's last task) can no longer touch them.
@@ -111,8 +122,15 @@ impl<S: TorrentStorage + ?Sized> TorrentStorage for Box<S> {
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {
         (**self).remove_directory_if_empty(path)
     }
-    fn ensure_file_length(&self, file_id: usize, length: u64) -> anyhow::Result<()> {
-        (**self).ensure_file_length(file_id, length)
+    fn prepare_file(&self, file_id: usize, length: Option<u64>) -> anyhow::Result<()> {
+        (**self).prepare_file(file_id, length)
+    }
+    fn init_later(
+        &mut self,
+        shared: &TorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<()> {
+        (**self).init_later(shared, metadata)
     }
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         (**self).take()
@@ -227,7 +245,7 @@ mod tests {
         fn remove_directory_if_empty(&self, _: &Path) -> anyhow::Result<()> {
             Ok(())
         }
-        fn ensure_file_length(&self, _: usize, _: u64) -> anyhow::Result<()> {
+        fn prepare_file(&self, _: usize, _: Option<u64>) -> anyhow::Result<()> {
             Ok(())
         }
         fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {

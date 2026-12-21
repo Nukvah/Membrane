@@ -13,6 +13,9 @@ pub struct PausedTorrent {
     pub(crate) metadata: Arc<TorrentMetadata>,
     pub(crate) files: FileStorage,
     pub(crate) pieces: Box<PieceMap>,
+    /// Its saved progress was taken as it is, without a look at the files: they are
+    /// checked when it starts.
+    pub(crate) unchecked: bool,
 }
 
 impl PausedTorrent {

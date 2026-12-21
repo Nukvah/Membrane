@@ -115,6 +115,26 @@ impl TorrentFile {
         }
     }
 
+    /// A file that wasn't opened yet.
+    pub fn closed() -> Self {
+        Self {
+            handle: RwLock::new(Handle {
+                usable: true,
+                ..Default::default()
+            }),
+            last_used_ms: AtomicU64::new(0),
+        }
+    }
+
+    /// The file looks like `found` now. Remembered if it is closed and was never opened, so
+    /// that a change by another program shows from here on.
+    pub fn seen_closed(&self, found: &std::fs::Metadata) {
+        let mut g = self.handle.write();
+        if g.usable && g.fd.is_none() && g.closed_as.is_none() {
+            g.closed_as = Some((found.len(), found.modified().ok()));
+        }
+    }
+
     /// A padding file: never read or written.
     pub fn padding() -> Self {
         Self {

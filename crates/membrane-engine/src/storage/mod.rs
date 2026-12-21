@@ -149,6 +149,24 @@ impl TorrentStorage for FileStorage {
         Ok(())
     }
 
+    /// Opens nothing: on Windows, opening every file of a torrent of tens of thousands took
+    /// ten seconds, and the other torrents waited for it.
+    fn init_later(
+        &mut self,
+        shared: &TorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<()> {
+        self.renamed = shared.renamed_files();
+        self.infos = metadata.file_infos.clone();
+        self.files = (self.infos.iter())
+            .map(|info| match info.attrs.padding {
+                true => TorrentFile::padding(),
+                false => TorrentFile::closed(),
+            })
+            .collect();
+        Ok(())
+    }
+
     fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
         Ok(io::read_exact_at(
             &*{
@@ -199,18 +217,43 @@ impl TorrentStorage for FileStorage {
         }
     }
 
-    fn ensure_file_length(&self, file_id: usize, len: u64) -> anyhow::Result<()> {
+    fn prepare_file(&self, file_id: usize, length: Option<u64>) -> anyhow::Result<()> {
         let (f, path) = self.file(file_id)?;
+        let found = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(path.parent().context("bug: file without a folder")?)?;
+                OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&path)
+                    .and_then(|f| f.metadata())
+                    .with_context(|| format!("error creating {path:?}"))?
+            }
+            Err(e) => return Err(e).with_context(|| format!("error looking at {path:?}")),
+        };
+        // At every start but the first it already is this long: opening each file of a big
+        // torrent takes a while, and setting the same length again would mark it as changed.
+        let Some(len) = length.filter(|&len| len != found.len()) else {
+            f.seen_closed(&found);
+            return Ok(());
+        };
+        let was_open = f.is_open();
         if self.preallocate {
             // Reserves the blocks (fallocate on Linux, the allocation size on Windows), so a
             // full disk shows up now rather than halfway through.
             let file = f.for_writing(&path)?;
-            if file.metadata()?.len() < len {
+            if found.len() < len {
                 fs4::fs_std::FileExt::allocate(&*file, len)?;
             }
-            return Ok(());
+        } else {
+            self.for_writing(file_id)?.set_len(len)?;
         }
-        Ok(self.for_writing(file_id)?.set_len(len)?)
+        if !was_open {
+            f.release(&path);
+        }
+        Ok(())
     }
 
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
