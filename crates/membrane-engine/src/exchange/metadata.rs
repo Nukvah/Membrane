@@ -20,7 +20,8 @@ use tracing::{Instrument, debug, debug_span, trace};
 use super::held::Held;
 use crate::exchange::{IncomingPeer, MetadataFetch, MetadataFetched, MetadataFetcher};
 use crate::meta::sha1::Sha1;
-use crate::meta::{CHUNK_SIZE, ChunkInfo, Id20, ValidPieceIndex};
+use crate::meta::sha256::sha256;
+use crate::meta::{CHUNK_SIZE, ChunkInfo, Id20, Id32, ValidPieceIndex};
 use crate::wire::msg::{
     ExtendedHandshake, ExtendedMessage, Handshake, Message, MetadataOut, UtMetadata, UtMetadataData,
 };
@@ -54,9 +55,38 @@ impl MetadataFetcher for Metadata {
 /// One peer being asked: the info dictionary, or why not.
 type Asking = BoxFuture<'static, anyhow::Result<Bytes>>;
 
+/// What the info dictionary must hash to: a v1 or hybrid torrent's SHA-1, a v2-only
+/// torrent's SHA-256.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InfoCheck {
+    V1(Id20),
+    V2(Id32),
+}
+
+impl InfoCheck {
+    pub(crate) fn of(info_hash: Id20, v2: Option<Id32>) -> Self {
+        match v2 {
+            Some(v2) if v2.truncate() == info_hash => Self::V2(v2),
+            _ => Self::V1(info_hash),
+        }
+    }
+
+    fn matches(&self, info: &[u8]) -> bool {
+        match self {
+            Self::V1(h) => {
+                let mut sha1 = Sha1::new();
+                sha1.update(info);
+                sha1.finish() == h.0
+            }
+            Self::V2(h) => sha256(info) == h.0,
+        }
+    }
+}
+
 /// What asking any peer of one search needs.
 struct Search {
     info_hash: Id20,
+    check: InfoCheck,
     peer_id: Id20,
     peer_opts: PeerConnectionOptions,
     wire: Arc<dyn PeerWire>,
@@ -68,6 +98,7 @@ struct Search {
 async fn search(fetch: MetadataFetch) -> MetadataFetched {
     let MetadataFetch {
         info_hash,
+        info_hash_v2,
         peer_id,
         mut peers,
         peer_opts,
@@ -78,6 +109,7 @@ async fn search(fetch: MetadataFetch) -> MetadataFetched {
     } = fetch;
     let s = Search {
         info_hash,
+        check: InfoCheck::of(info_hash, info_hash_v2),
         peer_id,
         peer_opts,
         wire,
@@ -134,7 +166,7 @@ impl Search {
         let (tx, rx) = oneshot::channel();
         let (writer, writer_rx) = tokio::sync::mpsc::unbounded_channel();
         let asker = Asker {
-            info_hash: self.info_hash,
+            check: self.check,
             client_name: self.client_name.clone(),
             writer,
             received: Mutex::new(None),
@@ -184,6 +216,7 @@ impl Search {
         let (one, rx) = Held::start(
             peer,
             self.info_hash,
+            self.check,
             self.peer_id,
             self.peer_opts,
             self.wire.clone(),
@@ -232,7 +265,7 @@ impl Received {
     pub(crate) fn add(
         &mut self,
         d: &UtMetadataData<'_>,
-        info_hash: &Id20,
+        check: &InfoCheck,
     ) -> anyhow::Result<Option<Bytes>> {
         let piece = d.piece();
         let Some(got) = self.got.get_mut(piece as usize) else {
@@ -259,9 +292,7 @@ impl Received {
         if self.missing > 0 {
             return Ok(None);
         }
-        let mut sha1 = Sha1::new();
-        sha1.update(&self.data);
-        if sha1.finish() != info_hash.0 {
+        if !check.matches(&self.data) {
             bail!("metadata doesn't match the info hash");
         }
         Ok(Some(std::mem::take(&mut self.data).into()))
@@ -270,7 +301,7 @@ impl Received {
 
 /// The handler of a connection we dialed to ask for the metadata.
 struct Asker {
-    info_hash: Id20,
+    check: InfoCheck,
     client_name: String,
     writer: UnboundedSender<WriterRequest>,
     /// Set by the peer's extended handshake.
@@ -289,7 +320,7 @@ impl Asker {
         let received = received
             .as_mut()
             .context("metadata before the extension handshake")?;
-        if let Some(info) = received.add(&d, &self.info_hash)?
+        if let Some(info) = received.add(&d, &self.check)?
             && let Some(done) = self.done.lock().take()
         {
             let _ = done.send(Ok(info));
@@ -363,10 +394,10 @@ impl WireHandler for Asker {
 mod tests {
     use super::*;
 
-    fn info_hash_of(b: &[u8]) -> Id20 {
+    fn info_hash_of(b: &[u8]) -> InfoCheck {
         let mut h = Sha1::new();
         h.update(b);
-        Id20::new(h.finish())
+        InfoCheck::V1(Id20::new(h.finish()))
     }
 
     fn piece(i: u32, total: u32, data: &[u8]) -> UtMetadataData<'_> {

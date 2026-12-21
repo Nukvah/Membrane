@@ -17,7 +17,7 @@ use tracing::{Instrument, debug, debug_span, info, trace};
 
 use crate::bencode::Encoder;
 use crate::exchange::{HeldPeer, IncomingPeer, MetadataFetch, MetadataFetched};
-use crate::meta::{CreateTorrentOptions, CreateTorrentResult, Id20, Magnet, TorrentInfo};
+use crate::meta::{CreateTorrentOptions, CreateTorrentResult, Id20, Id32, Magnet, TorrentInfo};
 use crate::storage::BoxStorageFactory;
 use crate::store::SavedTorrent;
 use crate::torrent::info::Kept;
@@ -114,7 +114,10 @@ pub struct Preview {
 
 /// What a source says about the torrent before its files are known.
 struct Found {
+    /// The info hash on the wire (a v2-only magnet link's cut to 20 bytes).
     info_hash: Id20,
+    /// A v2-only magnet link's whole v2 info hash, which its metadata is checked against.
+    info_hash_v2: Option<Id32>,
     /// `None` for a magnet link until peers send it.
     metadata: Option<TorrentMetadata>,
     trackers: Vec<url::Url>,
@@ -149,9 +152,8 @@ impl Found {
             AddFrom::Link(link) if link.starts_with("magnet:") || is_bare_info_hash(&link) => {
                 let magnet = Magnet::parse(&link).context("not a valid magnet link")?;
                 return Ok(Self {
-                    info_hash: magnet
-                        .as_id20()
-                        .context("the magnet link has no v1 info hash")?,
+                    info_hash: magnet.info_hash(),
+                    info_hash_v2: magnet.as_id32().filter(|_| magnet.as_id20().is_none()),
                     metadata: None,
                     web_seeds: crate::webseed::collect::<&[u8]>(&[], &[], &magnet.web_seeds),
                     only_files: magnet.get_select_only(),
@@ -170,6 +172,7 @@ impl Found {
         let file = crate::meta::torrent_from_bytes(&bytes).context("error decoding torrent")?;
         Ok(Self {
             info_hash: file.info_hash,
+            info_hash_v2: None,
             trackers: parse_urls(
                 file.trackers
                     .iter()
@@ -340,6 +343,7 @@ impl Session {
                     .context("no way to find peers (no DHT, no trackers, no peers given)")?;
                 self.fetch_metadata(
                     found.info_hash,
+                    found.info_hash_v2,
                     peer_stream,
                     &found.trackers,
                     &found.web_seeds,
@@ -371,6 +375,7 @@ impl Session {
     ) -> anyhow::Result<Added> {
         let Found {
             info_hash,
+            info_hash_v2,
             metadata,
             trackers,
             web_seeds,
@@ -416,11 +421,14 @@ impl Session {
                     .peer_stream(sources())
                     .context("no way to find peers (no DHT, no trackers, no peers given)")?;
                 let fetched = self
-                    .fetch_metadata(info_hash, peers, &trackers, &web_seeds)
+                    .fetch_metadata(info_hash, info_hash_v2, peers, &trackers, &web_seeds)
                     .await?;
                 (fetched.metadata, Some(fetched.peers), fetched.held)
             }
         };
+        // A hybrid torrent found by its v2 info hash alone goes on by its v1 one, which every
+        // peer knows.
+        let info_hash = metadata.info.info_hash();
         // A v2-only torrent checks its pieces against its piece layers: they come first.
         let (metadata, peers) = if metadata.info.has_all_piece_layers() {
             (metadata, peers)
@@ -533,6 +541,7 @@ impl Session {
     async fn fetch_metadata(
         self: &Arc<Self>,
         info_hash: Id20,
+        info_hash_v2: Option<Id32>,
         peers: PeerStream,
         trackers: &[url::Url],
         web_seeds: &[WebSeed],
@@ -543,6 +552,7 @@ impl Session {
             .metadata
             .fetch(MetadataFetch {
                 info_hash,
+                info_hash_v2,
                 peer_id: self.peer_id,
                 peers,
                 peer_opts: Default::default(),
