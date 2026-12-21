@@ -201,6 +201,11 @@ impl TorrentStorage for FileStorage {
 
     fn ensure_file_length(&self, file_id: usize, len: u64) -> anyhow::Result<()> {
         let (f, path) = self.file(file_id)?;
+        // At every start but the first it already is: opening each file of a big torrent
+        // takes a while, and setting the same length again would mark it as changed.
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() == len) {
+            return Ok(());
+        }
         if self.preallocate {
             // Reserves the blocks (fallocate on Linux, the allocation size on Windows), so a
             // full disk shows up now rather than halfway through.

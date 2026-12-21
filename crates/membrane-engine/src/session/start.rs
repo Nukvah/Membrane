@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Context;
-use futures::{StreamExt, stream::FuturesUnordered};
+use futures::StreamExt;
 use tokio::sync::Semaphore;
 use tracing::{Instrument, debug_span, error, info, warn};
 
@@ -12,7 +12,7 @@ use crate::dht::{Dht, DhtConfig};
 use crate::net::connect::Dialer;
 use crate::net::lsd::{LocalServiceDiscovery, LsdConfig};
 use crate::net::upnp::Proto;
-use crate::store::SavedTorrent;
+use crate::store::SessionStore;
 use crate::store::have::{HaveFolder, HaveStore, NoHaveStore};
 use crate::tasks::Blocking;
 use crate::tracker::{PublicIps, TrackerContext};
@@ -21,6 +21,9 @@ use super::{AddFrom, Session, SessionOptions};
 
 /// Torrents that check their files at once.
 const CHECKS_AT_ONCE: usize = 3;
+
+/// Saved torrents read and added at once as the session starts.
+const RESTORES_AT_ONCE: usize = 8;
 
 impl Session {
     /// Starts a session: binds the listeners, joins the DHT, and brings back the saved
@@ -194,10 +197,9 @@ impl Session {
         }
 
         if let Some(store) = session.store.clone() {
-            // Torrents come back in the background: making the files of a torrent with
-            // tens of thousands of them, or a few hundred torrents, takes seconds, and the
-            // window shouldn't wait for that. They show up as they are added.
-            let saved = store.load_all().await?;
+            // Torrents come back in the background: reading a few hundred .torrent files, or
+            // making the files of a torrent with tens of thousands of them, takes seconds,
+            // and the window shouldn't wait for that. They show up as they are added.
             session
                 .restoring
                 .store(true, std::sync::atomic::Ordering::Release);
@@ -207,8 +209,7 @@ impl Session {
                 "restore",
                 async move {
                     let started = Instant::now();
-                    let count = saved.len();
-                    s.restore(saved).await;
+                    let count = s.restore(&*store).await;
                     s.restoring
                         .store(false, std::sync::atomic::Ordering::Release);
                     info!(
@@ -223,30 +224,36 @@ impl Session {
         Ok(session)
     }
 
-    /// Adds the saved torrents back. One that fails is skipped; the rest still come back.
-    async fn restore(self: &Arc<Self>, saved: Vec<SavedTorrent>) {
-        let mut adding = FuturesUnordered::new();
-        for torrent in saved {
-            let span = debug_span!(parent: None, "restore_torrent", info_hash = ?torrent.info_hash);
-            let (from, opts) = torrent.into_add();
-            // One saved without its .torrent file (it was missing or damaged) waits for its
-            // metadata from peers, which may never come: the restore doesn't wait for it.
-            if matches!(from, AddFrom::Link(_)) {
-                let s = self.clone();
-                let task = async move { s.add(from, opts).await.map(|_| ()) };
-                self.spawn(
-                    span.clone(),
-                    "restore_from_info_hash",
-                    task.instrument(span),
-                );
-                continue;
-            }
-            adding.push(self.add(from, opts).instrument(span));
-        }
-        while let Some(added) = adding.next().await {
-            if let Err(e) = added {
-                error!("error restoring a saved torrent: {e:#}");
-            }
-        }
+    /// Adds the saved torrents back, a few at a time, and returns how many were saved. One
+    /// that fails is skipped; the rest still come back.
+    async fn restore(self: &Arc<Self>, store: &dyn SessionStore) -> usize {
+        let saved = store.saved().await;
+        let count = saved.len();
+        futures::stream::iter(saved)
+            .for_each_concurrent(RESTORES_AT_ONCE, |info_hash| async move {
+                let span = debug_span!(parent: None, "restore_torrent", ?info_hash);
+                let Some(torrent) = store.load(info_hash).await else {
+                    return;
+                };
+                let (from, opts) = torrent.into_add();
+                // One saved without its .torrent file (it was missing or damaged) waits for
+                // its metadata from peers, which may never come: the restore doesn't wait
+                // for it.
+                if matches!(from, AddFrom::Link(_)) {
+                    let s = self.clone();
+                    let task = async move { s.add(from, opts).await.map(|_| ()) };
+                    self.spawn(
+                        span.clone(),
+                        "restore_from_info_hash",
+                        task.instrument(span),
+                    );
+                    return;
+                }
+                if let Err(e) = self.add(from, opts).instrument(span).await {
+                    error!("error restoring a saved torrent: {e:#}");
+                }
+            })
+            .await;
+        count
     }
 }

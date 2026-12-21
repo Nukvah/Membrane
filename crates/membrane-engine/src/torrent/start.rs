@@ -95,6 +95,18 @@ impl Torrent {
                     let TorrentState::Paused(paused) = g.state.take() else {
                         unreachable!()
                     };
+                    if paused.unchecked {
+                        // It came back paused with its saved pieces: its files are checked now.
+                        g.state = TorrentState::Checking(Arc::new(CheckingTorrent::new(
+                            paused.shared,
+                            paused.metadata,
+                            g.only_files.clone(),
+                            paused.files,
+                            CheckKind::Saved,
+                        )));
+                        self.state_changed.notify_waiters();
+                        continue;
+                    }
                     let (errors_tx, errors_rx) = tokio::sync::oneshot::channel();
                     let live = LiveTorrent::new(paused, errors_tx, token.clone())?;
                     g.state = TorrentState::Live(live.clone());
@@ -110,7 +122,8 @@ impl Torrent {
         }
     }
 
-    /// Runs `check` (a few torrents at a time) and moves the torrent on when it ends.
+    /// Runs `check` (a few torrents at a time) and moves the torrent on when it ends. One
+    /// that is to stay paused only takes its saved pieces, without waiting for its turn.
     fn spawn_check(
         self: &Arc<Self>,
         check: Arc<CheckingTorrent>,
@@ -121,13 +134,24 @@ impl Torrent {
         let t = self.clone();
         let span = debug_span!(parent: self.shared.span.clone(), "check");
         spawn_until(span, "check", token.clone(), async move {
-            let _permit = session
-                .check_slots
-                .clone()
-                .acquire_owned()
-                .await
-                .context("check semaphore closed")?;
-            let result = check.check().await;
+            let saved = if t.is_paused() {
+                check.take_saved().await
+            } else {
+                Ok(None)
+            };
+            let result = match saved {
+                Ok(Some(paused)) => Ok(paused),
+                Ok(None) => {
+                    let _permit = session
+                        .check_slots
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .context("check semaphore closed")?;
+                    check.check().await
+                }
+                Err(e) => Err(e),
+            };
             check.finish_check();
             // No open files while waiting (paused, failed or queued); they reopen when needed.
             match &result {

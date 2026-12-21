@@ -496,7 +496,7 @@ fn a_hybrid_from_a_magnet_link_gets_its_piece_layers_while_it_runs() {
         let start = Instant::now();
         loop {
             use membrane_engine::store::SessionStore;
-            let saved = store.load_all().await.unwrap();
+            let saved = store.load_all().await;
             let bytes = &saved[0].torrent_bytes;
             let back = membrane_engine::meta::torrent_from_bytes(bytes).unwrap();
             if back.piece_layers.len() == 1 {

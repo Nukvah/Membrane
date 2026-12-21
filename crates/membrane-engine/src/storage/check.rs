@@ -1,15 +1,20 @@
 //! Checking a torrent's files when it starts, plugged into the torrent through
 //! `TorrentChecker` trait (`Parts::checker`).
 //!
-//! With saved progress, the torrent first makes sure the files it claims pieces of still
-//! exist, then hashes a sample of those pieces (at least one per file, at most about 64 in
-//! all); one wrong piece and the saved progress is thrown away. Without saved progress, or
+//! With saved progress, the torrent first looks at the files it claims pieces of: one that
+//! is gone stops it, one that is too short or changed since the progress was saved is
+//! suspect. Then it hashes a few pieces of every suspect file and a small sample of the
+//! rest; one wrong piece and the saved progress is thrown away. Without saved progress, or
 //! after that, every piece is hashed.
+//!
+//! The sample doesn't grow with the number of files: a piece of every file is most of a
+//! torrent of many small files, read again at every start.
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::SystemTime,
 };
 
 use super::TorrentStorage;
@@ -41,17 +46,29 @@ pub struct CheckPaused;
 pub trait TorrentChecker: Send + Sync {
     /// Saved progress says the `have` pieces are done: fail ("files missing: …") if a file
     /// holding any of them is gone or empty, instead of quietly downloading it again.
-    fn ensure_files_present(&self, cx: &CheckContext<'_>, have: &BS) -> anyhow::Result<()>;
+    ///
+    /// Returns the suspect files (indexes, ascending): too short for the pieces they
+    /// should hold, or changed at or after `saved_at`, when the progress was saved (`None`:
+    /// not known, so all of them).
+    fn look_at_files(
+        &self,
+        cx: &CheckContext<'_>,
+        have: &BS,
+        saved_at: Option<SystemTime>,
+    ) -> anyhow::Result<Vec<usize>>;
 
-    /// Hashes a sample of the `have` pieces; false if any is wrong and the saved progress
-    /// can't be trusted.
-    fn spot_check(&self, cx: &CheckContext<'_>, have: &BS) -> bool;
+    /// Hashes the first and last `have` pieces of each suspect file and a sample of the
+    /// others; false if any is wrong and the saved progress can't be trusted.
+    fn spot_check(&self, cx: &CheckContext<'_>, have: &BS, suspect: &[usize]) -> bool;
 
     /// Hashes every piece; the ones complete and correct.
     fn full_check(&self, cx: &CheckContext<'_>) -> anyhow::Result<BF>;
 }
 
-/// Pieces sampled at most when checking saved progress, besides one per file.
+/// Files whose first claimed piece is sampled when checking saved progress.
+const SPOT_FILES: usize = 16;
+
+/// Pieces drawn at most from all over the torrent for the same sample, then thinned out.
 const SPOT_CHECKS: usize = 64;
 
 /// Bytes read from disk at a time while hashing.
@@ -62,30 +79,46 @@ const READ_SIZE: usize = 64 * 1024;
 pub struct Checker;
 
 impl TorrentChecker for Checker {
-    fn ensure_files_present(
+    fn look_at_files(
         &self,
         cx: &CheckContext<'_>,
         have: &BitSlice<u8, Msb0>,
-    ) -> anyhow::Result<()> {
+        saved_at: Option<SystemTime>,
+    ) -> anyhow::Result<Vec<usize>> {
+        let mut suspect = Vec::new();
         for (idx, fi) in cx.metadata.file_infos.iter().enumerate() {
             if fi.attrs.padding || fi.len == 0 {
                 continue;
             }
-            if !have.get(fi.piece_range_usize()).is_some_and(|s| s.any()) {
+            let Some(pieces) = have.get(fi.piece_range_usize()).filter(|s| s.any()) else {
                 continue;
-            }
+            };
             let path = cx
                 .output_folder
                 .join(cx.renamed.get(&idx).unwrap_or(&fi.relative_filename));
-            if std::fs::metadata(&path).map_or(0, |m| m.len()) == 0 {
-                anyhow::bail!("files missing: {path:?} is gone");
+            let meta = match std::fs::metadata(&path) {
+                Ok(m) if m.len() > 0 => m,
+                _ => anyhow::bail!("files missing: {path:?} is gone"),
+            };
+            let short = meta.len() < fi.len && pieces.all();
+            let later = match (meta.modified(), saved_at) {
+                (Ok(changed), Some(saved)) => changed >= saved,
+                _ => true,
+            };
+            if short || later {
+                suspect.push(idx);
             }
         }
-        Ok(())
+        Ok(suspect)
     }
 
-    fn spot_check(&self, cx: &CheckContext<'_>, have: &BitSlice<u8, Msb0>) -> bool {
-        let pieces = spot_check_pieces(&cx.metadata.file_infos, have, seed());
+    fn spot_check(
+        &self,
+        cx: &CheckContext<'_>,
+        have: &BitSlice<u8, Msb0>,
+        suspect: &[usize],
+    ) -> bool {
+        let pieces = spot_check_pieces(&cx.metadata.file_infos, have, suspect, seed());
         let total = cx.metadata.lengths().total_length();
         let mut reader = PieceReader::new(cx);
         for (i, &piece) in pieces.iter().enumerate() {
@@ -116,37 +149,43 @@ impl TorrentChecker for Checker {
     }
 }
 
-/// Which pieces a spot check hashes: the first claimed piece of every file, plus up to
-/// [`SPOT_CHECKS`] others picked at random, fewer the more there are (the n-th one is kept
-/// with a chance of 1 in n, at most 1 in 50). In ascending order.
-fn spot_check_pieces(files: &[FileInfo], have: &BitSlice<u8, Msb0>, seed: u64) -> Vec<usize> {
+/// Which pieces a spot check hashes, in ascending order:
+/// - the first and last claimed piece of every `suspect` file;
+/// - the first claimed piece of up to [`SPOT_FILES`] files picked at random;
+/// - up to [`SPOT_CHECKS`] others picked at random, fewer the more there are (the n-th one
+///   is kept with a chance of 1 in n, at most 1 in 50).
+fn spot_check_pieces(
+    files: &[FileInfo],
+    have: &BitSlice<u8, Msb0>,
+    suspect: &[usize],
+    seed: u64,
+) -> Vec<usize> {
     let mut rng = XorShift(seed | 1);
-    let mut picked: Vec<usize> = files
+    let claimed = |fi: &FileInfo| {
+        let r = fi.piece_range_usize();
+        let own = have.get(r.clone())?;
+        Some((r.start + own.first_one()?, r.start + own.last_one()?))
+    };
+    let mut picked: Vec<usize> = suspect
         .iter()
-        .filter_map(|fi| {
-            let r = fi.piece_range_usize();
-            have.get(r.clone())?.first_one().map(|p| p + r.start)
-        })
+        .filter_map(|&i| claimed(files.get(i)?))
+        .flat_map(|(first, last)| [first, last])
         .collect();
-    // A random sample of the rest (reservoir sampling), then thinned out.
-    let mut sample = Vec::with_capacity(SPOT_CHECKS);
-    for (seen, p) in have.iter_ones().filter(|p| !picked.contains(p)).enumerate() {
-        if sample.len() < SPOT_CHECKS {
-            sample.push(p);
-        } else {
-            let j = rng.below(seen as u64 + 1) as usize;
-            if j < SPOT_CHECKS {
-                sample[j] = p;
-            }
-        }
-    }
+    let firsts = files.iter().filter_map(|fi| claimed(fi).map(|c| c.0));
+    picked.extend(rng.sample(firsts, SPOT_FILES));
+    picked.sort_unstable();
+    picked.dedup();
+
+    let rest = have
+        .iter_ones()
+        .filter(|p| picked.binary_search(p).is_err());
+    let sample = rng.sample(rest, SPOT_CHECKS);
     for (n, p) in sample.into_iter().enumerate() {
         if rng.below((n as u64 + 1).min(50)) == 0 {
             picked.push(p);
         }
     }
     picked.sort_unstable();
-    picked.dedup();
     picked
 }
 
@@ -166,6 +205,22 @@ impl XorShift {
         *x ^= *x >> 7;
         *x ^= *x << 17;
         *x % n
+    }
+
+    /// Up to `count` of `items`, each as likely as any other (reservoir sampling).
+    fn sample(&mut self, items: impl Iterator<Item = usize>, count: usize) -> Vec<usize> {
+        let mut sample = Vec::with_capacity(count);
+        for (seen, p) in items.enumerate() {
+            if sample.len() < count {
+                sample.push(p);
+            } else {
+                let j = self.below(seen as u64 + 1) as usize;
+                if j < count {
+                    sample[j] = p;
+                }
+            }
+        }
+        sample
     }
 }
 
@@ -245,7 +300,7 @@ mod tests {
     use crate::meta::FileInfo;
     use bitvec::{bitvec, order::Msb0};
 
-    use super::spot_check_pieces;
+    use super::{SPOT_CHECKS, SPOT_FILES, spot_check_pieces};
 
     fn file(name: &str, pieces: std::ops::Range<u32>) -> FileInfo {
         FileInfo {
@@ -258,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn spot_check_takes_one_piece_of_every_file_and_a_bounded_sample() {
+    fn spot_check_of_a_few_files_takes_one_piece_of_each_and_a_bounded_sample() {
         let files = vec![
             file("Starfall/a.flac", 0..10),
             file("Starfall/b.flac", 10..5000),
@@ -266,18 +321,36 @@ mod tests {
         let mut have = bitvec![u8, Msb0; 0; 5000];
         have[3..].fill(true);
         for seed in 1..20 {
-            let picked = spot_check_pieces(&files, &have, seed);
+            let picked = spot_check_pieces(&files, &have, &[], seed);
             assert!(picked.contains(&3), "first piece of the first file");
             assert!(picked.contains(&10), "first piece of the second file");
-            assert!(picked.len() <= 2 + 64);
+            assert!(picked.len() <= 2 + SPOT_CHECKS);
             assert!(picked.iter().all(|&p| have[p]), "only pieces we claim");
             assert!(picked.windows(2).all(|w| w[0] < w[1]), "sorted, no repeats");
         }
     }
 
     #[test]
+    fn spot_check_of_many_files_stays_small_but_takes_every_suspect_one() {
+        let files: Vec<_> = (0..20_000)
+            .map(|i| file("Moonforge/page.jpg", i * 3..i * 3 + 3))
+            .collect();
+        let have = bitvec![u8, Msb0; 1; 60_000];
+        for seed in 1..20 {
+            let picked = spot_check_pieces(&files, &have, &[], seed);
+            assert!(picked.len() >= SPOT_FILES);
+            assert!(picked.len() <= SPOT_FILES + SPOT_CHECKS);
+
+            let picked = spot_check_pieces(&files, &have, &[7, 19_999], seed);
+            for p in [21, 23, 59_997, 59_999] {
+                assert!(picked.contains(&p), "piece {p} of a suspect file");
+            }
+        }
+    }
+
+    #[test]
     fn spot_check_of_nothing_is_nothing() {
         let files = vec![file("Mirelle.bin", 0..8)];
-        assert!(spot_check_pieces(&files, &bitvec![u8, Msb0; 0; 8], 7).is_empty());
+        assert!(spot_check_pieces(&files, &bitvec![u8, Msb0; 0; 8], &[0], 7).is_empty());
     }
 }

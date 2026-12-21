@@ -1,6 +1,7 @@
 //! A torrent checking its files as it starts. The saved finished-pieces file is trusted
 //! after a spot check; without one (or when it fails) every piece is hashed. The hashing
-//! itself is the session's [`TorrentChecker`].
+//! itself is the session's [`TorrentChecker`]. A paused torrent coming back takes its saved
+//! pieces as they are and is checked when it is resumed.
 
 use crate::torrent::FileStorage;
 use crate::torrent::PeerStream;
@@ -121,6 +122,44 @@ impl CheckingTorrent {
         }
     }
 
+    /// For a torrent that stays paused: its saved pieces, without looking at the files (that
+    /// waits until it starts). `None` if it needs a check now.
+    pub async fn take_saved(&self) -> anyhow::Result<Option<PausedTorrent>> {
+        if self.kind != CheckKind::Saved || !self.reuse.lock().is_empty() {
+            return Ok(None);
+        }
+        let session = self.shared.session.upgrade().context("session is dead")?;
+        let saved = session.have_store.clone();
+        drop(session);
+        let have = saved
+            .load(self.shared.info_hash)
+            .await
+            .context("error loading the finished pieces")?;
+        match have {
+            Some(h) if h.bytes().len() == self.metadata.lengths().piece_bitfield_bytes() => {
+                self.paused_with(self.piece_map(h)?, true).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn piece_map(&self, have: BoxHaveBits) -> anyhow::Result<PieceMap> {
+        let lengths = *self.metadata.lengths();
+        let selected = selected_pieces(&lengths, &self.metadata.file_infos, |i| self.wanted(i));
+        PieceMap::new(have, selected, lengths, &self.metadata.file_infos)
+            .context("error creating the piece map")
+    }
+
+    fn paused_with(&self, pieces: PieceMap, unchecked: bool) -> anyhow::Result<PausedTorrent> {
+        Ok(PausedTorrent {
+            shared: self.shared.clone(),
+            metadata: self.metadata.clone(),
+            files: self.files.take()?,
+            pieces: Box::new(pieces),
+            unchecked,
+        })
+    }
+
     /// Checks the files and returns the paused torrent with its piece map.
     pub async fn check(&self) -> anyhow::Result<PausedTorrent> {
         let hash = self.shared.info_hash;
@@ -171,18 +210,25 @@ impl CheckingTorrent {
         // The saved progress has pieces of a file that is gone (folder moved, drive
         // unplugged): stop with an error rather than quietly download it all again.
         // Resuming after that error checks everything.
-        if let Some(h) = &have
-            && let Err(e) = checker.ensure_files_present(&cx, h.bits())
-        {
-            if self.kind != CheckKind::AfterError {
-                return Err(e);
+        let mut suspect = Vec::new();
+        if let Some(h) = &have {
+            let looked = self
+                .shared
+                .blocking
+                .run(|| checker.look_at_files(&cx, h.bits(), h.saved_at()))
+                .await;
+            match looked {
+                Ok(files) => suspect = files,
+                Err(e) if self.kind != CheckKind::AfterError => return Err(e),
+                Err(e) => {
+                    info!("resuming after an error with files gone ({e:#}): full check");
+                    forget(&*saved, self, "files gone").await;
+                    have = None;
+                }
             }
-            info!("resuming after an error with files gone ({e:#}): full check");
-            forget(&*saved, self, "files gone").await;
-            have = None;
         }
         let have = match have {
-            Some(h) => self.trust_saved(&*checker, &cx, &*saved, h).await,
+            Some(h) => self.trust_saved(&*checker, &cx, &*saved, h, &suspect).await,
             None => None,
         };
         let have = match have {
@@ -197,10 +243,7 @@ impl CheckingTorrent {
             }
         };
 
-        let lengths = *self.metadata.lengths();
-        let selected = selected_pieces(&lengths, &self.metadata.file_infos, |i| self.wanted(i));
-        let pieces = PieceMap::new(have, selected, lengths, &self.metadata.file_infos)
-            .context("error creating the piece map")?;
+        let pieces = self.piece_map(have)?;
         if !placed.is_empty() {
             // Only files the check found whole count as reused.
             let per_file = pieces.per_file();
@@ -222,12 +265,7 @@ impl CheckingTorrent {
         );
 
         self.set_file_lengths().await?;
-        Ok(PausedTorrent {
-            shared: self.shared.clone(),
-            metadata: self.metadata.clone(),
-            files: self.files.take()?,
-            pieces: Box::new(pieces),
-        })
+        self.paused_with(pieces, false)
     }
 
     /// The saved pieces, if they are the right size and a sample of them hashes right.
@@ -236,7 +274,8 @@ impl CheckingTorrent {
         checker: &dyn TorrentChecker,
         cx: &CheckContext<'_>,
         saved: &dyn HaveStore,
-        have: BoxHaveBits,
+        mut have: BoxHaveBits,
+        suspect: &[usize],
     ) -> Option<BoxHaveBits> {
         let expected = self.metadata.lengths().piece_bitfield_bytes();
         if have.bytes().len() != expected {
@@ -249,13 +288,19 @@ impl CheckingTorrent {
         let good = self
             .shared
             .blocking
-            .run(|| checker.spot_check(cx, have.bits()))
+            .run(|| checker.spot_check(cx, have.bits(), suspect))
             .await;
         if !good {
             warn!(id = ?self.shared.id, "saved pieces failed the spot check, checking everything");
             forget(saved, self, "spot check failed").await;
             self.checked_bytes.store(0, Ordering::Relaxed);
             return None;
+        }
+        // The changed files are fine: the next start needn't look closer at them again.
+        if !suspect.is_empty()
+            && let Err(e) = have.confirm()
+        {
+            warn!(id = ?self.shared.id, "error saving the finished pieces: {e:#}");
         }
         Some(have)
     }

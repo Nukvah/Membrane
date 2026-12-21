@@ -390,21 +390,17 @@ impl SessionStore for TorrentStore {
         Ok(())
     }
 
-    async fn load_all(&self) -> anyhow::Result<Vec<SavedTorrent>> {
-        let mut entries: Vec<(Id20, Entry)> = self
-            .list
-            .lock()
-            .await
-            .iter()
-            .map(|(h, e)| (*h, e.clone()))
-            .collect();
-        entries.sort_by_key(|(_, e)| e.id);
-        let mut out = Vec::with_capacity(entries.len());
-        for (h, e) in entries {
-            let bytes = self.read_torrent_file(&h).await;
-            out.push(e.into_saved(h, bytes));
-        }
-        Ok(out)
+    async fn saved(&self) -> Vec<Id20> {
+        let list = self.list.lock().await;
+        let mut ids: Vec<(usize, Id20)> = list.iter().map(|(h, e)| (e.id, *h)).collect();
+        ids.sort_unstable_by_key(|(id, _)| *id);
+        ids.into_iter().map(|(_, h)| h).collect()
+    }
+
+    async fn load(&self, info_hash: Id20) -> Option<SavedTorrent> {
+        let entry = self.list.lock().await.get(&info_hash)?.clone();
+        let bytes = self.read_torrent_file(&info_hash).await;
+        Some(entry.into_saved(info_hash, bytes))
     }
 }
 

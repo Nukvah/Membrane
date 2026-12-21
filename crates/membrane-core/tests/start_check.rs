@@ -1,6 +1,6 @@
 //! What a torrent finds when it starts again: saved progress it can trust, a file that
 //! was changed (its pieces are fetched again) and a file that is gone (it stops; resumed,
-//! it is checked from scratch).
+//! it is checked from scratch). A paused torrent is only checked once it is resumed.
 
 use std::{
     path::PathBuf,
@@ -132,5 +132,120 @@ fn saved_progress_changed_files_and_missing_files() {
     assert_eq!(row.done_bytes, 300_123 - u64::from(PIECE), "{row:?}");
     drop(engine);
 
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Seeds a new torrent of `folder` and waits until it is checked.
+fn seed_folder(engine: &Engine, folder: &std::path::Path, save_to: PathBuf) -> TorrentRow {
+    let (tx, rx) = mpsc::channel();
+    let _task = engine.create_torrent(
+        CreateRequest {
+            version: membrane_core::TorrentVersion::V1,
+            path: folder.to_owned(),
+            trackers: vec![],
+            web_seeds: Vec::new(),
+            private: false,
+            comment: None,
+            piece_length: Some(PIECE),
+            name: None,
+            save_to,
+            seed: true,
+        },
+        Arc::new(AtomicU64::new(0)),
+        move |r| {
+            let _ = tx.send(r.map_err(|e| format!("{e:#}")));
+        },
+    );
+    rx.recv_timeout(Duration::from_secs(60)).unwrap().unwrap();
+    wait_for(engine, "seeding after the full check", 60, |r| {
+        r.status == Status::Seeding
+    })
+}
+
+const FILES: u32 = 300;
+
+/// A folder of [`FILES`] files of one piece each: far more than a start samples.
+fn many_files(folder: &std::path::Path) {
+    std::fs::create_dir_all(folder).unwrap();
+    for i in 0..FILES {
+        std::fs::write(folder.join(format!("page {i:03}.bin")), noise(PIECE, i)).unwrap();
+    }
+}
+
+fn damage(file: &std::path::Path) {
+    let mut b = std::fs::read(file).unwrap();
+    b[..10].fill(0x55);
+    std::fs::write(file, b).unwrap();
+}
+
+#[test]
+fn a_changed_file_among_many_is_found() {
+    let base: PathBuf =
+        std::env::temp_dir().join(format!("membrane-start-many-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let folder = base.join("Moonforge pages");
+    many_files(&folder);
+    let total = u64::from(FILES * PIECE);
+
+    let engine = start(&base);
+    seed_folder(&engine, &folder, base.join("Moonforge.torrent"));
+    drop(engine);
+
+    // Starting again doesn't touch the files: else they would all look changed next time.
+    let file = folder.join("page 217.bin");
+    let before = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let engine = start(&base);
+    wait_for(&engine, "seeding again", 60, |r| {
+        r.status == Status::Seeding
+    });
+    drop(engine);
+    let after = std::fs::metadata(&file).unwrap().modified().unwrap();
+    assert_eq!(before, after);
+
+    damage(&file);
+    let engine = start(&base);
+    let row = wait_for(&engine, "the full check after a changed file", 60, |r| {
+        r.status != Status::Checking && r.status != Status::Queued && r.total_bytes > 0
+    });
+    assert_eq!(row.done_bytes, total - u64::from(PIECE), "{row:?}");
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_paused_torrent_is_checked_when_resumed() {
+    let base: PathBuf =
+        std::env::temp_dir().join(format!("membrane-start-paused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let folder = base.join("Moonforge pages");
+    many_files(&folder);
+    let total = u64::from(FILES * PIECE);
+
+    let engine = start(&base);
+    let id = seed_folder(&engine, &folder, base.join("Moonforge.torrent")).id;
+    engine.pause(&[id]);
+    wait_for(&engine, "paused", 60, |r| r.status == Status::Paused);
+    // Paused is saved a moment after it shows.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(engine);
+
+    // Back paused, with its progress, not checked: the damage isn't noticed yet.
+    damage(&folder.join("page 100.bin"));
+    let engine = start(&base);
+    let row = wait_for(&engine, "paused again", 60, |r| {
+        r.status == Status::Paused && r.done_bytes > 0
+    });
+    assert_eq!(row.done_bytes, total, "{row:?}");
+    std::thread::sleep(Duration::from_millis(500));
+    let row = wait_for(&engine, "still paused", 5, |r| r.status == Status::Paused);
+    assert_eq!(row.done_bytes, total, "{row:?}");
+
+    // Resumed: checked first, and the damaged piece is found.
+    engine.resume(&[row.id]);
+    let row = wait_for(&engine, "the check after resuming", 60, |r| {
+        !matches!(r.status, Status::Checking | Status::Queued | Status::Paused)
+    });
+    assert_eq!(row.done_bytes, total - u64::from(PIECE), "{row:?}");
+    drop(engine);
     let _ = std::fs::remove_dir_all(&base);
 }

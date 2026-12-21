@@ -71,7 +71,7 @@ fn what_is_saved_comes_back_after_a_restart() {
         second.high_priority.clear();
         s.update(second.clone()).await.unwrap();
 
-        let back = TorrentStore::open(&dir).unwrap().load_all().await.unwrap();
+        let back = TorrentStore::open(&dir).unwrap().load_all().await;
         assert_eq!(back, vec![saved(0, 1), second]);
     });
     let _ = std::fs::remove_dir_all(&dir);
@@ -90,7 +90,6 @@ fn a_change_to_a_removed_torrent_does_not_bring_it_back() {
                 .unwrap()
                 .load_all()
                 .await
-                .unwrap()
                 .is_empty()
         );
         assert!(
@@ -121,7 +120,7 @@ fn a_damaged_list_is_put_aside() {
     std::fs::write(dir.join(LIST_FILE), b"{\"version\":1,\"torr").unwrap();
     rt().block_on(async {
         let s = TorrentStore::open(&dir).unwrap();
-        assert!(s.load_all().await.unwrap().is_empty());
+        assert!(s.load_all().await.is_empty());
     });
     assert_eq!(
         std::fs::read(dir.join("torrents.json.damaged")).unwrap(),
@@ -137,7 +136,7 @@ fn a_damaged_torrent_file_comes_back_from_its_info_hash() {
         let s = TorrentStore::open(&dir).unwrap();
         s.store(saved(0, 1)).await.unwrap();
         std::fs::write(dir.join(format!("{:?}.torrent", hash(1))), b"d4:info").unwrap();
-        let back = TorrentStore::open(&dir).unwrap().load_all().await.unwrap();
+        let back = TorrentStore::open(&dir).unwrap().load_all().await;
         assert_eq!(back.len(), 1);
         assert!(back[0].torrent_bytes.is_empty());
         assert_eq!(back[0].renamed, saved(0, 1).renamed, "the rest is kept");
@@ -173,7 +172,7 @@ fn an_older_session_is_moved_over() {
 
     rt().block_on(async {
         let s = TorrentStore::open(&dir).unwrap();
-        let all = s.load_all().await.unwrap();
+        let all = s.load_all().await;
         assert_eq!(
             all,
             vec![
@@ -235,7 +234,6 @@ fn a_damaged_older_session_is_put_aside() {
                 .unwrap()
                 .load_all()
                 .await
-                .unwrap()
                 .is_empty()
         );
     });
@@ -263,7 +261,7 @@ fn a_restored_torrent_is_not_written_again() {
         }
 
         let s = TorrentStore::open(&dir).unwrap();
-        for t in s.load_all().await.unwrap() {
+        for t in s.load_all().await {
             s.store(t).await.unwrap();
         }
         for f in [&list, &file] {
@@ -306,7 +304,7 @@ fn a_mapped_torrent_file_can_be_removed_and_added_again() {
         .unwrap();
         drop(s);
         let s = TorrentStore::open(&dir).unwrap();
-        let back = s.load_all().await.unwrap();
+        let back = s.load_all().await;
         assert_eq!(back[0].torrent_bytes, big);
         let mapped = back[0].torrent_bytes.clone();
         s.delete(hash(1)).await.unwrap();
@@ -319,7 +317,7 @@ fn a_mapped_torrent_file_can_be_removed_and_added_again() {
         .unwrap();
         assert_eq!(std::fs::read(s.torrent_file(&hash(1))).unwrap(), big);
         // Written over while mapped (a new file renamed over it), with different bytes.
-        let remapped = TorrentStore::open(&dir).unwrap().load_all().await.unwrap()[0]
+        let remapped = TorrentStore::open(&dir).unwrap().load_all().await[0]
             .torrent_bytes
             .clone();
         let mut other = big.to_vec();

@@ -132,7 +132,16 @@ pub trait SessionStore: core::fmt::Debug + Send + Sync {
     /// (removed meanwhile).
     async fn update(&self, torrent: SavedTorrent) -> anyhow::Result<()>;
     async fn delete(&self, info_hash: Id20) -> anyhow::Result<()>;
-    /// Every saved torrent, in list order. Ones that can't be read are left out (and
-    /// logged), never the reason the session doesn't start.
-    async fn load_all(&self) -> anyhow::Result<Vec<SavedTorrent>>;
+    /// The info hash of every saved torrent, in list order.
+    async fn saved(&self) -> Vec<Id20>;
+    /// Reads a saved torrent; `None` if it was removed meanwhile.
+    async fn load(&self, info_hash: Id20) -> Option<SavedTorrent>;
+    /// Every saved torrent, in list order.
+    async fn load_all(&self) -> Vec<SavedTorrent> {
+        let mut all = Vec::new();
+        for h in self.saved().await {
+            all.extend(self.load(h).await);
+        }
+        all
+    }
 }

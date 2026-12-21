@@ -4,6 +4,7 @@
 
 use std::fs::File;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use anyhow::Context;
 use tokio::sync::mpsc;
@@ -18,8 +19,18 @@ pub trait HaveBits: Send + Sync {
     fn bits(&self) -> &BS;
     fn bits_mut(&mut self) -> &mut BS;
     fn bytes(&self) -> &[u8];
-    /// Write the bits as they are now, soon.
+    /// Write the bits as they are now, soon, if they changed since they were last written.
     fn save(&mut self) -> anyhow::Result<()>;
+    /// When the bits were last written, as they were read: a file of the torrent changed
+    /// after that needs a closer look. `None` if that isn't known.
+    fn saved_at(&self) -> Option<SystemTime> {
+        None
+    }
+    /// Write the bits again though they didn't change: the files were looked at just now,
+    /// so [`HaveBits::saved_at`] moves on.
+    fn confirm(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 pub type BoxHaveBits = Box<dyn HaveBits>;
@@ -41,8 +52,14 @@ impl HaveBits for BF {
 }
 
 /// Bits backed by a file: [`HaveBits::save`] (and dropping it) hands a copy to the writer.
+///
+/// The file is only written when the bits changed, so its time says when the torrent last
+/// got a piece, and files of the torrent changed later stand out at the next start.
 struct HaveFile {
     bits: BF,
+    /// Changed since the last copy went to the writer.
+    changed: bool,
+    saved_at: Option<SystemTime>,
     writer: mpsc::UnboundedSender<BF>,
 }
 
@@ -51,8 +68,12 @@ impl HaveFile {
         let bytes = tokio::fs::read(&path)
             .await
             .with_context(|| format!("error reading {path:?}"))?;
-        let file = blocking
-            .run(|| std::fs::OpenOptions::new().write(true).open(&path))
+        let (file, saved_at) = blocking
+            .run(|| {
+                let file = std::fs::OpenOptions::new().write(true).open(&path)?;
+                let saved_at = file.metadata().and_then(|m| m.modified()).ok();
+                Ok::<_, std::io::Error>((file, saved_at))
+            })
             .await
             .with_context(|| format!("error opening {path:?}"))?;
         let (writer, copies) = mpsc::unbounded_channel();
@@ -63,6 +84,8 @@ impl HaveFile {
         );
         Ok(Self {
             bits: BF::from_boxed_slice(bytes.into_boxed_slice()),
+            changed: false,
+            saved_at,
             writer,
         })
     }
@@ -102,21 +125,33 @@ impl HaveBits for HaveFile {
         &self.bits
     }
     fn bits_mut(&mut self) -> &mut BS {
+        self.changed = true;
         &mut self.bits
     }
     fn bytes(&self) -> &[u8] {
         self.bits.as_raw_slice()
     }
     fn save(&mut self) -> anyhow::Result<()> {
+        if !self.changed {
+            return Ok(());
+        }
+        self.confirm()
+    }
+    fn saved_at(&self) -> Option<SystemTime> {
+        self.saved_at
+    }
+    fn confirm(&mut self) -> anyhow::Result<()> {
         self.writer
             .send(self.bits.clone())
-            .context("the writer stopped")
+            .context("the writer stopped")?;
+        self.changed = false;
+        Ok(())
     }
 }
 
 impl Drop for HaveFile {
     fn drop(&mut self) {
-        let _ = self.writer.send(self.bits.clone());
+        let _ = self.save();
     }
 }
 
@@ -215,5 +250,60 @@ impl HaveStore for HaveFolder {
             .await
             .with_context(|| format!("error renaming {tmp:?} to {path:?}"))?;
         Ok(Box::new(HaveFile::open(path, self.blocking.clone()).await?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use bitvec::{bitbox, order::Msb0};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_file_is_written_only_when_the_pieces_changed() {
+        let td = tempfile::TempDir::with_prefix("membrane_have").unwrap();
+        let store = HaveFolder::new(td.path().to_owned(), Blocking::new(2));
+        let hash = Id20::new([7; 20]);
+        let path = store.path(&hash);
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        let mut have = store
+            .store_checked(hash, bitbox![u8, Msb0; 0; 16])
+            .await
+            .unwrap();
+        let modified = || std::fs::metadata(&path).unwrap().modified().unwrap();
+        let make_old = || {
+            let f = File::options().write(true).open(&path).unwrap();
+            f.set_modified(old).unwrap();
+        };
+        let written = || async {
+            for _ in 0..500 {
+                if modified() > old + Duration::from_secs(60) {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            false
+        };
+
+        make_old();
+        have.save().unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(modified() < old + Duration::from_secs(60), "nothing new");
+
+        have.bits_mut().set(3, true);
+        have.save().unwrap();
+        assert!(written().await, "a new piece");
+
+        make_old();
+        have.confirm().unwrap();
+        assert!(written().await, "confirmed");
+
+        have.bits_mut().set(4, true);
+        make_old();
+        drop(have);
+        assert!(written().await, "dropped with a piece not saved yet");
+        assert_eq!(std::fs::read(&path).unwrap(), [0b0001_1000, 0]);
     }
 }

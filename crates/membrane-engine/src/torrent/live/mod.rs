@@ -495,6 +495,7 @@ impl LiveTorrent {
             metadata: self.metadata.clone(),
             files,
             pieces: Box::new(pieces),
+            unchecked: false,
         })
     }
 
