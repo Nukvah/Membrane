@@ -1,4 +1,4 @@
-<!-- Watched folders (design mockup): a page in the main area like Feeds, opened from the
+<!-- Watched folders (watch_view.rs fills WatchData): a page in the main area like Feeds, opened from the
      sidebar's eye. Membrane adds the .torrent and .magnet files that land in these folders.
      The folders on the left; on the right either what every folder did lately (All folders)
      or the picked folder's settings and its own recent files. -->
@@ -15,6 +15,7 @@
   const show = $derived(Number(view["WatchData.show"] ?? 0));
   const ed = $derived(view["WatchData.editor"] as Editor | undefined);
   const status = $derived(String(view["WatchData.status"] ?? ""));
+  const summary = $derived(String(view["WatchData.summary"] ?? ""));
 
   const folder = $derived(folders.find((f) => f.id === folderId));
   const byId = $derived(new Map(folders.map((f) => [f.id, f])));
@@ -34,22 +35,37 @@
     call("WatchData.changed");
   }
 
+  const isWindows = navigator.userAgent.includes("Windows");
   const tile: Record<number, IconName> = { 0: "eye", 1: "eye-off", 2: "alert", 3: "globe" };
   const tagIcon: Record<number, IconName> = { 0: "check", 1: "dash", 2: "alert", 3: "clock", 4: "alert", 5: "pause" };
 
+  /** A switch or choice of the picked folder: applies at once. */
+  function edit(k: string, v: unknown) {
+    if (ed) call("WatchData.set", { id: ed.id, [k]: v });
+  }
+
   let folderBtn: HTMLButtonElement | undefined = $state();
   let folderMenu = $state(false);
-  const folderItems: MenuItem[] = [
-    { label: "Movies", icon: "heart" },
-    { label: "Linux ISOs", icon: "heart" },
-    { label: "Default folder", icon: "folder", separator: true, strong: true },
+  const favorites = $derived(ed?.favorites ?? []);
+  const folderItems = $derived<MenuItem[]>([
+    ...favorites.map((f) => ({ label: f.label, icon: "heart" as const, strong: !ed?.folderDefault && f.path === ed?.folderPath })),
+    { label: "Default folder", icon: "folder", separator: favorites.length > 0, strong: !!ed?.folderDefault },
     { label: "Another folder…", icon: "open" },
-  ];
+  ]);
+  function pickFolder(i: number) {
+    folderMenu = false;
+    if (!ed) return;
+    if (i < favorites.length) call("WatchData.save-to", ed.id, favorites[i].path);
+    else if (i === favorites.length) call("WatchData.save-to", ed.id, "");
+    else call("WatchData.save-browse", ed.id);
+  }
+  const addFolder = () => call("WatchData.add-folder");
 </script>
 
 {#snippet row(s: Seen, withFolder: boolean)}
   {@const f = byId.get(s.folder)}
-  <div class="item s{s.state}" role="listitem">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="item s{s.state}" role="listitem" ondblclick={() => s.state === 0 && call("WatchData.show-in-list", s.folder, s.key)}>
     <span class="ft"><Icon name={s.magnet ? "magnet" : "file"} size={15} /></span>
     <div class="tx">
       <span class="name" title={s.name || s.file}>{s.name || s.file}</span>
@@ -61,11 +77,11 @@
     </div>
     <span class="act">
       {#if s.state === 0}
-        <button class="lnk"><Icon name="list" size={14} />Show in list</button>
+        <button class="lnk" onclick={() => call("WatchData.show-in-list", s.folder, s.key)}><Icon name="list" size={14} />Show in list</button>
       {:else if s.state === 2 || s.state === 4}
-        <button class="dl"><Icon name="refresh" size={14} />Try again</button>
+        <button class="dl" onclick={() => call("WatchData.retry", s.folder, s.key)}><Icon name="refresh" size={14} />Try again</button>
       {:else if s.state === 5}
-        <button class="dl"><Icon name="download" size={14} />Add</button>
+        <button class="dl" onclick={() => call("WatchData.retry", s.folder, s.key)}><Icon name="download" size={14} />Add</button>
       {/if}
     </span>
   </div>
@@ -79,7 +95,7 @@
         <h2>No watched folders yet</h2>
         <p>Pick a folder, such as your browser's downloads, and Membrane adds every .torrent or .magnet file that lands in it, with the settings you choose for that folder.</p>
         <div class="acts">
-          <PillButton icon="plus" label="Add folder" accent />
+          <PillButton icon="plus" label="Add folder" accent onclick={addFolder} />
         </div>
         <div class="where"><Icon name="info" size={14} />Nothing runs while no folder is watched</div>
       </div>
@@ -99,7 +115,7 @@
             {:else}<span class="n">{f.added}</span>{/if}
           </button>
         {/each}
-        <button class="feed add"><span class="pi"><Icon name="plus" size={15} /></span>Add folder</button>
+        <button class="feed add" onclick={addFolder}><span class="pi"><Icon name="plus" size={15} /></span>Add folder</button>
         <span class="grow"></span>
         <div class="next"><Icon name="bolt" size={14} /><span>{status}</span></div>
       </nav>
@@ -113,7 +129,7 @@
               {/each}
             </span>
             <span class="grow"></span>
-            <span class="hint"><Icon name="check" size={14} />Watching 3 of 4 folders</span>
+            <span class="hint"><Icon name="check" size={14} />{summary}</span>
           </div>
           {#each seen as s, i (s.key)}
             {#if s.day !== seen[i - 1]?.day}
@@ -121,6 +137,7 @@
             {/if}
             {@render row(s, true)}
           {/each}
+          {#if !seen.length}<p class="none">{show ? "Nothing here" : "No file has arrived yet. Drop a .torrent file in a watched folder to try it."}</p>{/if}
           <p class="end">The last 100 files per folder are listed. Membrane remembers every file it took, so a torrent you removed isn't added again.</p>
         </div>
       {:else if ed}
@@ -130,24 +147,24 @@
               <span class="mono big st{ed.state}"><Icon name={tile[ed.state]} size={18} weight={2} /></span>
               <div class="fh"><b>{ed.name}</b><small>{ed.path}</small></div>
               <span class="grow"></span>
-              <button class="quiet"><Icon name="open" size={14} />Open folder</button>
-              <button class="ibtn" title="Stop watching and remove" aria-label="Remove folder"><Icon name="trash" size={15} /></button>
-              <Toggle on={ed.on} label="Watch this folder" />
+              <button class="quiet" onclick={() => call("WatchData.open-folder", ed.id)}><Icon name="open" size={14} />Open folder</button>
+              <button class="ibtn" title="Stop watching and remove" aria-label="Remove folder" onclick={() => call("WatchData.remove", ed.id)}><Icon name="trash" size={15} /></button>
+              <Toggle on={ed.on} label="Watch this folder" onchange={(on) => edit("on", on)} />
             </div>
 
             {#if ed.state === 2}
               <div class="banner">
                 <Icon name="alert" size={18} />
                 <div class="t"><b>The folder isn't there right now</b><small>Its drive may be unplugged. Membrane starts watching again on its own when it comes back, and adds what arrived meanwhile.</small></div>
-                <button class="btn"><Icon name="folder" size={15} />Pick it again…</button>
+                <button class="btn" onclick={() => call("WatchData.change-path", ed.id)}><Icon name="folder" size={15} />Pick it again…</button>
               </div>
             {/if}
             {#if ed.existing}
               <div class="tilebar">
                 <Icon name="file" size={16} />
-                <span class="t">{ed.existing} torrent files are already in this folder. New ones are added as they arrive.</span>
-                <button class="btn">Leave them</button>
-                <button class="btn acc">Add these {ed.existing}</button>
+                <span class="t">{ed.existing === 1 ? "A torrent file is" : `${ed.existing} torrent files are`} already in this folder. New ones are added as they arrive.</span>
+                <button class="btn" onclick={() => call("WatchData.existing", ed.id, false)}>Leave them</button>
+                <button class="btn acc" onclick={() => call("WatchData.existing", ed.id, true)}>{ed.existing === 1 ? "Add it" : `Add these ${ed.existing}`}</button>
               </div>
             {/if}
 
@@ -157,16 +174,16 @@
                 <div class="t"><b>Folder</b></div>
                 <div class="c">
                   <span class="folderbox" title={ed.path}><Icon name="folder" size={15} />{ed.path}</span>
-                  <button class="btn">Change…</button>
+                  <button class="btn" onclick={() => call("WatchData.change-path", ed.id)}>Change…</button>
                 </div>
               </div>
               <div class="row">
                 <div class="t"><b>Include subfolders</b><small>Also files in folders inside it, any depth</small></div>
-                <div class="c"><Toggle on={ed.subfolders} label="Include subfolders" /></div>
+                <div class="c"><Toggle on={ed.subfolders} label="Include subfolders" onchange={(on) => edit("subfolders", on)} /></div>
               </div>
               <div class="row">
                 <div class="t"><b>Also .magnet files</b><small>Text files holding a magnet link, as some sites and scripts save them</small></div>
-                <div class="c"><Toggle on={ed.magnets} label="Also .magnet files" /></div>
+                <div class="c"><Toggle on={ed.magnets} label="Also .magnet files" onchange={(on) => edit("magnets", on)} /></div>
               </div>
             </section>
 
@@ -185,19 +202,19 @@
                 <div class="t"><b>Start</b></div>
                 <div class="c">
                   <span class="choice" role="radiogroup" aria-label="Start">
-                    <button role="radio" aria-checked={!ed.paused} class:on={!ed.paused}><Icon name="play" size={14} />Right away</button>
-                    <button role="radio" aria-checked={ed.paused} class:on={ed.paused}><Icon name="pause" size={14} />Paused</button>
+                    <button role="radio" aria-checked={!ed.paused} class:on={!ed.paused} onclick={() => edit("paused", false)}><Icon name="play" size={14} />Right away</button>
+                    <button role="radio" aria-checked={ed.paused} class:on={ed.paused} onclick={() => edit("paused", true)}><Icon name="pause" size={14} />Paused</button>
                   </span>
                 </div>
               </div>
               <div class="row">
                 <div class="t"><b>Afterwards, the file</b>
-                  <small>{["Stays where it is; Membrane remembers it and won't add it twice", "Gets .added on the end, so you can see what was taken", "Goes to the Recycle Bin, never deleted outright"][ed.after]}</small></div>
+                  <small>{["Stays where it is; Membrane remembers it and won't add it twice", "Gets .added on the end, so you can see what was taken", isWindows ? "Goes to the Recycle Bin, never deleted outright" : "Goes to the Trash, never deleted outright"][ed.after]}</small></div>
                 <div class="c">
                   <span class="choice" role="radiogroup" aria-label="Afterwards">
-                    <button class:on={ed.after === 0}><Icon name="check" size={14} />Leave it</button>
-                    <button class:on={ed.after === 1}><Icon name="edit" size={14} />Rename</button>
-                    <button class:on={ed.after === 2}><Icon name="trash" size={14} />Recycle Bin</button>
+                    <button role="radio" aria-checked={ed.after === 0} class:on={ed.after === 0} onclick={() => edit("after", 0)}><Icon name="check" size={14} />Leave it</button>
+                    <button role="radio" aria-checked={ed.after === 1} class:on={ed.after === 1} onclick={() => edit("after", 1)}><Icon name="edit" size={14} />Rename</button>
+                    <button role="radio" aria-checked={ed.after === 2} class:on={ed.after === 2} onclick={() => edit("after", 2)}><Icon name="trash" size={14} />{isWindows ? "Recycle Bin" : "Trash"}</button>
                   </span>
                 </div>
               </div>
@@ -223,14 +240,14 @@
     <h1>Watched folders</h1>
     <span class="grow"></span>
     {#if folders.length}
-      <PillButton icon="plus" label="Add folder" accent />
+      <PillButton icon="plus" label="Add folder" accent onclick={addFolder} />
     {/if}
     <div class="captions"><CaptionButtons /></div>
   </header>
 </section>
 
 {#if folderMenu && folderBtn}
-  <Menu anchor={folderBtn} width={240} items={folderItems} onpick={() => (folderMenu = false)} onclose={() => (folderMenu = false)} />
+  <Menu anchor={folderBtn} width={240} items={folderItems} onpick={pickFolder} onclose={() => (folderMenu = false)} />
 {/if}
 
 <style>
@@ -320,6 +337,7 @@
   }
   .dl :global(svg) { color: var(--accent); }
   .lnk { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 400; }
+  .none { margin: 70px 24px; color: var(--ink-faint); text-align: center; }
   .end { margin: 18px 24px 30px; color: var(--ink-faint); font-size: 12px; text-align: center; }
 
   /* The picked folder */

@@ -1995,6 +1995,45 @@ impl FeedsDataProps {
     }
 }
 
+/// Watched folders: the page and its section in Settings › General (watch_view.rs fills them).
+#[derive(Default)]
+pub struct WatchDataProps {
+    /// Problems not looked at yet, for the sidebar.
+    pub problems: Slot<i32>,
+    /// The folder picked in the rail, by id; -1 for all.
+    pub folder: Slot<i32>,
+    /// Recent files filter: 0 all, 1 added, 2 needs a look.
+    pub show: Slot<i32>,
+    pub folders: Slot<serde_json::Value>,
+    pub seen: Slot<serde_json::Value>,
+    pub editor: Slot<serde_json::Value>,
+    pub status: Slot<serde_json::Value>,
+    pub summary: Slot<serde_json::Value>,
+    pub settings: Slot<serde_json::Value>,
+}
+
+impl WatchDataProps {
+    pub fn collect(&self, out: &mut PropSet) {
+        self.problems.collect("WatchData.problems", out);
+        self.folder.collect("WatchData.folder", out);
+        self.show.collect("WatchData.show", out);
+        self.folders.collect("WatchData.folders", out);
+        self.seen.collect("WatchData.seen", out);
+        self.editor.collect("WatchData.editor", out);
+        self.status.collect("WatchData.status", out);
+        self.summary.collect("WatchData.summary", out);
+        self.settings.collect("WatchData.settings", out);
+    }
+    /// The window changed a two-way property.
+    pub fn apply(&self, key: &str, value: serde_json::Value) -> bool {
+        match key {
+            "WatchData.folder" => self.folder.apply(value),
+            "WatchData.show" => self.show.apply(value),
+            _ => false,
+        }
+    }
+}
+
 /// Everything the window shows, kept on the app's side.
 #[derive(Default)]
 pub struct Props {
@@ -2009,6 +2048,7 @@ pub struct Props {
     pub tokens: TokensProps,
     pub update_data: UpdateDataProps,
     pub welcome_data: WelcomeDataProps,
+    pub watch_data: WatchDataProps,
     pub callbacks: Callbacks,
 }
 
@@ -2025,6 +2065,7 @@ impl Props {
         self.tokens.collect(out);
         self.update_data.collect(out);
         self.welcome_data.collect(out);
+        self.watch_data.collect(out);
     }
     pub fn apply(&self, key: &str, value: serde_json::Value) -> bool {
         self.root.apply(key, value.clone())
@@ -2038,6 +2079,7 @@ impl Props {
             || self.tokens.apply(key, value.clone())
             || self.update_data.apply(key, value.clone())
             || self.welcome_data.apply(key, value.clone())
+            || self.watch_data.apply(key, value.clone())
     }
 }
 

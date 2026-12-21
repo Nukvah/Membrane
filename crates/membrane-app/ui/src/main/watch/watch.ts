@@ -1,4 +1,4 @@
-// What the Watched folders page is shown (WatchData; design mockup, not wired to Rust yet).
+// What the Watched folders page is shown (WatchData, filled by watch_view.rs).
 
 /** state: 0 watching, 1 paused, 2 not found (drive or share gone), 3 network drive (looked at now and then). */
 export type Folder = {
@@ -50,4 +50,6 @@ export type Editor = {
   /** Torrent files that were already in the folder when it was added: asks once. */
   existing: number;
   how: string;
+  favorites: { label: string; path: string }[];
+  held: number;
 };
