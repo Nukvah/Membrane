@@ -31,9 +31,13 @@ await sleep(2);
 console.log("torrents buttons:", await run(ws, `[...document.querySelectorAll("button")].map((b) => b.textContent.trim() || b.ariaLabel).join("|").slice(0, 900) + " url " + location.href`));
 await sleep(2); mem("start");
 for (let v = 1; v <= 3; v++) {
+  const pick = (name) => run(ws, `window.__TAURI_INTERNALS__.invoke("view_all").then((v) => window.__TAURI_INTERNALS__.invoke("view_call", { name: "row-pressed", args: [v["torrents"].find((t) => t.name === "${name}").id, false, false] })).then(() => "picked ok")`);
+  if (v === 2) { console.log(await pick("Starfall 05")); await sleep(2); mem("other torrent picked"); console.log(await pick("Moonforge Archive")); await sleep(2); mem("picked again"); }
   console.log(await run(ws, pill("Files"))); await sleep(4); mem("files page " + v);
   console.log(await run(ws, `(async () => { const f = [...document.querySelectorAll(".row .chev[aria-label=Expand]")].slice(0, 3); f.forEach((b, i) => setTimeout(() => document.querySelectorAll(".row .chev[aria-label=Expand]")[0]?.click(), i * 400)); await new Promise(r => setTimeout(r, 2000)); const s = document.querySelector(".scroll"); for (let k = 0; k < 60; k++) { s.scrollTop += 400; await new Promise(r => setTimeout(r, 60)); } return document.querySelector(".sum")?.textContent.trim() + " / " + document.querySelectorAll(".row").length + " rows, scrolled to " + s.scrollTop; })()`));
   mem("scrolled " + v);
+  if (v === 3) { console.log(await run(ws, pill("Info"))); await sleep(2);
+    console.log(await run(ws, `(() => { const b = [...document.querySelectorAll("button, [role=button]")].find((b) => (b.textContent + b.ariaLabel + b.title).includes("iece map")); b?.click(); return b ? "map ok" : "map MISSING"; })()`)); await sleep(6); mem("piece map"); }
   run(ws, pill("Close")); await sleep(4); mem("closed " + v);
   ws.close?.();
   if (v < 3) { spawn(exe, [], { stdio: "ignore" }); await sleep(6); ws = await page(); mem("opened again " + v); }
