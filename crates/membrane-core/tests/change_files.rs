@@ -149,7 +149,7 @@ fn a_paused_torrent_stays_paused_after_a_rename() {
     let r = wait_for(&e, "seeding", |r| r.status == Status::Seeding);
     e.pause(&[r.id]);
     wait_for(&e, "paused", |r| r.status == Status::Paused);
-    let file = e
+    let d = e
         .detail(
             r.id,
             membrane_core::Want {
@@ -158,12 +158,11 @@ fn a_paused_torrent_stays_paused_after_a_rename() {
                 ..Default::default()
             },
         )
-        .unwrap()
-        .files
-        .into_iter()
-        .find(|f| f.path.last().is_some_and(|n| n == "notes.txt"))
-        .unwrap()
-        .index;
+        .unwrap();
+    let k = (0..d.files.len())
+        .find(|&k| d.paths.get(k).next_back() == Some("notes.txt"))
+        .unwrap();
+    let file = d.files[k].index;
     watch(&e, |tx| {
         e.rename_file(r.id, file, "Mirelle notes.txt", move |r| {
             let _ = tx.send(r.map_err(|e| format!("{e:#}")));

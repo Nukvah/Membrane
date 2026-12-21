@@ -25,6 +25,7 @@ use tokio::{runtime::Runtime, task::AbortHandle};
 
 mod detail;
 mod memory;
+mod paths;
 pub mod port;
 mod source;
 pub use detail::{
@@ -33,6 +34,7 @@ pub use detail::{
     tracker_error,
 };
 pub use memory::{Memory, give_back_free_memory, process_memory};
+pub use paths::Paths;
 pub use source::Source;
 
 /// Ids of rows for magnet links still fetching their file list start here, so they
@@ -331,6 +333,8 @@ pub struct Preview {
     pub version: TorrentVersion,
     /// Every file in the torrent, padding files left out.
     pub files: Vec<PreviewFile>,
+    /// Path of each of `files` inside the torrent.
+    pub paths: Paths,
     /// Files other torrents in the list already have on disk (BEP 38), to give to
     /// [`AddRequest::reuse`].
     pub reuse: Vec<ReuseFile>,
@@ -341,8 +345,6 @@ pub struct Preview {
 pub struct PreviewFile {
     /// Index in the torrent, as `AddRequest::only_files` expects it.
     pub index: usize,
-    /// Path inside the torrent, one entry per folder level.
-    pub path: Vec<String>,
     pub len: u64,
 }
 
@@ -797,17 +799,19 @@ impl Engine {
                     }
                     None => Vec::new(),
                 };
+                let mut paths = Paths::default();
                 let files: Vec<PreviewFile> = r
                     .info
                     .iter_file_details()
                     .enumerate()
                     .filter(|(_, fd)| !fd.attrs().padding)
-                    .map(|(index, fd)| PreviewFile {
-                        index,
-                        path: fd.filename.to_vec(),
-                        len: fd.len,
+                    .map(|(index, fd)| {
+                        paths.push(fd.filename.iter_components());
+                        PreviewFile { index, len: fd.len }
                     })
                     .collect();
+                // Kept as long as the Add window is open.
+                paths.shrink_to_fit();
                 let name = r
                     .info
                     .name()
@@ -823,6 +827,7 @@ impl Engine {
                     session.find_reusable(&r.info, &collections)
                 };
                 Ok(Preview {
+                    paths,
                     reuse,
                     // Padding doesn't count: a one-file v2 torrent has some after its file.
                     has_root_folder: r
