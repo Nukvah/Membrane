@@ -3,9 +3,11 @@
 //! check has hashed them like any other file.
 //!
 //! A file is offered when a finished file of another torrent has its exact size and
-//! either the same piece hashes (both start on a piece boundary with the same piece
-//! length: the bytes are known to be the same, so the file is hard linked when it can
-//! be), or a sign that it is the same file: the torrents name each other in `similar`,
+//! either the same v2 root (BEP 52: a file's own Merkle root, whatever the piece length or
+//! where the file sits in its torrent) or the same piece hashes (both start on a piece
+//! boundary with the same piece length). Either way the bytes are known to be the same,
+//! so the file is hard linked when it can be. Otherwise a sign that it is the same file
+//! will do: the torrents name each other in `similar`,
 //! share a `collections` entry, or the files have the same name. Those are copied, so a
 //! wrong guess costs a download and never touches the other torrent's file.
 
@@ -120,10 +122,14 @@ pub(crate) fn find(
         let Some(cands) = by_len.get(&f.len) else {
             continue;
         };
-        // Exact first, then a related torrent's file of the same name, then a related
+        // Exact (same root or same pieces) first, then a related torrent's file of the same name, then a related
         // torrent's, then any file of the same name.
+        let root = info.pieces_root_of(i);
         let score = |&(t, j): &(usize, usize)| -> Option<u8> {
             let g = &have[t].files[j];
+            if root.is_some() && root == have[t].info.pieces_root_of(j) {
+                return Some(0);
+            }
             if same_pieces(info, f, have[t].info, g) {
                 return Some(0);
             }
