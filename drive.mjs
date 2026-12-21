@@ -1,18 +1,18 @@
 // Opens the Files page of the big torrent, scrolls, closes the window to the tray, three times.
 import { spawn, execFileSync } from "node:child_process";
 const exe = process.argv[2], sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
-const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" } });
+const app = spawn(exe, []);
 let log = ""; app.stderr.on("data", (d) => (log += d)); app.stdout.on("data", (d) => (log += d));
 const mem = (l) => console.log(l.padEnd(24), (Number(execFileSync("powershell", ["-NoProfile", "-c", `(Get-Process -Id ${app.pid}).PrivateMemorySize64`])) / 1048576).toFixed(1), "MB");
 async function page() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 60; i++) {
     try {
       const t = (await (await fetch("http://127.0.0.1:9222/json")).json()).find((t) => t.type === "page");
       if (t) { const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; }); return ws; }
     } catch {}
     await sleep(0.5);
   }
-  throw new Error("no page\n" + log.slice(-3000));
+  throw new Error("no page\n" + log.slice(-600));
 }
 let n = 0;
 const run = (ws, js) => new Promise((r) => { const id = ++n; const t = setTimeout(() => r("no answer"), 8000);

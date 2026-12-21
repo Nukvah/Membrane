@@ -12,11 +12,23 @@ jobs:
         with: { ref: "${{ matrix.ref }}", path: repo }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npm run build
-        working-directory: repo/crates/membrane-app/ui
-      - run: cargo build --release --locked -p membrane-app
-        working-directory: repo
+      - id: exe
+        uses: actions/cache/restore@v4
+        with: { path: membrane.exe, key: "exe-${{ hashFiles('repo/crates/**/*.rs') }}" }
+      - if: steps.exe.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cd repo
+          sed -i 's/--disable-gpu-rasterization"/--disable-gpu-rasterization --remote-debugging-port=9222 --remote-allow-origins=*"/' crates/membrane-app/src/view/mod.rs
+          grep -c remote-debugging-port crates/membrane-app/src/view/mod.rs
+          (cd crates/membrane-app/ui && npm ci && npm run build)
+          cargo build --release --locked -p membrane-app
+          cp target/release/membrane.exe ../membrane.exe
+          git checkout -q .
+      - if: steps.exe.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: membrane.exe, key: "exe-${{ hashFiles('repo/crates/**/*.rs') }}" }
       - run: |
-          mkdir -Force "$env:APPDATA/Membrane"
+          mkdir -Force "$env:APPDATA/Membrane" | Out-Null
           python probe/mk.py "$env:APPDATA/Membrane/session"
-          node probe/drive.mjs "$PWD/repo/target/release/membrane.exe"
+          node probe/drive.mjs "$PWD/membrane.exe"
