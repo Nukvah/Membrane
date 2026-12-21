@@ -80,6 +80,8 @@
     }
   });
   onMount(() => () => {
+    // A search still waiting for a pause in typing would filter the page's next visit.
+    clearTimeout(typing);
     // The next visit starts from the top again.
     call("DetailData.files-window", 0, 100);
   });

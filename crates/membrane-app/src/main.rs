@@ -771,7 +771,7 @@ fn wire_detail(ui: &AppWindow) {
     let d = ui.global::<DetailData>();
     d.on_tab_changed(|tab| {
         with_app(move |app, ui| {
-            app.detail.tab = tab.clamp(0, 4) as usize;
+            app.detail.show_tab(tab.clamp(0, 4) as usize);
             app.push_detail(ui);
         })
     });
