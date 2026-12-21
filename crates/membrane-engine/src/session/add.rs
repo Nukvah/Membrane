@@ -482,6 +482,8 @@ impl Session {
             return Ok(Added::AlreadyListed(t));
         }
 
+        let mut metadata = metadata;
+        metadata.info.set_check_both(self.check_both_hashes);
         let metadata = Arc::new(metadata);
         let info_hash_v2 = hybrid_v2_hash(&metadata.info);
         let shared = Arc::new(TorrentShared {

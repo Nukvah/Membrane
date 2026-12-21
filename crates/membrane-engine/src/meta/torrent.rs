@@ -85,6 +85,8 @@ pub struct TorrentInfo {
     collections: Vec<Range<u32>>,
     /// For a v2-only torrent, once given its piece layers.
     pub(super) v2_check: Option<Box<super::piece_hash::V2Check>>,
+    /// A hybrid checks each piece against its v2 tree too (see `piece_hash`).
+    pub(super) check_both: bool,
 }
 
 /// A parsed .torrent file.
@@ -353,6 +355,7 @@ impl TorrentInfo {
             similar,
             collections,
             v2_check: None,
+            check_both: false,
         };
         info.check_paths()?;
         Ok(info)

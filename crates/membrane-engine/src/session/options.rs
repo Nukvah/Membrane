@@ -118,6 +118,9 @@ pub struct SessionOptions {
     /// Never super-seed: a torrent that starts complete says "have all" at once. For tests
     /// of the plain seeding messages.
     pub no_super_seed: bool,
+    /// Hybrid torrents check each piece against their v2 tree as well as SHA-1, and stop if
+    /// the two disagree. Off: SHA-1 alone (half the hashing).
+    pub check_both_hashes: bool,
     /// Every block write waits this long first, like a busy disk. For the bench: a peer
     /// that drops while a block waits to be written must not lose the block.
     pub slow_writes: Option<Duration>,
@@ -145,6 +148,7 @@ impl SessionOptions {
             blocking_at_once: 8,
             record_swarm: None,
             no_super_seed: false,
+            check_both_hashes: false,
             slow_writes: None,
         }
     }

@@ -1088,6 +1088,7 @@ impl EngineBase {
             settings::Encryption::Required => membrane_core::Encryption::Required,
         };
         o.preallocate = s.downloads.preallocate;
+        o.check_both_hashes = s.downloads.check_both_hashes;
         // Peers see "Membrane" and this version, which the updater bumps.
         o.client_version = env!("CARGO_PKG_VERSION").to_owned();
         // The real limits are set every second from Settings; start with them already.
@@ -1109,6 +1110,7 @@ fn engine_key(
     bool,
     settings::Encryption,
     bool,
+    bool,
     u32,
     u32,
 ) {
@@ -1119,6 +1121,7 @@ fn engine_key(
         s.network.discovery,
         s.network.encryption,
         s.downloads.preallocate,
+        s.downloads.check_both_hashes,
         s.connections.per_torrent,
         s.connections.total,
     )

@@ -669,6 +669,82 @@ mod tests {
         assert_eq!(starts, [0, 3 * PIECE as u64, 4 * PIECE as u64]);
     }
 
+    /// Each piece's verdict, hashed from the files on disk as the checks do.
+    fn verdicts(info: &crate::meta::TorrentInfo, folder: &Path) -> Vec<crate::meta::PieceVerdict> {
+        let mut bytes: Vec<(u8, bool)> = Vec::new();
+        for f in info.iter_file_details() {
+            if f.attrs().padding {
+                bytes.extend(std::iter::repeat_n((0, true), f.len as usize));
+            } else {
+                let d = std::fs::read(folder.join(f.filename.to_pathbuf())).unwrap();
+                bytes.extend(d.into_iter().map(|b| (b, false)));
+            }
+        }
+        (0..info.lengths().total_pieces())
+            .map(|p| {
+                let mut h = info.piece_hasher();
+                let start = p as usize * PIECE as usize;
+                let end = (start + PIECE as usize).min(bytes.len());
+                for (b, pad) in &bytes[start..end] {
+                    h.update(&[*b], *pad);
+                }
+                info.piece_verdict(p, h)
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hybrid_whose_halves_disagree_is_caught_only_when_checking_both() {
+        use crate::meta::{PieceLayers, PieceVerdict, torrent_from_bytes};
+        use bytes::Bytes;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = atlas(dir.path());
+        let made = create_torrent(
+            &folder,
+            CreateTorrentOptions {
+                piece_length: Some(PIECE),
+                version: TorrentVersion::Hybrid,
+                ..Default::default()
+            },
+            &Blocking::new(1),
+        )
+        .await
+        .unwrap();
+        let both = |bytes: &Bytes| {
+            let mut info = torrent_from_bytes(bytes).unwrap().info;
+            info.attach_piece_layers(PieceLayers::from_torrent(bytes, &info).unwrap());
+            info.set_check_both(true);
+            info
+        };
+        // Honest: every piece passes both checks.
+        let info = both(&made.bytes);
+        assert!(
+            verdicts(&info, &folder)
+                .iter()
+                .all(|v| *v == PieceVerdict::Good)
+        );
+
+        // A byte of a.bin changed, and the v1 hash of its first piece made to match: the
+        // v2 tree still describes the old bytes.
+        let path = folder.join("a.bin");
+        let mut a = std::fs::read(&path).unwrap();
+        let old = sha1(&a[..PIECE as usize]);
+        a[10] ^= 0xff;
+        std::fs::write(&path, &a).unwrap();
+        let new = sha1(&a[..PIECE as usize]);
+        let at = made.bytes.windows(20).position(|w| w == old).unwrap();
+        let mut forged = made.bytes.to_vec();
+        forged[at..at + 20].copy_from_slice(&new);
+        let forged = Bytes::from(forged);
+        let got = verdicts(&both(&forged), &folder);
+        assert_eq!(got[0], PieceVerdict::Inconsistent);
+        assert!(got[1..].iter().all(|v| *v == PieceVerdict::Good));
+        // SHA-1 alone, the default: it passes.
+        let mut v1_only = both(&forged);
+        v1_only.set_check_both(false);
+        assert_eq!(verdicts(&v1_only, &folder)[0], PieceVerdict::Good);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_single_file_v2_torrent_is_named_by_its_file() {
         let dir = tempfile::tempdir().unwrap();
