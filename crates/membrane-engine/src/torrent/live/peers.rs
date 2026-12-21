@@ -465,11 +465,21 @@ pub(crate) struct PeerStates {
 
 impl Drop for PeerStates {
     fn drop(&mut self) {
-        for (_, p) in std::mem::take(&mut self.states) {
+        for p in self.states.iter() {
             self.leaving(&p.state);
             self.stats.leave(&p.state);
         }
     }
+}
+
+/// Shards of a torrent's peer table. DashMap's default is four per CPU thread, each padded
+/// to a cache line: 8 to 16 KB per torrent on a desktop CPU, kept even by a seed with no
+/// peers. A torrent's table is small and its users few; four shards are plenty.
+const PEER_TABLE_SHARDS: usize = 4;
+
+/// An empty peer table.
+pub(crate) fn peer_table() -> DashMap<SocketAddr, Peer> {
+    DashMap::with_shard_amount(PEER_TABLE_SHARDS)
 }
 
 impl PeerStates {
@@ -689,7 +699,7 @@ mod tests {
     fn table() -> PeerStates {
         PeerStates {
             stats: Default::default(),
-            states: Default::default(),
+            states: peer_table(),
             availability: None,
         }
     }

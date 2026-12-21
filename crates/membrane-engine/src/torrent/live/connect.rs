@@ -175,7 +175,7 @@ impl LiveTorrent {
                         checked.kind,
                         checked.accepted,
                         rx,
-                        state.have_broadcast_tx.subscribe(),
+                        state.subscribe_haves(),
                     )
                     .await
                     .err();
@@ -208,7 +208,7 @@ impl LiveTorrent {
                 let _stop = handler.cancel.clone().drop_guard();
                 let error = held
                     .link
-                    .attach(handler.clone(), state.have_broadcast_tx.subscribe())
+                    .attach(handler.clone(), state.subscribe_haves())
                     .await
                     .err();
                 Self::peer_ended(&handler, error, permit)
@@ -271,7 +271,7 @@ impl LiveTorrent {
                 &handler,
                 connector,
                 rx,
-                self.have_broadcast_tx.subscribe(),
+                self.subscribe_haves(),
             )
             .instrument(debug_span!("peer_connection"))
             .await

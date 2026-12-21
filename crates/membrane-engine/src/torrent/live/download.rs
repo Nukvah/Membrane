@@ -499,6 +499,10 @@ impl DownloadLoop {
         let mut choke = tokio::time::interval(CHOKE_ROUND);
         choke.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            // With no peer and nothing to dial, the timers have nothing to do: the loop then
+            // sleeps until an event (a peer connecting in, an address to dial). A library
+            // of idle seeds would otherwise wake 40 times a second per torrent.
+            let idle = self.is_idle();
             tokio::select! {
                 ev = self.rx.recv() => {
                     let Some(ev) = ev else { return Ok(()) };
@@ -508,14 +512,26 @@ impl DownloadLoop {
                         self.on_event(ev)?;
                     }
                 }
-                _ = tick.tick() => self.on_tick()?,
-                _ = housekeeping.tick() => {
+                _ = tick.tick(), if !idle => self.on_tick()?,
+                _ = housekeeping.tick(), if !idle => {
                     self.record_second();
                     self.on_housekeeping();
                 }
-                _ = choke.tick() => self.choke_round(true),
+                _ = choke.tick(), if !idle => self.choke_round(true),
             }
         }
+    }
+
+    /// Nothing for the timers to do: no peer, nobody to dial now or later, no block being
+    /// written or request waiting to go out, nothing to publish, no recording.
+    fn is_idle(&self) -> bool {
+        self.peers.is_empty()
+            && self.dial.is_empty()
+            && self.reconnects.is_empty()
+            && self.paced.is_empty()
+            && self.writing.is_empty()
+            && !self.inflight_changed
+            && self.rec.is_none()
     }
 
     fn on_event(&mut self, ev: DlEvent) -> crate::wire::Result<()> {

@@ -99,6 +99,10 @@ fn make_piece_bitfield(lengths: &Lengths) -> BF {
 const FILE_IDLE_CHECK: Duration = Duration::from_secs(10);
 const FILE_IDLE_CLOSE: Duration = Duration::from_secs(30);
 
+/// How often speeds are sampled, and how often while nothing moves.
+const SPEED_SAMPLE: Duration = Duration::from_millis(100);
+const SPEED_IDLE: Duration = Duration::from_secs(1);
+
 /// Requests kept out to one peer at most, unless the options say otherwise.
 const DEFAULT_PEER_REQUEST_WINDOW: usize = 500;
 
@@ -135,8 +139,9 @@ pub struct LiveTorrent {
     down_speed: Speed,
     up_speed: Speed,
     cancellation_token: CancellationToken,
-    /// Pieces we just got, for every connection to announce.
-    have_broadcast_tx: tokio::sync::broadcast::Sender<ValidPieceIndex>,
+    /// Pieces we just got, for every connection to announce. Made with the first
+    /// connection: its 128 slots are allocated up front, and a seed may never see a peer.
+    have_broadcast_tx: std::sync::OnceLock<tokio::sync::broadcast::Sender<ValidPieceIndex>>,
     upload_tx: upload::UploadTx,
     /// The session's traffic (the torrent's own is `shared.kept.traffic`), kept here so
     /// the hot paths don't upgrade a weak pointer per block.
@@ -175,7 +180,7 @@ impl LiveTorrent {
         let state = Arc::new(LiveTorrent {
             peers: PeerStates {
                 stats: Default::default(),
-                states: Default::default(),
+                states: peers::peer_table(),
                 availability: Some(picker.availability()),
             },
             shared: paused.shared.clone(),
@@ -198,7 +203,7 @@ impl LiveTorrent {
             down_speed: Speed::default(),
             up_speed: Speed::default(),
             cancellation_token,
-            have_broadcast_tx: tokio::sync::broadcast::channel(128).0,
+            have_broadcast_tx: std::sync::OnceLock::new(),
             upload_tx,
             session_traffic: Some(session.traffic.clone()),
             recording: Default::default(),
@@ -231,6 +236,7 @@ impl LiveTorrent {
 
     /// Samples the byte counts ten times a second for the speeds and the time left.
     async fn measure_speed(state: std::sync::Weak<Self>) -> crate::wire::Result<()> {
+        let mut last = None;
         while let Some(state) = state.upgrade() {
             let now = Instant::now();
             let fetched = state.stats.fetched_bytes.load(Ordering::Relaxed);
@@ -238,8 +244,14 @@ impl LiveTorrent {
             let remaining = state.published.totals().needed_bytes;
             state.down_speed.sample(fetched, Some(remaining), now);
             state.up_speed.sample(uploaded, None, now);
+            // Nothing moved and both speeds are down to zero: look once a second, not ten
+            // times (a library of idle seeds). The next sample still spans the real time.
+            let still = last == Some((fetched, uploaded))
+                && state.down_speed.bytes_per_second() == 0
+                && state.up_speed.bytes_per_second() == 0;
+            last = Some((fetched, uploaded));
             drop(state);
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(if still { SPEED_IDLE } else { SPEED_SAMPLE }).await;
         }
         Ok(())
     }
@@ -323,7 +335,17 @@ impl LiveTorrent {
 
     /// Tells every connection to announce a piece we just got.
     fn transmit_haves(&self, piece: ValidPieceIndex) {
-        let _ = self.have_broadcast_tx.send(piece);
+        // No channel yet: no connection has ever subscribed, so no one is left out.
+        if let Some(tx) = self.have_broadcast_tx.get() {
+            let _ = tx.send(piece);
+        }
+    }
+
+    /// Pieces we get from now on, for a new connection to announce.
+    pub(crate) fn subscribe_haves(&self) -> tokio::sync::broadcast::Receiver<ValidPieceIndex> {
+        self.have_broadcast_tx
+            .get_or_init(|| tokio::sync::broadcast::channel(128).0)
+            .subscribe()
     }
 
     /// A peer at this address sent pieces that failed their check too often.
