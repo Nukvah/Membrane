@@ -35,7 +35,7 @@ fn page_of(group: usize) -> usize {
 
 /// Words each group answers to in the settings search, by number (a section's `groups` in
 /// ui/src/main/settings; the speed limits group answers to both 1 and 2).
-const TILE_WORDS: [&str; 14] = [
+const TILE_WORDS: [&str; 15] = [
     "monthly data cap usage month limit pause slow notify count uploads warn",
     "download limit speed cap rate",
     "upload limit speed cap rate",
@@ -50,6 +50,7 @@ const TILE_WORDS: [&str; 14] = [
     "import qbittorrent transmission move migrate switch bring over other app client torrents fastresume resume",
     "about version updates update check release notes source code ko-fi kofi support licenses licence tauri svelte funnel sans roboto mono fonts credits files folder settings data usage",
     "feeds feed rss atom rules automatic auto download check every refresh interval keep items articles per check notify subscriptions",
+    "watched folders watch monitor monitored folder automatic auto add incoming drop torrent files magnet files network drives shares ask first many at once notify",
 ];
 
 impl SettingsView {

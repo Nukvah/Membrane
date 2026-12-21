@@ -57,6 +57,8 @@ mod tree_model;
 mod update;
 mod update_view;
 mod usage;
+mod watch;
+mod watch_view;
 mod welcome;
 mod window_state;
 
@@ -309,6 +311,8 @@ fn main() -> anyhow::Result<()> {
         space_open: false,
         space_at: None,
         feeds: feeds::Feeds::load(state.as_deref(), env!("CARGO_PKG_VERSION")),
+        watch: watch::Watch::load(state.as_deref()),
+        watch_open: false,
     };
     drop(engine);
     step("app state loaded");
@@ -350,10 +354,13 @@ fn main() -> anyhow::Result<()> {
     wire(&ui);
     welcome::wire(&ui);
     feeds_view::wire(&ui);
+    watch_view::wire(&ui);
     instance.listen(|args| with_app_later(move |app, ui| app.incoming(ui, args)));
     with_app(|app, ui| {
         app.refresh(ui);
         app.push_feeds(ui);
+        app.watch_start();
+        app.push_watch(ui);
         app.check_handler(ui);
         update_view::Updater::start(app, ui);
     });
@@ -1247,6 +1254,10 @@ struct App {
     space_open: bool,
     /// RSS and Atom feeds and their rules.
     feeds: feeds::Feeds,
+    /// Watched folders: torrent files dropped in them are added.
+    watch: watch::Watch,
+    /// The Watched folders page is showing.
+    watch_open: bool,
     /// When the drives were last read for the sidebar's Free space warning.
     space_at: Option<Instant>,
 }
@@ -1259,6 +1270,7 @@ impl App {
     fn refresh(&mut self, ui: &AppWindow) {
         self.sync_logo(ui);
         self.feeds_tick();
+        self.watch_tick(ui);
         let rows = self.engine().snapshot();
         let rows = self.tick(ui, rows);
         self.local_mut().set_rows(rows);
@@ -4618,6 +4630,7 @@ fn wire_settings(ui: &AppWindow) {
     ui.on_view_changed(|view| {
         with_app(move |app, ui| {
             app.feeds_view_changed(ui, view);
+            app.watch_view_changed(ui, view);
             if view == 1 {
                 if ui.global::<SettingsData>().get_page() == 4 {
                     app.import_opened(ui);

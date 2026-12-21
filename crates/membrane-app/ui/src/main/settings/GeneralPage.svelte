@@ -1,8 +1,8 @@
 <!-- Settings › General: favourite folders (the same list and hearts as Add torrent),
      downloads, network, seeding, the app and its look. -->
 <script lang="ts">
-  import { call } from "../../view.svelte";
-  import { Icon } from "../../lib/controls";
+  import { view, call, set } from "../../view.svelte";
+  import { Icon, NumberBox, Toggle } from "../../lib/controls";
   import { S, put } from "./settings";
   import Sec from "./Sec.svelte";
   import Row from "./Row.svelte";
@@ -16,6 +16,18 @@
   const favs = $derived((S("favorites") ?? []) as Fav[]);
   const portState = $derived(Number(S("port-state") ?? 1));
   const enc = $derived(Number(S("encryption") ?? 1));
+
+  // Watched folders' shared settings (watch_view.rs).
+  type WatchSettings = { on: boolean; ask_above: number; network_secs: number; notify: boolean; folders: number };
+  const ws = $derived((view["WatchData.settings"] ?? {}) as WatchSettings);
+  const NET = [30, 60, 300];
+  function putWatch(k: keyof WatchSettings, v: unknown) {
+    call("WatchData.settings-set", { ...$state.snapshot(ws), [k]: v });
+  }
+  let askAbove = $state("20");
+  $effect.pre(() => {
+    askAbove = String(ws.ask_above ?? 20);
+  });
 </script>
 
 <div class="col">
@@ -59,6 +71,20 @@
     <Row label="Start torrents right away" hint="Otherwise they are added paused"><Sw k="start-now" label="Start torrents right away" /></Row>
     <Row label="Pre-allocate disk space" hint="Reserves the full size up front"><Sw k="preallocate" label="Pre-allocate disk space" /></Row>
     <Row label="Check hybrid torrents against both hashes" hint="Also checks v2 hashes and stops a torrent whose two halves disagree; about twice the hashing"><Sw k="check-both" label="Check hybrid torrents against both hashes" /></Row>
+  </Sec>
+
+  <Sec icon="eye" title="Watched folders" hint={ws.folders ? `${ws.folders === 1 ? "1 folder" : `${ws.folders} folders`}; each has its own settings` : "none yet"} groups={[14]}>
+    {#snippet right()}<Toggle on={!!ws.on} label="Watch folders" onchange={(on) => putWatch("on", on)} />{/snippet}
+    <Row label="Ask first when many arrive at once" hint="More than this in one go waits on the Watched folders page; guards against a folder full of old files">
+      <NumberBox label="Ask first above" bind:value={askAbove} width={110} suffix="files"
+        ondone={() => { const n = parseInt(askAbove, 10); if (n >= 0 && n !== ws.ask_above) putWatch("ask_above", n); else askAbove = String(ws.ask_above ?? 20); }} />
+    </Row>
+    <Row label="Network drives" hint="Shares don't report new files reliably, so Membrane looks in them now and then">
+      <Choice label="Network drives" current={NET.indexOf(ws.network_secs)} options={NET.map((n) => ({ label: n < 60 ? `${n} s` : `${n / 60} min` }))} onchange={(i) => putWatch("network_secs", NET[i])} />
+    </Row>
+    <Row label="Notify when a folder adds a torrent"><Toggle on={!!ws.notify} label="Notify when a folder adds a torrent" onchange={(on) => putWatch("notify", on)} /></Row>
+    <div class="gnote"><Icon name="info" size={15} />Membrane listens for the system's file notifications, so a quiet folder costs nothing; files are read once, shared, and never kept open.</div>
+    <div class="gnote"><button class="lnk" onclick={() => { set("view", 5); call("view-changed", 5); }}><Icon name="eye" size={14} />Open Watched folders</button></div>
   </Sec>
 
   <Sec icon="globe" title="Network" hint="how peers find and reach you" groups={[6]}>
