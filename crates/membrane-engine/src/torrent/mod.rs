@@ -29,7 +29,7 @@ use crate::meta::{FileInfo, FileInfos, Id20, Lengths, PieceLayers, TorrentInfo};
 use crate::net::connect::Dialer;
 use crate::session::Session;
 use crate::session::TorrentId;
-use crate::storage::BoxStorageFactory;
+use crate::storage::{BoxStorageFactory, FileClaim, TorrentStorage};
 use crate::tasks::Blocking;
 use crate::torrent::info::{Kept, PeerSource, SwarmDetail};
 use crate::traffic::LimitsConfig;
@@ -465,6 +465,22 @@ impl Torrent {
             TorrentState::Error(_) => {}
             TorrentState::Paused(p) => p.update_only_files(only_files)?,
             TorrentState::Live(l) => l.update_only_files(only_files)?,
+        }
+        // Nothing is ever written to an empty file, so it is made here; the others are made
+        // by their first piece.
+        let files: Option<&dyn TorrentStorage> = match &g.state {
+            TorrentState::Paused(p) => Some(&*p.files),
+            TorrentState::Live(l) => Some(&*l.files),
+            _ => None,
+        };
+        if let (Some(files), Some(m)) = (files, self.metadata.load_full()) {
+            for &i in only_files {
+                if m.file_infos[i].len == 0
+                    && let Err(e) = files.prepare_file(i, Some(0), FileClaim::Unproven)
+                {
+                    tracing::warn!(id = self.shared.id, "can't make an empty file: {e:#}");
+                }
+            }
         }
         g.only_files = Some(only_files.iter().copied().collect());
         Ok(())

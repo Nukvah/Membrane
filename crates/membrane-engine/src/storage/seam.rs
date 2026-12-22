@@ -71,8 +71,9 @@ pub trait TorrentStorage: Send + Sync {
     /// Deletes the folder `path` if nothing is left in it.
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()>;
 
-    /// Makes file `file_id` ready for use at the end of a check: there (empty if it wasn't)
-    /// and, with `length`, exactly that long. Leaves it closed if it was. Fails with
+    /// Makes file `file_id` ready for use at the end of a check: with `length`, there and
+    /// exactly that long; without, as it is, even if it isn't there (the first write to it
+    /// makes it). Leaves it closed if it was. Fails with
     /// [`OutsideChange::InTheWay`] for a file that isn't the torrent's, by its `claim`.
     fn prepare_file(
         &self,
