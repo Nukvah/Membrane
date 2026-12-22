@@ -16,6 +16,8 @@ use anyhow::{Context, bail};
 use tracing::{debug, info, trace, warn};
 use url::Url;
 
+use super::fetch;
+
 /// Where routers listen for SSDP searches.
 pub const SSDP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(239, 255, 255, 250)), 1900);
 
@@ -34,6 +36,10 @@ const RETRY_EVERY: Duration = Duration::from_secs(60);
 const LEASE: Duration = Duration::from_secs(20 * 60);
 /// A router's description and replies are small; this bounds a broken one.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest description or reply read.
+const MAX_REPLY: usize = 1 << 20;
+/// Routers looked at.
+const MAX_ANSWERS: usize = 16;
 /// What the router's mapping list shows.
 const DESCRIPTION: &str = "Membrane";
 
@@ -141,6 +147,7 @@ fn client() -> anyhow::Result<reqwest::Client> {
     // The router is on our own network: a system proxy must not be asked for it.
     Ok(reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(HTTP_TIMEOUT)
         .build()?)
 }
@@ -160,7 +167,11 @@ pub(crate) async fn find(http: &reqwest::Client, ssdp: SocketAddr) -> anyhow::Re
     while let Ok(r) = tokio::time::timeout_at(until, sock.recv_from(&mut buf)).await {
         let (len, from) = r?;
         match location(&buf[..len]) {
-            Some(url) if !locations.contains(&url) => {
+            Some(url)
+                if locations.len() < MAX_ANSWERS
+                    && !locations.contains(&url)
+                    && on_our_network(&url, from.ip()) =>
+            {
                 trace!(%from, %url, "SSDP answer");
                 locations.push(url);
             }
@@ -170,21 +181,33 @@ pub(crate) async fn find(http: &reqwest::Client, ssdp: SocketAddr) -> anyhow::Re
     let mut gateways = Vec::new();
     for loc in locations {
         let desc = async {
-            http.get(loc.clone())
-                .send()
-                .await?
-                .error_for_status()?
-                .text()
-                .await
+            let reply = http.get(loc.clone()).send().await?.error_for_status()?;
+            fetch::read(reply, MAX_REPLY).await
         };
         match desc.await {
-            Ok(xml) => gateways.extend(services(&xml, &loc)),
+            Ok(xml) => {
+                let mut found = services(&String::from_utf8_lossy(&xml), &loc);
+                found.retain(|g| g.control.host() == loc.host() || fetch::names_local(&g.control));
+                gateways.extend(found);
+            }
             Err(e) => debug!(%loc, "UPnP description: {e:#}"),
         }
     }
     gateways.sort_by_key(|g| SERVICES.iter().position(|s| *s == g.service));
     gateways.dedup();
+    gateways.truncate(MAX_ANSWERS);
     Ok(gateways)
+}
+
+/// Anyone on the network can answer the search: only a router's own address, or another
+/// one on the local network, is asked for the description.
+fn on_our_network(url: &Url, from: IpAddr) -> bool {
+    let its_own = match url.host() {
+        Some(url::Host::Ipv4(ip)) => from == ip,
+        Some(url::Host::Ipv6(ip)) => from == ip,
+        _ => false,
+    };
+    its_own || fetch::names_local(url)
 }
 
 fn search(st: &str, ssdp: SocketAddr) -> String {
@@ -304,7 +327,7 @@ async fn soap(
          <u:{action} xmlns:u=\"{service}\">{inner}</u:{action}></s:Body></s:Envelope>",
         service = gw.service,
     );
-    let refused = |e: reqwest::Error| Refused {
+    let refused = |e: anyhow::Error| Refused {
         code: None,
         what: format!("{e:#}"),
     };
@@ -315,9 +338,10 @@ async fn soap(
         .body(body)
         .send()
         .await
-        .map_err(refused)?;
+        .map_err(|e| refused(e.into()))?;
     let status = reply.status();
-    let text = reply.text().await.map_err(refused)?;
+    let text = fetch::read(reply, MAX_REPLY).await.map_err(refused)?;
+    let text = String::from_utf8_lossy(&text).into_owned();
     if status.is_success() {
         return Ok(text);
     }
@@ -529,6 +553,51 @@ mod tests {
         );
         assert!(location(b"NOTIFY * HTTP/1.1\r\nLOCATION: http://x/\r\n\r\n").is_none());
         assert!(location(b"HTTP/1.1 200 OK\r\nLOCATION: https://x/\r\n\r\n").is_none());
+    }
+
+    #[test]
+    fn only_local_addresses_are_asked() {
+        let ok = |u: &str| on_our_network(&Url::parse(u).unwrap(), [203, 0, 113, 1].into());
+        assert!(ok("http://192.168.1.1:5000/rootDesc.xml"));
+        // A provider's router with a public address.
+        assert!(ok("http://203.0.113.1/desc.xml"));
+        assert!(!ok("http://198.51.100.7/desc.xml"));
+        assert!(!ok("http://tracker.example/desc.xml"));
+    }
+
+    #[tokio::test]
+    async fn an_endless_description_is_given_up() {
+        let http = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let at = http.local_addr().unwrap();
+        let sent = tokio::spawn(async move {
+            let (mut s, _) = http.accept().await.unwrap();
+            s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+            let mut sent = 0;
+            while s.write_all(&[b'x'; 65536]).await.is_ok() {
+                sent += 65536;
+            }
+            sent
+        });
+        let ssdp = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let ssdp_addr = ssdp.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (_, from) = ssdp.recv_from(&mut [0; 1024]).await.unwrap();
+            let answer = format!("HTTP/1.1 200 OK\r\nLOCATION: http://{at}/\r\n\r\n");
+            ssdp.send_to(answer.as_bytes(), from).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        assert!(
+            find(&client().unwrap(), ssdp_addr)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // What was read, and what fits in the sockets' buffers.
+        assert!(sent.await.unwrap() < 32 << 20);
     }
 
     #[test]

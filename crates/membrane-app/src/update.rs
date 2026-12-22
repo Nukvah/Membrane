@@ -34,6 +34,9 @@ const PUBLIC_KEY: [u8; 32] = [
 /// and `MEMBRANE_UPDATE_KEY`). Release builds always use this address and `PUBLIC_KEY`.
 const RELEASES: &str = "https://github.com/Nukvah/membrane/releases/latest/download/";
 
+/// The largest manifest or signature read; real ones are about 1 KB.
+const MAX_MANIFEST: usize = 1 << 20;
+
 /// The version this program is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -231,7 +234,7 @@ pub fn fetch() -> anyhow::Result<Manifest> {
                 if !resp.status().is_success() {
                     bail!("{name}: {}", resp.status());
                 }
-                Ok(resp.bytes().await?)
+                membrane_core::fetch::read(resp, MAX_MANIFEST).await
             }
         };
         let json = get("latest.json").await?;
@@ -324,7 +327,11 @@ pub fn clean(dir: &Path, keep: Option<&Path>) {
 }
 
 /// Start the installer silently, detached. `relaunch`: it opens Membrane again afterwards.
-pub fn run_installer(path: &Path, relaunch: bool) -> anyhow::Result<()> {
+/// It may have been downloaded days ago, so its SHA-256 is checked once more.
+pub fn run_installer(path: &Path, sha256: &str, relaunch: bool) -> anyhow::Result<()> {
+    if !sha256_file(path)?.eq_ignore_ascii_case(sha256) {
+        bail!("the installer changed after it was downloaded");
+    }
     let mut cmd = std::process::Command::new(path);
     cmd.arg("/S");
     if relaunch {
@@ -473,6 +480,15 @@ mod tests {
         assert!(verify_with(key, &changed, &sig).is_err());
         // The real key doesn't accept the throwaway signature.
         assert!(verify(json, &sig).is_err());
+    }
+
+    #[test]
+    fn a_changed_installer_does_not_run() {
+        let path = std::env::temp_dir().join(format!("membrane-setup-{}", std::process::id()));
+        std::fs::write(&path, "not the installer").unwrap();
+        let e = run_installer(&path, &"0".repeat(64), false).unwrap_err();
+        assert!(e.to_string().contains("changed"), "{e}");
+        let _ = std::fs::remove_file(path);
     }
 
     /// The test overrides work in a debug build and are ignored in a release build

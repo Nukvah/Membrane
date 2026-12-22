@@ -38,8 +38,13 @@ enum Phase {
 /// What `main` does once the window is gone and the engine has saved everything.
 pub enum OnExit {
     Nothing,
-    /// Run the Windows installer; `true`: it opens Membrane again.
-    Install(PathBuf, bool),
+    /// Run the Windows installer, with this SHA-256.
+    Install {
+        path: PathBuf,
+        sha256: String,
+        /// It opens Membrane again.
+        relaunch: bool,
+    },
     /// apt has put the new version in place: start it.
     Relaunch,
 }
@@ -50,7 +55,8 @@ pub struct Updater {
     memo: Memo,
     phase: Phase,
     manifest: Option<Manifest>,
-    installer: Option<PathBuf>,
+    /// The downloaded installer and its SHA-256 from the manifest.
+    installer: Option<(PathBuf, String)>,
     problem: String,
     checking: bool,
     /// The last check was asked for in Settings: say "up to date" or the error.
@@ -197,7 +203,8 @@ impl Updater {
             }
             with_app_later(move |app, ui| {
                 let n = app_torrents(app);
-                app.updater.downloaded(n, ui, got, then_install)
+                app.updater
+                    .downloaded(n, ui, got.map(|path| (path, asset.sha256)), then_install)
             });
         });
         // Show the progress while it runs.
@@ -224,13 +231,13 @@ impl Updater {
         &mut self,
         torrents: usize,
         ui: &AppWindow,
-        got: anyhow::Result<PathBuf>,
+        got: anyhow::Result<(PathBuf, String)>,
         then_install: bool,
     ) {
         self.progress_timer = None;
         match got {
-            Ok(path) => {
-                self.installer = Some(path);
+            Ok(installer) => {
+                self.installer = Some(installer);
                 self.phase = Phase::Ready;
                 self.push(torrents, ui);
                 if then_install {
@@ -261,12 +268,16 @@ impl Updater {
         }
         match (self.kind, self.phase) {
             (Kind::Windows, Phase::Ready) => {
-                let Some(path) = self.installer.clone() else {
+                let Some((path, sha256)) = self.installer.clone() else {
                     return;
                 };
                 d.set_dialog_open(false);
                 self.phase = Phase::Installing;
-                self.exit = Some(OnExit::Install(path, true));
+                self.exit = Some(OnExit::Install {
+                    path,
+                    sha256,
+                    relaunch: true,
+                });
                 self.push(0, ui);
                 // "Saved your torrents" while the engine saves on the way out.
                 after(Duration::from_millis(700), |app, ui| {
@@ -368,9 +379,13 @@ impl Updater {
         }
         if self.phase == Phase::Ready
             && (self.on_quit || when == UpdateWhen::Quit)
-            && let Some(path) = self.installer.clone()
+            && let Some((path, sha256)) = self.installer.clone()
         {
-            return OnExit::Install(path, false);
+            return OnExit::Install {
+                path,
+                sha256,
+                relaunch: false,
+            };
         }
         OnExit::Nothing
     }

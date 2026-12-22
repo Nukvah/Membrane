@@ -7,8 +7,7 @@
 
 use std::{
     fs::File,
-    hash::{BuildHasher, Hasher},
-    io::{BufRead, BufReader, Read, Write},
+    io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -18,7 +17,9 @@ use std::{
 pub const QUIT: &str = "--quit";
 
 /// Largest message accepted from another start.
-const MAX_MESSAGE: u64 = 1 << 20;
+const MAX_MESSAGE: usize = 1 << 20;
+/// How long another start may take to say what it wants.
+const MESSAGE_TIME: Duration = Duration::from_secs(2);
 
 pub enum Claim {
     /// This is the only instance; keep the guard for as long as the app runs.
@@ -54,7 +55,11 @@ impl Guard {
         let spawned = std::thread::Builder::new()
             .name("instance".into())
             .spawn(move || {
-                for stream in listener.incoming().flatten() {
+                for stream in listener.incoming() {
+                    let Ok(stream) = stream else {
+                        std::thread::sleep(Duration::from_millis(100));
+                        continue;
+                    };
                     match read_message(stream, &token) {
                         Some(args) => on_message(args),
                         None => tracing::info!("ignored a message on the instance port"),
@@ -93,7 +98,7 @@ pub fn claim(state: &Path, args: &[String], quiet: bool) -> anyhow::Result<Claim
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
-    let token = random_token();
+    let token = crate::remote::auth::new_token();
     write_private(&state.join("instance"), &format!("{port} {token}\n"))?;
     Ok(Claim::First(Guard {
         _lock: Some(lock),
@@ -185,16 +190,33 @@ fn try_send(state: &Path, args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Anyone on this computer can connect, and one caller is served at a time: without the
+/// token it is let go at once, and a slow one after `MESSAGE_TIME`.
 fn read_message(mut stream: TcpStream, token: &str) -> Option<Vec<String>> {
-    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
-    let mut lines = BufReader::new((&stream).take(MAX_MESSAGE)).lines();
-    if lines.next()?.ok()? != token {
+    let deadline = Instant::now() + MESSAGE_TIME;
+    let mut text = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let left = deadline.checked_duration_since(Instant::now())?;
+        stream
+            .set_read_timeout(Some(left.max(Duration::from_millis(1))))
+            .ok()?;
+        let n = stream.read(&mut buf).ok()?;
+        text.extend_from_slice(&buf[..n]);
+        let known = text.len().min(token.len());
+        if text[..known] != token.as_bytes()[..known] || text.len() > MAX_MESSAGE {
+            return None;
+        }
+        if n == 0 {
+            break;
+        }
+    }
+    let text = String::from_utf8(text).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != token {
         return None;
     }
-    let args: Vec<String> = lines
-        .map_while(Result::ok)
-        .filter(|l| !l.is_empty())
-        .collect();
+    let args: Vec<String> = lines.filter(|l| !l.is_empty()).map(str::to_owned).collect();
     let _ = stream.write_all(b"ok\n");
     Some(args)
 }
@@ -214,23 +236,6 @@ fn absolute(args: &[String]) -> Vec<String> {
             }
         })
         .collect()
-}
-
-fn random_token() -> String {
-    let mut out = String::new();
-    for i in 0..2u64 {
-        let mut h = std::hash::RandomState::new().build_hasher();
-        h.write_u64(i);
-        h.write_u128(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos(),
-        );
-        h.write_u32(std::process::id());
-        out.push_str(&format!("{:016x}", h.finish()));
-    }
-    out
 }
 
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
@@ -291,6 +296,22 @@ mod tests {
         s.write_all(b"nope\nmagnet:?xt=x\n").unwrap();
         s.shutdown(std::net::Shutdown::Write).unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+
+        // Someone who connects and trickles bytes doesn't keep other starts out.
+        let trickle = std::thread::spawn(move || {
+            let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            for _ in 0..40 {
+                if s.write_all(b"n").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        let _silent = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(matches!(claim(&dir, &[], false).unwrap(), Claim::Handed));
+        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_empty());
+        trickle.join().unwrap();
 
         // --quit hands over the quit message and waits for the lock.
         let dir2 = dir.clone();
