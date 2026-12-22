@@ -1,12 +1,13 @@
 # What the project has on GitHub Pages (one site, always published whole):
+# - the landing page (landing/), with the newest release's downloads: https://nukvah.github.io/Membrane/
 # - Membrane's Debian package source: https://nukvah.github.io/Membrane/apt/
 # - the demo the README links, the app's window on made-up torrents: https://nukvah.github.io/Membrane/demo/
 #
 # The .deb adds it (/etc/apt/sources.list.d/membrane.sources), so updates arrive with the
 # system's updates and the app's "Update now" can install them.
 #
-# Runs when a release is published (drafts are not), when the window changes on main, and by
-# hand. Holds the .deb of the newest published release, signed with the repository secret APT_SIGNING_KEY (an armored OpenPGP
+# Runs when a release is published (drafts are not), when the window or the landing page changes on
+# main, and by hand. Holds the .deb of the newest published release, signed with the repository secret APT_SIGNING_KEY (an armored OpenPGP
 # private key; its public half is packaging/linux/membrane-archive-keyring.gpg).
 # Needs Settings > Pages > Source: GitHub Actions. See packaging/update/README.md.
 name: Package source
@@ -16,7 +17,7 @@ on:
     types: [published]
   push:
     branches: [main]
-    paths: [crates/membrane-app/ui/**, .github/workflows/apt-repo.yml]
+    paths: [crates/membrane-app/ui/**, landing/**, .github/workflows/apt-repo.yml]
   workflow_dispatch:
 
 permissions:
@@ -40,7 +41,8 @@ jobs:
           site="github.io/${GITHUB_REPOSITORY#*/}"
           grep -qF "$site/apt/" packaging/linux/membrane.sources
           grep -qF "$site/demo/" README.md
-          ! grep -iF "$site/" packaging/linux/membrane.sources README.md | grep -vF "$site/"
+          grep -qF "$site/share.jpg" landing/index.html
+          ! grep -iF "$site/" packaging/linux/membrane.sources README.md landing/index.html | grep -vF "$site/"
       - name: The newest published .deb
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,6 +79,13 @@ jobs:
         run: |
           (cd crates/membrane-app/ui && npm ci && npm run build:demo)
           cp -r crates/membrane-app/ui/demo-dist site/demo
+      - name: The landing page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" || true)
+          case "$release" in *'"tag_name"'*) ;; *) release='{}' ;; esac
+          python3 landing/build.py site <<< "$release"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

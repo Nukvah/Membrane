@@ -40,4 +40,6 @@ option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` wit
 - Tauri and Svelte are MIT (Tauri also Apache-2.0).
 - The Funnel Sans and Roboto Mono fonts are under the SIL Open Font License, see
   [crates/membrane-app/ui/public/fonts](crates/membrane-app/ui/public/fonts/README.md).
+- The landing page's Jost font is under the SIL Open Font License, see
+  [landing/jost-license.txt](landing/jost-license.txt).
 - Country data and flags: see [crates/membrane-app/data](crates/membrane-app/data/README.md).

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Membrane</title>
+<meta name="description" content="A free BitTorrent client for Windows and Debian. In nine test swarms no other client finished sooner.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Membrane, a BitTorrent client for Windows and Debian">
+<meta property="og:description" content="In nine test swarms no other client finished sooner.">
+<meta property="og:image" content="https://nukvah.github.io/Membrane/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="m.png">
+<link rel="preload" href="jost.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="scene">
+    <picture>
+      <source media="(max-width: 700px)" srcset="scene-tall.webp">
+      <img src="scene-1920.webp" srcset="scene-1920.webp 1920w, scene-3840.webp 3840w" sizes="max(100vw, 178vh)" alt="The Membrane logo, a smooth glass M, standing on grey lunar ground under a black sky." fetchpriority="high">
+    </picture>
+  </div>
+  <svg class="reseau" aria-hidden="true"></svg>
+  <nav class="wrap">
+    <a class="brand" href="#top"><img src="m.png" alt="" width="34" height="34">Membrane</a>
+    <span>
+      <a href="#race">Results</a>
+      <a href="demo/">Demo</a>
+      <a href="https://github.com/Nukvah/Membrane">GitHub</a>
+    </span>
+  </nav>
+  <div class="wrap pitch" id="top">
+    <h1>As fast as BitTorrent gets</h1>
+    <p>Membrane is a free BitTorrent client for Windows and Debian. In nine test swarms no other client finished sooner, and most used many times the memory.</p>
+    <div class="actions">
+      <a class="button" id="get" href="{{windows_url}}">Download for Windows</a>
+      <a class="button quiet" href="demo/">Try it in your browser</a>
+      <a class="also" id="other" href="{{debian_url}}">Debian package</a>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="ground" id="race">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Membrane first, the rest nowhere</h2>
+      <p>Nine test swarms, nobody faster. Every client gets the same made-up swarm and the same line, and the swarm does the timing. Membrane finished first or level with the first every time. In seven of the nine it was typically within about 1% of the best time possible.</p>
+    </div>
+    <div class="race">
+      <div class="picker" role="radiogroup" aria-label="Test swarm"></div>
+      <div class="plate">
+        <p class="what" aria-live="polite"></p>
+        <div class="plot"></div>
+        <p class="scale"></p>
+      </div>
+    </div>
+    <p class="note">On a popular torrent with plenty of seeds, any good client fills your line, Membrane included. These swarms are where clients differ. <a href="https://github.com/Nukvah/Membrane/wiki/Engine-race">How it was measured</a></p>
+  </div>
+</section>
+
+<section class="sky" id="memory">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Forty downloads in 14 MiB</h2>
+      <p>Peak memory with forty torrents downloading at once. Each square’s area is what that client used.</p>
+    </div>
+    <div class="frames"></div>
+    <p class="note">Every client ran without its window, so this compares engines; Membrane’s window adds to it. Several of the larger ones map the files they download into memory, and that is counted. aria2 downloads five torrents at a time by default and finished 7 of the 40.</p>
+  </div>
+</section>
+
+<section class="ground" id="more">
+  <div class="wrap">
+    <h2>What else sets it apart</h2>
+    <dl>
+      <div><dt>An engine of its own</dt><dd>Every part that talks to peers, trackers and the disk is written for Membrane in Rust. When a test showed a gap, we could fix the cause.</dd></div>
+      <div><dt>Peers keep sending to you</dt><dd>Uploads go first to the peers that send back. In the trading swarm that finished the download in 21.6 seconds; qBittorrent took 51.2.</dd></div>
+      <div><dt>Your new torrent spreads sooner</dt><dd>As the first seed, Membrane gets a full copy out in 34.4 seconds. The next best client needs 38.9.</dd></div>
+      <div><dt>Full BitTorrent v2</dt><dd>v2 and hybrid torrents download, seed and can be created. Pieces are checked block by block, so a bad peer is caught sooner.</dd></div>
+      <div><dt>Reaches peers behind routers</dt><dd>Two peers that can’t connect directly meet through a third. It helps most when your provider shares one address between customers.</dd></div>
+      <div><dt>Bring your torrents with you</dt><dd>Import your list from qBittorrent or Transmission and carry on where you were.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="ground app" id="demo">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Try it before you install it</h2>
+      <p>The demo is the app’s real window with made-up torrents. It is built from the newest code, so it can be a step ahead of the release.</p>
+    </div>
+    <a class="shot" href="demo/"><img src="app.webp" width="2560" height="1600" loading="lazy" alt="Membrane’s window: a list of torrents downloading and seeding."><span class="button">Open the demo</span></a>
+  </div>
+</section>
+</main>
+
+<footer class="sky">
+  <div class="wrap">
+    <h2>Get Membrane {{version}}</h2>
+    <div class="actions">
+      <a class="button" href="{{windows_url}}">Windows installer{{windows_size}}</a>
+      <a class="button" href="{{debian_url}}">Debian package{{debian_size}}</a>
+    </div>
+    <p class="foot"><span>Open source under MIT or Apache-2.0</span><a href="https://github.com/Nukvah/Membrane">Source code</a><a href="https://github.com/Nukvah/Membrane/releases">All releases</a><a href="https://github.com/Nukvah/Membrane/wiki">Wiki</a></p>
+  </div>
+</footer>
+<script src="page.js"></script>
+</body>
+</html>
