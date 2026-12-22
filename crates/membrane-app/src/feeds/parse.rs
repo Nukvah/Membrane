@@ -406,4 +406,65 @@ mod tests {
         assert!(parse("<html><body>hi</body></html>").is_err());
         assert!(parse("just text").is_err());
     }
+
+    /// Feeds come from anyone, and a panic closes the app. More rounds by hand:
+    /// `MEMBRANE_FUZZ_ROUNDS=1000000 cargo test --release -p membrane-app broken_feeds`.
+    #[test]
+    fn broken_feeds_stop_nothing() {
+        const GOOD: [&str; 2] = [
+            r#"<rss xmlns:torrent="x"><channel><title>Moonforge é</title><ttl>45</ttl><item><title><![CDATA[Atlas & 1.4 GB]]></title><link>magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&amp;dn=x</link><guid>m-1</guid><pubDate>Mon, 21 Dec 2026 15:12:00 +0000</pubDate><enclosure url="https://x.example/6.torrent" length="150" type="application/x-bittorrent"/><torrent:infoHash>0123</torrent:infoHash><torrent:contentLength>99</torrent:contentLength><description>Size: 1,4 GiB</description></item></channel></rss>"#,
+            r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Starfall</title><entry><title>Lens &#x1F600;</title><id>urn:1</id><updated>2026-12-21T15:12:00Z</updated><link rel="enclosure" href="https://x.example/a.torrent" length="7"/><summary type="html">700 MB</summary></entry></feed>"#,
+        ];
+        const BITS: [&str; 12] = [
+            "<",
+            ">",
+            "&",
+            "&#x110000;",
+            "]]>",
+            "<item>",
+            "</item>",
+            "\"",
+            "é",
+            "99999999999999999999",
+            "-1",
+            "ſ",
+        ];
+        let rounds = std::env::var("MEMBRANE_FUZZ_ROUNDS")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(5_000);
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for round in 0..rounds {
+            let mut text: Vec<char> = GOOD[round % GOOD.len()].chars().collect();
+            for _ in 0..=below(6) {
+                let at = below(text.len());
+                let end = (at + below(30)).min(text.len());
+                match below(3) {
+                    0 => drop(text.drain(at..end)),
+                    1 => drop(text.splice(at..end, BITS[below(BITS.len())].chars())),
+                    _ => {
+                        let again = text[at..end].to_vec();
+                        text.splice(at..at, again);
+                    }
+                }
+                if text.is_empty() {
+                    break;
+                }
+            }
+            let text: String = text.into_iter().collect();
+            if let Ok(p) = parse(&text) {
+                for i in &p.items {
+                    let _ = magnet_hash(&i.link);
+                }
+            }
+            let _ = human_size(&text);
+            let _ = magnet_hash(&text);
+        }
+    }
 }
