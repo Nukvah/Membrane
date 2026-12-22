@@ -18,6 +18,10 @@ pub struct Magnet {
     select_only: Option<Vec<usize>>,
 }
 
+/// Files a link may select at most: more than any torrent has. A link can name a range of
+/// billions in a few characters.
+const MAX_FILES: usize = 1 << 20;
+
 impl Magnet {
     pub fn from_id20(id20: Id20, trackers: Vec<String>, select_only: Option<Vec<usize>>) -> Self {
         Self {
@@ -83,13 +87,14 @@ impl Magnet {
                 "dn" if !value.is_empty() => name = Some(value.into_owned()),
                 "so" => {
                     for part in value.split(',').filter(|p| !p.is_empty()) {
+                        let room = MAX_FILES - files.len();
                         match part.split_once('-') {
                             Some((a, b)) => {
                                 if let (Ok(a), Ok(b)) = (a.parse::<usize>(), b.parse::<usize>()) {
-                                    files.extend(a..=b);
+                                    files.extend((a..=b).take(room));
                                 }
                             }
-                            None => files.extend(part.parse::<usize>().ok()),
+                            None => files.extend(part.parse::<usize>().ok().into_iter().take(room)),
                         }
                     }
                 }
@@ -162,6 +167,19 @@ mod tests {
     use super::*;
 
     const HASH: &str = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
+
+    #[test]
+    fn a_huge_file_range_is_cut() {
+        let link = |so: &str| format!("magnet:?xt=urn:btih:{HASH}&so={so}");
+        for so in [
+            "0-4294967295",
+            "3-18446744073709551615",
+            "0-900000,0-900000,0-900000",
+        ] {
+            let files = Magnet::parse(&link(so)).unwrap().get_select_only();
+            assert_eq!(files.unwrap().len(), MAX_FILES, "{so}");
+        }
+    }
 
     #[test]
     fn reads_web_seeds() {

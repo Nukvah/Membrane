@@ -9,8 +9,8 @@
 //! Acks for a burst of packets go out together once the socket has nothing more waiting.
 //! A second task ticks every 20 ms for timeouts, SYN retries and keep-alives.
 
-mod conn;
-mod packet;
+pub(crate) mod conn;
+pub(crate) mod packet;
 
 use std::collections::{HashMap, HashSet};
 use std::future::poll_fn;

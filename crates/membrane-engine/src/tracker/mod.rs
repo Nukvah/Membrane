@@ -72,3 +72,13 @@ impl Trackers for SessionTrackers {
         Box::pin(async move { announce::scrape(&http, &udp, &url, &hashes).await })
     }
 }
+
+/// Reads what a tracker might send (see `crate::fuzz`): `how` picks the kind of answer.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn read_any(how: u8, data: &[u8]) {
+    match how % 4 {
+        0 => drop(http::parse_answer(data)),
+        1 => drop(http::parse_scrape(data)),
+        n => drop(udp::parse_reply(data, n == 3)),
+    }
+}

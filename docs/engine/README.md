@@ -165,6 +165,10 @@ so it is all Membrane's own code, under Membrane's licence, with no librqbit cra
   punching a hole; each role played by Membrane or qBittorrent.
 - **`examples/restore_time.rs`**: how long a restart takes with many saved torrents.
 - **`examples/upnp_check.rs`**: one UPnP mapping against the real router, step by step.
+- **Fuzzing** (`crates/membrane-engine/src/fuzz.rs`): broken input for everything that reads
+  what peers, DHT nodes and trackers send, for magnet links and .torrent files. The engine's
+  tests run a short round; `cargo +nightly fuzz run <target>` in `crates/membrane-engine`
+  looks for as long as it is let.
 - **Swarm recordings** (`record`): the real swarms the scenarios are fitted to.
 
 Every engine change runs the gate (each scenario, seeds 1-3, twice) and interop before it

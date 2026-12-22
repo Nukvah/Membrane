@@ -38,3 +38,6 @@ pub mod webseed;
 pub mod wire;
 
 pub mod dht;
+
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;

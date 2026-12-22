@@ -1,0 +1,81 @@
+# Fuzzing of everything that reads what strangers send. Needs nightly Rust and cargo-fuzz:
+#   cargo +nightly fuzz run peer_message -- -max_total_time=60
+# The targets and good input to start from are in ../src/fuzz.rs.
+[package]
+name = "membrane-engine-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+membrane-engine = { path = ".." }
+
+# Not part of the app's workspace.
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "bencode"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "peer_message"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "handshake"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "hash_exchange"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "utp"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "dht"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "tracker"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "lsd"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "magnet"
+path = "target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "torrent"
+path = "target.rs"
+test = false
+doc = false
