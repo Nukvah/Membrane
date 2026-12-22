@@ -23,20 +23,21 @@ fn spans(
     mut offset: u64,
     mut len: u64,
 ) -> impl Iterator<Item = (usize, &FileInfo, u64, usize)> {
-    file_infos.iter().enumerate().filter_map(move |(i, f)| {
-        if len == 0 {
-            return None;
-        }
-        if offset >= f.len {
-            offset -= f.len;
-            return None;
-        }
-        let n = (f.len - offset).min(len);
-        let span = (i, f, offset, n as usize);
-        offset = 0;
-        len -= n;
-        Some(span)
-    })
+    // Straight to the file `offset` is in: this runs for every block, and the torrent may have
+    // tens of thousands of files.
+    let first = file_infos.partition_point(|f| f.offset_in_torrent + f.len <= offset);
+    (file_infos.iter().enumerate().skip(first))
+        .filter(|(_, f)| f.len > 0)
+        .map_while(move |(i, f)| {
+            if len == 0 {
+                return None;
+            }
+            let at = offset - f.offset_in_torrent;
+            let n = (f.len - at).min(len);
+            offset += n;
+            len -= n;
+            Some((i, f, at, n as usize))
+        })
 }
 
 impl<'a> FileOps<'a> {

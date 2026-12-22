@@ -23,6 +23,8 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
+use crate::pieces::ones;
+
 /// A peer that has a piece this soon after it was offered gets more at once...
 const FAST: Duration = Duration::from_secs(1);
 /// ...and one this slow, fewer.
@@ -71,6 +73,9 @@ pub(super) struct SuperSeed {
     missing: usize,
     /// How many peers each piece is offered to now.
     offered_count: Vec<u32>,
+    /// Pieces at no connected peer and offered to none, 64 to a word: what a peer is offered
+    /// first, found without looking at every piece.
+    fresh: Vec<u64>,
     peers: HashMap<SocketAddr, Peer>,
 }
 
@@ -91,6 +96,12 @@ impl SuperSeed {
             seen: vec![0; pieces],
             missing: pieces,
             offered_count: vec![0; pieces],
+            fresh: (0..pieces.div_ceil(64))
+                .map(|at| match pieces - at * 64 {
+                    0..64 => !(u64::MAX >> (pieces - at * 64)),
+                    _ => u64::MAX,
+                })
+                .collect(),
             peers: HashMap::new(),
         }
     }
@@ -102,6 +113,16 @@ impl SuperSeed {
             .is_some_and(|p| p.told.contains(&piece))
     }
 
+    /// Keeps `fresh` right after a change to `piece`'s counts.
+    fn mark(&mut self, piece: u32) {
+        let i = piece as usize;
+        let fresh = self.seen.get(i) == Some(&0) && self.offered_count.get(i) == Some(&0);
+        if let Some(word) = self.fresh.get_mut(i / 64) {
+            let bit = 1 << (63 - i % 64);
+            *word = if fresh { *word | bit } else { *word & !bit };
+        }
+    }
+
     fn add(&mut self, piece: u32) {
         if let Some(n) = self.seen.get_mut(piece as usize) {
             if *n == 0 {
@@ -109,6 +130,7 @@ impl SuperSeed {
             }
             *n += 1;
         }
+        self.mark(piece);
     }
 
     fn remove(&mut self, piece: u32) {
@@ -120,6 +142,14 @@ impl SuperSeed {
                 self.missing += 1;
             }
         }
+        self.mark(piece);
+    }
+
+    fn unoffer(&mut self, piece: u32) {
+        if let Some(n) = self.offered_count.get_mut(piece as usize) {
+            *n = n.saturating_sub(1);
+        }
+        self.mark(piece);
     }
 
     /// The peer has an offered piece: the offer is done, and how soon sets its window.
@@ -137,9 +167,7 @@ impl SuperSeed {
         } else if took > SLOW {
             peer.window = (peer.window / 2).max(1);
         }
-        if let Some(n) = self.offered_count.get_mut(piece as usize) {
-            *n = n.saturating_sub(1);
-        }
+        self.unoffer(piece);
     }
 
     /// Offers a peer that has `has` pieces until its window is full: rarest first, then
@@ -165,26 +193,43 @@ impl SuperSeed {
         // streaming a video wants them so); the others start at a place of their own.
         let solo = !self.peers.keys().any(|a| *a != addr);
         let start = if solo { 0 } else { spread(&addr, n) };
-        let peer = self.peers.entry(addr).or_default();
-        let window = peer.window;
+        self.peers.entry(addr).or_default();
         let mut picked = Vec::new();
-        while peer.offers.len() < window {
+        while let Some(peer) = self.peers.get_mut(&addr)
+            && peer.offers.len() < peer.window
+        {
             // Past its first offer, pieces offered to nobody else first: a wide window must
             // not hand out the same piece twice while pieces nobody has are left. When only
             // pieces offered elsewhere remain, offer those too, while it still downloads: a
             // client that runs out of pieces to want hangs up (qBittorrent did, with one
             // piece to go that sat offered to a peer that wasn't downloading).
             let extra = !peer.offers.is_empty();
-            let candidates = || {
-                (0..n)
-                    .map(|i| ((start + i) % n) as u32)
-                    .filter(|&q| !has(q) && !peer.given.contains(&q) && !peer.told.contains(&q))
+            let open = |q: u32| !has(q) && !peer.given.contains(&q) && !peer.told.contains(&q);
+            // Pieces nobody has or is offered are the best there are: the first from `start`.
+            let fresh = |from: usize, to: usize| {
+                ones(n, |at| self.fresh[at], from / 64)
+                    .skip_while(move |q| *q < from)
+                    .take_while(move |q| *q < to)
+                    .map(|q| q as u32)
+                    .find(|&q| open(q))
             };
-            let key = |q: &u32| (self.seen[*q as usize], self.offered_count[*q as usize]);
-            let pick = candidates()
-                .filter(|&q| !extra || self.offered_count[q as usize] == 0)
-                .min_by_key(key)
-                .or_else(|| candidates().min_by_key(key));
+            let pick = fresh(start, n).or_else(|| fresh(0, start)).or_else(|| {
+                let least = |alone: bool| {
+                    let mut best: Option<((u32, u32), u32)> = None;
+                    for q in (start..n).chain(0..start) {
+                        let key = (self.seen[q], self.offered_count[q]);
+                        // `open` looks things up: only for a piece that would be picked.
+                        if (!alone || key.1 == 0)
+                            && best.is_none_or(|(k, _)| key < k)
+                            && open(q as u32)
+                        {
+                            best = Some((key, q as u32));
+                        }
+                    }
+                    best.map(|(_, q)| q)
+                };
+                least(extra).or_else(|| least(false))
+            });
             let Some(piece) = pick else { break };
             peer.offers.push(Offer {
                 piece,
@@ -193,6 +238,7 @@ impl SuperSeed {
             });
             peer.told.insert(piece);
             self.offered_count[piece as usize] += 1;
+            self.mark(piece);
             picked.push(piece);
         }
         if picked.is_empty() {
@@ -225,7 +271,7 @@ impl SuperSeed {
             }
         }
         if let (Some(mut given), Some(peer)) = (given, self.peers.get_mut(&addr)) {
-            given.retain(|p| !new.contains(p));
+            given.retain(|&p| !has(p));
             peer.given = given;
         }
         self.fill(addr, now, has)
@@ -322,9 +368,7 @@ impl SuperSeed {
                 self.remove(p);
             }
             for o in peer.offers {
-                if let Some(n) = self.offered_count.get_mut(o.piece as usize) {
-                    *n = n.saturating_sub(1);
-                }
+                self.unoffer(o.piece);
             }
         }
     }
@@ -516,5 +560,97 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert!(s.told(&addr(2), first[0]) && !s.told(&addr(2), 1 - first[0]));
         assert_eq!(s.missing, 2);
+    }
+
+    /// What `fill` offers next, by a look at every piece.
+    fn best(s: &SuperSeed, a: SocketAddr, extra: bool, has: &HashSet<u32>) -> Option<u32> {
+        let n = s.seen.len();
+        let start = match s.peers.keys().any(|p| *p != a) {
+            true => spread(&a, n),
+            false => 0,
+        };
+        let peer = &s.peers[&a];
+        let candidates = || {
+            (0..n)
+                .map(|i| ((start + i) % n) as u32)
+                .filter(|q| !has.contains(q) && !peer.given.contains(q) && !peer.told.contains(q))
+        };
+        let key = |q: &u32| (s.seen[*q as usize], s.offered_count[*q as usize]);
+        candidates()
+            .filter(|&q| !extra || s.offered_count[q as usize] == 0)
+            .min_by_key(key)
+            .or_else(|| candidates().min_by_key(key))
+    }
+
+    #[test]
+    fn the_rarest_piece_is_offered_however_the_swarm_got_there() {
+        let t = Instant::now();
+        let mut seed = 11u64;
+        let mut roll = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for pieces in [1, 5, 63, 64, 65, 130, 200] {
+            let mut s = SuperSeed::new(pieces);
+            let mut has: HashMap<u8, HashSet<u32>> = HashMap::new();
+            for _ in 0..400 {
+                let who = roll(5) as u8;
+                let piece = roll(pieces as u64) as u32;
+                let known = has.contains_key(&who);
+                let mine = has.entry(who).or_default();
+                let step = match roll(12) {
+                    _ if !known => s.on_bitfield(addr(who), std::iter::empty(), &[], t, |_| false),
+                    0 => {
+                        s.on_gone(addr(who), has.remove(&who).into_iter().flatten());
+                        continue;
+                    }
+                    1..6 => {
+                        let had = !mine.insert(piece);
+                        s.on_have(addr(who), piece, had, t, |q| mine.contains(&q))
+                    }
+                    6..11 => {
+                        let Some(o) = s.peers[&addr(who)].offers.first().map(|o| o.piece) else {
+                            continue;
+                        };
+                        s.on_sent(addr(who), o, 0, 1, t, |q| mine.contains(&q))
+                    }
+                    _ => s.on_not_interested(addr(who), t, |q| mine.contains(&q)),
+                };
+                for p in 0..pieces {
+                    let fresh = s.seen[p] == 0 && s.offered_count[p] == 0;
+                    assert_eq!(
+                        s.fresh[p / 64] >> (63 - p % 64) & 1 == 1,
+                        fresh,
+                        "piece {p}"
+                    );
+                }
+                match step {
+                    Step::Done => break,
+                    // Taken back, the last offer is what a look at every piece gives.
+                    Step::Offer(a, offers) => {
+                        let last = offers[offers.len() - 1];
+                        let peer = s.peers.get_mut(&a).unwrap();
+                        let i = peer.offers.iter().position(|o| o.piece == last).unwrap();
+                        let offer = peer.offers.remove(i);
+                        peer.told.remove(&last);
+                        let extra = !peer.offers.is_empty();
+                        s.unoffer(last);
+                        assert_eq!(
+                            best(&s, a, extra, &has[&who]),
+                            Some(last),
+                            "{pieces} pieces"
+                        );
+                        let peer = s.peers.get_mut(&a).unwrap();
+                        peer.offers.push(offer);
+                        peer.told.insert(last);
+                        s.offered_count[last as usize] += 1;
+                        s.mark(last);
+                    }
+                    Step::Nothing => {}
+                }
+            }
+        }
     }
 }
