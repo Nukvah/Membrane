@@ -2,9 +2,9 @@
 //!
 //! A torrent can have tens of thousands of files, and the window needs a lot more memory for
 //! a file than the app does. So the app works out where everything goes, and the page gets
-//! only the files and pieces around what is on screen.
+//! only the files and pieces around what is on screen, and their names are looked up then.
 
-use membrane_core::{Paths, PieceFile};
+use membrane_core::PieceFile;
 
 use crate::{
     format,
@@ -23,7 +23,6 @@ const MAX_SPAN: u64 = 15_000;
 #[derive(Default)]
 pub struct PieceMap {
     files: Vec<PieceFile>,
-    paths: Paths,
     /// Rows of squares over each file; they depend on `per_row`.
     rows_before: Vec<u32>,
     rows: u32,
@@ -36,9 +35,9 @@ pub struct PieceMap {
 }
 
 impl PieceMap {
-    pub fn set_files(&mut self, files: Vec<PieceFile>, paths: Paths) {
+    pub fn set_files(&mut self, mut files: Vec<PieceFile>) {
+        files.shrink_to_fit();
         self.files = files;
-        self.paths = paths;
         self.lay_out();
     }
 
@@ -78,14 +77,15 @@ impl PieceMap {
         file as u64 * (HEAD + GAP) + u64::from(self.rows_before[file]) * PITCH
     }
 
-    /// What the page gets.
-    pub fn shown(&self) -> PieceMapData {
+    /// What the page gets. `names` gives the paths of files by their `PieceFile::index`.
+    pub fn shown(&self, names: impl FnOnce(&[u32]) -> Vec<String>) -> PieceMapData {
         let (from, span, per_row) = self.window;
         if per_row == 0 {
             return PieceMapData::default();
         }
         let to = from.saturating_add(span);
-        let (mut files, mut first, mut end) = (Vec::new(), u32::MAX, 0);
+        let (mut files, mut index) = (Vec::new(), Vec::new());
+        let (mut first, mut end) = (u32::MAX, 0);
         // The last file that starts at or above the window's top.
         let (mut lo, mut hi) = (0, self.files.len());
         while hi - lo > 1 {
@@ -110,8 +110,9 @@ impl PieceMap {
                 first = first.min(f.first_piece + above * per_row);
                 end = end.max(f.first_piece + f.pieces.min(below.saturating_mul(per_row)));
             }
+            index.push(f.index);
             files.push(PieceFileItem {
-                name: self.paths.get(i).collect::<Vec<_>>().join("/"),
+                name: String::new(),
                 size: format::size(f.len),
                 first: int(f.first_piece),
                 count: int(f.pieces),
@@ -119,6 +120,9 @@ impl PieceMap {
                 percent: self.percent(f),
                 y: int(y),
             });
+        }
+        for (f, name) in files.iter_mut().zip(names(&index)) {
+            f.name = name;
         }
         let part = |s: &str| {
             let end = (end as usize).min(s.len());
@@ -157,24 +161,28 @@ mod tests {
 
     /// Files of these many pieces, one after the other.
     fn map(pieces: &[u32]) -> PieceMap {
-        let (mut files, mut paths, mut at) = (Vec::new(), Paths::default(), 0);
+        let (mut files, mut at) = (Vec::new(), 0);
         for (i, &n) in pieces.iter().enumerate() {
             files.push(PieceFile {
+                index: i as u32,
                 len: 1000,
                 first_piece: at,
                 pieces: n,
                 skipped: false,
             });
-            paths.push(["Starfall", &format!("page {i}.png")]);
             at += n;
         }
         let mut m = PieceMap::default();
-        m.set_files(files, paths);
+        m.set_files(files);
         let states: String = (0..at)
             .map(|p| if p % 2 == 0 { '1' } else { '0' })
             .collect();
         m.set_pieces(states, "0".repeat(at as usize));
         m
+    }
+
+    fn shown(m: &PieceMap) -> PieceMapData {
+        m.shown(|files| files.iter().map(|i| format!("page {i}.png")).collect())
     }
 
     fn names(d: &PieceMapData) -> Vec<String> {
@@ -184,11 +192,11 @@ mod tests {
     #[test]
     fn nothing_until_the_page_asks() {
         let mut m = map(&[1, 2]);
-        assert_eq!(m.shown(), PieceMapData::default());
+        assert_eq!(shown(&m), PieceMapData::default());
         m.set_window(0, 500, 10);
-        assert_eq!(m.shown().files.iter().count(), 2);
+        assert_eq!(shown(&m).files.iter().count(), 2);
         m.set_window(0, 0, 0);
-        assert_eq!(m.shown(), PieceMapData::default());
+        assert_eq!(shown(&m), PieceMapData::default());
     }
 
     #[test]
@@ -196,34 +204,34 @@ mod tests {
         let mut m = map(&vec![2; 70_000]);
         // Each file: heading 36, one row 12, gap 6.
         m.set_window(54 * 50_000, 540, 100);
-        let d = m.shown();
+        let d = shown(&m);
         assert_eq!(d.height, 54 * 70_000);
         let n = names(&d);
-        assert_eq!(n.first().unwrap(), "Starfall/page 50000.png");
+        assert_eq!(n.first().unwrap(), "page 50000.png");
         assert_eq!(n.len(), 11);
         assert_eq!(d.files.iter().next().unwrap().y, 54 * 50_000);
         assert_eq!((d.first, d.states.len()), (100_000, 20));
         // However much the page asks for.
         m.set_window(0, u64::MAX, 100);
-        assert!(m.shown().files.iter().count() < 300);
+        assert!(shown(&m).files.iter().count() < 300);
         // Past the end: the last file, no pieces.
         m.set_window(u64::MAX, 540, 100);
-        assert_eq!(names(&m.shown()), ["Starfall/page 69999.png"]);
-        assert_eq!(m.shown().states, "");
+        assert_eq!(names(&shown(&m)), ["page 69999.png"]);
+        assert_eq!(shown(&m).states, "");
     }
 
     #[test]
     fn one_huge_file_sends_only_its_rows_on_screen() {
         let mut m = map(&[3, 100_000, 5]);
         m.set_window(54 + 36 + 12 * 500, 120, 10);
-        let d = m.shown();
-        assert_eq!(names(&d), ["Starfall/page 1.png"]);
+        let d = shown(&m);
+        assert_eq!(names(&d), ["page 1.png"]);
         assert_eq!((d.first, d.states.len()), (3 + 5000, 100));
         assert_eq!(d.peers.len(), 100);
         assert_eq!(d.files.iter().next().unwrap().percent, 50);
         // Its end and the next file.
         m.set_window(54 + 36 + 12 * 9_999, 500, 10);
-        let d = m.shown();
+        let d = shown(&m);
         assert_eq!(names(&d).len(), 2);
         assert_eq!((d.first, d.states.len()), (3 + 99_990, 15));
     }
@@ -234,9 +242,9 @@ mod tests {
         let mut m = map(&sizes);
         for per_row in [1, 4, 10, 200] {
             m.set_window(0, 1, per_row);
-            for from in (0..m.shown().height as u64).step_by(7) {
+            for from in (0..shown(&m).height as u64).step_by(7) {
                 m.set_window(from, 90, per_row);
-                let d = m.shown();
+                let d = shown(&m);
                 let (a, b) = (d.first as u32, d.first as u32 + d.states.len() as u32);
                 for f in d.files.iter() {
                     for k in 0..f.count as u32 {
@@ -255,7 +263,7 @@ mod tests {
     fn a_torrent_without_its_file_list_yet() {
         let mut m = PieceMap::default();
         m.set_window(0, 500, 10);
-        let d = m.shown();
+        let d = shown(&m);
         assert_eq!((d.height, d.states.as_str(), d.per_row), (0, "", 10));
     }
 }

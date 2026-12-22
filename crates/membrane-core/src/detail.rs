@@ -2,6 +2,7 @@
 //! sources and files. Built on demand for the selected torrent only.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     net::SocketAddr,
     path::PathBuf,
@@ -27,8 +28,7 @@ pub struct Want {
     pub file_paths: bool,
     /// Every piece, for the piece map.
     pub pieces: bool,
-    /// With `pieces`: which pieces each file covers, and its path. Leave off once you have
-    /// them.
+    /// With `pieces`: which pieces each file covers. Leave off once you have them.
     pub piece_files: bool,
 }
 
@@ -51,7 +51,7 @@ pub struct Detail {
     pub cells: Vec<Cell>,
     /// Every piece in torrent order, skipped ones included. Empty unless asked for.
     pub pieces: Vec<Piece>,
-    /// The files and the pieces they cover, in torrent order; their paths are in `paths`.
+    /// The files and the pieces they cover, in torrent order (`Engine::file_paths` has their names).
     /// Empty unless asked for.
     pub piece_files: Vec<PieceFile>,
     /// Bytes per piece (the last one can be shorter); 0 while the file list is unknown.
@@ -64,7 +64,7 @@ pub struct Detail {
     pub web_seeds: Vec<WebSeed>,
     pub sources: Sources,
     pub files: Vec<File>,
-    /// Path of each of `files` or `piece_files` inside the torrent. Empty unless asked for.
+    /// Path of each of `files` inside the torrent. Empty unless asked for.
     pub paths: Paths,
     pub private: bool,
     /// Always filled, for the tab labels.
@@ -117,6 +117,8 @@ impl From<PieceState> for PieceMark {
 /// A file and the pieces holding its bytes, for the piece map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PieceFile {
+    /// Its place in the torrent's file list.
+    pub index: u32,
     pub len: u64,
     pub first_piece: u32,
     /// At least 1, also for an empty file.
@@ -411,7 +413,6 @@ pub(crate) fn build(
         };
         if want.piece_files {
             d.piece_files = piece_files(t);
-            d.paths = file_paths(t);
         }
     }
 
@@ -660,6 +661,7 @@ fn piece_files(t: &Torrent) -> Vec<PieceFile> {
             .map(|(i, (_, fi))| {
                 let r = &fi.piece_range;
                 PieceFile {
+                    index: i as u32,
                     len: fi.len,
                     first_piece: r.start,
                     pieces: (r.end - r.start).max(1),
@@ -806,6 +808,25 @@ fn file_paths(t: &Torrent) -> Paths {
         }
     });
     paths
+}
+
+/// The paths of these files (by their index, going up) inside the torrent, folders joined with
+/// "/"; a renamed file by its new name.
+pub(crate) fn some_paths(t: &Torrent, files: &[u32]) -> Vec<String> {
+    let renamed = t.shared().renamed_files();
+    let join = |names: &mut dyn Iterator<Item = Cow<'_, str>>| names.collect::<Vec<_>>().join("/");
+    t.with_metadata(|m| {
+        let mut all = m.info.iter_file_details().enumerate();
+        files
+            .iter()
+            .filter_map(|&index| all.find(|(i, _)| *i == index as usize))
+            .map(|(index, fd)| match renamed.get(&index) {
+                Some(p) => join(&mut p.components().map(|c| c.as_os_str().to_string_lossy())),
+                None => join(&mut fd.filename.iter_components()),
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 fn files(t: &Torrent, (max, high): (&[usize], &[usize])) -> Vec<File> {

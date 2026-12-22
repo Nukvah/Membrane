@@ -985,6 +985,15 @@ impl Engine {
         }
     }
 
+    /// Names of some files, for a list that shows only a part of them: `files` are their
+    /// `PieceFile::index`, going up.
+    pub fn file_paths(&self, id: usize, files: &[u32]) -> Vec<String> {
+        match self.torrents(&[id]).pop() {
+            Some(t) => detail::some_paths(&t, files),
+            None => Vec::new(),
+        }
+    }
+
     /// What the detail bubble shows for one torrent. `None` for unknown or pending ids.
     pub fn detail(&self, id: usize, want: Want) -> Option<Detail> {
         let t = self.torrents(&[id]).pop()?;

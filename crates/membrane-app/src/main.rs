@@ -922,8 +922,9 @@ fn wire_detail(ui: &AppWindow) {
     });
     d.on_pieces_window(|from, span, per_row| {
         with_app(move |app, ui| {
+            let engine = app.engine().clone();
             app.detail
-                .pieces_window(from, span, per_row, &ui.global::<DetailData>())
+                .pieces_window(from, span, per_row, &engine, &ui.global::<DetailData>())
         })
     });
     d.on_file_search(|q| {

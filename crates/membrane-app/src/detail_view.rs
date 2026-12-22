@@ -308,7 +308,7 @@ impl DetailView {
         }
         match self.tab {
             OVERVIEW => self.overview(&detail, &d),
-            PIECES => self.piece_map(row, &mut detail, &d),
+            PIECES => self.piece_map(engine, row, &mut detail, &d),
             TRACKERS => self.trackers(row, &detail, &d),
             PEERS => self.peers(row, &detail, &d),
             FILES => self.files(row, &detail, &d),
@@ -484,7 +484,13 @@ impl DetailView {
 
     /// The Piece map page: every piece as one character ('1' have, '2' arriving, '3' rare,
     /// '0' missing, '4' skipped), how many connected peers have each, and the files.
-    fn piece_map(&mut self, row: &TorrentRow, detail: &mut Detail, d: &DetailData) {
+    fn piece_map(
+        &mut self,
+        engine: &Engine,
+        row: &TorrentRow,
+        detail: &mut Detail,
+        d: &DetailData,
+    ) {
         let (states, peers, c) = piece_strings(&detail.pieces, detail.live);
         self.piece_map.set_pieces(states, peers);
         d.set_piece_head(format!(
@@ -515,13 +521,14 @@ impl DetailView {
             self.piece_files_of = None;
         }
         if !detail.piece_files.is_empty() {
-            self.piece_map.set_files(
-                std::mem::take(&mut detail.piece_files),
-                std::mem::take(&mut detail.paths),
-            );
+            self.piece_map
+                .set_files(std::mem::take(&mut detail.piece_files));
             self.piece_files_of = Some(key);
         }
-        d.set_piece_map(self.piece_map.shown());
+        let shown = self
+            .piece_map
+            .shown(|files| engine.file_paths(row.id, files));
+        d.set_piece_map(shown);
     }
 
     // ---- Overview ----
@@ -971,10 +978,19 @@ impl DetailView {
 
     /// The Piece map page scrolled or resized: send it only the part from pixel `from` on,
     /// `span` pixels of it, with `per_row` squares in a row. All 0 when it closes.
-    pub fn pieces_window(&mut self, from: i32, span: i32, per_row: i32, d: &DetailData) {
+    pub fn pieces_window(
+        &mut self,
+        from: i32,
+        span: i32,
+        per_row: i32,
+        engine: &Engine,
+        d: &DetailData,
+    ) {
         let [from, span, per_row] = [from, span, per_row].map(|v| v.max(0) as u32);
         self.piece_map.set_window(from.into(), span.into(), per_row);
-        d.set_piece_map(self.piece_map.shown());
+        let id = self.id;
+        let names = |files: &[u32]| id.map_or(Vec::new(), |id| engine.file_paths(id, files));
+        d.set_piece_map(self.piece_map.shown(names));
     }
 
     pub fn search_files(&mut self, query: &str, d: &DetailData) {
