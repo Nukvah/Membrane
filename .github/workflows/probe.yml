@@ -2,7 +2,7 @@ name: Memory probe
 on: { push: { branches: [probe-start-time] } }
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { ref: [main, files-page-memory] } }
+    strategy: { fail-fast: false, matrix: { ref: [main, piece-map-memory] } }
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
