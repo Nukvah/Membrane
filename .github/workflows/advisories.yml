@@ -1,0 +1,36 @@
+# Looks up every library Membrane uses in the public lists of known security problems
+# (RustSec for Rust, GitHub's for npm): when the libraries change, and once a week, since a
+# problem is often found in a version already in use. Fails when one is affected.
+name: Known security problems
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+  pull_request:
+    paths:
+      - "**/Cargo.lock"
+      - "**/package-lock.json"
+      - ".github/workflows/advisories.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Libraries
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Rust libraries
+        run: cargo audit --deny unsound
+      - name: Rust libraries (fuzzing)
+        if: always()
+        run: cargo audit --deny unsound --file crates/membrane-engine/fuzz/Cargo.lock
+      - name: npm packages
+        if: always()
+        working-directory: crates/membrane-app/ui
+        run: npm audit
