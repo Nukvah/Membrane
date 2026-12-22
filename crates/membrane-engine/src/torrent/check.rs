@@ -346,8 +346,8 @@ impl CheckingTorrent {
         Some(have)
     }
 
-    /// Makes sure every file is there, the wanted ones at their full length. (One not
-    /// wanted can still get the end of a piece it shares with its neighbour.)
+    /// Makes sure the wanted files are there, at their full length. One not wanted isn't
+    /// made, unless it gets the end of a piece it shares with a wanted neighbour.
     ///
     /// Stops at a file that isn't the torrent's instead of writing over it. `good`: bytes of
     /// good pieces per file; `first`: the torrent was never checked before.
@@ -370,7 +370,8 @@ impl CheckingTorrent {
                         _ => FileClaim::Unproven,
                     };
                     if let Err(e) = self.files.prepare_file(i, length, claim) {
-                        if e.is::<OutsideChange>() {
+                        // A new torrent whose files can't be made says so at once.
+                        if e.is::<OutsideChange>() || (first && length.is_some()) {
                             return Err(e);
                         }
                         warn!(id = ?self.shared.id, "can't prepare {:?} ({} bytes): {e:#}", fi.relative_filename, fi.len);

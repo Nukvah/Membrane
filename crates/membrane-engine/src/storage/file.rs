@@ -11,6 +11,7 @@ use std::{
 };
 
 use crate::storage::OutsideChange;
+use anyhow::Context;
 use parking_lot::{MappedRwLockReadGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Length and modification time of a file, as Membrane left it when closing it.
@@ -28,7 +29,8 @@ fn now_ms() -> u64 {
 }
 
 /// Opens an existing file of the torrent. Never creates it: a file that is gone was
-/// removed by someone else, and recreating it would hide that.
+/// removed by someone else, and recreating it would hide that. (One that was never there
+/// is made by its first write, see [`TorrentFile::not_there`].)
 ///
 /// On Windows the handle lets every other program read, write, rename and delete the
 /// file (Rust's default too, spelled out so it stays that way).
@@ -44,6 +46,18 @@ fn open_existing(path: &Path, writable: bool) -> std::io::Result<File> {
     o.open(path)
 }
 
+/// Makes a file (and its folder) that isn't there, or leaves it as it is.
+pub(super) fn make(path: &Path) -> anyhow::Result<std::fs::Metadata> {
+    std::fs::create_dir_all(path.parent().context("bug: file without a folder")?)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .and_then(|f| f.metadata())
+        .with_context(|| format!("error creating {path:?}"))
+}
+
 /// The path is not kept here: the storage works it out when it is needed, so a torrent
 /// of 60,000 files doesn't hold 60,000 full paths while they sit closed.
 #[derive(Default, Debug)]
@@ -55,6 +69,8 @@ struct Handle {
     writable: bool,
     /// Set while the file is closed: how it looked when Membrane closed it.
     closed_as: Option<Stamp>,
+    /// It isn't on disk and never was: nobody asked for it yet. The first write makes it.
+    not_there: bool,
     /// Windows: marking the file sparse was tried once already.
     #[cfg(windows)]
     sparse_tried: bool,
@@ -67,7 +83,14 @@ impl Handle {
         let f = match open_existing(path, writable) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(OutsideChange::Gone(path.to_owned()).into());
+                // One that was empty held nothing: deleting it lost nothing either.
+                let was_empty = self.closed_as.is_some_and(|was| was.0 == 0);
+                if !writable || !(self.not_there || was_empty) {
+                    return Err(OutsideChange::Gone(path.to_owned()).into());
+                }
+                self.closed_as = None;
+                make(path)?;
+                open_existing(path, true).with_context(|| format!("error opening {path:?}"))?
             }
             Err(e) => return Err(anyhow::Error::from(e).context(format!("error opening {path:?}"))),
         };
@@ -80,6 +103,7 @@ impl Handle {
         self.fd = Some(f);
         self.writable = writable;
         self.closed_as = None;
+        self.not_there = false;
         Ok(())
     }
 
@@ -126,12 +150,22 @@ impl TorrentFile {
         }
     }
 
+    /// The file isn't on disk, and needn't be before something is written to it.
+    pub fn not_there(&self) {
+        let mut g = self.handle.write();
+        if g.usable && g.fd.is_none() {
+            g.not_there = true;
+            g.closed_as = None;
+        }
+    }
+
     /// The file looks like `found` now. Remembered if it is closed and was never opened, so
     /// that a change by another program shows from here on.
     pub fn seen_closed(&self, found: &std::fs::Metadata) {
         let mut g = self.handle.write();
         if g.usable && g.fd.is_none() && g.closed_as.is_none() {
             g.closed_as = Some((found.len(), found.modified().ok()));
+            g.not_there = false;
         }
     }
 
@@ -211,6 +245,7 @@ impl TorrentFile {
         g.close(path);
         if g.usable {
             g.closed_as = stamp(path);
+            g.not_there = false;
         }
     }
 

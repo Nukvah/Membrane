@@ -94,21 +94,23 @@ impl FileStorage {
         }
     }
 
-    /// Opens file `id` for the first time, making it (and its folder) if it isn't there.
+    /// Opens file `id` for the first time. One that isn't there is made when it is asked for
+    /// ([`TorrentStorage::prepare_file`]) or something is written to it.
     fn first_open(&self, id: usize, allow_overwrite: bool) -> anyhow::Result<TorrentFile> {
         if self.infos.get(id).is_none_or(|i| i.attrs.padding) {
             return Ok(TorrentFile::padding());
         }
         let path = self.path(id);
-        std::fs::create_dir_all(path.parent().context("bug: file without a folder")?)?;
-        let mut how = OpenOptions::new();
-        how.read(true).write(true);
-        if allow_overwrite {
-            how.create(true).truncate(false);
-        } else {
-            how.create_new(true);
-        }
-        let f = (how.open(&path)).with_context(|| format!("error opening {path:?}"))?;
+        let f = match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(_) if !allow_overwrite => anyhow::bail!("{path:?} already exists"),
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let file = TorrentFile::closed();
+                file.not_there();
+                return Ok(file);
+            }
+            Err(e) => return Err(e).with_context(|| format!("error opening {path:?}")),
+        };
         // Closed again right away, like any file not in use: a torrent with tens of
         // thousands of files would otherwise hold that many handles (past the open
         // file limit on Linux) until they go idle.
@@ -151,6 +153,9 @@ impl TorrentStorage for FileStorage {
     fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()> {
         self.renamed = shared.renamed_files();
         self.infos = metadata.file_infos.clone();
+        // A folder that can't be made shows up now, not with the first piece.
+        std::fs::create_dir_all(&self.folder)
+            .with_context(|| format!("error creating {:?}", self.folder))?;
         self.files = (0..self.infos.len())
             .map(|id| self.first_open(id, shared.allow_overwrite()))
             .collect::<anyhow::Result<_>>()?;
@@ -254,14 +259,11 @@ impl TorrentStorage for FileStorage {
         let found = match std::fs::metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(path.parent().context("bug: file without a folder")?)?;
-                OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .write(true)
-                    .open(&path)
-                    .and_then(|f| f.metadata())
-                    .with_context(|| format!("error creating {path:?}"))?
+                if length.is_none() {
+                    f.not_there();
+                    return Ok(());
+                }
+                file::make(&path)?
             }
             Err(e) => return Err(e).with_context(|| format!("error looking at {path:?}")),
         };
