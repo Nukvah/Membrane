@@ -245,6 +245,25 @@ pub struct PieceFileItem {
     pub first: i32,
     pub count: i32,
     pub skipped: bool,
+    /// Share of its pieces we have, 0 to 100.
+    pub percent: i32,
+    /// Where its heading starts, in pixels from the map's top.
+    pub y: i32,
+}
+
+/// The part of the piece map around what is on screen (`PieceMap`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct PieceMapData {
+    pub files: ModelRc<PieceFileItem>,
+    /// The piece `states` and `peers` start at.
+    pub first: i32,
+    pub states: SharedString,
+    pub peers: SharedString,
+    /// Squares in a row; 0 until the page asked for its part.
+    pub per_row: i32,
+    /// Of the whole map, in pixels.
+    pub height: i32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -880,9 +899,7 @@ pub struct DetailDataProps {
     pub info: Slot<InfoCard>,
     pub speed_span: Slot<i32>,
     pub swarm_folded: Slot<bool>,
-    pub piece_states: Slot<SharedString>,
-    pub piece_peers: Slot<SharedString>,
-    pub piece_files: Slot<ModelRc<PieceFileItem>>,
+    pub piece_map: Slot<PieceMapData>,
     pub piece_head: Slot<SharedString>,
     pub piece_note: Slot<SharedString>,
     pub live: Slot<bool>,
@@ -955,9 +972,7 @@ impl DetailDataProps {
         self.info.collect("DetailData.info", out);
         self.speed_span.collect("DetailData.speed-span", out);
         self.swarm_folded.collect("DetailData.swarm-folded", out);
-        self.piece_states.collect("DetailData.piece-states", out);
-        self.piece_peers.collect("DetailData.piece-peers", out);
-        self.piece_files.collect("DetailData.piece-files", out);
+        self.piece_map.collect("DetailData.piece-map", out);
         self.piece_head.collect("DetailData.piece-head", out);
         self.piece_note.collect("DetailData.piece-note", out);
         self.live.collect("DetailData.live", out);
@@ -1028,9 +1043,7 @@ impl DetailDataProps {
             "DetailData.info" => self.info.apply(value),
             "DetailData.speed-span" => self.speed_span.apply(value),
             "DetailData.swarm-folded" => self.swarm_folded.apply(value),
-            "DetailData.piece-states" => self.piece_states.apply(value),
-            "DetailData.piece-peers" => self.piece_peers.apply(value),
-            "DetailData.piece-files" => self.piece_files.apply(value),
+            "DetailData.piece-map" => self.piece_map.apply(value),
             "DetailData.piece-head" => self.piece_head.apply(value),
             "DetailData.piece-note" => self.piece_note.apply(value),
             "DetailData.live" => self.live.apply(value),
@@ -3872,23 +3885,8 @@ impl DetailData<'_> {
     pub fn get_info(&self) -> InfoCard {
         self.0.props().detail_data.info.get()
     }
-    pub fn set_piece_states(&self, v: SharedString) {
-        self.0.props().detail_data.piece_states.set(v)
-    }
-    pub fn get_piece_states(&self) -> SharedString {
-        self.0.props().detail_data.piece_states.get()
-    }
-    pub fn set_piece_peers(&self, v: SharedString) {
-        self.0.props().detail_data.piece_peers.set(v)
-    }
-    pub fn get_piece_peers(&self) -> SharedString {
-        self.0.props().detail_data.piece_peers.get()
-    }
-    pub fn set_piece_files(&self, v: ModelRc<PieceFileItem>) {
-        self.0.props().detail_data.piece_files.set(v)
-    }
-    pub fn get_piece_files(&self) -> ModelRc<PieceFileItem> {
-        self.0.props().detail_data.piece_files.get()
+    pub fn set_piece_map(&self, v: PieceMapData) {
+        self.0.props().detail_data.piece_map.set(v)
     }
     pub fn set_piece_head(&self, v: SharedString) {
         self.0.props().detail_data.piece_head.set(v)
@@ -4451,6 +4449,23 @@ impl DetailData<'_> {
                 let (a0, a1): (i32, i32) = serde_json::from_value(v).map_err(|e| e.to_string())?;
                 {
                     f(a0, a1);
+                    serde_json::to_value(())
+                }
+                .map_err(|e| e.to_string())
+            });
+    }
+    pub fn on_pieces_window(
+        &self,
+        f: impl Fn(i32 /* from */, i32 /* span */, i32 /* per row */) + 'static,
+    ) {
+        self.0
+            .props()
+            .callbacks
+            .register("DetailData.pieces-window", move |v| {
+                let (a0, a1, a2): (i32, i32, i32) =
+                    serde_json::from_value(v).map_err(|e| e.to_string())?;
+                {
+                    f(a0, a1, a2);
                     serde_json::to_value(())
                 }
                 .map_err(|e| e.to_string())

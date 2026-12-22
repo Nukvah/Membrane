@@ -18,11 +18,12 @@ use membrane_core::{
 };
 
 use crate::{
-    AppWindow, CountryChip, DetailData, InfoCard, PeerItem, PieceDot, PieceFileItem, SourceCard,
-    Tokens, TrackerItem, TreeItem, WebSeedItem,
+    AppWindow, CountryChip, DetailData, InfoCard, PeerItem, PieceDot, SourceCard, Tokens,
+    TrackerItem, TreeItem, WebSeedItem,
     file_icons::SharedIcons,
     format,
     geo::{self, Country},
+    piece_map::PieceMap,
     sync_model,
     tree::{FileSort, FileTree, Line},
     tree_model::TreeModel,
@@ -122,7 +123,8 @@ pub struct DetailView {
     new_ticks: Vec<u8>,
     /// The torrent whose files `models.files` shows.
     tree_id: Option<usize>,
-    /// The torrent and its skipped-file count that `models.piece_files` was made for.
+    piece_map: PieceMap,
+    /// The torrent and its skipped-file count that `piece_map`'s files are of.
     piece_files_of: Option<(usize, usize)>,
     /// What the Files tab search box holds.
     file_query: String,
@@ -148,6 +150,7 @@ impl DetailView {
             total_pieces: None,
             new_ticks: Vec::new(),
             tree_id: None,
+            piece_map: PieceMap::default(),
             piece_files_of: None,
             file_query: String::new(),
             flags: HashMap::new(),
@@ -171,7 +174,6 @@ struct Models {
     more_countries: Rc<VecModel<CountryChip>>,
     peers: Rc<VecModel<PeerItem>>,
     files: Rc<TreeModel<TreeItem>>,
-    piece_files: Rc<VecModel<PieceFileItem>>,
     /// Colour of search matches in file names (the theme's dark orange), read each refresh.
     hit_ink: Rc<Cell<Color>>,
 }
@@ -188,7 +190,6 @@ impl Models {
             countries: Rc::default(),
             more_countries: Rc::default(),
             peers: Rc::default(),
-            piece_files: Rc::default(),
             files: {
                 let files = TreeModel::new({
                     let hit_ink = hit_ink.clone();
@@ -219,7 +220,6 @@ impl DetailView {
         d.set_more_countries(ModelRc::from(m.more_countries.clone()));
         d.set_peers(ModelRc::from(m.peers.clone()));
         d.set_files(ModelRc::from(m.files.clone()));
-        d.set_piece_files(ModelRc::from(m.piece_files.clone()));
         self.push_sorts(&d);
     }
 
@@ -285,7 +285,7 @@ impl DetailView {
             piece_files: self.tab == PIECES
                 && self.piece_files_of.is_none_or(|(id, _)| id != row.id),
         };
-        let Some(detail) = engine.detail(row.id, want) else {
+        let Some(mut detail) = engine.detail(row.id, want) else {
             d.set_has_selection(false);
             return;
         };
@@ -300,12 +300,15 @@ impl DetailView {
         self.speed(row, &d);
         self.key_values(row, &detail, &d);
 
+        if self.tab != PIECES {
+            d.set_piece_map(Default::default());
+        }
         if self.tab == OVERVIEW || self.tab == PIECES {
             self.info_card(row, &detail, &d);
         }
         match self.tab {
             OVERVIEW => self.overview(&detail, &d),
-            PIECES => self.piece_map(row, &detail, &d),
+            PIECES => self.piece_map(engine, row, &mut detail, &d),
             TRACKERS => self.trackers(row, &detail, &d),
             PEERS => self.peers(row, &detail, &d),
             FILES => self.files(row, &detail, &d),
@@ -329,6 +332,10 @@ impl DetailView {
             self.models.files.tree.borrow_mut().search("");
             self.models.files.reset();
         }
+        if self.tab == PIECES && tab != PIECES {
+            self.piece_map = PieceMap::default();
+            self.piece_files_of = None;
+        }
         self.tab = tab;
     }
 
@@ -345,7 +352,7 @@ impl DetailView {
         m.countries.clear();
         m.more_countries.clear();
         m.peers.clear();
-        m.piece_files.clear();
+        self.piece_map.clear();
         self.piece_files_of = None;
         self.tree_id = None;
         *m.files.tree.borrow_mut() = FileTree::default();
@@ -477,10 +484,15 @@ impl DetailView {
 
     /// The Piece map page: every piece as one character ('1' have, '2' arriving, '3' rare,
     /// '0' missing, '4' skipped), how many connected peers have each, and the files.
-    fn piece_map(&mut self, row: &TorrentRow, detail: &Detail, d: &DetailData) {
+    fn piece_map(
+        &mut self,
+        engine: &Engine,
+        row: &TorrentRow,
+        detail: &mut Detail,
+        d: &DetailData,
+    ) {
         let (states, peers, c) = piece_strings(&detail.pieces, detail.live);
-        d.set_piece_states(states);
-        d.set_piece_peers(peers);
+        self.piece_map.set_pieces(states, peers);
         d.set_piece_head(format!(
             "{} of {} pieces",
             thousands(c.have),
@@ -509,20 +521,14 @@ impl DetailView {
             self.piece_files_of = None;
         }
         if !detail.piece_files.is_empty() {
-            let items = detail
-                .piece_files
-                .iter()
-                .map(|f| PieceFileItem {
-                    name: f.path.clone(),
-                    size: format::size(f.len),
-                    first: f.first_piece as i32,
-                    count: f.pieces as i32,
-                    skipped: f.skipped,
-                })
-                .collect();
-            sync_model(&self.models.piece_files, items);
+            self.piece_map
+                .set_files(std::mem::take(&mut detail.piece_files));
             self.piece_files_of = Some(key);
         }
+        let shown = self
+            .piece_map
+            .shown(|files| engine.file_paths(row.id, files));
+        d.set_piece_map(shown);
     }
 
     // ---- Overview ----
@@ -968,6 +974,23 @@ impl DetailView {
     pub fn files_window(&mut self, from: usize, span: usize, d: &DetailData) {
         self.models.files.set_window(from, span);
         self.push_matches(d);
+    }
+
+    /// The Piece map page scrolled or resized: send it only the part from pixel `from` on,
+    /// `span` pixels of it, with `per_row` squares in a row. All 0 when it closes.
+    pub fn pieces_window(
+        &mut self,
+        from: i32,
+        span: i32,
+        per_row: i32,
+        engine: &Engine,
+        d: &DetailData,
+    ) {
+        let [from, span, per_row] = [from, span, per_row].map(|v| v.max(0) as u32);
+        self.piece_map.set_window(from.into(), span.into(), per_row);
+        let id = self.id;
+        let names = |files: &[u32]| id.map_or(Vec::new(), |id| engine.file_paths(id, files));
+        d.set_piece_map(self.piece_map.shown(names));
     }
 
     pub fn search_files(&mut self, query: &str, d: &DetailData) {

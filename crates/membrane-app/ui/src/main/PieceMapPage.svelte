@@ -5,18 +5,38 @@
      number, state, file and how many connected peers have it.
 
      A torrent can have tens of thousands of pieces and files, so the map is drawn on one
-     canvas, and only the part on screen. -->
+     canvas, and only the part on screen. The app says where everything goes and sends only
+     the files and pieces around that part (piece_map.rs). -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import { view } from "../view.svelte";
+  import { call, view } from "../view.svelte";
   import { CaptionButtons, PillButton, dragWindow } from "../lib/controls";
   import Completion from "./Completion.svelte";
 
   let { title, onback }: { title: string; onback: () => void } = $props();
 
-  type PieceFile = { name: string; size: string; first: number; count: number; skipped: boolean };
-  type Line = { y: number; file: number; row: number };
+  type PieceFile = {
+    name: string;
+    size: string;
+    first: number;
+    count: number;
+    skipped: boolean;
+    percent: number;
+    y: number;
+  };
+  type PieceMap = {
+    files: PieceFile[];
+    /** The piece `states` and `peers` start at. */
+    first: number;
+    states: string;
+    peers: string;
+    /** Squares in a row, 0 until the app answered. */
+    "per-row": number;
+    /** Of the whole map, in px. */
+    height: number;
+  };
 
+  // PITCH and HEAD as in piece_map.rs.
   const SQUARE = 10;
   const PITCH = 12;
   const HEAD = 36;
@@ -24,9 +44,10 @@
 
   // detail_view.rs piece_strings: '1' have, '2' arriving, '3' rare, '0' missing, '4' skipped;
   // peers as '0' + count, 'z' for 74 or more.
-  const states = $derived((view["DetailData.piece-states"] ?? "") as string);
-  const peers = $derived((view["DetailData.piece-peers"] ?? "") as string);
-  const files = $derived((view["DetailData.piece-files"] ?? []) as PieceFile[]);
+  const map = $derived(view["DetailData.piece-map"] as PieceMap | undefined);
+  const files = $derived(map?.files ?? []);
+  const perRow = $derived(map?.["per-row"] || 1);
+  const stateOf = (piece: number) => map?.states[piece - map.first] ?? "0";
   const live = $derived(((view["DetailData.info"] ?? {})["peers-live"] ?? 0) as number);
 
   let scroller: HTMLDivElement | undefined = $state();
@@ -35,52 +56,37 @@
   let width = $state(0);
   let viewH = $state(0);
   let scrollTop = $state(0);
-  /** The square under the mouse: x and y in the canvas, cx and cy its corner in the window,
+  /** The square under the mouse: x in the canvas, y in the map, cx and cy its corner in the window,
    *  and the page's box in the window (the tooltip stays in it, off the torrent bar). */
   let hover:
-    | { piece: number; file: number; x: number; y: number; cx: number; cy: number; box: DOMRect }
+    | { piece: number; name: string; x: number; y: number; cx: number; cy: number; box: DOMRect }
     | undefined = $state();
   /** The tooltip's size, measured once it shows, so it can be kept inside the window. */
   let tipW = $state(0);
   let tipH = $state(0);
-
-  const perRow = $derived(Math.max(1, Math.floor((width - 2 * PAD + (PITCH - SQUARE)) / PITCH)));
-
-  /** Headings and rows of squares, top to bottom; a heading has row -1. */
-  const layout = $derived.by(() => {
-    const lines: Line[] = [];
-    let y = 0;
-    files.forEach((f, i) => {
-      lines.push({ y, file: i, row: -1 });
-      y += HEAD;
-      const rows = Math.ceil(f.count / perRow);
-      for (let r = 0; r < rows; r++) {
-        lines.push({ y, file: i, row: r });
-        y += PITCH;
-      }
-      y += 6;
-    });
-    return { lines, height: y };
-  });
-
-  /** The first line at or below `y` (content px of the area). */
-  function lineAt(y: number): number {
-    const ls = layout.lines;
-    let lo = 0;
-    let hi = ls.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (ls[mid].y <= y) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  }
 
   /** Where the area starts in the scroll box's content, in px. */
   function areaTop(): number {
     if (!area || !scroller) return 0;
     return area.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
   }
+
+  // Ask for the part on screen and a screen's height more on both sides, in steps of half a
+  // screen, so scrolling doesn't ask at every pixel.
+  let asked = "";
+  $effect(() => {
+    if (!width || !viewH) return;
+    const fits = Math.max(1, Math.floor((width - 2 * PAD + (PITCH - SQUARE)) / PITCH));
+    const step = Math.max(1, Math.ceil(viewH / 2));
+    const from = Math.max(0, Math.floor((scrollTop - areaTop()) / step) - 2) * step;
+    const span = 7 * step;
+    const key = `${from} ${span} ${fits}`;
+    if (key !== asked) {
+      asked = key;
+      call("DetailData.pieces-window", from, span, fits);
+    }
+  });
+  onMount(() => () => call("DetailData.pieces-window", 0, 0, 0));
 
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -98,18 +104,10 @@
     };
   }
 
-  function percent(f: PieceFile): string {
-    if (f.skipped) return "Skipped";
-    let have = 0;
-    for (let k = f.first; k < f.first + f.count; k++) if (states[k] === "1") have++;
-    return `${Math.floor((have / f.count) * 100)}%`;
-  }
-
   /** Draws what is on screen; true while a square on screen is arriving (it breathes). */
   function draw(t: number): boolean {
     if (!canvas || !area || !width) return false;
     const dpr = window.devicePixelRatio || 1;
-    const top = areaTop();
     const h = viewH;
     if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(width * dpr);
@@ -123,22 +121,19 @@
     // display scale like 125 % they all come out the same size.
     const snap = (v: number) => Math.round(v * dpr) / dpr;
     const side = Math.round(SQUARE * dpr) / dpr;
-    // Area px on screen: from scrollTop - top to that + h.
-    const from = scrollTop - top;
+    // Map px on screen: from here to here + h.
+    const from = scrollTop - areaTop();
     let breathing = false;
-    const ls = layout.lines;
-    for (let i = lineAt(Math.max(0, from)); i < ls.length; i++) {
-      const l = ls[i];
-      const y = l.y - from;
+    for (const f of files) {
+      const y = f.y - from;
       if (y > h) break;
-      const f = files[l.file];
-      if (l.row < 0) {
+      if (y + HEAD > 0) {
         cx.textBaseline = "alphabetic";
         cx.font = `400 13px ${C.font}`;
         cx.fillStyle = f.skipped ? C.faint : C.ink;
         cx.textAlign = "left";
         const name = f.name;
-        const right = percent(f);
+        const right = f.skipped ? "Skipped" : `${f.percent}%`;
         cx.font = `400 12.5px ${C.font}`;
         const rw = cx.measureText(right).width;
         const meta = `${f.size} · ${f.count.toLocaleString("en")} ${f.count === 1 ? "piece" : "pieces"}`;
@@ -152,16 +147,19 @@
         cx.fillText(meta, PAD + nw + 10, y + HEAD - 12);
         cx.textAlign = "right";
         cx.fillText(right, width - PAD, y + HEAD - 12);
-        continue;
       }
-      const start = f.first + l.row * perRow;
-      const end = Math.min(f.first + f.count, start + perRow);
-      for (let k = start; k < end; k++) {
-        const x = snap(PAD + (k - start) * PITCH);
-        const s = states[k] ?? "0";
+      const squares = y + HEAD;
+      const above = Math.max(0, Math.floor(-squares / PITCH));
+      const below = Math.ceil((h - squares) / PITCH);
+      const end = Math.min(f.count, below * perRow);
+      for (let n = above * perRow; n < end; n++) {
+        const k = f.first + n;
+        const x = snap(PAD + (n % perRow) * PITCH);
+        const top = snap(squares + Math.floor(n / perRow) * PITCH);
+        const s = stateOf(k);
         cx.globalAlpha = 1;
         if (s === "4") {
-          hatch(cx, x, snap(y), side, C.missing);
+          hatch(cx, x, top, side, C.missing);
           continue;
         }
         if (s === "2") {
@@ -170,21 +168,17 @@
         }
         cx.fillStyle = s === "1" ? C.have : s === "2" ? C.arriving : s === "3" ? C.rare : C.missing;
         cx.beginPath();
-        cx.roundRect(x, snap(y), side, side, 2);
+        cx.roundRect(x, top, side, side, 2);
         cx.fill();
       }
     }
     cx.globalAlpha = 1;
     if (hover) {
-      const line = ls.find((l) => l.file === hover!.file && l.row === Math.floor((hover!.piece - files[hover!.file].first) / perRow));
-      if (line) {
-        const col = (hover.piece - files[hover.file].first) % perRow;
-        cx.strokeStyle = C.ink;
-        cx.lineWidth = 1.5;
-        cx.beginPath();
-        cx.roundRect(PAD + col * PITCH - 1.5, line.y - from - 1.5, SQUARE + 3, SQUARE + 3, 3);
-        cx.stroke();
-      }
+      cx.strokeStyle = C.ink;
+      cx.lineWidth = 1.5;
+      cx.beginPath();
+      cx.roundRect(hover.x - 1.5, hover.y - from - 1.5, SQUARE + 3, SQUARE + 3, 3);
+      cx.stroke();
     }
     return breathing;
   }
@@ -226,7 +220,7 @@
     });
   }
   $effect(() => {
-    void [states, files, perRow, scrollTop, viewH, width, hover, layout];
+    void [map, scrollTop, viewH, width, hover];
     redraw();
   });
   onMount(() => {
@@ -243,24 +237,28 @@
     if (!area || !canvas) return;
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
-    const y = e.clientY - r.top + scrollTop - areaTop();
-    const l = layout.lines[lineAt(y)];
+    const from = scrollTop - areaTop();
+    const y = e.clientY - r.top + from;
+    const f = files.filter((f) => f.y <= y).at(-1);
     const col = Math.floor((x - PAD) / PITCH);
-    if (!l || l.row < 0 || y - l.y >= SQUARE || col < 0 || col >= perRow || x - PAD - col * PITCH >= SQUARE) {
-      hover = undefined;
-      return;
-    }
-    const f = files[l.file];
-    const piece = f.first + l.row * perRow + col;
-    if (piece >= f.first + f.count) {
+    const down = f ? y - f.y - HEAD : -1;
+    const row = Math.floor(down / PITCH);
+    const n = row * perRow + col;
+    const outside = col < 0 || col >= perRow || x - PAD - col * PITCH >= SQUARE;
+    if (!f || down < 0 || down - row * PITCH >= SQUARE || outside || n >= f.count) {
       hover = undefined;
       return;
     }
     const hx = PAD + col * PITCH;
-    const hy = l.y - (scrollTop - areaTop());
+    const hy = f.y + HEAD + row * PITCH;
     const box = scroller!.getBoundingClientRect();
-    hover = { piece, file: l.file, x: hx, y: hy, cx: r.left + hx, cy: r.top + hy, box };
+    hover = { piece: f.first + n, name: f.name, x: hx, y: hy, cx: r.left + hx, cy: r.top + hy - from, box };
   }
+  // Another window width puts the squares elsewhere.
+  $effect(() => {
+    void perRow;
+    hover = undefined;
+  });
 
   // Where the tooltip goes: under the square, its left edge a little before it; moved left at
   // the page's right edge and above the square at its bottom, so it never leaves the page
@@ -277,15 +275,15 @@
 
   const tip = $derived.by(() => {
     if (!hover) return undefined;
-    const s = states[hover.piece] ?? "0";
+    const s = stateOf(hover.piece);
     const what = { "1": "done", "2": "arriving now", "3": "rare", "0": "missing", "4": "skipped" }[s];
-    const code = peers.charCodeAt(hover.piece) - 48;
+    const code = (map?.peers ?? "").charCodeAt(hover.piece - (map?.first ?? 0)) - 48;
     const n = Number.isNaN(code) ? 0 : code;
     const have = live > 0 ? ` · ${n >= 74 ? "74+" : n} of ${live} ${live === 1 ? "peer has" : "peers have"} it` : "";
     return {
       head: `Piece ${(hover.piece + 1).toLocaleString("en")}`,
       what,
-      line: `${files[hover.file]?.name ?? ""}${have}`,
+      line: `${hover.name}${have}`,
     };
   });
 </script>
@@ -316,9 +314,9 @@
         <span><i class="skip"></i>Skipped</span>
       </span>
     </div>
-    <div class="area" bind:this={area} bind:clientWidth={width} style:height="{layout.height}px"></div>
-    {#if !files.length}
-      <p class="empty">{states ? "" : "The pieces show once the file list is known"}</p>
+    <div class="area" bind:this={area} bind:clientWidth={width} style:height="{map?.height ?? 0}px"></div>
+    {#if map?.["per-row"] && !map.height}
+      <p class="empty">The pieces show once the file list is known</p>
     {/if}
     {#if hover && tip}
       <div class="tip" bind:clientWidth={tipW} bind:clientHeight={tipH}

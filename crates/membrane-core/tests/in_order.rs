@@ -119,6 +119,15 @@ fn pieces_arrive_in_order() {
         next = next.max(f.first_piece + f.pieces);
     }
     assert_eq!(next, detail.total_pieces);
+    // The names of some of them.
+    let index: Vec<u32> = detail.piece_files.iter().map(|f| f.index).collect();
+    let names = leecher.file_paths(leecher.snapshot()[0].id, &index);
+    assert_eq!(names.len(), index.len());
+    assert!(names.iter().all(|n| !n.is_empty()), "{names:?}");
+    assert_eq!(
+        leecher.file_paths(leecher.snapshot()[0].id, &index[index.len() - 1..]),
+        names[names.len() - 1..]
+    );
     // Every piece we have came from the one seeder, so it has them (it may still be
     // checking the rest of its own).
     let have: Vec<_> = detail
