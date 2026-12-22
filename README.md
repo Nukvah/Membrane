@@ -14,6 +14,24 @@
 
 </div>
 
+<p align="center">
+  <b><a href="https://nukvah.github.io/membrane/demo/">Try it in your browser</a></b> ·
+  <a href="https://github.com/Nukvah/membrane/releases/latest">Download</a>
+</p>
+
+<p align="center">
+  <a href="https://nukvah.github.io/membrane/demo/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.webp">
+      <img src="docs/screenshots/demo-light.webp" width="840" alt="Membrane's window with torrents downloading and seeding. Click to try the demo.">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  The demo is the app's real window with made-up torrents. Nothing is downloaded or installed.
+</p>
+
 ## Licences
 
 Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
