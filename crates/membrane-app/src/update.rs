@@ -168,20 +168,28 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 /// A test override from the environment, read in debug builds only: in a release build
 /// anyone who could set the variable could serve an update the app accepts.
 fn test_override(name: &str) -> Option<String> {
-    if cfg!(debug_assertions) {
-        std::env::var(name).ok()
-    } else {
-        None
-    }
+    debug_only(std::env::var(name).ok())
+}
+
+fn debug_only(value: Option<String>) -> Option<String> {
+    value.filter(|_| cfg!(debug_assertions))
 }
 
 fn base_url() -> String {
-    test_override("MEMBRANE_UPDATE_URL").unwrap_or_else(|| RELEASES.into())
+    base_url_or(test_override("MEMBRANE_UPDATE_URL"))
+}
+
+fn base_url_or(other: Option<String>) -> String {
+    other.unwrap_or_else(|| RELEASES.into())
 }
 
 fn public_key() -> Vec<u8> {
+    public_key_or(test_override("MEMBRANE_UPDATE_KEY"))
+}
+
+fn public_key_or(other: Option<String>) -> Vec<u8> {
     use base64::Engine;
-    test_override("MEMBRANE_UPDATE_KEY")
+    other
         .and_then(|k| {
             base64::engine::general_purpose::STANDARD
                 .decode(k.trim())
@@ -497,12 +505,8 @@ mod tests {
     fn overrides_only_in_debug_builds() {
         let url = "http://127.0.0.1:1/";
         let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-        // SAFETY: tests in this module are the only ones reading the variables.
-        unsafe { std::env::set_var("MEMBRANE_UPDATE_URL", url) };
-        unsafe { std::env::set_var("MEMBRANE_UPDATE_KEY", key) };
-        let (got_url, got_key) = (base_url(), public_key());
-        unsafe { std::env::remove_var("MEMBRANE_UPDATE_URL") };
-        unsafe { std::env::remove_var("MEMBRANE_UPDATE_KEY") };
+        let got_url = base_url_or(debug_only(Some(url.into())));
+        let got_key = public_key_or(debug_only(Some(key.into())));
         if cfg!(debug_assertions) {
             assert_eq!(got_url, url);
             assert_eq!(got_key, vec![0u8; 32]);

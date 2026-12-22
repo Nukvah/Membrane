@@ -517,19 +517,10 @@ async fn send(
 pub fn system_name() -> String {
     #[cfg(windows)]
     let name = std::env::var("COMPUTERNAME").ok();
-    #[cfg(unix)]
-    let name = {
-        let mut buf = [0u8; 256];
-        // SAFETY: the buffer is valid for its length; the name ends with a NUL or fills it.
-        let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
-        ok.then(|| {
-            let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-            String::from_utf8_lossy(&buf[..end]).into_owned()
-        })
-    };
-    #[cfg(not(any(windows, unix)))]
-    let name: Option<String> = None;
-    name.filter(|n| !n.trim().is_empty())
+    #[cfg(not(windows))]
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").ok();
+    name.map(|n| n.trim().to_owned())
+        .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "This computer".to_owned())
 }
 

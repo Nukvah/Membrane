@@ -161,7 +161,7 @@ pub fn list(root: &Path, subfolders: bool, magnets: bool) -> Vec<PathBuf> {
             let Ok(t) = e.file_type() else { continue };
             let p = e.path();
             if t.is_dir() {
-                if subfolders && depth < 16 {
+                if subfolders && depth < os::MAX_DEPTH {
                     dirs.push((p, depth + 1));
                 }
             } else if takes(&p, magnets) {

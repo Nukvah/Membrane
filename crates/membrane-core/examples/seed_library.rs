@@ -44,6 +44,7 @@ fn cpu() -> f64 {
     };
     let (mut a, mut b, mut k, mut u) = (z, z, z, z);
     let ft = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 1e7;
+    // SAFETY: four valid places to write to, and a pseudo handle that needs no closing.
     unsafe { GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut k, &mut u) };
     ft(k) + ft(u)
 }
