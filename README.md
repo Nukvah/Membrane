@@ -15,12 +15,12 @@
 </div>
 
 <p align="center">
-  <b><a href="https://nukvah.github.io/membrane/demo/">Try it in your browser</a></b> ·
-  <a href="https://github.com/Nukvah/membrane/releases/latest">Download</a>
+  <a href="https://github.com/Nukvah/membrane/releases/latest"><img src="docs/buttons/download.svg" alt="Download" height="44"></a>
+  <a href="https://nukvah.github.io/Membrane/demo/"><img src="docs/buttons/demo.svg" alt="Try it in your browser" height="44"></a>
 </p>
 
 <p align="center">
-  <a href="https://nukvah.github.io/membrane/demo/">
+  <a href="https://nukvah.github.io/Membrane/demo/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.webp">
       <img src="docs/screenshots/demo-light.webp" width="840" alt="Membrane's window with torrents downloading and seeding. Click to try the demo.">
