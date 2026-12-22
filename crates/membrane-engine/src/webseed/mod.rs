@@ -206,8 +206,10 @@ impl WebSeedConnect {
     }
 }
 
-/// What the gateway keeps in flight between the wire and the HTTP side.
-const PIPE_BYTES: usize = 256 * 1024;
+/// What the pipe between the wire and the HTTP side holds: two blocks. Its buffer grows to
+/// this (and up to twice that) when much comes at once, and never shrinks while the
+/// connection lives; blocks past it wait in the gateway's queue, which gives its memory back.
+const PIPE_BYTES: usize = 32 * 1024;
 
 impl WireConnect for WebSeedConnect {
     fn connect(
