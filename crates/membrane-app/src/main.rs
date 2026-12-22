@@ -157,7 +157,16 @@ fn main() -> anyhow::Result<()> {
                     _ => None,
                 }
             }
-            _ => sources.push(a),
+            _ => {
+                // From a web page: a quote in the link must not start a switch after it.
+                let link = a
+                    .get(..7)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("magnet:"));
+                sources.push(a);
+                if link {
+                    sources.extend(args.by_ref());
+                }
+            }
         }
     }
     if quit {
@@ -412,7 +421,11 @@ fn main() -> anyhow::Result<()> {
     // An update: once everything is saved and this Membrane has let go of its folder.
     let started = match on_exit {
         update_view::OnExit::Nothing => Ok(()),
-        update_view::OnExit::Install(path, relaunch) => update::run_installer(&path, relaunch),
+        update_view::OnExit::Install {
+            path,
+            sha256,
+            relaunch,
+        } => update::run_installer(&path, &sha256, relaunch),
         update_view::OnExit::Relaunch => update::relaunch(),
     };
     if let Err(e) = started {

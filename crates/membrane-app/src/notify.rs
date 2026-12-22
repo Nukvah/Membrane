@@ -16,6 +16,16 @@ pub fn send(title: &str, body: &str) {
     std::thread::Builder::new()
         .name("notify".into())
         .spawn(move || {
+            // Names come from torrents and feeds. Where the text may hold markup, one could
+            // show a link or load a picture from the internet.
+            #[cfg(not(windows))]
+            let body = if notify_rust::get_capabilities()
+                .is_ok_and(|c| c.iter().any(|c| c == "body-markup"))
+            {
+                plain(&body)
+            } else {
+                body
+            };
             let mut n = notify_rust::Notification::new();
             n.summary(&title).body(&body).appname("Membrane");
             #[cfg(windows)]
@@ -34,6 +44,23 @@ pub fn send(title: &str, body: &str) {
             }
         })
         .ok();
+}
+
+/// `text` for a place that reads markup, shown as it is.
+#[cfg(not(windows))]
+fn plain(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(all(test, not(windows)))]
+#[test]
+fn a_name_is_not_markup() {
+    assert_eq!(
+        plain("Starfall <img src=\"http://x.example/\"> & more"),
+        "Starfall &lt;img src=\"http://x.example/\"&gt; &amp; more"
+    );
 }
 
 #[cfg(windows)]
