@@ -25,6 +25,8 @@ use store::{Config, Feed, Item, State, Store, key_of};
 
 /// The longest a failing feed waits before it is tried again.
 const MAX_BACKOFF: Duration = Duration::from_secs(6 * 3600);
+/// A site can ask to be left alone for longer, up to this.
+const MAX_WAIT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// Episodes a rule remembers.
 const MAX_TAKEN: usize = 500;
 
@@ -128,7 +130,9 @@ impl Feeds {
     fn backoff(&self, feed: &Feed, retry_after: Option<Duration>) -> Duration {
         let every = self.every(feed);
         let grown = every * 2u32.pow(feed.fails.min(4));
-        grown.min(MAX_BACKOFF).max(retry_after.unwrap_or_default())
+        grown
+            .min(MAX_BACKOFF)
+            .max(retry_after.unwrap_or_default().min(MAX_WAIT))
     }
 
     pub fn next_check(&self) -> Option<Instant> {
@@ -570,11 +574,11 @@ impl Feeds {
         let mut waiting = Vec::new();
         let mut notices = Vec::new();
         let adds = self.with_items(id, |list| {
-            let known: HashSet<u64> = list.iter().map(|i| i.key).collect();
+            let mut known: HashSet<u64> = list.iter().map(|i| i.key).collect();
             let mut fresh: Vec<Item> = Vec::new();
             for r in parsed.items {
                 let key = key_of(&r.guid, &r.link, &r.title);
-                if known.contains(&key) || fresh.iter().any(|i| i.key == key) {
+                if !known.insert(key) {
                     continue;
                 }
                 fresh.push(Item {
@@ -1017,6 +1021,22 @@ mod tests {
         let feed = &f.cfg.feeds[0];
         assert_eq!(feed.error.as_deref(), Some("Not reachable"));
         assert!(f.due[&id] >= before + Duration::from_secs(55 * 60));
+    }
+
+    #[test]
+    fn a_site_cannot_ask_to_wait_forever() {
+        let mut f = Feeds::load(None, "0.0.0");
+        let id = f.add_feed("https://x.example/rss", "X", None, false);
+        let failed = Done {
+            feed: id,
+            url: "https://x.example/rss".into(),
+            outcome: Outcome::Failed {
+                why: "The site asks to slow down".into(),
+                retry_after: Some(Duration::from_secs(u64::MAX)),
+            },
+        };
+        f.on_done(failed, false);
+        assert!(f.due[&id] <= Instant::now() + MAX_WAIT);
     }
 
     #[test]

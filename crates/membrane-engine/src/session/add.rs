@@ -2,7 +2,7 @@
 //! from peers). A preview fetches the same metadata without adding anything.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::SocketAddr,
     path::{Component, Path, PathBuf},
     sync::{Arc, atomic::Ordering},
@@ -30,6 +30,12 @@ use crate::webseed::{WebSeed, WebSeedEntry, WebSeedKind};
 
 use super::peers::PeerSources;
 use super::{ReuseFile, Session, TorrentId};
+
+/// The largest .torrent file read. One with hundreds of thousands of files is under 50 MB.
+pub const MAX_TORRENT_FILE: usize = 128 * 1024 * 1024;
+/// Trackers taken from a torrent or magnet link: more than any real one has. Every tracker
+/// is a task of its own.
+const MAX_TRACKERS: usize = 500;
 
 /// Where a torrent comes from.
 pub enum AddFrom {
@@ -135,15 +141,11 @@ fn is_bare_info_hash(s: &str) -> bool {
 }
 
 fn parse_urls<S: AsRef<str>>(urls: impl IntoIterator<Item = S>) -> Vec<url::Url> {
-    let mut out: Vec<url::Url> = Vec::new();
-    for u in urls {
-        if let Ok(u) = url::Url::parse(u.as_ref())
-            && !out.contains(&u)
-        {
-            out.push(u);
-        }
-    }
-    out
+    let mut seen = HashSet::new();
+    urls.into_iter()
+        .filter_map(|u| url::Url::parse(u.as_ref()).ok())
+        .filter(|u| seen.insert(u.clone()))
+        .collect()
 }
 
 impl Found {
@@ -157,7 +159,7 @@ impl Found {
                     metadata: None,
                     web_seeds: crate::webseed::collect::<&[u8]>(&[], &[], &magnet.web_seeds),
                     only_files: magnet.get_select_only(),
-                    trackers: parse_urls(&magnet.trackers),
+                    trackers: parse_urls(magnet.trackers.iter().take(MAX_TRACKERS)),
                     name: magnet.name,
                 });
             }
@@ -176,7 +178,8 @@ impl Found {
             trackers: parse_urls(
                 file.trackers
                     .iter()
-                    .filter_map(|t| std::str::from_utf8(t).ok()),
+                    .filter_map(|t| std::str::from_utf8(t).ok())
+                    .take(MAX_TRACKERS),
             ),
             web_seeds: crate::webseed::collect(&file.url_list, &file.httpseeds, &[]),
             metadata: Some(TorrentMetadata::new(file.info, bytes)?),
@@ -195,17 +198,18 @@ fn hybrid_v2_hash(info: &TorrentInfo) -> Option<Id20> {
 }
 
 async fn download(http: &reqwest::Client, url: &str) -> anyhow::Result<Bytes> {
-    let response = http
-        .get(url)
-        .send()
+    use crate::net::fetch;
+
+    let at = url::Url::parse(url).context("not a web address")?;
+    let response = fetch::get(http, fetch::Origin::User, &at, at.clone(), |r| r)
         .await
         .context("error downloading the torrent")?;
     if !response.status().is_success() {
         bail!("GET {url} returned {}", response.status())
     }
-    response
-        .bytes()
+    fetch::read(response, MAX_TORRENT_FILE)
         .await
+        .map(Bytes::from)
         .with_context(|| format!("error reading the torrent from {url}"))
 }
 
@@ -795,5 +799,21 @@ mod tests {
         )))
         .unwrap();
         assert!(own_folder(&t.info, None).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_torrent_file_that_never_ends_is_given_up() {
+        use tokio::io::AsyncWriteExt;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}/x.torrent", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+            let junk = vec![b'x'; 1 << 20];
+            while s.write_all(&junk).await.is_ok() {}
+        });
+        let http = crate::net::fetch::client().build().unwrap();
+        let e = download(&http, &at).await.unwrap_err();
+        assert!(format!("{e:#}").contains("too long"), "{e:#}");
     }
 }

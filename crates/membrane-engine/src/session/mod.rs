@@ -22,7 +22,7 @@ mod scrape;
 mod start;
 mod torrents;
 
-pub use add::{AddFrom, AddOptions, Added, Preview, Restored};
+pub use add::{AddFrom, AddOptions, Added, MAX_TORRENT_FILE, Preview, Restored};
 pub use options::{DhtOptions, Parts, SessionOptions};
 pub use reuse::ReuseFile;
 pub(crate) use reuse::place as reuse_place;

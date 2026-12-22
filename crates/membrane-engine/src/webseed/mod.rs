@@ -130,6 +130,9 @@ pub fn describe(e: &anyhow::Error) -> String {
     "Connection dropped".into()
 }
 
+/// Web seeds read from one torrent or link: more than any real one has.
+const MAX_LISTED: usize = 200;
+
 /// The web seeds named in a .torrent file (`url-list`, then `httpseeds`) and a magnet
 /// link (`ws`), once each.
 pub fn collect<B: AsRef<[u8]>>(url_list: &[B], httpseeds: &[B], ws: &[String]) -> Vec<WebSeed> {
@@ -144,7 +147,7 @@ pub fn collect<B: AsRef<[u8]>>(url_list: &[B], httpseeds: &[B], ws: &[String]) -
                 .filter_map(text)
                 .filter_map(|s| WebSeed::parse(&s, WebSeedKind::Pieces)),
         );
-    for s in seeds {
+    for s in seeds.take(MAX_LISTED) {
         if !out.contains(&s) {
             out.push(s);
         }

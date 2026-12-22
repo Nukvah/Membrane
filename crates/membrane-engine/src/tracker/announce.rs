@@ -30,6 +30,7 @@ use super::{
     TrackerState, TrackerStats, TrackerStatsState, http,
 };
 use crate::meta::Id20;
+use crate::net::fetch;
 
 /// How long a "stopped" announce may take before it is given up.
 const STOPPED_TIMEOUT: Duration = Duration::from_secs(5);
@@ -189,21 +190,16 @@ async fn udp_addrs(url: &Url) -> anyhow::Result<Vec<SocketAddr>> {
     Ok(addrs)
 }
 
-async fn http_get(client: &reqwest::Client, url: Url) -> anyhow::Result<Vec<u8>> {
-    let mut response = client.get(url).timeout(HTTP_TIMEOUT).send().await?;
+async fn http_get(client: &reqwest::Client, tracker: &Url, url: Url) -> anyhow::Result<Vec<u8>> {
+    let response = fetch::get(client, fetch::Origin::Tracker, tracker, url, |r| {
+        r.timeout(HTTP_TIMEOUT)
+    })
+    .await?;
     let status = response.status();
     if !status.is_success() {
         bail!("tracker answered HTTP {status}");
     }
-    // Read piece by piece: an answer can be longer than it says, or never end.
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        if body.len() + chunk.len() > MAX_ANSWER {
-            bail!("the tracker's answer is too long");
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    fetch::read(response, MAX_ANSWER).await
 }
 
 /// Scrapes one tracker (BEP 48 over HTTP, BEP 15 over UDP), in as many requests as it
@@ -226,7 +222,8 @@ pub(super) async fn scrape(
             let scrape =
                 http::scrape_url(url).context("this tracker's address can't be scraped")?;
             for chunk in hashes.chunks(HTTP_SCRAPE) {
-                let body = http_get(http_client, http::scrape_request(&scrape, chunk)).await?;
+                let body =
+                    http_get(http_client, &scrape, http::scrape_request(&scrape, chunk)).await?;
                 let got = http::parse_scrape(&body)?;
                 out.extend(got.into_iter().filter(|(h, _)| chunk.contains(h)));
             }
@@ -453,7 +450,7 @@ impl Announcer {
             key: self.key,
         };
         if url.scheme() != "udp" {
-            let body = http_get(&self.http, http::announce_url(url, &r)).await?;
+            let body = http_get(&self.http, url, http::announce_url(url, &r)).await?;
             return http::parse_answer(&body);
         }
         match udp_addrs(url).await {

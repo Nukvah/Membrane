@@ -98,7 +98,7 @@ impl Session {
 
         let client_name =
             client_name.unwrap_or_else(|| crate::identity::client_name_and_version().to_owned());
-        let http = reqwest::Client::builder()
+        let http = crate::net::fetch::client()
             .user_agent(&client_name)
             .build()
             .context("error building the HTTP client")?;
