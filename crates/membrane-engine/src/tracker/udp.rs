@@ -114,7 +114,7 @@ fn scrape_packet(connection_id: u64, tid: u32, hashes: &[Id20]) -> Vec<u8> {
 
 /// A tracker's reply, after its action and transaction id.
 #[derive(Debug, PartialEq, Eq)]
-enum Reply {
+pub(super) enum Reply {
     Connected(u64),
     Announced(Answer),
     /// In the order the torrents were asked.
@@ -132,7 +132,7 @@ fn transaction_id(b: &[u8]) -> Option<u32> {
 
 /// Reads a reply from a tracker at an IPv4 or an IPv6 address: that decides the size of
 /// the peers in an announce reply. An error reply is the error.
-fn parse_reply(b: &[u8], ipv6: bool) -> anyhow::Result<Reply> {
+pub(super) fn parse_reply(b: &[u8], ipv6: bool) -> anyhow::Result<Reply> {
     let action = be_u32(b, 0).context("reply too short")?;
     let body = &b[8.min(b.len())..];
     match action {

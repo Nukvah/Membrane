@@ -20,7 +20,7 @@
 //! a channel.
 
 mod bloom;
-mod krpc;
+pub(crate) mod krpc;
 mod store;
 mod table;
 
