@@ -1,3 +1,20 @@
+membrane (0.5.1-1) unstable; urgency=medium
+
+  * Fix the address of the apt repository in membrane.sources. Earlier versions
+    never got updates through apt: install this one by hand once.
+  * RSS and Atom feeds with download rules.
+  * Watched folders: add the .torrent and .magnet files that land in them.
+  * Faster start: a small check sample, and paused torrents wait until resumed.
+  * Huge torrents download, seed, check and rename faster; the Files page, piece
+    map and web seeds hold less memory.
+  * Only picked files are made on disk; the Add torrent window opens in front;
+    super-seeding serves peers that want only some files.
+  * Security audit: limits on what peers, trackers, the DHT, web seeds and feeds
+    can make Membrane do; torrents stay inside their folder; gaps in remote
+    access closed; the list, progress and settings survive a crash or full disk.
+
+ -- Membrane contributors <noreply@github.com>  Tue, 22 Dec 2026 22:00:00 +0000
+
 membrane (0.5.0-1) unstable; urgency=medium
 
   * BitTorrent v2 (BEP 52): v2-only and hybrid torrents, from .torrent files and

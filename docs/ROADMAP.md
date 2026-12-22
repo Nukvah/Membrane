@@ -2,7 +2,7 @@
 
 Desktop first: Windows and Debian. Android may come later; macOS is not a target.
 
-## Where things stand (0.5.0)
+## Where things stand (0.5.1)
 
 | Release | What it brought |
 |---|---|
@@ -11,6 +11,7 @@ Desktop first: Windows and Debian. Android may come later; macOS is not a target
 | 0.3.0 | Membrane's own DHT (IPv4 and IPv6, BEP 32 and 42) and uTP with LEDBAT on one UDP port, hole punching over uTP (BEP 55). |
 | 0.4.0 | Web seeds (BEP 19 and 17), files you already have (BEP 38), DHT scrape (BEP 33), tracker fixes, and Membrane's own peer connection, trackers, metadata fetch, peer exchange and session. |
 | 0.5.0 | BitTorrent v2 (BEP 52): v2-only and hybrid torrents from files and `btmh` magnet links, Merkle-tree piece checks, piece layers from peers, both info hashes on trackers and the DHT, v2 and hybrid in Create torrent, the version and both hashes in the app, v2 and hybrid swarms on the bench. |
+| 0.5.1 | RSS and Atom feeds with download rules, watched folders, a faster start, faster huge torrents, less memory in the app, and a security audit of everything strangers can send, remote access, the updater and saved state. |
 
 The engine is now entirely Membrane's own code, under MIT or Apache-2.0: no librqbit is left,
 so the engine rewrite is done and new features are open again. How the engine is built and
@@ -65,7 +66,6 @@ while idle), announce load against a made-up slow tracker, and many seeds servin
 
 ## Later
 
-- RSS feeds and automation.
 - Remote control of another Membrane.
 - Android: a separate UI on the same `membrane-core`, with its own memory budget.
 
