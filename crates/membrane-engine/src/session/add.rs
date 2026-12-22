@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
@@ -17,7 +17,9 @@ use tracing::{Instrument, debug, debug_span, info, trace};
 
 use crate::bencode::Encoder;
 use crate::exchange::{HeldPeer, IncomingPeer, MetadataFetch, MetadataFetched};
-use crate::meta::{CreateTorrentOptions, CreateTorrentResult, Id20, Id32, Magnet, TorrentInfo};
+use crate::meta::{
+    CreateTorrentOptions, CreateTorrentResult, Id20, Id32, Magnet, TorrentInfo, disk_name,
+};
 use crate::storage::BoxStorageFactory;
 use crate::store::SavedTorrent;
 use crate::torrent::info::Kept;
@@ -267,22 +269,17 @@ fn own_folder(info: &TorrentInfo, magnet_name: Option<&str>) -> anyhow::Result<O
         .map(|n| n.into_owned())
         .or(magnet_name.map(str::to_owned));
     let folder = match named {
-        Some(name) => PathBuf::from(name),
+        Some(name) => name,
         None => {
             let biggest = files
                 .iter()
                 .max_by_key(|(_, len)| *len)
                 .expect("two or more");
-            PathBuf::from(biggest.0.file_stem().context("a file without a name")?)
+            let stem = biggest.0.file_stem().context("a file without a name")?;
+            stem.to_string_lossy().into_owned()
         }
     };
-    if folder
-        .components()
-        .any(|c| !matches!(c, Component::Normal(_)))
-    {
-        bail!("the torrent's name leads outside its folder");
-    }
-    Ok(Some(folder))
+    Ok(Some(PathBuf::from(&*disk_name(&folder))))
 }
 
 fn check_only_files(info: &TorrentInfo, only: &Option<Vec<usize>>) -> anyhow::Result<()> {
@@ -760,6 +757,30 @@ mod tests {
         ]);
         let got: Vec<&str> = got.iter().map(|u| u.as_str()).collect();
         assert_eq!(got, ["udp://b.example:80", "http://a.example/a"]);
+    }
+
+    #[test]
+    fn the_folder_is_always_inside_the_save_folder() {
+        let info = |name: &str| {
+            let mut i = format!(
+                "d5:filesld6:lengthi5e4:pathl5:a.bineed6:lengthi5e4:pathl5:b.bineee4:name{}:{name}12:piece lengthi32768e6:pieces20:",
+                name.len()
+            )
+            .into_bytes();
+            i.extend([0; 20]);
+            i.push(b'e');
+            TorrentInfo::from_bytes(i.into()).unwrap()
+        };
+        for name in ["../../Startup", "/etc/cron.d", "..", "."] {
+            let f = own_folder(&info(name), None).unwrap().unwrap();
+            let parts: Vec<_> = f.components().collect();
+            assert!(
+                matches!(parts[..], [std::path::Component::Normal(_)]),
+                "{name}: {f:?}"
+            );
+        }
+        let f = own_folder(&info("Starfall"), None).unwrap().unwrap();
+        assert_eq!(f, PathBuf::from("Starfall"));
     }
 
     #[test]

@@ -121,7 +121,7 @@ impl EngineOptions {
     }
 }
 
-pub use membrane_engine::meta::TorrentVersion;
+pub use membrane_engine::meta::{TorrentVersion, disk_name};
 pub use membrane_engine::session::ReuseFile;
 pub use membrane_engine::wire::Encryption;
 
@@ -671,7 +671,7 @@ impl Engine {
                 }
                 let add = req.source.to_add_from()?;
                 let output_folder = req.save_dir.map(|dir| match &req.root_folder {
-                    Some(root) => dir.join(root),
+                    Some(root) => dir.join(&*disk_name(root)),
                     None => dir,
                 });
                 let opts = AddOptions {
