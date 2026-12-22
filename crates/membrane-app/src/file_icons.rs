@@ -53,8 +53,8 @@ impl FileIcons {
 
     #[cfg(windows)]
     fn load(&mut self, key: &str, px: u32) -> Option<Image> {
-        let (size, rgba) = win::icon(key, px)?;
-        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&rgba, size, size);
+        let (w, h, rgba) = win::icon(key, px)?;
+        let buf = crate::view::SharedPixelBuffer::clone_from_slice(&rgba, w, h);
         Some(Image::from_rgba8(buf))
     }
 
@@ -114,14 +114,18 @@ mod win {
         OsStr::new(s).encode_wide().chain(Some(0)).collect()
     }
 
-    /// The shell's icon for files with this extension ("/" a folder), as straight RGBA.
-    pub fn icon(key: &str, px: u32) -> Option<(u32, Vec<u8>)> {
+    /// The shell's icon for files with this extension ("/" a folder), as straight RGBA:
+    /// width, height, pixels.
+    pub fn icon(key: &str, px: u32) -> Option<(u32, u32, Vec<u8>)> {
         let (name, attrs) = match key {
             "/" => ("folder".to_string(), FILE_ATTRIBUTE_DIRECTORY),
             "" => ("file".to_string(), FILE_ATTRIBUTE_NORMAL),
             ext => (format!("file.{ext}"), FILE_ATTRIBUTE_NORMAL),
         };
         let name = wide(&name);
+        // SAFETY: name is NUL-terminated and the info structs have the size passed. The name
+        // Windows writes into szDisplayName is NUL-terminated too. Each icon is checked for
+        // null and destroyed once, after its last use.
         unsafe {
             let mut info: SHFILEINFOW = zeroed();
             let size = size_of::<SHFILEINFOW>() as u32;
@@ -181,20 +185,29 @@ mod win {
     }
 
     /// Reads an icon's colour bitmap (32-bit with alpha; old icons get it from the mask).
-    unsafe fn pixels(hicon: HICON) -> Option<(u32, Vec<u8>)> {
+    ///
+    /// # Safety
+    /// `hicon` must be an icon that isn't destroyed yet.
+    unsafe fn pixels(hicon: HICON) -> Option<(u32, u32, Vec<u8>)> {
+        // SAFETY: GetIconInfo makes two bitmaps for us, deleted once below. GetDIBits writes
+        // h rows of w 32-bit pixels, which is what buf holds.
         unsafe {
             let mut ii: ICONINFO = zeroed();
             if GetIconInfo(hicon, &mut ii) == 0 {
                 return None;
             }
-            let read = |bmp: HBITMAP| -> Option<(u32, Vec<u8>)> {
+            let read = |bmp: HBITMAP| -> Option<(u32, u32, Vec<u8>)> {
                 let mut b: BITMAP = zeroed();
                 if bmp.is_null()
                     || GetObjectW(bmp, size_of::<BITMAP>() as i32, &mut b as *mut _ as *mut _) == 0
                 {
                     return None;
                 }
+                // The size comes from another program's icon file: 256 is the largest there is.
                 let (w, h) = (b.bmWidth, b.bmHeight);
+                if !(1..=1024).contains(&w) || !(1..=2048).contains(&h) {
+                    return None;
+                }
                 let mut bi: BITMAPINFO = zeroed();
                 bi.bmiHeader = BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -217,13 +230,13 @@ mod win {
                     DIB_RGB_COLORS,
                 );
                 ReleaseDC(std::ptr::null_mut(), dc);
-                (ok != 0).then_some((w as u32, buf))
+                (ok != 0).then_some((w as u32, h as u32, buf))
             };
             let colour = read(ii.hbmColor);
             let mask = read(ii.hbmMask);
             DeleteObject(ii.hbmColor);
             DeleteObject(ii.hbmMask);
-            let (w, mut px) = colour?;
+            let (w, h, mut px) = colour?;
             let has_alpha = px.chunks_exact(4).any(|p| p[3] != 0);
             for (i, p) in px.chunks_exact_mut(4).enumerate() {
                 p.swap(0, 2); // BGRA → RGBA
@@ -231,11 +244,11 @@ mod win {
                     // AND mask: white where transparent.
                     let opaque = mask
                         .as_ref()
-                        .is_none_or(|(_, m)| m.get(i * 4).is_some_and(|&v| v == 0));
+                        .is_none_or(|(_, _, m)| m.get(i * 4).is_some_and(|&v| v == 0));
                     p[3] = if opaque { 255 } else { 0 };
                 }
             }
-            Some((w, px))
+            Some((w, h, px))
         }
     }
 }

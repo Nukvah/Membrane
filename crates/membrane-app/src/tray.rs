@@ -184,6 +184,7 @@ mod imp {
     /// icon size (16 px at 100% scaling, 24 at 150%, 32 at 200%).
     fn tray_image(light: bool) -> Result<tray_icon::Icon, String> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        // SAFETY: plain call without pointers.
         let want = unsafe { GetSystemMetrics(SM_CXSMICON) };
         let want = if want > 0 { want as u32 } else { 16 };
         let kind = if light {
@@ -206,6 +207,7 @@ mod imp {
         let name = wide("SystemUsesLightTheme");
         let mut value = 0u32;
         let mut len = std::mem::size_of::<u32>() as u32;
+        // SAFETY: NUL-terminated names; value takes the len bytes a DWORD has.
         let status = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,

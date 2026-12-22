@@ -203,7 +203,8 @@ fn write(path: &Path, bytes: &[u8]) {
     }
 }
 
-/// Moves a file to the Recycle Bin, so it can be put back.
+/// Moves a file to the Recycle Bin, so it can be put back. Refused where there is none (a
+/// network drive, a USB stick): asked to recycle there, Windows deletes the file for good.
 #[cfg(windows)]
 pub fn recycle(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
@@ -211,6 +212,12 @@ pub fn recycle(path: &Path) -> Result<(), String> {
         FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW,
         SHFileOperationW,
     };
+    if !path.is_absolute() {
+        return Err("not a full path".into());
+    }
+    if !super::os::has_recycle_bin(path) {
+        return Err("this drive has none".into());
+    }
     // Two NULs: the call takes a list.
     let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
     let mut op = SHFILEOPSTRUCTW {
@@ -234,11 +241,20 @@ pub fn recycle(path: &Path) -> Result<(), String> {
 /// Moves a file to the Trash (freedesktop.org spec, home trash), so it can be put back.
 #[cfg(not(windows))]
 pub fn recycle(path: &Path) -> Result<(), String> {
-    let data = std::env::var_os("XDG_DATA_HOME")
+    recycle_to(path, &data_home()?)
+}
+
+#[cfg(not(windows))]
+fn data_home() -> Result<PathBuf, String> {
+    Ok(std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .ok_or("no home folder")?;
+        .ok_or("no home folder")?)
+}
+
+#[cfg(not(windows))]
+pub(super) fn recycle_to(path: &Path, data: &Path) -> Result<(), String> {
     let trash = data.join("Trash");
     let files = trash.join("files");
     let info = trash.join("info");

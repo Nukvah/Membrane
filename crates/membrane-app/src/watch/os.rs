@@ -33,15 +33,48 @@ pub fn wanted(name: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("torrent") || e.eq_ignore_ascii_case("magnet"))
 }
 
+/// The deepest subfolder looked at, counted from the watched folder.
+pub const MAX_DEPTH: usize = 16;
+
+/// The changes in a buffer `ReadDirectoryChangesW` filled: what happened and the name in
+/// UTF-16. Every length in it is checked, so an entry that points outside the buffer (a
+/// network drive's changes come from the other computer) ends the walk instead of reading
+/// memory that isn't ours.
+#[cfg(any(windows, test))]
+pub fn changes(buf: &[u8]) -> impl Iterator<Item = (u32, Vec<u16>)> {
+    // FILE_NOTIFY_INFORMATION: next entry's offset, action, name length in bytes, name.
+    const HEAD: usize = 12;
+    let mut rest = Some(buf);
+    std::iter::from_fn(move || {
+        let b = rest.take()?;
+        let word = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
+        let (next, action, len) = (word(0)? as usize, word(4)?, word(8)? as usize);
+        let name = b.get(HEAD..HEAD.checked_add(len)?)?;
+        if next != 0 {
+            rest = b.get(next..);
+        }
+        let name = name.chunks_exact(2);
+        Some((
+            action,
+            name.map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
+        ))
+    })
+}
+
 pub use imp::Watcher;
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::{Event, Spec, wanted};
+    use super::{Event, MAX_DEPTH, Spec, wanted};
     use std::{
         collections::HashMap,
         ffi::{CString, OsStr},
-        os::unix::ffi::OsStrExt,
+        fs::File,
+        io::{PipeReader, PipeWriter, Read, Write},
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::ffi::OsStrExt,
+        },
         path::{Path, PathBuf},
         sync::{Arc, Mutex},
         thread::JoinHandle,
@@ -58,14 +91,13 @@ mod imp {
 
     pub struct Watcher {
         shared: Arc<Mutex<Shared>>,
-        wake: libc::c_int,
+        wake: PipeWriter,
         thread: Option<JoinHandle<()>>,
     }
 
     impl Watcher {
         pub fn start(specs: Vec<Spec>, out: impl Fn(Event) + Send + 'static) -> Option<Self> {
-            // SAFETY: plain syscalls; the fds are owned by the thread (inotify, pipe read end)
-            // and by Watcher (pipe write end) and closed by them.
+            // SAFETY: plain call without pointers.
             let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
             if fd < 0 {
                 tracing::warn!(
@@ -74,11 +106,9 @@ mod imp {
                 );
                 return None;
             }
-            let mut p = [0; 2];
-            if unsafe { libc::pipe2(p.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } != 0 {
-                unsafe { libc::close(fd) };
-                return None;
-            }
+            // SAFETY: a descriptor just opened, owned by nothing else.
+            let events = unsafe { File::from_raw_fd(fd) };
+            let (asleep, wake) = std::io::pipe().ok()?;
             let shared = Arc::new(Mutex::new(Shared {
                 next: Some(specs),
                 stop: false,
@@ -87,11 +117,11 @@ mod imp {
             let thread = std::thread::Builder::new()
                 .name("watched folders".into())
                 .stack_size(128 * 1024)
-                .spawn(move || run(fd, p[0], s, out))
+                .spawn(move || run(events, asleep, s, out))
                 .ok()?;
             Some(Self {
                 shared,
-                wake: p[1],
+                wake,
                 thread: Some(thread),
             })
         }
@@ -103,9 +133,7 @@ mod imp {
         }
 
         fn poke(&self) {
-            let b = 1u8;
-            // SAFETY: writing one byte to our own pipe.
-            unsafe { libc::write(self.wake, (&b as *const u8).cast(), 1) };
+            let _ = (&self.wake).write(&[1]);
         }
     }
 
@@ -116,7 +144,6 @@ mod imp {
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
-            unsafe { libc::close(self.wake) };
         }
     }
 
@@ -127,7 +154,7 @@ mod imp {
         subfolders: bool,
     }
 
-    fn add(fd: libc::c_int, dir: &Path, root: bool) -> Option<i32> {
+    fn add(fd: &File, dir: &Path, root: bool) -> Option<i32> {
         let c = CString::new(dir.as_os_str().as_bytes()).ok()?;
         let mut mask = libc::IN_CLOSE_WRITE
             | libc::IN_MOVED_TO
@@ -138,25 +165,40 @@ mod imp {
             mask |= libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
         }
         // SAFETY: c is a valid C string.
-        let wd = unsafe { libc::inotify_add_watch(fd, c.as_ptr(), mask) };
+        let wd = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), mask) };
         (wd >= 0).then_some(wd)
     }
 
+    fn remove(fd: &File, wd: i32) {
+        // SAFETY: plain call without pointers; an unknown number is only refused.
+        unsafe { libc::inotify_rm_watch(fd.as_raw_fd(), wd) };
+    }
+
+    /// Watches the folders under `dir`. A list instead of a call per level: folders nested
+    /// deep enough would run this thread's small stack out.
     fn watch_tree(
-        fd: libc::c_int,
+        fd: &File,
         wds: &mut HashMap<i32, Watch>,
         s: &Spec,
         dir: &Path,
         count: &mut usize,
     ) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in rd.flatten() {
-            if *count >= MAX_DIRS {
-                return;
+        let depth = dir.strip_prefix(&s.path).map_or(0, |p| p.iter().count());
+        let mut dirs = vec![(dir.to_path_buf(), depth)];
+        while let Some((dir, depth)) = dirs.pop() {
+            if depth >= MAX_DEPTH {
+                continue;
             }
-            if e.file_type().is_ok_and(|t| t.is_dir()) {
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                if *count >= MAX_DIRS {
+                    return;
+                }
+                if !e.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
                 let p = e.path();
                 if let Some(wd) = add(fd, &p, false) {
                     *count += 1;
@@ -169,13 +211,13 @@ mod imp {
                             subfolders: true,
                         },
                     );
-                    watch_tree(fd, wds, s, &p, count);
+                    dirs.push((p, depth + 1));
                 }
             }
         }
     }
 
-    fn run(fd: libc::c_int, wake: libc::c_int, shared: Arc<Mutex<Shared>>, out: impl Fn(Event)) {
+    fn run(mut fd: File, mut wake: PipeReader, shared: Arc<Mutex<Shared>>, out: impl Fn(Event)) {
         let mut wds: HashMap<i32, Watch> = HashMap::new();
         let mut buf = vec![0u8; 16 * 1024];
         loop {
@@ -188,11 +230,11 @@ mod imp {
             }
             if let Some(specs) = next {
                 for wd in wds.keys() {
-                    unsafe { libc::inotify_rm_watch(fd, *wd) };
+                    remove(&fd, *wd);
                 }
                 wds.clear();
                 for s in &specs {
-                    match add(fd, &s.path, true) {
+                    match add(&fd, &s.path, true) {
                         Some(wd) => {
                             wds.insert(
                                 wd,
@@ -205,7 +247,7 @@ mod imp {
                             );
                             if s.subfolders {
                                 let mut n = 0;
-                                watch_tree(fd, &mut wds, s, &s.path, &mut n);
+                                watch_tree(&fd, &mut wds, s, &s.path, &mut n);
                             }
                         }
                         None => out(Event::Gone { folder: s.id }),
@@ -214,12 +256,12 @@ mod imp {
             }
             let mut fds = [
                 libc::pollfd {
-                    fd,
+                    fd: fd.as_raw_fd(),
                     events: libc::POLLIN,
                     revents: 0,
                 },
                 libc::pollfd {
-                    fd: wake,
+                    fd: wake.as_raw_fd(),
                     events: libc::POLLIN,
                     revents: 0,
                 },
@@ -233,38 +275,24 @@ mod imp {
                 break;
             }
             if fds[1].revents != 0 {
-                let mut drain = [0u8; 64];
-                while unsafe { libc::read(wake, drain.as_mut_ptr().cast(), drain.len()) } > 0 {}
+                // Something is there, so this doesn't wait; more than 64 wakes only wake again.
+                let _ = wake.read(&mut [0; 64]);
             }
             if fds[0].revents == 0 {
                 continue;
             }
-            loop {
-                let len = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-                if len <= 0 {
-                    break;
-                }
-                read_events(fd, &buf[..len as usize], &mut wds, &out);
+            // Until it has nothing more (it never waits).
+            while let Ok(len @ 1..) = fd.read(&mut buf) {
+                read_events(&fd, &buf[..len], &mut wds, &out);
             }
-        }
-        for wd in wds.keys() {
-            unsafe { libc::inotify_rm_watch(fd, *wd) };
-        }
-        unsafe {
-            libc::close(fd);
-            libc::close(wake);
         }
     }
 
-    fn read_events(
-        fd: libc::c_int,
-        mut b: &[u8],
-        wds: &mut HashMap<i32, Watch>,
-        out: &impl Fn(Event),
-    ) {
+    fn read_events(fd: &File, mut b: &[u8], wds: &mut HashMap<i32, Watch>, out: &impl Fn(Event)) {
         const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
         while b.len() >= HEAD {
-            // SAFETY: the kernel writes whole events; read_unaligned copes with the byte buffer.
+            // SAFETY: b holds at least HEAD bytes, any bytes make a valid inotify_event (plain
+            // numbers), and read_unaligned copes with the byte buffer.
             let ev: libc::inotify_event = unsafe { std::ptr::read_unaligned(b.as_ptr().cast()) };
             let name_len = ev.len as usize;
             let raw = &b[HEAD..(HEAD + name_len).min(b.len())];
@@ -294,7 +322,7 @@ mod imp {
                         .collect();
                     for k in gone {
                         if k != ev.wd {
-                            unsafe { libc::inotify_rm_watch(fd, k) };
+                            remove(fd, k);
                         }
                         wds.remove(&k);
                     }
@@ -347,29 +375,31 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
-    use super::{Event, Spec, wanted};
+    use super::{Event, Spec, changes, wanted};
     use std::{
         ffi::OsString,
-        os::windows::ffi::{OsStrExt, OsStringExt},
+        os::windows::{
+            ffi::{OsStrExt, OsStringExt},
+            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        },
         path::PathBuf,
         sync::{Arc, Mutex},
         thread::JoinHandle,
     };
     use windows_sys::Win32::{
         Foundation::{
-            CloseHandle, ERROR_NOTIFY_ENUM_DIR, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
-            WAIT_OBJECT_0,
+            ERROR_NOTIFY_ENUM_DIR, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
         },
         Storage::FileSystem::{
             CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_RENAMED_NEW_NAME,
             FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
             FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
-            FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            OPEN_EXISTING, ReadDirectoryChangesW,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+            ReadDirectoryChangesW,
         },
         System::{
             IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
-            Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
+            Threading::{CreateEventW, INFINITE, ResetEvent, SetEvent, WaitForMultipleObjects},
         },
     };
 
@@ -384,33 +414,32 @@ mod imp {
 
     pub struct Watcher {
         shared: Arc<Mutex<Shared>>,
-        wake: Handle,
+        wake: Arc<OwnedHandle>,
         thread: Option<JoinHandle<()>>,
     }
 
-    /// A handle that may cross threads (the event is only set, the thread owns the rest).
-    struct Handle(HANDLE);
-    unsafe impl Send for Handle {}
-    unsafe impl Sync for Handle {}
+    /// A new event: `manual` ones stay set until reset.
+    fn event(manual: bool) -> Option<OwnedHandle> {
+        // SAFETY: null for "no attributes" and "no name"; the handle is new and only ours.
+        unsafe {
+            let e = CreateEventW(std::ptr::null(), manual as i32, 0, std::ptr::null());
+            (!e.is_null()).then(|| OwnedHandle::from_raw_handle(e))
+        }
+    }
 
     impl Watcher {
         pub fn start(specs: Vec<Spec>, out: impl Fn(Event) + Send + 'static) -> Option<Self> {
-            // SAFETY: an auto-reset event, closed in drop.
-            let ev = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
-            if ev.is_null() {
-                return None;
-            }
+            let wake = Arc::new(event(false)?);
             let shared = Arc::new(Mutex::new(Shared {
                 next: Some(specs),
                 stop: false,
             }));
             let s = shared.clone();
-            let wake = Handle(ev);
-            let w2 = Handle(ev);
+            let w = wake.clone();
             let thread = std::thread::Builder::new()
                 .name("watched folders".into())
                 .stack_size(128 * 1024)
-                .spawn(move || run(w2, s, out))
+                .spawn(move || run(w, s, out))
                 .ok()?;
             Some(Self {
                 shared,
@@ -421,18 +450,22 @@ mod imp {
 
         pub fn set(&self, specs: Vec<Spec>) {
             self.shared.lock().unwrap().next = Some(specs);
-            unsafe { SetEvent(self.wake.0) };
+            self.poke();
+        }
+
+        fn poke(&self) {
+            // SAFETY: an event handle that lives as long as self.
+            unsafe { SetEvent(self.wake.as_raw_handle()) };
         }
     }
 
     impl Drop for Watcher {
         fn drop(&mut self) {
             self.shared.lock().unwrap().stop = true;
-            unsafe { SetEvent(self.wake.0) };
+            self.poke();
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
-            unsafe { CloseHandle(self.wake.0) };
         }
     }
 
@@ -440,8 +473,8 @@ mod imp {
         folder: u32,
         path: PathBuf,
         subfolders: bool,
-        handle: HANDLE,
-        event: HANDLE,
+        handle: OwnedHandle,
+        event: OwnedHandle,
         ov: Box<OVERLAPPED>,
         /// DWORD-aligned, as the call needs.
         buf: Vec<u32>,
@@ -468,13 +501,12 @@ mod imp {
             if handle == INVALID_HANDLE_VALUE {
                 return None;
             }
-            let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
-            if event.is_null() {
-                unsafe { CloseHandle(handle) };
-                return None;
-            }
+            // SAFETY: just opened, owned by nothing else.
+            let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+            let event = event(true)?;
+            // SAFETY: plain numbers and pointers, for which zero is the documented start value.
             let mut ov: Box<OVERLAPPED> = Box::new(unsafe { std::mem::zeroed() });
-            ov.hEvent = event;
+            ov.hEvent = event.as_raw_handle();
             let mut d = Self {
                 folder: s.id,
                 path: s.path.clone(),
@@ -492,7 +524,7 @@ mod imp {
             // SAFETY: buf and ov live as long as the Dir, which cancels the call before freeing them.
             self.armed = unsafe {
                 ReadDirectoryChangesW(
-                    self.handle,
+                    self.handle.as_raw_handle(),
                     self.buf.as_mut_ptr().cast(),
                     BUF as u32,
                     self.subfolders as i32,
@@ -510,19 +542,21 @@ mod imp {
 
     impl Drop for Dir {
         fn drop(&mut self) {
+            if !self.armed {
+                return;
+            }
+            let h = self.handle.as_raw_handle();
+            // SAFETY: the handle is open and ov is the outstanding read's. Waiting for its end
+            // (done or cancelled) means Windows no longer writes to ov or buf after this.
             unsafe {
-                if self.armed {
-                    CancelIoEx(self.handle, &*self.ov);
-                    let mut n = 0;
-                    GetOverlappedResult(self.handle, &*self.ov, &mut n, 1);
-                }
-                CloseHandle(self.handle);
-                CloseHandle(self.event);
+                CancelIoEx(h, &*self.ov);
+                let mut n = 0;
+                GetOverlappedResult(h, &*self.ov, &mut n, 1);
             }
         }
     }
 
-    fn run(wake: Handle, shared: Arc<Mutex<Shared>>, out: impl Fn(Event)) {
+    fn run(wake: Arc<OwnedHandle>, shared: Arc<Mutex<Shared>>, out: impl Fn(Event)) {
         let mut dirs: Vec<Dir> = Vec::new();
         loop {
             let (next, stop) = {
@@ -541,8 +575,8 @@ mod imp {
                     }
                 }
             }
-            let mut handles: Vec<HANDLE> = vec![wake.0];
-            handles.extend(dirs.iter().map(|d| d.event));
+            let mut handles: Vec<HANDLE> = vec![wake.as_raw_handle()];
+            handles.extend(dirs.iter().map(|d| d.event.as_raw_handle()));
             // SAFETY: valid handles; sleeps until a change or a wake.
             let r = unsafe {
                 WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, INFINITE)
@@ -553,11 +587,14 @@ mod imp {
             }
             let d = &mut dirs[i - 1];
             let mut n = 0u32;
-            let ok = unsafe { GetOverlappedResult(d.handle, &*d.ov, &mut n, 0) } != 0;
+            // SAFETY: the read behind d's event, which has ended; ov is still its own.
+            let ok =
+                unsafe { GetOverlappedResult(d.handle.as_raw_handle(), &*d.ov, &mut n, 0) } != 0;
             // The read is over either way.
             d.armed = false;
             let folder = d.folder;
             if !ok {
+                // SAFETY: plain call.
                 let e = unsafe { GetLastError() };
                 if e == ERROR_NOTIFY_ENUM_DIR && d.arm() {
                     out(Event::Rescan { folder });
@@ -571,34 +608,22 @@ mod imp {
                 // The buffer overflowed: the changes are lost, list the folder instead.
                 out(Event::Rescan { folder });
             } else {
-                let bytes: &[u8] =
-                    unsafe { std::slice::from_raw_parts(d.buf.as_ptr().cast(), n as usize) };
-                let mut at = 0usize;
-                loop {
-                    if at + std::mem::size_of::<FILE_NOTIFY_INFORMATION>() > bytes.len() {
-                        break;
-                    }
-                    // SAFETY: entries are DWORD-aligned inside the buffer the call filled.
-                    let info: &FILE_NOTIFY_INFORMATION =
-                        unsafe { &*(bytes.as_ptr().add(at).cast()) };
-                    let len = info.FileNameLength as usize / 2;
-                    let name: &[u16] =
-                        unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), len) };
-                    let path = d.path.join(OsString::from_wide(name));
+                let n = (n as usize).min(BUF);
+                // SAFETY: buf is BUF bytes, all initialised, and no read writes to it until arm().
+                let bytes = unsafe { std::slice::from_raw_parts(d.buf.as_ptr().cast::<u8>(), n) };
+                for (action, name) in changes(bytes) {
+                    let path = d.path.join(OsString::from_wide(&name));
                     if matches!(
-                        info.Action,
+                        action,
                         FILE_ACTION_ADDED | FILE_ACTION_MODIFIED | FILE_ACTION_RENAMED_NEW_NAME
                     ) && wanted(&path)
                     {
                         out(Event::File { folder, path });
                     }
-                    if info.NextEntryOffset == 0 {
-                        break;
-                    }
-                    at += info.NextEntryOffset as usize;
                 }
             }
-            unsafe { windows_sys::Win32::System::Threading::ResetEvent(d.event) };
+            // SAFETY: d's own event.
+            unsafe { ResetEvent(d.event.as_raw_handle()) };
             if !d.arm() {
                 dirs.remove(i - 1);
                 out(Event::Gone { folder });
@@ -633,6 +658,7 @@ pub fn is_network(path: &Path) -> bool {
     let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return false;
     };
+    // SAFETY: plain numbers, for which zero is valid.
     let mut s: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: c is a valid path, s a buffer of the right type.
     if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 {
@@ -652,24 +678,35 @@ pub fn is_network(path: &Path) -> bool {
     )
 }
 
+/// What kind of drive a path is on (`GetDriveTypeW`); None for paths without a drive letter.
+#[cfg(windows)]
+fn drive_type(path: &Path) -> Option<u32> {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(p)) = path.components().next() else {
+        return None;
+    };
+    let (Prefix::Disk(l) | Prefix::VerbatimDisk(l)) = p.kind() else {
+        return None;
+    };
+    let root = [l as u16, b':' as u16, b'\\' as u16, 0];
+    // SAFETY: root is NUL-terminated.
+    Some(unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) })
+}
+
 #[cfg(windows)]
 pub fn is_network(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
     use std::path::{Component, Prefix};
-    let root = match path.components().next() {
-        Some(Component::Prefix(p)) => match p.kind() {
-            Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return true,
-            Prefix::Disk(l) | Prefix::VerbatimDisk(l) => format!("{}:\\", l as char),
-            _ => return false,
-        },
-        _ => return false,
-    };
-    let wide: Vec<u16> = std::ffi::OsStr::new(&root)
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
-    // DRIVE_REMOTE = 4
-    unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr()) == 4 }
+    const DRIVE_REMOTE: u32 = 4;
+    let share = matches!(path.components().next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)));
+    share || drive_type(path) == Some(DRIVE_REMOTE)
+}
+
+/// Whether files deleted here can go to the Recycle Bin: only built-in drives have one.
+#[cfg(windows)]
+pub fn has_recycle_bin(path: &Path) -> bool {
+    const DRIVE_FIXED: u32 = 3;
+    drive_type(path) == Some(DRIVE_FIXED)
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]

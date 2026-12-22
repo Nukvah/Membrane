@@ -221,6 +221,145 @@ fn rename_afterwards() {
     );
 }
 
+/// One entry as `ReadDirectoryChangesW` writes it.
+fn entry(next: u32, action: u32, len: u32, name: &str) -> Vec<u8> {
+    let mut b: Vec<u8> = [next, action, len]
+        .iter()
+        .flat_map(|n| n.to_le_bytes())
+        .collect();
+    b.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+    b
+}
+
+fn read_changes(b: &[u8]) -> Vec<(u32, String)> {
+    os::changes(b)
+        .map(|(a, n)| (a, String::from_utf16_lossy(&n)))
+        .collect()
+}
+
+#[test]
+fn windows_changes_are_read() {
+    let mut b = entry(24, 1, 10, "a.txt");
+    b.resize(24, 0);
+    b.extend(entry(0, 5, 4, "é.xyz"));
+    let both = [(1, "a.txt".to_owned()), (5, "é.".to_owned())];
+    assert_eq!(read_changes(&b), both);
+    assert!(read_changes(&[]).is_empty());
+}
+
+#[test]
+fn windows_changes_never_point_outside_the_buffer() {
+    // A name longer than the buffer, even one whose end overflows.
+    assert!(read_changes(&entry(0, 1, 12, "a.txt")).is_empty());
+    assert!(read_changes(&entry(0, 1, u32::MAX, "a.txt")).is_empty());
+    // The next entry past the end, and one cut short.
+    let ok = [(1, "a.txt".to_owned())];
+    assert_eq!(read_changes(&entry(4000, 1, 10, "a.txt")), ok);
+    assert_eq!(read_changes(&entry(20, 1, 10, "a.txt")), ok);
+    // Every start of a good buffer.
+    let whole = entry(0, 1, 10, "a.txt");
+    for n in 0..whole.len() {
+        assert!(read_changes(&whole[..n]).is_empty());
+    }
+}
+
+/// Runs on Windows, where the shell and the system's notifications are the real ones.
+#[cfg(windows)]
+mod on_windows {
+    use super::*;
+
+    #[test]
+    fn notifications() {
+        let dir = Tmp::new("dir");
+        let other = Tmp::new("other");
+        let got: Arc<Mutex<Vec<os::Event>>> = Arc::default();
+        let g = got.clone();
+        let spec = |id, path: &Path| os::Spec {
+            id,
+            path: path.to_owned(),
+            subfolders: true,
+        };
+        let w = os::Watcher::start(vec![spec(7, &dir.0)], move |e| g.lock().unwrap().push(e))
+            .expect("started");
+        let wait = |pred: &dyn Fn(&os::Event) -> bool| {
+            for _ in 0..100 {
+                if got.lock().unwrap().iter().any(pred) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            false
+        };
+        let file = |id: u32, end: &'static str| move |e: &os::Event| matches!(e, os::Event::File { folder, path } if *folder == id && path.ends_with(end));
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::create_dir(dir.0.join("sub")).unwrap();
+        std::fs::write(dir.0.join("b.txt"), b"x").unwrap();
+        std::fs::write(dir.0.join("sub").join("Mirelle é.torrent"), b"x").unwrap();
+        assert!(wait(&file(7, "sub/Mirelle é.torrent")));
+        assert!(!got.lock().unwrap().iter().any(file(7, "b.txt")));
+        // Folders changed again and again with a read outstanding on each.
+        for _ in 0..50 {
+            w.set(vec![spec(7, &dir.0), spec(8, &other.0)]);
+            std::fs::write(dir.0.join("c.torrent"), b"x").unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(other.0.join("d.torrent"), b"x").unwrap();
+        assert!(wait(&file(8, "d.torrent")));
+        // More changes than the buffer holds: every file is named, or a new look is asked for.
+        got.lock().unwrap().clear();
+        for i in 0..2000 {
+            std::fs::write(other.0.join(format!("Starfall {i}.torrent")), b"x").unwrap();
+        }
+        assert!(
+            wait(&|e| *e == os::Event::Rescan { folder: 8 })
+                || wait(&file(8, "Starfall 1999.torrent"))
+        );
+        std::fs::remove_dir_all(&other.0).unwrap();
+        assert!(wait(&|e| *e == os::Event::Gone { folder: 8 }));
+        drop(w);
+    }
+
+    #[test]
+    fn recycle_bin() {
+        let dir = Tmp::new("dir");
+        let f = dir.0.join("Starfall.torrent");
+        std::fs::write(&f, b"x").unwrap();
+        // The same file as a network drive's: no Recycle Bin there, so it must stay.
+        let text = f.display().to_string();
+        let share = PathBuf::from(format!(r"\\localhost\{}$\{}", &text[..1], &text[3..]));
+        assert!(store::recycle(&share).is_err());
+        assert!(f.exists());
+        assert!(store::recycle(Path::new("Starfall.torrent")).is_err());
+        if os::has_recycle_bin(&f) {
+            store::recycle(&f).unwrap();
+            assert!(!f.exists());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn folders_nested_very_deep_are_fine() {
+    let dir = Tmp::new("deep");
+    // About as deep as a path may be.
+    let mut p = dir.0.clone();
+    while p.as_os_str().len() < 4000 {
+        p.push("d");
+    }
+    std::fs::create_dir_all(&p).unwrap();
+    let w = os::Watcher::start(
+        vec![os::Spec {
+            id: 1,
+            path: dir.0.clone(),
+            subfolders: true,
+        }],
+        |_| {},
+    )
+    .expect("inotify");
+    std::thread::sleep(Duration::from_millis(500));
+    drop(w);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn system_notifications() {
@@ -317,11 +456,7 @@ fn trash() {
     let dir = Tmp::new("dir");
     let f = dir.0.join("x y.torrent");
     std::fs::write(&f, b"x").unwrap();
-    // SAFETY: only this test reads XDG_DATA_HOME.
-    unsafe { std::env::set_var("XDG_DATA_HOME", &home.0) };
-    let r = store::recycle(&f);
-    unsafe { std::env::remove_var("XDG_DATA_HOME") };
-    r.unwrap();
+    store::recycle_to(&f, &home.0).unwrap();
     assert!(!f.exists());
     assert!(home.0.join("Trash/files/x y.torrent").exists());
     let info = std::fs::read_to_string(home.0.join("Trash/info/x y.torrent.trashinfo")).unwrap();
