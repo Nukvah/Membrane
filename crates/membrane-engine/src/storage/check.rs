@@ -61,6 +61,9 @@ pub trait TorrentChecker: Send + Sync {
     /// others; false if any is wrong and the saved progress can't be trusted.
     fn spot_check(&self, cx: &CheckContext<'_>, have: &BS, suspect: &[usize]) -> bool;
 
+    /// Hashes these pieces; the bad ones.
+    fn bad_pieces(&self, cx: &CheckContext<'_>, pieces: &[usize]) -> Vec<usize>;
+
     /// Hashes every piece; the ones complete and correct.
     fn full_check(&self, cx: &CheckContext<'_>) -> anyhow::Result<BF>;
 }
@@ -130,6 +133,13 @@ impl TorrentChecker for Checker {
                 .store(progress.min(total), Ordering::Relaxed);
         }
         true
+    }
+
+    fn bad_pieces(&self, cx: &CheckContext<'_>, pieces: &[usize]) -> Vec<usize> {
+        let mut reader = PieceReader::new(cx);
+        (pieces.iter().copied())
+            .filter(|&p| !reader.piece_is_good(p))
+            .collect()
     }
 
     fn full_check(&self, cx: &CheckContext<'_>) -> anyhow::Result<BitBox<u8, Msb0>> {

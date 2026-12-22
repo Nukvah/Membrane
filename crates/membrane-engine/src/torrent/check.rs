@@ -295,6 +295,27 @@ impl CheckingTorrent {
             );
             return None;
         }
+        let unproven = have.unproven();
+        if !unproven.is_empty() {
+            let bad = self
+                .shared
+                .blocking
+                .run(|| checker.bad_pieces(cx, &unproven))
+                .await;
+            info!(
+                id = ?self.shared.id,
+                looked_at = unproven.len(),
+                bad = bad.len(),
+                "not stopped cleanly last time: looked at the last pieces again"
+            );
+            for p in bad {
+                have.bits_mut().set(p, false);
+            }
+            have.proved();
+            if let Err(e) = have.save() {
+                warn!(id = ?self.shared.id, "error saving the finished pieces: {e:#}");
+            }
+        }
         let good = self
             .shared
             .blocking

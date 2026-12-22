@@ -1,10 +1,20 @@
 //! Each torrent's finished pieces between runs: `<info hash>.bitv` in the state folder,
 //! the bitfield as peers see it. A piece is marked in memory at once; a writer task puts
 //! the newest copy on disk, so a slow disk never holds up the download loop.
+//!
+//! The pieces themselves reach the disk when the system gets to it, up to half a minute after
+//! they were written. If the power goes before that, the `.bitv` file names pieces that are
+//! not there. So while a torrent downloads, `<info hash>.older` holds the pieces of a minute
+//! or more ago: found at the next start, it says which pieces to look at again. It is deleted
+//! when the torrent stops as it should.
 
 use std::fs::File;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use tokio::sync::mpsc;
@@ -31,7 +41,18 @@ pub trait HaveBits: Send + Sync {
     fn confirm(&mut self) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Pieces that came shortly before the computer or Membrane stopped unexpectedly: they
+    /// may never have reached the disk.
+    fn unproven(&self) -> Vec<usize> {
+        Vec::new()
+    }
+    /// The [`HaveBits::unproven`] pieces were looked at, and the bad ones taken out.
+    fn proved(&mut self) {}
 }
+
+/// How long the system may take to put written pieces on the disk, with room to spare
+/// (Linux writes what is 30 seconds old, Windows within a few seconds).
+const ON_DISK_AFTER: Duration = Duration::from_secs(60);
 
 pub type BoxHaveBits = Box<dyn HaveBits>;
 
@@ -60,6 +81,9 @@ struct HaveFile {
     /// Changed since the last copy went to the writer.
     changed: bool,
     saved_at: Option<SystemTime>,
+    unproven: Vec<usize>,
+    /// The `.older` file is still needed after this closes: `unproven` wasn't looked at.
+    keep_older: Arc<AtomicBool>,
     writer: mpsc::UnboundedSender<BF>,
 }
 
@@ -76,48 +100,95 @@ impl HaveFile {
             })
             .await
             .with_context(|| format!("error opening {path:?}"))?;
+        let bits = BF::from_boxed_slice(bytes.into_boxed_slice());
+        let older_path = path.with_extension("older");
+        let older = tokio::fs::read(&older_path).await.ok();
+        let unproven: Vec<usize> = match &older {
+            Some(older) => {
+                // One cut off itself says nothing about the pieces past its end.
+                let older = BS::from_slice(older);
+                (bits.iter_ones())
+                    .filter(|&i| older.get(i).is_none_or(|b| !*b))
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        let keep_older = Arc::new(AtomicBool::new(!unproven.is_empty()));
         let (writer, copies) = mpsc::unbounded_channel();
+        let task = Writer {
+            file,
+            blocking,
+            older_there: older.is_some(),
+            older_path,
+            waiting: (Instant::now(), bits.clone()),
+            keep_older: keep_older.clone(),
+        };
         crate::tasks::spawn(
             debug_span!("have_writer", ?path),
             format!("writing {path:?}"),
-            write_copies(path, file, copies, blocking),
+            task.run(path, copies),
         );
         Ok(Self {
-            bits: BF::from_boxed_slice(bytes.into_boxed_slice()),
+            bits,
             changed: false,
             saved_at,
+            unproven,
+            keep_older,
             writer,
         })
     }
 }
 
-/// Writes each copy that comes in (only the newest if several wait) and syncs it. A failed
-/// write deletes the file, so the next start checks the files instead of trusting it.
-async fn write_copies(
-    path: PathBuf,
+/// Writes the copies of one [`HaveFile`] to disk.
+struct Writer {
     file: File,
-    mut copies: mpsc::UnboundedReceiver<BF>,
     blocking: Blocking,
-) -> anyhow::Result<()> {
-    while let Some(mut bits) = copies.recv().await {
-        while let Ok(newer) = copies.try_recv() {
-            bits = newer;
-        }
-        let written = blocking
-            .run(|| {
-                write_at_start(&file, bits.as_raw_slice())?;
-                file.sync_all()
-            })
-            .await;
-        if let Err(e) = written {
-            error!(?path, "error saving finished pieces: {e:#}");
-            if let Err(e) = tokio::fs::remove_file(&path).await {
-                error!(?path, "error deleting the finished-pieces file: {e:#}");
+    older_path: PathBuf,
+    older_there: bool,
+    /// The pieces to go to the `.older` file next, and since when they are had.
+    waiting: (Instant, BF),
+    keep_older: Arc<AtomicBool>,
+}
+
+impl Writer {
+    /// Writes each copy that comes in (only the newest if several wait) and syncs it. A
+    /// failed write deletes the file, so the next start checks the files instead of
+    /// trusting it.
+    async fn run(
+        mut self,
+        path: PathBuf,
+        mut copies: mpsc::UnboundedReceiver<BF>,
+    ) -> anyhow::Result<()> {
+        while let Some(mut bits) = copies.recv().await {
+            while let Ok(newer) = copies.try_recv() {
+                bits = newer;
             }
-            break;
+            let blocking = self.blocking.clone();
+            if let Err(e) = blocking.run(|| self.write(bits)).await {
+                error!(?path, "error saving finished pieces: {e:#}");
+                if let Err(e) = tokio::fs::remove_file(&path).await {
+                    error!(?path, "error deleting the finished-pieces file: {e:#}");
+                }
+                break;
+            }
         }
+        if self.older_there && !self.keep_older.load(Ordering::Acquire) {
+            let _ = tokio::fs::remove_file(&self.older_path).await;
+        }
+        Ok(())
     }
-    Ok(())
+
+    fn write(&mut self, bits: BF) -> anyhow::Result<()> {
+        // Before the first new piece is claimed, and once a minute from then on.
+        if !self.older_there || self.waiting.0.elapsed() >= ON_DISK_AFTER {
+            super::write_synced(&self.older_path, self.waiting.1.as_raw_slice())?;
+            self.older_there = true;
+            self.waiting = (Instant::now(), bits.clone());
+        }
+        write_at_start(&self.file, bits.as_raw_slice())?;
+        self.file.sync_all()?;
+        Ok(())
+    }
 }
 
 impl HaveBits for HaveFile {
@@ -139,6 +210,13 @@ impl HaveBits for HaveFile {
     }
     fn saved_at(&self) -> Option<SystemTime> {
         self.saved_at
+    }
+    fn unproven(&self) -> Vec<usize> {
+        self.unproven.clone()
+    }
+    fn proved(&mut self) {
+        self.unproven = Vec::new();
+        self.keep_older.store(false, Ordering::Release);
     }
     fn confirm(&mut self) -> anyhow::Result<()> {
         self.writer
@@ -232,12 +310,15 @@ impl HaveStore for HaveFolder {
 
     async fn clear(&self, info_hash: Id20) -> anyhow::Result<()> {
         let path = self.path(&info_hash);
-        match tokio::fs::remove_file(&path).await {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(e).with_context(|| format!("error deleting {path:?}"))
+        for path in [path.with_extension("older"), path] {
+            match tokio::fs::remove_file(&path).await {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).with_context(|| format!("error deleting {path:?}"));
+                }
+                _ => {}
             }
-            _ => Ok(()),
         }
+        Ok(())
     }
 
     async fn store_checked(&self, info_hash: Id20, bits: BF) -> anyhow::Result<BoxHaveBits> {
@@ -246,6 +327,8 @@ impl HaveStore for HaveFolder {
         tokio::fs::write(&tmp, bits.as_raw_slice())
             .await
             .with_context(|| format!("error writing {tmp:?}"))?;
+        // Every piece was just read from the disk: nothing left to prove.
+        let _ = tokio::fs::remove_file(path.with_extension("older")).await;
         tokio::fs::rename(&tmp, &path)
             .await
             .with_context(|| format!("error renaming {tmp:?} to {path:?}"))?;
@@ -305,5 +388,67 @@ mod tests {
         drop(have);
         assert!(written().await, "dropped with a piece not saved yet");
         assert_eq!(std::fs::read(&path).unwrap(), [0b0001_1000, 0]);
+    }
+
+    /// Opens the saved pieces of a store left behind by a crash.
+    async fn after_a_crash(dir: &std::path::Path, hash: Id20) -> BoxHaveBits {
+        let store = HaveFolder::new(dir.to_owned(), Blocking::new(2));
+        store.load(hash).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_last_pieces_before_a_crash_are_looked_at_again() {
+        let td = tempfile::TempDir::with_prefix("membrane_have").unwrap();
+        let store = HaveFolder::new(td.path().to_owned(), Blocking::new(2));
+        let hash = Id20::new([7; 20]);
+        let older = store.path(&hash).with_extension("older");
+        let first = bitbox![u8, Msb0; 1, 1, 0, 0, 0, 0, 0, 0];
+        let mut have = store.store_checked(hash, first).await.unwrap();
+        assert!(!older.exists(), "nothing downloaded yet");
+        have.bits_mut().set(3, true);
+        have.save().unwrap();
+        let saved = || std::fs::read(store.path(&hash)).unwrap() == [0b1101_0000];
+        for _ in 0..500 {
+            if saved() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(saved() && older.exists());
+
+        // The same files after a crash, in another folder.
+        let crash = tempfile::TempDir::with_prefix("membrane_have").unwrap();
+        for f in std::fs::read_dir(td.path()).unwrap().flatten() {
+            std::fs::copy(f.path(), crash.path().join(f.file_name())).unwrap();
+        }
+        let gone = |p: PathBuf| async move {
+            for _ in 0..500 {
+                if !p.exists() {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            false
+        };
+        let copy = crash.path().join(older.file_name().unwrap());
+        assert_eq!(after_a_crash(crash.path(), hash).await.unproven(), [3]);
+        // Closed without having been looked at (a paused torrent): still known.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut looked_at = after_a_crash(crash.path(), hash).await;
+        assert_eq!(looked_at.unproven(), [3]);
+        looked_at.proved();
+        drop(looked_at);
+        assert!(gone(copy).await);
+        assert!(
+            after_a_crash(crash.path(), hash)
+                .await
+                .unproven()
+                .is_empty()
+        );
+
+        // Closed as it should be: nothing to look at.
+        drop(have);
+        assert!(gone(older).await);
+        assert!(after_a_crash(td.path(), hash).await.unproven().is_empty());
     }
 }

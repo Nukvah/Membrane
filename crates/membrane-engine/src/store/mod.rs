@@ -11,7 +11,8 @@
 //! `sequential.txt`) is read once, moved into `torrents.json` and deleted ([`migrate`]).
 //!
 //! Every write goes to a temporary file that is synced before it replaces the old one,
-//! so a power cut leaves either the old or the new copy, never a cut-off one.
+//! so a power cut leaves either the old or the new copy, never a cut-off one. The list as it
+//! was at the last start stays beside it as `torrents.json.bak`, for a disk that damages it.
 
 pub mod have;
 mod migrate;
@@ -157,11 +158,18 @@ fn slash_path(p: &Path) -> String {
         .join("/")
 }
 
+/// The list in memory.
+struct List {
+    entries: HashMap<Id20, Entry>,
+    /// It has a change that isn't on disk: the last write failed (a full disk).
+    unsaved: bool,
+}
+
 /// Membrane's torrent store. Give it to the session as `SessionOptions::store`.
 pub struct TorrentStore {
     folder: PathBuf,
     /// The list, by info hash. Held while it is written, so writes land in order.
-    list: tokio::sync::Mutex<HashMap<Id20, Entry>>,
+    list: tokio::sync::Mutex<List>,
     next_id: AtomicUsize,
 }
 
@@ -174,7 +182,8 @@ impl std::fmt::Debug for TorrentStore {
 impl TorrentStore {
     /// Open the store in `folder`, creating the folder if needed. Moves an older
     /// `session.json` (and the files beside it) over on the first start. A damaged
-    /// `torrents.json` is put aside as `torrents.json.damaged` and the list starts empty.
+    /// `torrents.json` is put aside as `torrents.json.damaged`: the list keeps the torrents
+    /// that still read, or else is the one of the start before.
     pub fn open(folder: impl Into<PathBuf>) -> anyhow::Result<Self> {
         let folder = folder.into();
         std::fs::create_dir_all(&folder)
@@ -182,16 +191,30 @@ impl TorrentStore {
         let file = folder.join(LIST_FILE);
 
         let entries = match std::fs::read(&file) {
-            Ok(bytes) => match serde_json::from_slice::<ListFile>(&bytes) {
-                Ok(list) => list.torrents,
-                Err(e) => {
-                    let aside = folder.join(format!("{LIST_FILE}.damaged"));
-                    warn!(error = %e, ?aside, "the torrent list is damaged; starting with no torrents");
-                    std::fs::rename(&file, &aside)
-                        .with_context(|| format!("error moving {file:?} aside"))?;
-                    Vec::new()
+            Ok(bytes) => {
+                let bak = folder.join(format!("{LIST_FILE}.bak"));
+                match serde_json::from_slice::<ListFile>(&bytes) {
+                    Ok(list) => {
+                        if !std::fs::read(&bak).is_ok_and(|b| b == bytes)
+                            && let Err(e) = write_synced(&bak, &bytes)
+                        {
+                            warn!("error keeping a copy of the torrent list: {e:#}");
+                        }
+                        list.torrents
+                    }
+                    Err(e) => {
+                        let aside = folder.join(format!("{LIST_FILE}.damaged"));
+                        std::fs::rename(&file, &aside)
+                            .with_context(|| format!("error moving {file:?} aside"))?;
+                        let entries = readable_entries(&bytes)
+                            .or_else(|| readable_entries(&std::fs::read(&bak).ok()?))
+                            .unwrap_or_default();
+                        warn!(error = %e, ?aside, torrents = entries.len(), "the torrent list is damaged; carrying on with what still reads");
+                        write_synced(&file, &list_bytes(entries.iter())?)?;
+                        entries
+                    }
                 }
-            },
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let old = migrate::read_old(&folder);
                 if let Some(entries) = &old {
@@ -218,7 +241,10 @@ impl TorrentStore {
         let next_id = list.values().map(|e| e.id + 1).max().unwrap_or(0);
         Ok(Self {
             folder,
-            list: tokio::sync::Mutex::new(list),
+            list: tokio::sync::Mutex::new(List {
+                entries: list,
+                unsaved: false,
+            }),
             next_id: AtomicUsize::new(next_id),
         })
     }
@@ -228,10 +254,13 @@ impl TorrentStore {
     }
 
     /// Write the list. Called with the lock held.
-    async fn flush(&self, list: &HashMap<Id20, Entry>) -> anyhow::Result<()> {
-        let bytes = list_bytes(list.values())?;
+    async fn flush(&self, list: &mut List) -> anyhow::Result<()> {
+        list.unsaved = true;
+        let bytes = list_bytes(list.entries.values())?;
         let file = self.folder.join(LIST_FILE);
-        tokio::task::spawn_blocking(move || write_synced(&file, &bytes)).await?
+        tokio::task::spawn_blocking(move || write_synced(&file, &bytes)).await??;
+        list.unsaved = false;
+        Ok(())
     }
 
     /// The `.torrent` file of a saved torrent, if it is there and reads as one.
@@ -297,6 +326,18 @@ fn map_or_read(path: &Path) -> std::io::Result<bytes::Bytes> {
     }
 }
 
+/// The torrents that still read in a damaged list; `None` if it isn't a list at all.
+fn readable_entries(bytes: &[u8]) -> Option<Vec<Entry>> {
+    let list: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let torrents = list.get("torrents")?.as_array()?;
+    Some(
+        torrents
+            .iter()
+            .filter_map(|t| Entry::deserialize(t).ok())
+            .collect(),
+    )
+}
+
 /// The list as `torrents.json` holds it, in list order.
 fn list_bytes<'a>(entries: impl Iterator<Item = &'a Entry>) -> anyhow::Result<Vec<u8>> {
     let mut torrents: Vec<Entry> = entries.cloned().collect();
@@ -334,7 +375,7 @@ impl SessionStore for TorrentStore {
         // .torrent file and the whole list again (each synced to disk) once per torrent
         // made a start with a few hundred torrents take seconds on Windows.
         let entry = Entry::of(&torrent);
-        if self.list.lock().await.get(&torrent.info_hash) == Some(&entry)
+        if self.list.lock().await.entries.get(&torrent.info_hash) == Some(&entry)
             && (torrent.torrent_bytes.is_empty()
                 || tokio::fs::read(self.torrent_file(&torrent.info_hash))
                     .await
@@ -354,32 +395,46 @@ impl SessionStore for TorrentStore {
         // An id handed in from outside (a restored torrent) is never handed out again.
         self.next_id.fetch_max(torrent.id + 1, Ordering::Relaxed);
         let mut list = self.list.lock().await;
-        list.insert(torrent.info_hash, entry);
-        self.flush(&list).await
+        let before = list.entries.insert(torrent.info_hash, entry);
+        let saved = self.flush(&mut list).await;
+        // The caller gives up a new torrent that can't be saved: a later write mustn't list it.
+        if saved.is_err() && before.is_none() {
+            list.entries.remove(&torrent.info_hash);
+        }
+        saved
     }
 
     async fn update(&self, torrent: SavedTorrent) -> anyhow::Result<()> {
         let mut list = self.list.lock().await;
         let entry = Entry::of(&torrent);
-        match list.get_mut(&torrent.info_hash) {
+        let unsaved = list.unsaved;
+        match list.entries.get_mut(&torrent.info_hash) {
             // A change to a torrent removed meanwhile (a tracker added as it went, say)
             // must not bring it back.
             None => {
                 debug!(info_hash = ?torrent.info_hash, "not saving a torrent that was removed");
                 return Ok(());
             }
-            Some(e) if *e == entry => return Ok(()),
+            Some(e) if *e == entry && !unsaved => return Ok(()),
             Some(e) => *e = entry,
         }
-        self.flush(&list).await
+        self.flush(&mut list).await
+    }
+
+    async fn finish(&self) -> anyhow::Result<()> {
+        let mut list = self.list.lock().await;
+        match list.unsaved {
+            true => self.flush(&mut list).await,
+            false => Ok(()),
+        }
     }
 
     async fn delete(&self, info_hash: Id20) -> anyhow::Result<()> {
         let mut list = self.list.lock().await;
-        if list.remove(&info_hash).is_none() {
+        if list.entries.remove(&info_hash).is_none() {
             anyhow::bail!("no saved torrent {info_hash:?}");
         }
-        self.flush(&list).await?;
+        self.flush(&mut list).await?;
         drop(list);
         let file = self.torrent_file(&info_hash);
         if let Err(e) = tokio::fs::remove_file(&file).await
@@ -392,13 +447,13 @@ impl SessionStore for TorrentStore {
 
     async fn saved(&self) -> Vec<Id20> {
         let list = self.list.lock().await;
-        let mut ids: Vec<(usize, Id20)> = list.iter().map(|(h, e)| (e.id, *h)).collect();
+        let mut ids: Vec<(usize, Id20)> = list.entries.iter().map(|(h, e)| (e.id, *h)).collect();
         ids.sort_unstable_by_key(|(id, _)| *id);
         ids.into_iter().map(|(_, h)| h).collect()
     }
 
     async fn load(&self, info_hash: Id20) -> Option<SavedTorrent> {
-        let entry = self.list.lock().await.get(&info_hash)?.clone();
+        let entry = self.list.lock().await.entries.get(&info_hash)?.clone();
         let bytes = self.read_torrent_file(&info_hash).await;
         Some(entry.into_saved(info_hash, bytes))
     }

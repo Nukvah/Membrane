@@ -130,6 +130,65 @@ fn a_damaged_list_is_put_aside() {
 }
 
 #[test]
+fn a_damaged_list_loses_only_what_is_damaged() {
+    let dir = folder("part-damaged");
+    let file = dir.join(LIST_FILE);
+    let ids = || {
+        rt().block_on(async {
+            let s = TorrentStore::open(&dir).unwrap();
+            s.saved().await
+        })
+    };
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        s.store(saved(0, 1)).await.unwrap();
+        s.store(saved(1, 2)).await.unwrap();
+    });
+    assert_eq!(ids(), [hash(1), hash(2)]);
+
+    // Cut off, or full of zeros after a power cut: the list of the last start is used.
+    let whole = std::fs::read(&file).unwrap();
+    for damaged in [whole[..whole.len() / 2].to_vec(), vec![0; whole.len()]] {
+        std::fs::write(&file, &damaged).unwrap();
+        assert_eq!(ids(), [hash(1), hash(2)]);
+        assert_eq!(
+            std::fs::read(dir.join("torrents.json.damaged")).unwrap(),
+            damaged
+        );
+        assert_eq!(ids(), [hash(1), hash(2)], "saved again");
+    }
+
+    // One torrent that doesn't read costs only that one.
+    let text = String::from_utf8(whole).unwrap();
+    std::fs::write(&file, text.replacen("\"id\": 0", "\"id\": \"zero\"", 1)).unwrap();
+    assert_eq!(ids(), [hash(2)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_change_that_could_not_be_written_is_written_later() {
+    let dir = folder("full-disk");
+    rt().block_on(async {
+        let s = TorrentStore::open(&dir).unwrap();
+        s.store(saved(0, 1)).await.unwrap();
+        // A folder where the temporary file goes: every write of the list fails.
+        let tmp = dir.join(format!("{LIST_FILE}.tmp"));
+        std::fs::create_dir(&tmp).unwrap();
+        let mut changed = saved(0, 1);
+        changed.paused = false;
+        s.update(changed.clone()).await.unwrap_err();
+        s.store(saved(1, 2)).await.unwrap_err();
+        std::fs::remove_dir(&tmp).unwrap();
+        s.finish().await.unwrap();
+        // The change is there; the torrent whose adding failed isn't.
+        let s = TorrentStore::open(&dir).unwrap();
+        assert_eq!(s.saved().await, [hash(1)]);
+        assert!(!s.load(hash(1)).await.unwrap().paused);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_damaged_torrent_file_comes_back_from_its_info_hash() {
     let dir = folder("damaged-torrent");
     rt().block_on(async {

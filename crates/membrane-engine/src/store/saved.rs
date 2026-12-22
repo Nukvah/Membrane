@@ -131,6 +131,10 @@ pub trait SessionStore: core::fmt::Debug + Send + Sync {
     /// Save a change to a torrent that is already saved. Ignored for one that isn't
     /// (removed meanwhile).
     async fn update(&self, torrent: SavedTorrent) -> anyhow::Result<()>;
+    /// The session stops: writes what an earlier call couldn't.
+    async fn finish(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
     async fn delete(&self, info_hash: Id20) -> anyhow::Result<()>;
     /// The info hash of every saved torrent, in list order.
     async fn saved(&self) -> Vec<Id20>;
