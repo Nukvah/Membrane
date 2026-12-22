@@ -114,14 +114,12 @@ impl Usage {
         let file = state_dir.map(|d| d.join("usage.toml"));
         let month = file
             .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|t| toml::from_str::<Month>(&t).ok())
+            .and_then(|f| crate::saved::read(f, |t| toml::from_str::<Month>(t)))
             .unwrap_or_else(|| Month::new(today));
         let history_file = state_dir.map(|d| d.join("usage-history.toml"));
         let history = history_file
             .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|t| toml::from_str::<History>(&t).ok())
+            .and_then(|f| crate::saved::read(f, |t| toml::from_str::<History>(t)))
             .unwrap_or_default();
         let mut u = Self {
             file,
@@ -231,13 +229,7 @@ fn write_toml(file: Option<&PathBuf>, value: &impl Serialize) {
     let Ok(text) = toml::to_string(value) else {
         return;
     };
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let tmp = file.with_extension("toml.tmp");
-    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)) {
-        tracing::warn!("saving {}: {e}", file.display());
-    }
+    crate::saved::write(file, text);
 }
 
 /// The 1st of a month key ("2026-12").

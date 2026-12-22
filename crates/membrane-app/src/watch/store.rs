@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::saved;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,19 +150,13 @@ impl Store {
         let Some(p) = self.config_path() else {
             return Config::default();
         };
-        match std::fs::read_to_string(&p) {
-            Ok(t) => toml::from_str(&t).unwrap_or_else(|e| {
-                tracing::warn!("{}: {e}", p.display());
-                Config::default()
-            }),
-            Err(_) => Config::default(),
-        }
+        saved::read(&p, |t| toml::from_str(t)).unwrap_or_default()
     }
 
     pub fn save_config(&self, c: &Config) {
         let Some(p) = self.config_path() else { return };
         match toml::to_string(c) {
-            Ok(t) => write(&p, t.as_bytes()),
+            Ok(t) => saved::write(&p, t),
             Err(e) => tracing::warn!("watch.toml: {e}"),
         }
     }
@@ -168,38 +164,27 @@ impl Store {
     pub fn load_data(&self, id: u32) -> (Vec<u64>, Vec<Entry>) {
         let d: Data = self
             .data_path(id)
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|p| saved::read(&p, |t| serde_json::from_str(t)))
             .unwrap_or_default();
         (d.seen, d.log)
     }
 
     pub fn save_data(&self, id: u32, seen: &[u64], log: &[Entry]) {
         let Some(p) = self.data_path(id) else { return };
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
         let d = Data {
             seen: seen.to_vec(),
             log: log.to_vec(),
         };
         match serde_json::to_vec(&d) {
-            Ok(b) => write(&p, &b),
+            Ok(b) => saved::write(&p, b),
             Err(e) => tracing::warn!("watched folder data: {e}"),
         }
     }
 
     pub fn remove_data(&self, id: u32) {
         if let Some(p) = self.data_path(id) {
-            let _ = std::fs::remove_file(p);
+            saved::remove(&p);
         }
-    }
-}
-
-fn write(path: &Path, bytes: &[u8]) {
-    let tmp = path.with_extension("tmp");
-    if let Err(e) = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)) {
-        tracing::warn!("writing {}: {e}", path.display());
     }
 }
 

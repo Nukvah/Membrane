@@ -32,6 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::saved;
 use aws_lc_rs::{
     digest, hmac,
     rand::{SecureRandom, SystemRandom},
@@ -72,7 +73,12 @@ impl Identity {
                 std::fs::read(dir.join("link-key.der")),
             )
         {
-            return Ok(Self::from_parts(cert, key));
+            let kept = Self::from_parts(cert, key);
+            // Damaged or not a pair, it would fail every connection from now on.
+            match kept.server_config() {
+                Ok(_) => return Ok(kept),
+                Err(e) => tracing::warn!("this Membrane needs linking again: {e:#}"),
+            }
         }
         let key = rcgen::KeyPair::generate()?;
         let mut params = rcgen::CertificateParams::new(vec!["membrane".to_owned()])?;
@@ -83,8 +89,8 @@ impl Identity {
         let (cert, key) = (cert.der().to_vec(), key.serialize_der());
         if let Some(dir) = dir {
             std::fs::create_dir_all(dir)?;
-            write_private(&dir.join("link-key.der"), &key)?;
-            std::fs::write(dir.join("link-cert.der"), &cert)?;
+            saved::replace(&dir.join("link-key.der"), &key, true)?;
+            saved::replace(&dir.join("link-cert.der"), &cert, true)?;
         }
         Ok(Self::from_parts(cert, key))
     }
@@ -121,23 +127,6 @@ impl Identity {
             .with_custom_certificate_verifier(Arc::new(verifier))
             .with_client_auth_cert(vec![self.cert.clone()], self.key())?)
     }
-}
-
-/// The key file is readable by its owner only.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        f.write_all(bytes)
-    }
-    #[cfg(not(unix))]
-    std::fs::write(path, bytes)
 }
 
 fn provider() -> Arc<CryptoProvider> {
@@ -593,6 +582,14 @@ mod tests {
         assert_eq!(a.fingerprint, b.fingerprint);
         let c = Identity::load_or_create(None).unwrap();
         assert_ne!(a.fingerprint, c.fingerprint);
+        // Half-written files: a new one that works, instead of one that fails every time.
+        for file in ["link-cert.der", "link-key.der"] {
+            std::fs::write(dir.join(file), "").unwrap();
+            let made = Identity::load_or_create(Some(&dir)).unwrap();
+            made.server_config().unwrap();
+            let kept = Identity::load_or_create(Some(&dir)).unwrap();
+            assert_eq!(made.fingerprint, kept.fingerprint);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

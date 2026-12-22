@@ -472,14 +472,7 @@ impl Store {
         let fresh = path.as_ref().is_some_and(|p| !p.exists());
         let settings = path
             .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|text| match toml::from_str::<Settings>(&text) {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    tracing::warn!("settings.toml is not valid, using defaults: {e}");
-                    None
-                }
-            })
+            .and_then(|p| crate::saved::read(p, |t| toml::from_str::<Settings>(t)))
             .unwrap_or_default();
         Self {
             path,
@@ -488,8 +481,8 @@ impl Store {
         }
     }
 
-    /// Write the file if anything changed. Written to a temporary file first, so a crash
-    /// mid-write never leaves half a file.
+    /// Write the file if anything changed. Only this user may read it: the web interface's
+    /// password hash is in it.
     pub fn save(&self) {
         let Some(path) = &self.path else { return };
         let text = match toml::to_string(&self.settings) {
@@ -501,31 +494,8 @@ impl Store {
                 return;
             }
         };
-        if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
-            return;
-        }
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = path.with_extension("toml.tmp");
-        if let Err(e) = write_private(&tmp, &text).and_then(|_| std::fs::rename(&tmp, path)) {
-            tracing::warn!("saving {}: {e}", path.display());
-        }
+        crate::saved::write(path, text);
     }
-}
-
-/// Only this user may read the settings: the web interface's password hash is in them.
-fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let _ = std::fs::remove_file(path);
-    let mut o = std::fs::File::options();
-    o.create(true).truncate(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    o.open(path)?.write_all(text.as_bytes())
 }
 
 /// "08:00" for 480.
@@ -601,6 +571,7 @@ mod tests {
         let mut store = Store::load(Some(path.clone()));
         store.settings.connections.total = 321;
         store.save();
+        crate::saved::flush();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

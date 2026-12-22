@@ -429,15 +429,14 @@ pub struct Memo {
 impl Memo {
     pub fn load(state: Option<&Path>) -> Self {
         state
-            .and_then(|d| std::fs::read_to_string(d.join("update.toml")).ok())
-            .and_then(|t| toml::from_str(&t).ok())
+            .and_then(|d| crate::saved::read(&d.join("update.toml"), |t| toml::from_str(t)))
             .unwrap_or_default()
     }
 
     pub fn save(&self, state: Option<&Path>) {
         let Some(dir) = state else { return };
         if let Ok(text) = toml::to_string(self) {
-            let _ = std::fs::write(dir.join("update.toml"), text);
+            crate::saved::write(&dir.join("update.toml"), text);
         }
     }
 }
