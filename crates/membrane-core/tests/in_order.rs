@@ -119,6 +119,7 @@ fn pieces_arrive_in_order() {
         next = next.max(f.first_piece + f.pieces);
     }
     assert_eq!(next, detail.total_pieces);
+    assert_eq!(detail.paths.len(), detail.piece_files.len());
     // Every piece we have came from the one seeder, so it has them (it may still be
     // checking the rest of its own).
     let have: Vec<_> = detail

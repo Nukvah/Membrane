@@ -27,7 +27,8 @@ pub struct Want {
     pub file_paths: bool,
     /// Every piece, for the piece map.
     pub pieces: bool,
-    /// With `pieces`: which pieces each file covers. Leave off once the window has them.
+    /// With `pieces`: which pieces each file covers, and its path. Leave off once you have
+    /// them.
     pub piece_files: bool,
 }
 
@@ -50,7 +51,8 @@ pub struct Detail {
     pub cells: Vec<Cell>,
     /// Every piece in torrent order, skipped ones included. Empty unless asked for.
     pub pieces: Vec<Piece>,
-    /// The files and the pieces they cover, in torrent order. Empty unless asked for.
+    /// The files and the pieces they cover, in torrent order; their paths are in `paths`.
+    /// Empty unless asked for.
     pub piece_files: Vec<PieceFile>,
     /// Bytes per piece (the last one can be shorter); 0 while the file list is unknown.
     pub piece_len: u64,
@@ -62,7 +64,7 @@ pub struct Detail {
     pub web_seeds: Vec<WebSeed>,
     pub sources: Sources,
     pub files: Vec<File>,
-    /// Path of each of `files` inside the torrent. Empty unless asked for.
+    /// Path of each of `files` or `piece_files` inside the torrent. Empty unless asked for.
     pub paths: Paths,
     pub private: bool,
     /// Always filled, for the tab labels.
@@ -113,10 +115,8 @@ impl From<PieceState> for PieceMark {
 }
 
 /// A file and the pieces holding its bytes, for the piece map.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PieceFile {
-    /// Path inside the torrent, folders joined with "/" (renamed files by their new name).
-    pub path: String,
     pub len: u64,
     pub first_piece: u32,
     /// At least 1, also for an empty file.
@@ -411,6 +411,7 @@ pub(crate) fn build(
         };
         if want.piece_files {
             d.piece_files = piece_files(t);
+            d.paths = file_paths(t);
         }
     }
 
@@ -649,7 +650,6 @@ fn offline_pieces(t: &Torrent) -> Vec<Piece> {
 }
 
 fn piece_files(t: &Torrent) -> Vec<PieceFile> {
-    let renamed = t.shared().renamed_files();
     let only = picked_files(t);
     t.with_metadata(|m| {
         m.info
@@ -657,18 +657,9 @@ fn piece_files(t: &Torrent) -> Vec<PieceFile> {
             .zip(m.file_infos.iter())
             .enumerate()
             .filter(|(_, (fd, _))| !fd.attrs().padding)
-            .map(|(i, (fd, fi))| {
-                let path = match renamed.get(&i) {
-                    Some(p) => p
-                        .components()
-                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                    None => fd.filename.to_vec().join("/"),
-                };
+            .map(|(i, (_, fi))| {
                 let r = &fi.piece_range;
                 PieceFile {
-                    path,
                     len: fi.len,
                     first_piece: r.start,
                     pieces: (r.end - r.start).max(1),
