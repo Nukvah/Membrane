@@ -32,7 +32,7 @@ jobs:
           cache-dependency-path: crates/membrane-app/ui/package-lock.json
       - name: Window (Svelte)
         working-directory: crates/membrane-app/ui
-        run: npm ci && npm run check && npm run build
+        run: npm ci && npm run check && npm run build && npm run build:demo
       - name: Build
         run: cargo build --release --locked -p membrane-app
       - name: Test

@@ -7,6 +7,8 @@
     "dev": "vite",
     "gallery": "vite --open /gallery.html",
     "build": "vite build",
+    "demo": "vite --config vite.demo.config.ts --open /",
+    "build:demo": "vite build --config vite.demo.config.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {

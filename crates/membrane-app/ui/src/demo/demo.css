@@ -1,0 +1,35 @@
+/* Around the app's window in the demo: a line above it, and the Add torrent window over it. */
+body { display: flex; flex-direction: column; }
+#app { flex: 1; min-height: 0; }
+.demo-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex: none;
+  height: 34px;
+  background: #17171a;
+  color: #d4d4d8;
+  font-size: 12.5px;
+}
+.demo-line a { color: #fff; font-weight: 500; text-decoration: none; }
+.demo-line a:hover { text-decoration: underline; }
+/* The page is the window: nothing to minimize or close. */
+#app .captions { display: none; }
+:root:has(.demo-line) { --caption-width: 8px; }
+#add {
+  position: fixed;
+  inset: 34px 0 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.35);
+}
+#add[hidden] { display: none; }
+#add iframe {
+  width: min(760px, 94vw);
+  height: min(640px, 90vh);
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 24px 70px rgb(0 0 0 / 0.45);
+}
