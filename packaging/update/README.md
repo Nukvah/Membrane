@@ -4,7 +4,7 @@ The app's updater (docs/design/updater/README.md) reads two things this reposito
 
 1. `latest.json` + `latest.json.sig` on every release (package.yml, `latest.sh`), signed with
    Ed25519. Public key: `PUBLIC_KEY` in `crates/membrane-app/src/update.rs`.
-2. A Debian package source on GitHub Pages, `https://nukvah.github.io/membrane/apt/`
+2. A Debian package source on GitHub Pages, `https://nukvah.github.io/Membrane/apt/`
    (apt-repo.yml), signed with OpenPGP. Public key: `packaging/linux/membrane-archive-keyring.gpg`,
    installed by the .deb together with `packaging/linux/membrane.sources`.
 

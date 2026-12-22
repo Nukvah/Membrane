@@ -1,6 +1,6 @@
 # What the project has on GitHub Pages (one site, always published whole):
-# - Membrane's Debian package source: https://nukvah.github.io/membrane/apt/
-# - the demo the README links, the app's window on made-up torrents: https://nukvah.github.io/membrane/demo/
+# - Membrane's Debian package source: https://nukvah.github.io/Membrane/apt/
+# - the demo the README links, the app's window on made-up torrents: https://nukvah.github.io/Membrane/demo/
 #
 # The .deb adds it (/etc/apt/sources.list.d/membrane.sources), so updates arrive with the
 # system's updates and the app's "Update now" can install them.
@@ -33,6 +33,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      # Page addresses are case-sensitive, unlike the rest of GitHub: "membrane" for a repository
+      # called "Membrane" is a 404, for apt too.
+      - name: The addresses given out are this site's
+        run: |
+          site="github.io/${GITHUB_REPOSITORY#*/}"
+          grep -qF "$site/apt/" packaging/linux/membrane.sources
+          grep -qF "$site/demo/" README.md
+          ! grep -iF "$site/" packaging/linux/membrane.sources README.md | grep -vF "$site/"
       - name: The newest published .deb
         env:
           GH_TOKEN: ${{ github.token }}
