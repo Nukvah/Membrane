@@ -196,6 +196,18 @@ impl View {
         Ok(())
     }
 
+    /// Puts the Add torrent window back in front of the main one, which was just shown. Both
+    /// can be opened by the same magnet link, and whichever page loads last comes out on top;
+    /// one left open earlier is where the next link goes. Not shown yet: it comes by itself.
+    fn raise_add_window(&self) {
+        if let Some(w) = self.add_window()
+            && w.is_visible().unwrap_or(false)
+        {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }
+
     fn remember_add_size(&self, w: &WebviewWindow) {
         if let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) {
             let l = size.to_logical::<f64>(scale);
@@ -225,6 +237,7 @@ impl View {
             let _ = w.unminimize();
             w.show()?;
             w.set_focus()?;
+            self.raise_add_window();
             return Ok(());
         }
         let Some(h) = handle() else {
@@ -500,7 +513,15 @@ pub fn window_frame(window: WebviewWindow, action: String) -> Result<(), String>
             Ok(())
         }
         "drag" => window.start_dragging(),
-        "shown" => window.show().and_then(|_| window.set_focus()),
+        "shown" => {
+            let r = window.show().and_then(|_| window.set_focus());
+            if window.label() == MAIN
+                && let Some(v) = current()
+            {
+                v.raise_add_window();
+            }
+            r
+        }
         // Undecorated windows keep their resize edges (the window runtime handles them).
         other => return Err(format!("unknown frame action {other}")),
     };
