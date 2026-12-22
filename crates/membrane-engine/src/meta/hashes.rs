@@ -7,6 +7,8 @@
 //! as libtorrent counts them: from the layer above `base`, so the first `log2(count) - 1`
 //! give no hash (the range's own nodes prove them); then one uncle per layer.
 
+use std::collections::{HashMap, HashSet};
+
 use bytes::Bytes;
 
 use super::torrent::PieceLayer;
@@ -97,6 +99,10 @@ impl TorrentInfo {
 #[derive(Debug, Default)]
 pub struct LayersWanted {
     files: Vec<Wanted>,
+    /// Place in `files` by root: a torrent can have hundreds of thousands.
+    index: HashMap<[u8; 32], usize>,
+    /// Requests not answered yet.
+    left: usize,
     base: u32,
 }
 
@@ -126,20 +132,19 @@ impl LayersWanted {
                 .is_some_and(|c| c.layers.get(root).is_some())
         };
         let mut files: Vec<Wanted> = Vec::new();
+        let mut index = HashMap::new();
         if info.is_v2() {
             for f in info.iter_file_details() {
                 let Some(root) = f.pieces_root() else {
                     continue;
                 };
-                if f.len <= piece_length as u64
-                    || have(root)
-                    || files.iter().any(|w| w.root == *root)
-                {
+                if f.len <= piece_length as u64 || have(root) || index.contains_key(root) {
                     continue;
                 }
                 let pieces = f.len.div_ceil(piece_length as u64) as u32;
                 let width = pieces.next_power_of_two();
                 let count = width.min(MAX_HASHES);
+                index.insert(*root, files.len());
                 files.push(Wanted {
                     root: *root,
                     pieces,
@@ -151,13 +156,15 @@ impl LayersWanted {
             }
         }
         Self {
+            left: files.iter().map(|w| w.got.len()).sum(),
             files,
+            index,
             base: merkle::piece_levels(piece_length),
         }
     }
 
     pub fn is_done(&self) -> bool {
-        self.files.iter().all(|w| w.got.iter().all(|g| *g))
+        self.left == 0
     }
 
     /// Bytes of hashes all the layers take.
@@ -190,9 +197,10 @@ impl LayersWanted {
     /// to the file's root is an error: the peer sent wrong hashes.
     pub fn add(&mut self, q: &HashRequest, hashes: &[u8]) -> Result<(), MetaError> {
         let base = self.base;
-        let Some(w) = self.files.iter_mut().find(|w| w.root == q.root) else {
+        let Some(&at) = self.index.get(&q.root) else {
             return Ok(());
         };
+        let w = &mut self.files[at];
         let asked = q.base == base
             && q.count == w.count
             && q.proof_layers == w.depth - 1
@@ -216,6 +224,7 @@ impl LayersWanted {
         let to = (from + range.len()).min(w.hashes.len());
         w.hashes[from..to].copy_from_slice(&range[..to - from]);
         w.got[slot] = true;
+        self.left -= 1;
         Ok(())
     }
 
@@ -230,6 +239,7 @@ pub fn with_piece_layers(
     torrent: &[u8],
     layers: &[([u8; 32], Vec<u8>)],
 ) -> Result<Bytes, MetaError> {
+    let given: HashSet<&[u8]> = layers.iter().map(|(r, _)| &r[..]).collect();
     let mut entries: Vec<(&[u8], &[u8])> = Vec::new();
     let mut all: Vec<(&[u8], &[u8])> = Vec::new();
     bencode::for_each_entry::<MetaError>(torrent, |k, v| {
@@ -241,7 +251,7 @@ pub fn with_piece_layers(
             let layer = bencode::decode(layer)?
                 .bytes()
                 .ok_or(MetaError::BadField("piece layers"))?;
-            if !layers.iter().any(|(r, _)| r[..] == *root) {
+            if !given.contains(root) {
                 all.push((root, layer));
             }
             Ok(())
@@ -390,5 +400,22 @@ pub(crate) mod tests {
         assert_eq!(small(0, 2, 1), Some(3));
         assert_eq!(small(4, 4, 2), Some(5));
         assert_eq!(small(0, 4, 0), Some(4));
+    }
+
+    #[test]
+    fn many_files_do_not_take_minutes() {
+        // Looking each file up among the others is 5 billion comparisons for 100,000 files.
+        const FILES: usize = 100_000;
+        let mut info = b"d9:file treed1:ad".to_vec();
+        for n in 0..FILES {
+            info.extend(format!("6:{n:06}d0:d6:lengthi20000e11:pieces root32:{n:032}ee").bytes());
+        }
+        info.extend(b"ee12:meta versioni2e4:name8:Starfall12:piece lengthi16384ee");
+        let started = std::time::Instant::now();
+        let info = TorrentInfo::from_bytes(info.into()).unwrap();
+        let wanted = LayersWanted::of(&info);
+        assert_eq!(wanted.requests().len(), FILES);
+        assert!(!wanted.is_done());
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
     }
 }

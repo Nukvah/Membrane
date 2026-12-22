@@ -202,11 +202,22 @@ fn magnet(data: &[u8]) {
     }
 }
 
+/// A file's path in the torrent's folder: nothing in it may lead out.
+fn assert_inside(p: &std::path::Path) {
+    let normal = |c| matches!(c, std::path::Component::Normal(_));
+    assert!(
+        p.components().next().is_some() && p.components().all(normal),
+        "{p:?}"
+    );
+}
+
 /// The metadata peers send for a magnet link, when its hash fits.
 fn torrent_file(data: &[u8]) {
     let raw = Bytes::copy_from_slice(data);
     if let Ok(t) = torrent_from_bytes(&raw) {
-        t.info.iter_file_details().for_each(drop);
+        for f in t.info.iter_file_details() {
+            assert_inside(&f.filename.to_pathbuf());
+        }
         let _ = t.info.name();
         if let Ok(layers) = PieceLayers::from_torrent(&raw, &t.info) {
             t.info.attach_piece_layers(layers);

@@ -75,6 +75,7 @@ use detail_view::DetailView;
 use list::{Added, Chip, FILTERS, Filter, ListState, SortKey};
 use membrane_core::{
     AddRequest, Engine, EngineOptions, Preview, PreviewTask, Priority, Source, Status, TorrentRow,
+    disk_name,
 };
 use settings::{CapAction, SeedAction, Settings};
 use settings_view::SettingsView;
@@ -1684,6 +1685,8 @@ impl App {
 
     /// Settings that apply to every add: the folder for unfinished files.
     fn prepare(&mut self, mut req: AddRequest) -> AddRequest {
+        // From a torrent or a link: it must not lead out of the save folder.
+        req.root_folder = req.root_folder.map(|r| disk_name(&r).into_owned());
         if !self.settings.settings.downloads.separate_unfinished {
             return req;
         }

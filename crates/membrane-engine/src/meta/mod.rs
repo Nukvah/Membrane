@@ -2,6 +2,7 @@
 //! and block lengths, SHA-1, SHA-256, Merkle trees and peer ids.
 
 mod create;
+mod disk_name;
 mod files;
 pub(crate) mod hashes;
 mod id;
@@ -16,6 +17,7 @@ mod torrent;
 mod v2_tests;
 
 pub use create::{CreateTorrentOptions, CreateTorrentResult, TorrentVersion, create_torrent};
+pub use disk_name::disk_name;
 pub use files::{FileInfo, FileInfos};
 pub use hashes::{HashRequest, LayersWanted, MAX_HASHES, with_piece_layers};
 pub use id::{Id20, Id32};
@@ -47,6 +49,8 @@ pub enum MetaError {
     PathTraversal,
     #[error("suspicious separator in filename")]
     SeparatorInName,
+    #[error("the paths of the torrent's files are too long")]
+    PathsTooLong,
     #[error("duplicate filenames in torrent")]
     DuplicateFilenames,
     #[error("torrent with 0 length is useless")]

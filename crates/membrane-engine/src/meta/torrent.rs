@@ -14,7 +14,9 @@ use std::{borrow::Cow, collections::HashSet, ops::Range, path::PathBuf};
 use bytes::Bytes;
 use encoding_rs::Encoding;
 
-use super::{CHUNK_SIZE, Id20, Id32, Lengths, MetaError, merkle, sha1::sha1, sha256::sha256};
+use super::{
+    CHUNK_SIZE, Id20, Id32, Lengths, MetaError, disk_name, merkle, sha1::sha1, sha256::sha256,
+};
 use crate::bencode::{self, Value};
 
 /// BEP 47 file attributes.
@@ -110,6 +112,10 @@ pub struct TorrentFile {
     /// BEP 38 `collections` outside the info dict (the info dict's are in `info`).
     pub collections: Vec<Bytes>,
 }
+
+/// All the files' paths together. A v2 file tree names a folder once for all its files, so
+/// a small torrent could spell out terabytes of paths; a million files take under 200 MB.
+const MAX_PATH_BYTES: usize = 256 * 1024 * 1024;
 
 fn span(raw: &[u8], part: &[u8]) -> Range<u32> {
     let start = part.as_ptr() as usize - raw.as_ptr() as usize;
@@ -249,7 +255,7 @@ impl TorrentInfo {
                 let mut offset = 0u64;
                 for f in files.iter_mut() {
                     if f.attrs.padding {
-                        offset += f.len;
+                        offset = offset.wrapping_add(f.len);
                         continue;
                     }
                     let t = tree_iter.next().ok_or(MetaError::HybridMismatch)?;
@@ -265,7 +271,8 @@ impl TorrentInfo {
                     {
                         return Err(MetaError::HybridMismatch);
                     }
-                    offset += f.len;
+                    // A sum too big is refused below.
+                    offset = offset.wrapping_add(f.len);
                     f.root = t.root;
                 }
                 if tree_iter.next().is_some() {
@@ -423,15 +430,24 @@ impl TorrentInfo {
     }
 
     fn check_paths(&self) -> Result<(), MetaError> {
+        let mut path_bytes = 0;
+        for f in self.iter_file_details() {
+            let parts = f.filename.iter_components_bytes();
+            path_bytes += parts.map(<[u8]>::len).sum::<usize>();
+            if path_bytes > MAX_PATH_BYTES {
+                return Err(MetaError::PathsTooLong);
+            }
+        }
         let mut seen = HashSet::new();
         for f in self.iter_file_details() {
             let mut any = false;
-            for part in f.filename.iter_components_bytes() {
-                any = true;
-                if part == b".." {
+            // As they will be used: a legacy encoding may have a `\` byte inside a letter.
+            for part in f.filename.iter_components() {
+                any |= !matches!(&*part, "" | ".");
+                if part == ".." {
                     return Err(MetaError::PathTraversal);
                 }
-                if part.contains(&b'/') || part.contains(&b'\\') {
+                if part.contains(['/', '\\']) {
                     return Err(MetaError::SeparatorInName);
                 }
             }
@@ -666,6 +682,7 @@ fn walk_tree(
 /// root is its piece's hash).
 #[derive(Debug, Clone, Default)]
 pub struct PieceLayers {
+    /// By root.
     layers: Vec<PieceLayer>,
 }
 
@@ -725,6 +742,7 @@ impl PieceLayers {
             });
         }
         layers.shrink_to_fit();
+        layers.sort_unstable_by_key(|l| l.root);
         Ok(Self { layers })
     }
 
@@ -734,7 +752,10 @@ impl PieceLayers {
     }
 
     pub(super) fn layer(&self, root: &[u8; 32]) -> Option<&PieceLayer> {
-        self.layers.iter().find(|l| l.root == *root)
+        self.layers
+            .binary_search_by_key(root, |l| l.root)
+            .ok()
+            .map(|i| &self.layers[i])
     }
 
     pub fn len(&self) -> usize {
@@ -825,8 +846,12 @@ impl<'a> FileName<'a> {
         self.iter_components().map(Cow::into_owned).collect()
     }
 
+    /// Where the file goes on disk, inside the torrent's folder.
     pub fn to_pathbuf(&self) -> PathBuf {
-        self.iter_components().map(|c| c.into_owned()).collect()
+        self.iter_components()
+            .filter(|c| !matches!(&**c, "" | "."))
+            .map(|c| disk_name(&c).into_owned())
+            .collect()
     }
 }
 
@@ -976,6 +1001,40 @@ mod tests {
     }
 
     #[test]
+    fn a_backslash_byte_inside_a_letter_is_no_separator() {
+        // ソ in Shift-JIS is 0x83 0x5C, and 0x5C alone is a backslash.
+        let mut body = b"5:filesld6:lengthi5e4:pathl6:".to_vec();
+        body.extend_from_slice(&[0x83, 0x5c, 0x83, 0x8c, 0x83, 0x8b]);
+        body.extend_from_slice(b"eee4:name8:");
+        body.extend_from_slice(&[0x83, 0x7e, 0x83, 0x8c, 0x83, 0x8b, 0x83, 0x8c]);
+        let mut i = b"d".to_vec();
+        i.extend_from_slice(&body);
+        i.extend_from_slice(b"12:piece lengthi32768e6:pieces20:");
+        i.extend([0u8; 20]);
+        i.push(b'e');
+        let t = TorrentInfo::from_bytes(i.into()).unwrap();
+        let f = t.iter_file_details().next().unwrap();
+        assert_eq!(f.filename.to_pathbuf(), PathBuf::from("ソレル"));
+    }
+
+    #[test]
+    fn a_long_folder_name_cannot_be_repeated_without_end() {
+        // One folder of 1 MB, a file tree of 300 files in it: 300 MB of paths.
+        let folder = "x".repeat(1 << 20);
+        let mut tree = format!("d{}:{folder}d", folder.len());
+        for n in 0..300 {
+            tree += &format!(
+                "3:{n:03}d0:d6:lengthi1e11:pieces root32:{}ee",
+                "r".repeat(32)
+            );
+        }
+        tree += "ee";
+        let info = format!("d9:file tree{tree}12:meta versioni2e4:name1:x12:piece lengthi16384ee");
+        let e = TorrentInfo::from_bytes(info.into_bytes().into()).unwrap_err();
+        assert!(matches!(e, MetaError::PathsTooLong), "{e}");
+    }
+
+    #[test]
     fn refuses_broken_ones() {
         let bad = |body: &str, total| {
             TorrentInfo::from_bytes(info(body, total).into())
@@ -994,6 +1053,7 @@ mod tests {
         );
         assert!(bad("5:filesle4:name1:x", 1).contains("no files"));
         assert!(bad("5:filesld6:lengthi1e4:pathleee4:name1:x", 1).contains("no name"));
+        assert!(bad("5:filesld6:lengthi1e4:pathl0:1:.eee4:name1:x", 1).contains("no name"));
         assert!(bad("6:lengthi0e4:name1:x", 1).contains("0 length"));
         assert!(bad("5:filesld6:lengthi1e4:pathl1:aeee6:lengthi1e4:name1:x", 1).contains("both"));
         // 20 bytes of hashes for a torrent of two pieces.
