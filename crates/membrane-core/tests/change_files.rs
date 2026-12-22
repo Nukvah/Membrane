@@ -180,3 +180,35 @@ fn a_paused_torrent_stays_paused_after_a_rename() {
     drop(e);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_rename_leaves_the_other_files_alone() {
+    let base = base("rename-one");
+    let e = engine(&base);
+    seed(&e, &base);
+    let r = wait_for(&e, "seeding", |r| r.status == Status::Seeding);
+    e.pause(&[r.id]);
+    wait_for(&e, "paused", |r| r.status == Status::Paused);
+    let want = membrane_core::Want {
+        files: true,
+        file_paths: true,
+        ..Default::default()
+    };
+    let d = e.detail(r.id, want).unwrap();
+    let k = (0..d.files.len())
+        .find(|&k| d.paths.get(k).next_back() == Some("notes.txt"))
+        .unwrap();
+    // Opening every file again would make this one anew, empty.
+    let folder = e.output_folder(r.id).unwrap();
+    std::fs::remove_file(folder.join("Starfall.mkv")).unwrap();
+    watch(&e, |tx| {
+        e.rename_file(r.id, d.files[k].index, "Mirelle notes.txt", move |r| {
+            let _ = tx.send(r.map_err(|e| format!("{e:#}")));
+        })
+    });
+    assert!(folder.join("Mirelle notes.txt").exists());
+    assert!(!folder.join("Starfall.mkv").exists(), "made again");
+    assert_eq!(row(&e).status, Status::Paused);
+    drop(e);
+    let _ = std::fs::remove_dir_all(&base);
+}

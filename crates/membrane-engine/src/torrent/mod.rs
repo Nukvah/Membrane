@@ -470,6 +470,15 @@ impl Torrent {
         Ok(())
     }
 
+    /// Verified bytes of each file; empty while it is being checked or stopped by an error.
+    pub fn file_progress(&self) -> Vec<u64> {
+        self.with_state(|s| match s {
+            TorrentState::Paused(p) => p.pieces.per_file().to_owned(),
+            TorrentState::Live(l) => l.published.per_file(),
+            TorrentState::Checking(_) | TorrentState::Error(_) => Vec::new(),
+        })
+    }
+
     /// The numbers the list and the detail tabs show.
     pub fn stats(&self) -> TorrentStats {
         use TorrentStatsState as S;
@@ -479,7 +488,6 @@ impl Torrent {
                 .load()
                 .as_ref()
                 .map_or(0, |m| m.info.files_length()),
-            file_progress: Vec::new(),
             state: S::Error,
             error: None,
             progress_bytes: 0,
@@ -503,7 +511,6 @@ impl Torrent {
                 s.total_bytes = t.total();
                 s.progress_bytes = t.progress();
                 s.finished = t.finished();
-                s.file_progress = p.pieces.per_file().to_owned();
             }
             TorrentState::Live(l) => {
                 let t = l.totals();
@@ -512,7 +519,6 @@ impl Torrent {
                 s.progress_bytes = t.progress();
                 s.finished = t.finished();
                 s.uploaded_bytes = l.get_uploaded_bytes();
-                s.file_progress = l.published.per_file();
                 s.live = Some(l.live_stats());
             }
             TorrentState::Error(e) => s.error = Some(format!("{e:?}")),

@@ -94,8 +94,9 @@ async fn checked(t: &TorrentHandle) -> Vec<u64> {
     let start = Instant::now();
     loop {
         let st = t.stats();
-        if !st.file_progress.is_empty() {
-            return st.file_progress;
+        let done = t.file_progress();
+        if !done.is_empty() {
+            return done;
         }
         assert!(
             start.elapsed() < Duration::from_secs(20),

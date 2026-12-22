@@ -122,33 +122,35 @@ impl Session {
         *handle.shared().output_folder.write() = folder;
         *handle.shared().kept.renamed.lock() = renamed;
 
-        // A paused torrent keeps its storage: open it again where the files are now.
+        // A paused torrent keeps its storage: open it again where the files are now, or only
+        // the renamed ones (opening each file of a big torrent takes seconds on Windows).
+        // After a failure every file is opened: they may have been moved and put back.
         // An errored one makes a new one when resumed.
-        let metadata = handle.metadata.load_full();
-        if let Some(metadata) = metadata
-            && handle.with_state(|s| matches!(s, TorrentState::Paused(_)))
-        {
-            let files = self.blocking.now(|| {
-                handle
-                    .shared
-                    .storage_factory
-                    .create_and_init(handle.shared(), &metadata)
+        let done = result.is_ok();
+        let opened = self.blocking.now(|| {
+            let renamed = handle.with_state_mut(|s| match s {
+                TorrentState::Paused(p) if done => p.files.files_renamed(handle.shared()).map(Some),
+                TorrentState::Paused(_) => Ok(Some(false)),
+                _ => Ok(None),
+            })?;
+            let metadata = handle.metadata.load_full();
+            let (Some(false), Some(metadata)) = (renamed, metadata) else {
+                return Ok(());
+            };
+            let files =
+                (handle.shared.storage_factory).create_and_init(handle.shared(), &metadata)?;
+            files.release_file_handles(None);
+            handle.with_state_mut(|s| {
+                if let TorrentState::Paused(p) = s {
+                    p.files = files;
+                }
             });
-            match files {
-                Ok(files) => {
-                    files.release_file_handles(None);
-                    handle.with_state_mut(|s| {
-                        if let TorrentState::Paused(p) = s {
-                            p.files = files;
-                        }
-                    });
-                }
-                Err(e) => {
-                    let msg = format!("{e:#}");
-                    handle.set_state(TorrentState::Error(e));
-                    return Ok((false, result.and(Err(anyhow::anyhow!(msg)))));
-                }
-            }
+            anyhow::Ok(())
+        });
+        if let Err(e) = opened {
+            let msg = format!("{e:#}");
+            handle.set_state(TorrentState::Error(e));
+            return Ok((false, result.and(Err(anyhow::anyhow!(msg)))));
         }
         Ok((was_running, result))
     }

@@ -19,7 +19,7 @@ pub use seam::{
 };
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::OpenOptions,
     io::IoSlice,
     path::{Path, PathBuf},
@@ -94,6 +94,29 @@ impl FileStorage {
         }
     }
 
+    /// Opens file `id` for the first time, making it (and its folder) if it isn't there.
+    fn first_open(&self, id: usize, allow_overwrite: bool) -> anyhow::Result<TorrentFile> {
+        if self.infos.get(id).is_none_or(|i| i.attrs.padding) {
+            return Ok(TorrentFile::padding());
+        }
+        let path = self.path(id);
+        std::fs::create_dir_all(path.parent().context("bug: file without a folder")?)?;
+        let mut how = OpenOptions::new();
+        how.read(true).write(true);
+        if allow_overwrite {
+            how.create(true).truncate(false);
+        } else {
+            how.create_new(true);
+        }
+        let f = (how.open(&path)).with_context(|| format!("error opening {path:?}"))?;
+        // Closed again right away, like any file not in use: a torrent with tens of
+        // thousands of files would otherwise hold that many handles (past the open
+        // file limit on Linux) until they go idle.
+        let file = TorrentFile::new(f);
+        file.release(&path);
+        Ok(file)
+    }
+
     /// Where a write goes: sparse on Windows unless pre-allocating (elsewhere files are
     /// sparse by themselves).
     fn for_writing(
@@ -127,40 +150,10 @@ fn holds_something(path: &Path, len: u64) -> anyhow::Result<bool> {
 impl TorrentStorage for FileStorage {
     fn init(&mut self, shared: &TorrentShared, metadata: &TorrentMetadata) -> anyhow::Result<()> {
         self.renamed = shared.renamed_files();
-        let mut files = Vec::with_capacity(metadata.file_infos.len());
-        for (idx, info) in metadata.file_infos.iter().enumerate() {
-            if info.attrs.padding {
-                files.push(TorrentFile::padding());
-                continue;
-            }
-            let path = self
-                .folder
-                .join(self.renamed.get(&idx).unwrap_or(&info.relative_filename));
-            std::fs::create_dir_all(path.parent().context("bug: file without a folder")?)?;
-            let f = if shared.allow_overwrite() {
-                OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .read(true)
-                    .write(true)
-                    .open(&path)
-            } else {
-                OpenOptions::new()
-                    .create_new(true)
-                    .read(true)
-                    .write(true)
-                    .open(&path)
-            }
-            .with_context(|| format!("error opening {path:?}"))?;
-            // Closed again right away, like any file not in use: a torrent with tens of
-            // thousands of files would otherwise hold that many handles (past the open
-            // file limit on Linux) until they go idle.
-            let file = TorrentFile::new(f);
-            file.release(&path);
-            files.push(file);
-        }
-        self.files = files;
         self.infos = metadata.file_infos.clone();
+        self.files = (0..self.infos.len())
+            .map(|id| self.first_open(id, shared.allow_overwrite()))
+            .collect::<anyhow::Result<_>>()?;
         Ok(())
     }
 
@@ -180,6 +173,23 @@ impl TorrentStorage for FileStorage {
             })
             .collect();
         Ok(())
+    }
+
+    fn files_renamed(&mut self, shared: &TorrentShared) -> anyhow::Result<bool> {
+        if *shared.output_folder() != self.folder {
+            return Ok(false);
+        }
+        let before = std::mem::replace(&mut self.renamed, shared.renamed_files());
+        let changed = (before.keys())
+            .chain(self.renamed.keys())
+            .filter(|id| before.get(id) != self.renamed.get(id))
+            .copied()
+            .collect::<HashSet<_>>();
+        for id in changed {
+            let file = self.first_open(id, shared.allow_overwrite())?;
+            *self.files.get_mut(id).context("no such file")? = file;
+        }
+        Ok(true)
     }
 
     fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {

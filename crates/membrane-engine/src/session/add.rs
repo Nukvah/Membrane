@@ -18,7 +18,8 @@ use tracing::{Instrument, debug, debug_span, info, trace};
 use crate::bencode::Encoder;
 use crate::exchange::{HeldPeer, IncomingPeer, MetadataFetch, MetadataFetched};
 use crate::meta::{
-    CreateTorrentOptions, CreateTorrentResult, Id20, Id32, Magnet, TorrentInfo, disk_name,
+    CreateTorrentOptions, CreateTorrentResult, Id20, Id32, Magnet, TorrentFile, TorrentInfo,
+    disk_name,
 };
 use crate::storage::BoxStorageFactory;
 use crate::store::SavedTorrent;
@@ -46,6 +47,8 @@ pub enum AddFrom {
     Link(String),
     /// The bytes of a .torrent file.
     File(Bytes),
+    /// The same, read already.
+    Read(Box<TorrentFile>, Bytes),
 }
 
 /// How a torrent is added. The default: all files, started, in the session's folder.
@@ -152,7 +155,11 @@ fn parse_urls<S: AsRef<str>>(urls: impl IntoIterator<Item = S>) -> Vec<url::Url>
 
 impl Found {
     async fn of(from: AddFrom, http: &reqwest::Client) -> anyhow::Result<Self> {
-        let bytes = match from {
+        let read = |bytes: Bytes| {
+            let file = crate::meta::torrent_from_bytes(&bytes).context("error decoding torrent")?;
+            anyhow::Ok((file, bytes))
+        };
+        let (file, bytes) = match from {
             AddFrom::Link(link) if link.starts_with("magnet:") || is_bare_info_hash(&link) => {
                 let magnet = Magnet::parse(&link).context("not a valid magnet link")?;
                 return Ok(Self {
@@ -166,14 +173,14 @@ impl Found {
                 });
             }
             AddFrom::Link(link) if link.starts_with("http://") || link.starts_with("https://") => {
-                download(http, &link).await?
+                read(download(http, &link).await?)?
             }
             AddFrom::Link(link) => {
                 bail!("unsupported link {link:?}: magnet, http and https links work")
             }
-            AddFrom::File(bytes) => bytes,
+            AddFrom::File(bytes) => read(bytes)?,
+            AddFrom::Read(file, bytes) => (*file, bytes),
         };
-        let file = crate::meta::torrent_from_bytes(&bytes).context("error decoding torrent")?;
         Ok(Self {
             info_hash: file.info_hash,
             info_hash_v2: None,
@@ -262,12 +269,8 @@ pub(super) fn own_folder(
 ) -> anyhow::Result<Option<PathBuf>> {
     // Padding doesn't count: a one-file v2 torrent has padding after its file, and still
     // goes straight into the download folder, as other clients put it.
-    let files: Vec<(PathBuf, u64)> = info
-        .iter_file_details()
-        .filter(|f| !f.attrs().padding)
-        .map(|f| (f.filename.to_pathbuf(), f.len))
-        .collect();
-    if files.len() < 2 {
+    let files = || info.iter_file_details().filter(|f| !f.attrs().padding);
+    if files().nth(1).is_none() {
         return Ok(None);
     }
     let named = info
@@ -278,11 +281,9 @@ pub(super) fn own_folder(
     let folder = match named {
         Some(name) => name,
         None => {
-            let biggest = files
-                .iter()
-                .max_by_key(|(_, len)| *len)
-                .expect("two or more");
-            let stem = biggest.0.file_stem().context("a file without a name")?;
+            let biggest = files().max_by_key(|f| f.len).expect("two or more");
+            let biggest = biggest.filename.to_pathbuf();
+            let stem = biggest.file_stem().context("a file without a name")?;
             stem.to_string_lossy().into_owned()
         }
     };
@@ -403,6 +404,10 @@ impl Session {
         }
         let only_files = opts.only_files.take().or(magnet_only_files);
         let restored = opts.restored.take();
+        // The saved .torrent file a restored torrent came from.
+        let saved_file = (metadata.as_ref())
+            .filter(|_| restored.is_some())
+            .map(|m| m.torrent_bytes.clone());
 
         let kept = self.new_kept(opts.limits);
         kept.sequential.store(opts.sequential, Ordering::Relaxed);
@@ -544,8 +549,16 @@ impl Session {
             torrent
         };
 
+        // Restored from its saved file: only the list can differ, and the file, megabytes with
+        // many pieces, needn't be read and compared.
+        let is_saved = (saved_file.as_ref())
+            .is_some_and(|b| b.as_ptr_range() == metadata.torrent_bytes.as_ptr_range());
         if let Some(store) = &self.store
-            && let Err(e) = store.store(SavedTorrent::of(&torrent)).await
+            && let saved = SavedTorrent::of(&torrent)
+            && let Err(e) = match is_saved {
+                true => store.update(saved).await,
+                false => store.store(saved).await,
+            }
         {
             self.torrents.write().remove(&id);
             return Err(e);

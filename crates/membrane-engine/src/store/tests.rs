@@ -197,8 +197,9 @@ fn a_damaged_torrent_file_comes_back_from_its_info_hash() {
         std::fs::write(dir.join(format!("{:?}.torrent", hash(1))), b"d4:info").unwrap();
         let back = TorrentStore::open(&dir).unwrap().load_all().await;
         assert_eq!(back.len(), 1);
-        assert!(back[0].torrent_bytes.is_empty());
         assert_eq!(back[0].renamed, saved(0, 1).renamed, "the rest is kept");
+        let from = back[0].clone().into_add().0;
+        assert!(matches!(from, crate::session::AddFrom::Link(_)));
     });
     let _ = std::fs::remove_dir_all(&dir);
 }

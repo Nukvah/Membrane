@@ -738,7 +738,7 @@ impl Engine {
                 let named = source.magnet_trackers();
                 let add = source.to_add_from()?;
                 let r = session.preview(add, initial_peers).await?;
-                let file = membrane_engine::meta::torrent_from_bytes(&r.torrent_bytes).ok();
+                let file = membrane_engine::meta::AroundInfo::from_bytes(&r.torrent_bytes).ok();
                 let named_seeds = source.magnet_web_seeds();
                 let web_seeds: Vec<String> = match &file {
                     Some(f) => {
@@ -783,7 +783,7 @@ impl Engine {
                 let new_trackers = match &existing {
                     Some(t) => {
                         let mut offered = named;
-                        if let Ok(f) = membrane_engine::meta::torrent_from_bytes(&r.torrent_bytes) {
+                        if let Some(f) = &file {
                             offered.extend(
                                 f.trackers
                                     .iter()
@@ -1200,11 +1200,13 @@ impl Engine {
             return;
         }
         // Another file of the torrent may have that name and not be on disk yet (skipped).
-        let lower = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
-        if names
-            .iter()
-            .any(|(k, p)| *k != file && lower(p) == lower(&new_rel))
-        {
+        // In any case, without a lower-case copy of every name.
+        let same = |p: &std::path::Path| {
+            let lower = |c: char| c.to_lowercase();
+            let (p, new) = (p.to_string_lossy(), new_rel.to_string_lossy());
+            (p.chars().flat_map(lower)).eq(new.chars().flat_map(lower))
+        };
+        if names.iter().any(|(k, p)| *k != file && same(p)) {
             done(Err(anyhow::anyhow!("a file named {name} is already there")));
             return;
         }
@@ -1676,17 +1678,15 @@ fn swarm_counts(t: &Torrent) -> Option<(u32, u32)> {
 
 /// A seeding torrent with skipped files: (files it downloads, files in the torrent).
 fn partial_seed(t: &Torrent) -> Option<(usize, usize)> {
-    let only: std::collections::HashSet<usize> = t.only_files()?.into_iter().collect();
+    let picked = detail::picked_files(t)?;
     t.with_metadata(|m| {
-        let real: Vec<usize> = m
-            .info
-            .iter_file_details()
-            .enumerate()
-            .filter(|(_, f)| !f.attrs().padding)
-            .map(|(i, _)| i)
-            .collect();
-        let wanted = real.iter().filter(|i| only.contains(i)).count();
-        (wanted < real.len()).then_some((wanted, real.len()))
+        let files = m.file_infos.iter().enumerate();
+        let (mut wanted, mut all) = (0, 0);
+        for (i, _) in files.filter(|(_, f)| !f.attrs.padding) {
+            all += 1;
+            wanted += usize::from(picked.get(i).copied().unwrap_or(false));
+        }
+        (wanted < all).then_some((wanted, all))
     })
     .ok()
     .flatten()

@@ -122,8 +122,60 @@ fn span(raw: &[u8], part: &[u8]) -> Range<u32> {
     start as u32..(start + part.len()) as u32
 }
 
-/// Reads a .torrent file. Bytes after its end are ignored, as other clients do.
-pub fn torrent_from_bytes(bytes: &Bytes) -> Result<TorrentFile, MetaError> {
+/// What a .torrent file says around its info dict.
+#[derive(Debug, Clone, Default)]
+pub struct AroundInfo {
+    /// See [`TorrentFile::trackers`], and so on.
+    pub trackers: Vec<Bytes>,
+    pub url_list: Vec<Bytes>,
+    pub httpseeds: Vec<Bytes>,
+    pub collections: Vec<Bytes>,
+}
+
+impl AroundInfo {
+    /// Reads only that much of a .torrent file: its file list, most of the work with tens of
+    /// thousands of files, is stepped over unread.
+    pub fn from_bytes(bytes: &Bytes) -> Result<Self, MetaError> {
+        Ok(Self::of(bytes, &split_info(bytes)?.1))
+    }
+
+    fn of(bytes: &Bytes, top: &Value) -> Self {
+        let mut trackers: Vec<Bytes> = top
+            .get("announce-list")
+            .and_then(Value::list)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Value::list)
+            .flatten()
+            .filter_map(Value::bytes)
+            .map(|s| bytes.slice_ref(s))
+            .collect();
+        if trackers.is_empty() {
+            trackers.extend(top.bytes_of("announce").map(|s| bytes.slice_ref(s)));
+        }
+        let strings = |key: &str| -> Vec<Bytes> {
+            match top.get(key) {
+                Some(Value::Bytes(s)) if !s.is_empty() => vec![bytes.slice_ref(s)],
+                Some(Value::List(l)) => l
+                    .iter()
+                    .filter_map(Value::bytes)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| bytes.slice_ref(s))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        };
+        Self {
+            trackers,
+            url_list: strings("url-list"),
+            httpseeds: strings("httpseeds"),
+            collections: strings("collections"),
+        }
+    }
+}
+
+/// The raw info dict of a .torrent file, and everything around it, decoded.
+fn split_info(bytes: &Bytes) -> Result<(&[u8], Value<'_>), MetaError> {
     if bytes.first() != Some(&b'd') {
         return Err(MetaError::NotADict);
     }
@@ -139,47 +191,28 @@ pub fn torrent_from_bytes(bytes: &Bytes) -> Result<TorrentFile, MetaError> {
         }
         Ok(())
     })?;
-    let top = Value::Dict(rest);
     let raw_info = raw_info.ok_or(MetaError::Missing("info"))?;
+    Ok((raw_info, Value::Dict(rest)))
+}
+
+/// Reads a .torrent file. Bytes after its end are ignored, as other clients do.
+pub fn torrent_from_bytes(bytes: &Bytes) -> Result<TorrentFile, MetaError> {
+    let (raw_info, top) = split_info(bytes)?;
     let info = TorrentInfo::from_bytes(bytes.slice_ref(raw_info))?;
     let owned = |v: Option<&[u8]>| v.map(|s| bytes.slice_ref(s));
-    let mut trackers: Vec<Bytes> = top
-        .get("announce-list")
-        .and_then(Value::list)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(Value::list)
-        .flatten()
-        .filter_map(Value::bytes)
-        .map(|s| bytes.slice_ref(s))
-        .collect();
-    if trackers.is_empty() {
-        trackers.extend(owned(top.bytes_of("announce")));
-    }
-    let strings = |key: &str| -> Vec<Bytes> {
-        match top.get(key) {
-            Some(Value::Bytes(s)) if !s.is_empty() => vec![bytes.slice_ref(s)],
-            Some(Value::List(l)) => l
-                .iter()
-                .filter_map(Value::bytes)
-                .filter(|s| !s.is_empty())
-                .map(|s| bytes.slice_ref(s))
-                .collect(),
-            _ => Vec::new(),
-        }
-    };
+    let around = AroundInfo::of(bytes, &top);
     let piece_layers = PieceLayers::read(bytes, top.get("piece layers"), &info)?;
     Ok(TorrentFile {
         info_hash: info.info_hash(),
         piece_layers,
         info,
-        trackers,
-        url_list: strings("url-list"),
-        httpseeds: strings("httpseeds"),
+        trackers: around.trackers,
+        url_list: around.url_list,
+        httpseeds: around.httpseeds,
         comment: owned(top.bytes_of("comment")),
         created_by: owned(top.bytes_of("created by")),
         creation_date: top.get("creation date").and_then(Value::int),
-        collections: strings("collections"),
+        collections: around.collections,
     })
 }
 
@@ -438,8 +471,10 @@ impl TorrentInfo {
                 return Err(MetaError::PathsTooLong);
             }
         }
-        let mut seen = HashSet::new();
-        for f in self.iter_file_details() {
+        // A hash of each path rather than the path: megabytes with tens of thousands of files.
+        let hasher = std::collections::hash_map::RandomState::new();
+        let mut seen: Vec<(u64, u32)> = Vec::with_capacity(self.files.len());
+        for (i, f) in self.iter_file_details().enumerate() {
             let mut any = false;
             // As they will be used: a legacy encoding may have a `\` byte inside a letter.
             for part in f.filename.iter_components() {
@@ -462,8 +497,16 @@ impl TorrentInfo {
             if p.as_os_str().is_empty() {
                 return Err(MetaError::FileNoName);
             }
-            if !seen.insert(p) {
-                return Err(MetaError::DuplicateFilenames);
+            seen.push((std::hash::BuildHasher::hash_one(&hasher, &p), i as u32));
+        }
+        seen.sort_unstable();
+        // The same hash twice is the same path twice, all but never by chance: those are compared.
+        for same in seen.chunk_by(|a, b| a.0 == b.0).filter(|s| s.len() > 1) {
+            let mut paths = HashSet::new();
+            for f in same.iter().filter_map(|s| self.file_details(s.1 as usize)) {
+                if !paths.insert(f.filename.to_pathbuf()) {
+                    return Err(MetaError::DuplicateFilenames);
+                }
             }
         }
         Ok(())
@@ -589,7 +632,11 @@ impl TorrentInfo {
     /// The root of file `idx`'s v2 Merkle tree: the same bytes give the same root in any
     /// torrent, whatever its piece length. `None` for v1 torrents, padding and empty files.
     pub fn pieces_root_of(&self, idx: usize) -> Option<[u8; 32]> {
-        self.file_details(idx)?.pieces_root().copied()
+        self.pieces_root_ref(idx).copied()
+    }
+
+    pub(crate) fn pieces_root_ref(&self, idx: usize) -> Option<&[u8; 32]> {
+        self.file_details(idx)?.pieces_root()
     }
 
     /// The bytes of the torrent's files, padding left out.
