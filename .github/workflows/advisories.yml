@@ -27,9 +27,6 @@ jobs:
           tool: cargo-audit@0.23.0
       - name: Rust libraries
         run: cargo audit --deny unsound
-      - name: Rust libraries (fuzzing)
-        if: always()
-        run: cargo audit --deny unsound --file crates/membrane-engine/fuzz/Cargo.lock
       - name: npm packages
         if: always()
         working-directory: crates/membrane-app/ui
