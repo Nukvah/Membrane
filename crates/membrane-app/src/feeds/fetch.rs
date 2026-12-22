@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use membrane_core::fetch;
+
 use super::parse::{Parsed, parse};
 
 /// Like qBittorrent's "same host request delay".
@@ -76,7 +78,7 @@ fn run(rx: Receiver<Job>, agent: &str, done: impl Fn(Done)) {
         Ok(rt) => rt,
         Err(e) => return tracing::warn!("feeds runtime: {e}"),
     };
-    let client = match reqwest::Client::builder()
+    let client = match membrane_core::fetch::client()
         .user_agent(agent)
         .connect_timeout(TIMEOUT)
         .timeout(TIMEOUT)
@@ -118,17 +120,24 @@ async fn get(client: &reqwest::Client, job: &Job) -> Outcome {
         Ok(u) if matches!(u.scheme(), "http" | "https") => u,
         _ => return failed("Not a web address".into()),
     };
-    let mut req = client.get(url);
-    if let Some(e) = &job.etag {
-        req = req.header(reqwest::header::IF_NONE_MATCH, e);
-    }
-    if let Some(m) = &job.last_modified {
-        req = req.header(reqwest::header::IF_MODIFIED_SINCE, m);
-    }
-    let mut resp = match req.send().await {
+    let conditions = |mut req: reqwest::RequestBuilder| {
+        if let Some(e) = &job.etag {
+            req = req.header(reqwest::header::IF_NONE_MATCH, e);
+        }
+        if let Some(m) = &job.last_modified {
+            req = req.header(reqwest::header::IF_MODIFIED_SINCE, m);
+        }
+        req
+    };
+    let sent = fetch::get(client, fetch::Origin::User, &url, url.clone(), conditions).await;
+    let mut resp = match sent {
         Ok(r) => r,
-        Err(e) if e.is_timeout() => return failed("No answer".into()),
-        Err(e) if e.is_connect() => return failed("Not reachable".into()),
+        Err(e)
+            if e.downcast_ref::<reqwest::Error>()
+                .is_some_and(|e| e.is_timeout()) =>
+        {
+            return failed("No answer".into());
+        }
         Err(_) => return failed("Not reachable".into()),
     };
     let status = resp.status();
@@ -172,11 +181,19 @@ async fn get(client: &reqwest::Client, job: &Job) -> Outcome {
         }
     }
     match parse(&String::from_utf8_lossy(&body)) {
-        Ok(parsed) => Outcome::Read {
-            parsed,
-            etag,
-            last_modified,
-        },
+        Ok(mut parsed) => {
+            // Rules download these unasked: a feed on the internet has no business naming
+            // addresses on the local network.
+            if !fetch::names_local(&url) {
+                let local = |l: &str| reqwest::Url::parse(l).is_ok_and(|u| fetch::names_local(&u));
+                parsed.items.retain(|i| !local(&i.link));
+            }
+            Outcome::Read {
+                parsed,
+                etag,
+                last_modified,
+            }
+        }
         Err(_) => failed("Not an RSS or Atom feed".into()),
     }
 }

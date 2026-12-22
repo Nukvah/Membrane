@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use membrane_engine::meta::Magnet;
-use membrane_engine::session::AddFrom;
+use membrane_engine::session::{AddFrom, MAX_TORRENT_FILE};
 
 #[derive(Debug, Clone)]
 pub enum Source {
@@ -112,6 +112,10 @@ impl Source {
         Ok(match self {
             Self::Link(l) => AddFrom::Link(l.clone()),
             Self::File(p) => {
+                let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                if size > MAX_TORRENT_FILE as u64 {
+                    anyhow::bail!("{} is too big to be a torrent file", p.display());
+                }
                 let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
                 AddFrom::File(bytes.into())
             }

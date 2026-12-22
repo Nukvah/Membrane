@@ -125,6 +125,9 @@ pub use membrane_engine::meta::{TorrentVersion, disk_name};
 pub use membrane_engine::session::ReuseFile;
 pub use membrane_engine::wire::Encryption;
 
+/// Web requests to addresses a stranger chose.
+pub use membrane_engine::net::fetch;
+
 /// `MEMBRANE_ENCRYPTION` (off, allowed or required), for the examples and test swarms.
 pub fn encryption_from_env() -> Option<Encryption> {
     match std::env::var("MEMBRANE_ENCRYPTION").ok()?.as_str() {

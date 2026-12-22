@@ -10,6 +10,7 @@
 use std::net::{IpAddr, Ipv6Addr};
 
 pub mod connect;
+pub mod fetch;
 pub mod listen;
 pub mod lsd;
 pub mod priority;

@@ -24,6 +24,7 @@ use tokio::sync::{Notify, mpsc};
 use super::layout::Part;
 use super::{BadStatus, Layout, WebSeedEntry, WebSeedKind};
 use crate::meta::Id20;
+use crate::net::fetch;
 use crate::wire::io::AsyncReadVectored;
 
 /// Bytes asked of a server in one go at most.
@@ -215,6 +216,21 @@ impl Gateway {
         }
     }
 
+    async fn get(
+        &self,
+        url: url::Url,
+        build: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+    ) -> anyhow::Result<reqwest::Response> {
+        fetch::get(
+            &self.client,
+            fetch::Origin::WebSeed,
+            &self.seed.seed.url,
+            url,
+            build,
+        )
+        .await
+    }
+
     /// Fetches a batch and sends each of its blocks as soon as its bytes are in.
     async fn fetch(&self, b: Batch, tx: mpsc::UnboundedSender<Vec<u8>>) -> anyhow::Result<()> {
         let mut out = Blocks {
@@ -228,14 +244,10 @@ impl Gateway {
                     match part {
                         Part::Zeroes(n) => out.push(&vec![0; n as usize])?,
                         Part::Http { url, range } => {
+                            let at = url::Url::parse(&url).context("bad address")?;
+                            let bytes = format!("bytes={}-{}", range.start, range.end - 1);
                             let resp = self
-                                .client
-                                .get(&url)
-                                .header(
-                                    reqwest::header::RANGE,
-                                    format!("bytes={}-{}", range.start, range.end - 1),
-                                )
-                                .send()
+                                .get(at, |r| r.header(reqwest::header::RANGE, &bytes))
                                 .await
                                 .with_context(|| format!("GET {url}"))?;
                             let status = resp.status();
@@ -267,9 +279,7 @@ impl Gateway {
                 ));
                 url.set_query(Some(&query));
                 let resp = self
-                    .client
-                    .get(url.as_str())
-                    .send()
+                    .get(url, |r| r)
                     .await
                     .with_context(|| format!("GET {}", self.seed.seed.url))?;
                 let status = resp.status();
