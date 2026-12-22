@@ -14,6 +14,8 @@
 //!   local qBittorrent took 60 s for what it gets in 2 s from a plain seed.
 //! - A peer alone with us is offered pieces in order: rarity means nothing yet, and a
 //!   download that streams a video wants them so (it got them scattered otherwise).
+//! - A peer that wants none of its offers for [`PATIENCE`] is told about every piece: it
+//!   downloads only some of the files, and could wait for the one it wants for good.
 //! - Off for good once every piece is at some connected peer: the first copy is out, and
 //!   hiding pieces would only slow everyone down. Each peer is then told, with HAVEs, about
 //!   the pieces it still lacks, and later connections hear "have all" again. In a swarm with
@@ -29,6 +31,8 @@ use crate::pieces::ones;
 const FAST: Duration = Duration::from_secs(1);
 /// ...and one this slow, fewer.
 const SLOW: Duration = Duration::from_secs(4);
+/// A peer not interested in us this long after an offer wants none of what it was offered.
+const PATIENCE: Duration = Duration::from_secs(5);
 /// Pieces offered to one peer at once, at most.
 const MAX_WINDOW: usize = 64;
 
@@ -51,6 +55,8 @@ struct Peer {
     told: HashSet<u32>,
     /// Pieces we sent it in full that it hasn't announced (counted in `seen`).
     given: HashSet<u32>,
+    /// It was told about every piece: it is offered nothing more.
+    told_all: bool,
 }
 
 impl Default for Peer {
@@ -60,6 +66,7 @@ impl Default for Peer {
             window: 1,
             told: HashSet::new(),
             given: HashSet::new(),
+            told_all: false,
         }
     }
 }
@@ -110,7 +117,7 @@ impl SuperSeed {
     pub(super) fn told(&self, addr: &SocketAddr, piece: u32) -> bool {
         self.peers
             .get(addr)
-            .is_some_and(|p| p.told.contains(&piece))
+            .is_some_and(|p| p.told_all || p.told.contains(&piece))
     }
 
     /// Keeps `fresh` right after a change to `piece`'s counts.
@@ -187,6 +194,9 @@ impl SuperSeed {
         });
         for q in got {
             self.finish(&addr, q, now);
+        }
+        if self.peers.get(&addr).is_some_and(|p| p.told_all) {
+            return Step::Nothing;
         }
         let n = self.seen.len();
         // A peer alone with us gets pieces in order (rarity means nothing yet, and one
@@ -358,6 +368,30 @@ impl SuperSeed {
         self.fill(addr, now, has)
     }
 
+    /// Whether a peer not interested in us was offered pieces a while ago and wants none.
+    pub(super) fn wants_no_offer(&self, addr: &SocketAddr, now: Instant) -> bool {
+        self.peers.get(addr).is_some_and(|p| {
+            (p.offers.iter()).any(|o| now.saturating_duration_since(o.at) >= PATIENCE)
+        })
+    }
+
+    /// Tells a peer about every piece it lacks and wasn't told about; its offers end.
+    pub(super) fn tell_all(&mut self, addr: SocketAddr, has: impl Fn(u32) -> bool) -> Step {
+        let Some(peer) = self.peers.get_mut(&addr) else {
+            return Step::Nothing;
+        };
+        peer.told_all = true;
+        let offers = std::mem::take(&mut peer.offers);
+        let told = std::mem::take(&mut peer.told);
+        for o in offers {
+            self.unoffer(o.piece);
+        }
+        let rest = (0..self.seen.len() as u32)
+            .filter(|q| !told.contains(q) && !has(*q))
+            .collect();
+        Step::Offer(addr, rest)
+    }
+
     /// A peer left, with these pieces.
     pub(super) fn on_gone(&mut self, addr: SocketAddr, had: impl Iterator<Item = u32>) {
         for p in had {
@@ -441,6 +475,32 @@ mod tests {
         // Not interested before it was offered anything: nothing to do.
         let mut s = SuperSeed::new(8);
         assert_eq!(s.on_not_interested(addr(2), t, |_| false), Step::Nothing);
+    }
+
+    #[test]
+    fn a_peer_that_wants_no_offer_is_told_everything() {
+        let t = Instant::now();
+        let mut s = SuperSeed::new(8);
+        crowd(&mut s, t);
+        let first = offered(s.on_bitfield(addr(1), std::iter::empty(), &[3], t, |p| p == 3));
+        assert!(!s.wants_no_offer(&addr(1), t + Duration::from_secs(1)));
+        let later = t + PATIENCE;
+        assert!(s.wants_no_offer(&addr(1), later));
+        let mut all = offered(s.tell_all(addr(1), |p| p == 3));
+        all.extend(&first);
+        all.sort_unstable();
+        assert_eq!(all, [0, 1, 2, 4, 5, 6, 7]);
+        // Once is enough, and it is offered nothing on top.
+        assert!(!s.wants_no_offer(&addr(1), later + PATIENCE));
+        assert_eq!(
+            s.on_have(addr(1), 5, false, later, |p| p == 3 || p == 5),
+            Step::Nothing
+        );
+        assert!((0..8).all(|p| s.told(&addr(1), p)));
+        // What it was offered goes to others again.
+        let b = offered(s.on_bitfield(addr(2), std::iter::empty(), &[], later, |_| false));
+        assert_eq!(b.len(), 1);
+        s.on_gone(addr(1), [3, 5].into_iter());
     }
 
     #[test]

@@ -1110,6 +1110,7 @@ impl DownloadLoop {
         if let Err(e) = self.self_check() {
             debug!("self-check skipped: {e:#}");
         }
+        self.tell_the_picky();
         if !self.finished {
             return;
         }
@@ -1123,6 +1124,30 @@ impl DownloadLoop {
                 }
                 let _ = p.tx.send(WriterRequest::Disconnect(Ok(())));
             }
+        }
+    }
+
+    /// Super-seeding: peers that want none of what they were offered hear about everything.
+    fn tell_the_picky(&mut self) {
+        let Some(ss) = &mut self.superseed else {
+            return;
+        };
+        let now = Instant::now();
+        let picky: Vec<_> = (self.peers.iter())
+            .filter(|(addr, p)| !p.peer_interested && ss.wants_no_offer(addr, now))
+            .map(|(addr, _)| *addr)
+            .collect();
+        let steps: Vec<_> = (picky.into_iter())
+            .map(|addr| {
+                debug!(
+                    ?addr,
+                    "wants none of the pieces offered: telling it about all"
+                );
+                ss.tell_all(addr, |i| self.peers.get(&addr).is_some_and(|p| p.has(i)))
+            })
+            .collect();
+        for step in steps {
+            self.super_step(step);
         }
     }
 
