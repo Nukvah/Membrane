@@ -508,10 +508,24 @@ impl Store {
             let _ = std::fs::create_dir_all(dir);
         }
         let tmp = path.with_extension("toml.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
+        if let Err(e) = write_private(&tmp, &text).and_then(|_| std::fs::rename(&tmp, path)) {
             tracing::warn!("saving {}: {e}", path.display());
         }
     }
+}
+
+/// Only this user may read the settings: the web interface's password hash is in them.
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let _ = std::fs::remove_file(path);
+    let mut o = std::fs::File::options();
+    o.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)?.write_all(text.as_bytes())
 }
 
 /// "08:00" for 480.
@@ -587,6 +601,12 @@ mod tests {
         let mut store = Store::load(Some(path.clone()));
         store.settings.connections.total = 321;
         store.save();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         assert_eq!(Store::load(Some(path)).settings.connections.total, 321);
         let _ = std::fs::remove_dir_all(dir);
     }

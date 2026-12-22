@@ -8,8 +8,8 @@
 //!
 //! Both answer the same `/api` requests.
 //!
-//! The web page signs in with the password The page signs in with that password and then reads the torrent list and sends
-//! commands as JSON. Commands go to the app on the UI thread (`Command`), so the queue,
+//! The web page signs in with the password, then reads the torrent list and sends commands
+//! as JSON. Commands go to the app on the UI thread (`Command`), so the queue,
 //! the data cap and the seeding rules apply to them as to the window's own buttons.
 //!
 //! Requests: `GET /` (the page, `app.css`, `app.js`), `POST /api/login {password}`,
@@ -24,8 +24,8 @@ pub mod control;
 pub mod link;
 
 use std::{
-    collections::HashSet,
-    net::{Ipv4Addr, SocketAddr},
+    collections::{HashMap, HashSet},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -190,25 +190,9 @@ impl Server {
                             return;
                         }
                     };
-                    match tls {
-                        None => {
-                            let served = axum::serve(
-                                listener,
-                                app.into_make_service_with_connect_info::<SocketAddr>(),
-                            )
-                            .with_graceful_shutdown(async {
-                                let _ = stopped.await;
-                            });
-                            if let Err(e) = served.await {
-                                tracing::warn!("{what}: {e}");
-                            }
-                        }
-                        Some(config) => {
-                            tokio::select! {
-                                _ = serve_tls(listener, config, app) => {}
-                                _ = stopped => {}
-                            }
-                        }
+                    tokio::select! {
+                        _ = serve(listener, tls, app) => {}
+                        _ = stopped => {}
                     }
                 });
                 // Connections still open (a page left open in a browser) are dropped here.
@@ -260,26 +244,74 @@ impl Server {
     }
 }
 
-/// Accepts TLS connections and serves each with `app`, which then knows the caller's
-/// certificate (`Caller`) and address.
-async fn serve_tls(
+/// Connections open at once, and from one address. More are closed right away: each takes one
+/// of the files the system lets Membrane have open, which the torrents need.
+const MAX_OPEN: usize = 64;
+const MAX_OPEN_EACH: usize = 16;
+/// How long a connection may take to send a request's first lines, or sit unused.
+const HEAD_TIME: Duration = Duration::from_secs(20);
+/// How long one request may take, with its body (a large .torrent file on a slow link).
+const REQUEST_TIME: Duration = Duration::from_secs(120);
+
+/// The connections open now, by address.
+#[derive(Clone, Default)]
+struct Open(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+/// One open connection; dropping it makes room for another.
+struct Slot(Open, IpAddr);
+
+impl Open {
+    fn take(&self, ip: IpAddr) -> Option<Slot> {
+        let mut open = self.0.lock().unwrap();
+        let all: usize = open.values().sum();
+        if all >= MAX_OPEN || open.get(&ip).is_some_and(|n| *n >= MAX_OPEN_EACH) {
+            return None;
+        }
+        *open.entry(ip).or_default() += 1;
+        Some(Slot(self.clone(), ip))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut open = self.0.0.lock().unwrap();
+        if let Some(n) = open.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                open.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// Accepts connections and serves each with `app`, which then knows the caller's address
+/// and, over TLS, its certificate (`Caller`).
+async fn serve(
     listener: tokio::net::TcpListener,
-    config: Arc<rustls::ServerConfig>,
+    tls: Option<Arc<rustls::ServerConfig>>,
     app: Router,
 ) {
-    let acceptor = tokio_rustls::TlsAcceptor::from(config);
+    let acceptor = tls.map(tokio_rustls::TlsAcceptor::from);
+    let open = Open::default();
     loop {
         let (tcp, peer) = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!("linked: {e}");
+                tracing::debug!("remote: {e}");
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
         };
+        let Some(slot) = open.take(peer.ip()) else {
+            continue;
+        };
         let acceptor = acceptor.clone();
-        let app = app.clone();
+        let app = app.clone().layer(Extension(ConnectInfo(peer)));
         tokio::spawn(async move {
+            let _slot = slot;
+            let Some(acceptor) = acceptor else {
+                return serve_one(tcp, app).await;
+            };
             let Ok(Ok(tls)) =
                 tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await
             else {
@@ -294,17 +326,21 @@ async fn serve_tls(
             else {
                 return;
             };
-            let app = app
-                .layer(Extension(Caller(fp)))
-                .layer(Extension(ConnectInfo(peer)));
-            let svc = hyper_util::service::TowerToHyperService::new(app);
-            let _ = hyper::server::conn::http1::Builder::new()
-                .timer(hyper_util::rt::TokioTimer::new())
-                .header_read_timeout(Duration::from_secs(20))
-                .serve_connection(hyper_util::rt::TokioIo::new(tls), svc)
-                .await;
+            serve_one(tls, app.layer(Extension(Caller(fp)))).await;
         });
     }
+}
+
+async fn serve_one(
+    io: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + 'static,
+    app: Router,
+) {
+    let svc = hyper_util::service::TowerToHyperService::new(app);
+    let _ = hyper::server::conn::http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(HEAD_TIME)
+        .serve_connection(hyper_util::rt::TokioIo::new(io), svc)
+        .await;
 }
 
 impl Drop for Server {
@@ -375,7 +411,9 @@ async fn guard(
     {
         (StatusCode::FORBIDDEN, "Missing X-Membrane header.").into_response()
     } else {
-        next.run(req).await
+        tokio::time::timeout(REQUEST_TIME, next.run(req))
+            .await
+            .unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response())
     };
     let h = res.headers_mut();
     h.insert(
@@ -437,7 +475,9 @@ struct Login {
 }
 
 async fn login(State(shared): State<Arc<Shared>>, Json(body): Json<Login>) -> Response {
-    if let Some(wait) = shared.guesses.lock().unwrap().wait(Instant::now()) {
+    let started = Instant::now();
+    let allowed = shared.guesses.lock().unwrap().start(started);
+    if let Err(wait) = allowed {
         let secs = wait.as_secs() + 1;
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -451,10 +491,10 @@ async fn login(State(shared): State<Arc<Shared>>, Json(body): Json<Login>) -> Re
         .await
         .unwrap_or(false);
     if !ok {
-        shared.guesses.lock().unwrap().wrong(Instant::now());
         tokio::time::sleep(Duration::from_millis(500)).await;
         return (StatusCode::UNAUTHORIZED, "Wrong password.").into_response();
     }
+    shared.guesses.lock().unwrap().right(started);
     let token = shared.sessions.lock().unwrap().add(Instant::now());
     let cookie = format!(
         "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
@@ -661,7 +701,8 @@ async fn confirm(
     };
     let mac = link::unhex(&b.mac).unwrap_or_default();
     let mut pairing = shared.pairing.lock().unwrap();
-    let Some(p) = pairing.as_mut().filter(|p| p.usable(Instant::now())) else {
+    // The answer already used up the attempt, so this one may have been the last.
+    let Some(p) = pairing.as_mut().filter(|p| Instant::now() < p.until) else {
         drop(pairing);
         return no_code(&shared);
     };
@@ -973,6 +1014,58 @@ mod tests {
         assert!(get("/api/state", &with).starts_with("HTTP/1.1 401"));
     }
 
+    /// A password typed wrong is slow to try again, also when many are sent at once.
+    #[test]
+    fn many_passwords_at_once_are_limited() {
+        use std::io::{Read, Write};
+        let port = {
+            let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let kind = Kind::Web {
+            password: auth::hash_password("starfall"),
+            local_only: true,
+        };
+        let _server = Server::start(port, kind, |_| {}).unwrap();
+        let body = "{\"password\":\"nope\"}";
+        let mut all: Vec<_> = (0..MAX_OPEN_EACH - 1)
+            .map(|_| {
+                let mut s = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+                write!(
+                    s,
+                    "POST /api/login HTTP/1.1\r\nHost: x\r\nConnection: close\r\nX-Membrane: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                s
+            })
+            .collect();
+        let looked_at = all
+            .iter_mut()
+            .filter_map(|s| {
+                let mut out = String::new();
+                s.read_to_string(&mut out).unwrap();
+                out.starts_with("HTTP/1.1 401").then_some(())
+            })
+            .count();
+        assert_eq!(looked_at, 5);
+    }
+
+    #[test]
+    fn open_connections_are_limited() {
+        let open = Open::default();
+        let ip = |n: u8| IpAddr::from([192, 168, 1, n]);
+        let mut held: Vec<Slot> = (0..MAX_OPEN_EACH)
+            .map(|_| open.take(ip(1)).unwrap())
+            .collect();
+        assert!(open.take(ip(1)).is_none());
+        held.extend((MAX_OPEN_EACH..MAX_OPEN).map(|n| open.take(ip(n as u8)).unwrap()));
+        assert!(open.take(ip(200)).is_none());
+        drop(held);
+        assert!(open.take(ip(1)).is_some());
+        assert!(open.0.lock().unwrap().is_empty());
+    }
+
     /// Pairing over a real TLS connection, then controlling; strangers and a wrong
     /// certificate are turned away.
     #[test]
@@ -1014,6 +1107,13 @@ mod tests {
             assert_eq!(r.status, 410);
 
             let code = server.open_pairing();
+            // Two wrong tries: the third and last one still counts.
+            for _ in 1..link::PAIR_ATTEMPTS {
+                let c = link::PairingClient::start("AAAAAAAA");
+                let ask = serde_json::json!({"name": "Starfall laptop", "a": link::hex(&c.a)});
+                let r = request(&me, addr, None, "POST", "/link/pair", Some(ask)).await.unwrap();
+                assert_eq!(r.status, 200);
+            }
             let c = link::PairingClient::start(&link::show_code(&code));
             let ask = serde_json::json!({"name": "Starfall laptop", "a": link::hex(&c.a)});
             let r = request(&me, addr, None, "POST", "/link/pair", Some(ask)).await.unwrap();
