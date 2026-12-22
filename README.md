@@ -17,6 +17,7 @@
 <p align="center">
   <a href="https://github.com/Nukvah/membrane/releases/latest"><img src="docs/buttons/download.svg" alt="Download" height="44"></a>
   <a href="https://nukvah.github.io/Membrane/demo/"><img src="docs/buttons/demo.svg" alt="Try it in your browser" height="44"></a>
+  <a href="https://nukvah.github.io/Membrane/"><img src="docs/buttons/website.svg" alt="Visit website" height="44"></a>
 </p>
 
 <p align="center">
