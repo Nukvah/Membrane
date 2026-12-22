@@ -17,6 +17,7 @@ pub(crate) mod download;
 mod handler;
 mod holepunch;
 pub(crate) mod layers;
+pub(crate) mod limits;
 pub mod peers;
 pub mod stats;
 mod superseed;

@@ -33,7 +33,7 @@ use crate::wire::{
 };
 
 /// Haves noted before the torrent takes over; a peer that sends more is sending nonsense.
-const MAX_HAVES: usize = 1 << 20;
+const MAX_HAVES: usize = 1 << 17;
 
 /// A held connection, from the fetch's side.
 pub(super) struct Held {
@@ -415,6 +415,18 @@ impl WireHandler for Relay {
     fn on_uploaded_bytes(&self, bytes: u32) {
         if let Some(t) = self.target() {
             t.on_uploaded_bytes(bytes)
+        }
+    }
+
+    fn on_answered(&self, cost: usize) {
+        if let Some(t) = self.target() {
+            t.on_answered(cost)
+        }
+    }
+
+    fn on_block_sent(&self, chunk: &ChunkInfo) {
+        if let Some(t) = self.target() {
+            t.on_block_sent(chunk)
         }
     }
 

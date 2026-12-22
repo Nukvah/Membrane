@@ -31,6 +31,10 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Dialing a peer that can be hole punched gives up this soon (see `dial_peer`).
 const PUNCHABLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// Peers that connect to us from one address at most (a provider may put many homes behind
+/// one), so that one stranger can't take every slot. Not on our own network.
+const MAX_PER_HOUSEHOLD: usize = 8;
+
 /// The dial didn't reach the peer at all (as opposed to a failed handshake).
 fn couldnt_reach(e: &Error) -> bool {
     use crate::record::{DIAL_REFUSED, DIAL_TIMEOUT};
@@ -142,6 +146,12 @@ impl LiveTorrent {
         let addr = checked.addr;
         if self.is_banned(addr.ip()) {
             anyhow::bail!("{addr} sent bad data before, not taking it");
+        }
+        if !crate::exchange::pex::is_local(addr.ip())
+            && self.peers.household_size(addr.ip()) >= MAX_PER_HOUSEHOLD
+        {
+            debug!(%addr, "enough connections from this address, dropping another");
+            return Ok(());
         }
         let Some(permit) = self.try_acquire_peer_permit() else {
             debug!(%addr, "at the peer limit, dropping an incoming peer");

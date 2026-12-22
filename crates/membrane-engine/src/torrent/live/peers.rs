@@ -508,6 +508,13 @@ impl PeerStates {
         if self.states.contains_key(&addr) {
             return None;
         }
+        // Any peer can name addresses in its peer exchange, so those get half the table at
+        // most: the rest stays for what trackers and the DHT find.
+        let waiting = self.stats.queued.load(Ordering::Relaxed) as usize
+            + self.stats.dead.load(Ordering::Relaxed) as usize;
+        if source == PeerSource::Pex && waiting >= MAX_KNOWN_PEERS / 2 {
+            return None;
+        }
         // A bounded table: unreachable peers leave after a few failed dials, and peers we
         // are done with make room, or a finished torrent would run out of peers to seed to.
         // While seeding, a seed we let go stays: forgotten, the next tracker reply or peer
@@ -633,6 +640,38 @@ impl PeerStates {
             .and_then(|p| holepunch(p.value()))
     }
 
+    /// Forgets a peer that waits to be dialed and never will be.
+    pub fn drop_queued(&self, addr: SocketAddr) {
+        if let Some((_, p)) = self
+            .states
+            .remove_if(&addr, |_, p| matches!(p.state, PeerState::Queued))
+        {
+            self.stats.leave(&p.state);
+        }
+    }
+
+    /// Forgets a peer we are done with if the table is at its limit.
+    pub fn drop_if_full(&self, addr: SocketAddr) {
+        if self.states.len() > MAX_KNOWN_PEERS
+            && let Some((_, p)) = self
+                .states
+                .remove_if(&addr, |_, p| matches!(p.state, PeerState::NotNeeded))
+        {
+            self.stats.leave(&p.state);
+        }
+    }
+
+    /// Connections open or being opened to the household `addr` belongs to (see
+    /// [`crate::net::household`]).
+    pub fn household_size(&self, addr: std::net::IpAddr) -> usize {
+        let home = crate::net::household(addr);
+        self.states
+            .iter()
+            .filter(|p| matches!(p.state, PeerState::Live(_) | PeerState::Connecting(_)))
+            .filter(|p| crate::net::household(p.addr.ip()) == home)
+            .count()
+    }
+
     pub fn drop_peer(&self, addr: SocketAddr) -> Option<Peer> {
         let (_, p) = self.states.remove(&addr)?;
         self.stats.leave(&p.state);
@@ -717,6 +756,76 @@ mod tests {
 
     fn live_seeders(peers: &PeerStates) -> u32 {
         peers.stats().live_seeders
+    }
+
+    #[test]
+    fn made_up_peers_cannot_fill_the_table() {
+        let peers = table();
+        let addr = |i: usize| SocketAddr::from(([203, 0, (i >> 8) as u8, i as u8], 6881));
+        let added = (0..2 * MAX_KNOWN_PEERS)
+            .filter(|&i| {
+                peers
+                    .add_if_not_seen(addr(i), PeerSource::Pex, false)
+                    .is_some()
+            })
+            .count();
+        assert_eq!(added, MAX_KNOWN_PEERS / 2);
+        // What a tracker finds still fits.
+        assert!(
+            peers
+                .add_if_not_seen(addr(60_000), PeerSource::Tracker, false)
+                .is_some()
+        );
+        // One that is never dialed makes room for another.
+        peers.drop_queued(addr(0));
+        peers.drop_queued(addr(1));
+        assert_eq!(peers.states.len(), added - 1);
+        assert_eq!(peers.stats().queued as usize, added - 1);
+        assert!(
+            peers
+                .add_if_not_seen(addr(50_000), PeerSource::Pex, false)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn peers_that_came_and_left_are_forgotten_once_the_table_is_full() {
+        let peers = table();
+        let addr = |i: usize| SocketAddr::from(([203, 0, (i >> 8) as u8, i as u8], 6881));
+        for i in 0..2 * MAX_KNOWN_PEERS {
+            let (tx, _rx) = unbounded_channel();
+            peers
+                .add_incoming(addr(i), tx, ConnectionKind::Tcp)
+                .unwrap();
+            peers
+                .states
+                .get_mut(&addr(i))
+                .unwrap()
+                .set_state(PeerState::NotNeeded, &peers);
+            peers.drop_if_full(addr(i));
+        }
+        assert_eq!(peers.states.len(), MAX_KNOWN_PEERS);
+    }
+
+    #[test]
+    fn connections_are_counted_by_address() {
+        let peers = table();
+        let mut open = Vec::new();
+        for a in ["203.0.113.5:1", "203.0.113.5:2", "203.0.113.6:1"] {
+            open.push(add_live_peer(&peers, a));
+        }
+        for a in [
+            "[2001:db8:1:2::1]:1",
+            "[2001:db8:1:2:ffff::9]:1",
+            "[2001:db8:1:3::1]:1",
+        ] {
+            open.push(add_live_peer(&peers, a));
+        }
+        let n = |a: &str| peers.household_size(a.parse().unwrap());
+        assert_eq!(n("203.0.113.5"), 2);
+        assert_eq!(n("::ffff:203.0.113.6"), 1);
+        assert_eq!(n("2001:db8:1:2::7"), 2);
+        assert_eq!(n("198.51.100.1"), 0);
     }
 
     #[test]
