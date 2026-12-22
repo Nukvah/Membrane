@@ -91,6 +91,13 @@ pub trait TorrentStorage: Send + Sync {
         self.init(shared, metadata)
     }
 
+    /// Files were renamed inside the output folder ([`TorrentShared::renamed_files`]): takes
+    /// those under their new names and leaves the others alone. False if it can't, or if the
+    /// torrent moved: then it needs a new storage.
+    fn files_renamed(&mut self, _shared: &TorrentShared) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+
     /// Hands over the files to a new owner and leaves this one empty, so that whatever
     /// still holds it (a paused torrent's last task) can no longer touch them.
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>>;
@@ -157,6 +164,9 @@ impl<S: TorrentStorage + ?Sized> TorrentStorage for Box<S> {
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<()> {
         (**self).init_later(shared, metadata)
+    }
+    fn files_renamed(&mut self, shared: &TorrentShared) -> anyhow::Result<bool> {
+        (**self).files_renamed(shared)
     }
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         (**self).take()
