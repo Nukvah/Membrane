@@ -24,6 +24,7 @@ use membrane_engine::traffic::LimitsConfig;
 use tokio::{runtime::Runtime, task::AbortHandle};
 
 mod detail;
+mod files;
 mod memory;
 mod paths;
 pub mod port;
@@ -970,12 +971,15 @@ impl Engine {
             let session = self.session.clone();
             let notices = self.notices.clone();
             self.rt.spawn(async move {
-                if let Err(e) = session.remove(id, delete_files).await {
-                    tracing::warn!("removing {id} failed: {e:#}");
-                    notices.lock().unwrap().push(format!(
-                        "Could not remove: {}",
-                        friendly_error(&format!("{e:#}"))
-                    ));
+                match session.remove(id, delete_files).await {
+                    Ok(left) => notices.lock().unwrap().extend(left_on_disk(left)),
+                    Err(e) => {
+                        tracing::warn!("removing {id} failed: {e:#}");
+                        notices.lock().unwrap().push(format!(
+                            "Could not remove: {}",
+                            friendly_error(&format!("{e:#}"))
+                        ));
+                    }
                 }
             });
         }
@@ -1173,11 +1177,9 @@ impl Engine {
         let Some(t) = self.torrents(&[id]).pop() else {
             return;
         };
-        let rel = match file_paths(&t)
-            .ok()
-            .and_then(|f| f.into_iter().find(|(k, _)| *k == file))
-        {
-            Some((_, rel)) => rel,
+        let names = file_paths(&t).unwrap_or_default();
+        let rel = match names.iter().find(|(k, _)| *k == file) {
+            Some((_, rel)) => rel.clone(),
             None => {
                 done(Err(anyhow::anyhow!("no such file")));
                 return;
@@ -1188,8 +1190,12 @@ impl Engine {
             done(Ok(()));
             return;
         }
-        let folder = t.output_folder().to_owned();
-        if folder.join(&new_rel).exists() {
+        // Another file of the torrent may have that name and not be on disk yet (skipped).
+        let lower = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
+        if names
+            .iter()
+            .any(|(k, p)| *k != file && lower(p) == lower(&new_rel))
+        {
             done(Err(anyhow::anyhow!("a file named {name} is already there")));
             return;
         }
@@ -1199,12 +1205,20 @@ impl Engine {
             .flatten();
         let session = self.session.clone();
         self.rt.spawn(async move {
+            let (s, handle) = (session.clone(), t.clone());
             let result = session
                 .change_files(&t, move |from, renamed| {
                     let (src, dst) = (from.join(&rel), from.join(&new_rel));
-                    if src.exists()
-                        && let Err(e) = std::fs::rename(&src, &dst)
-                    {
+                    let keep = s.shared_files(&handle).contains(&file);
+                    // A file that isn't the torrent's keeps its name; the torrent makes its
+                    // own under the new one.
+                    let there = std::fs::symlink_metadata(&src).is_ok()
+                        && s.in_the_way(&handle).as_ref() != Some(&src);
+                    if !there && std::fs::symlink_metadata(&dst).is_ok() {
+                        let e = anyhow::anyhow!("a file named {name} is already there");
+                        return (from, Err(e));
+                    }
+                    if there && let Err(e) = files::move_file(&src, &dst, keep) {
                         return (
                             from,
                             Err(e).with_context(|| format!("renaming {}", src.display())),
@@ -1451,19 +1465,50 @@ async fn relocate(session: &Arc<Session>, t: Arc<Torrent>, to: PathBuf) -> anyho
     if t.output_folder() == to {
         return Ok(to);
     }
-    let files: Vec<PathBuf> = file_paths(&t)?.into_iter().map(|(_, p)| p).collect();
+    let names = file_paths(&t)?;
     let dest = to.clone();
+    let (s, handle) = (session.clone(), t.clone());
     session
         .change_files(&t, move |from, _| {
             // If moving failed part way, it carries on where the files are now (the move
             // puts back what it had moved before it gives up).
-            match move_files(&from, &dest, &files) {
+            let shared = s.shared_files(&handle);
+            // One that stopped the torrent because it isn't its own stays.
+            let not_ours = s.in_the_way(&handle);
+            let files: Vec<files::Moving> = (names.into_iter())
+                .filter(|(_, name)| not_ours != Some(from.join(name)))
+                .map(|(i, name)| files::Moving {
+                    name,
+                    keep: shared.contains(&i),
+                })
+                .collect();
+            match files::move_files(&from, &dest, &files, s.has_own_folder(&handle)) {
                 Ok(()) => (dest, Ok(())),
                 Err(e) => (from, Err(e)),
             }
         })
         .await?;
     Ok(to)
+}
+
+/// What to say about files that stayed when a torrent was removed with its files.
+fn left_on_disk(left: membrane_engine::session::Removed) -> Option<String> {
+    let files = |n: usize| match n {
+        1 => "1 file".to_owned(),
+        n => format!("{n} files"),
+    };
+    let mut parts = Vec::new();
+    if left.shared > 0 {
+        parts.push(format!("kept {} another torrent uses", files(left.shared)));
+    }
+    if left.not_ours > 0 {
+        let n = files(left.not_ours);
+        parts.push(format!("kept {n} that didn't come from the torrent"));
+    }
+    if left.failed > 0 {
+        parts.push(format!("could not delete {}", files(left.failed)));
+    }
+    (!parts.is_empty()).then(|| format!("Removed: {}", parts.join(", ")))
 }
 
 /// Every file of a torrent as (index, path inside its folder), padding left out and
@@ -1527,59 +1572,6 @@ pub struct CreateRequest {
     /// v1, v2 or hybrid. The app makes hybrids: every client can use them, and v2 clients
     /// also get per-file hashes.
     pub version: TorrentVersion,
-}
-
-/// Move `files` (paths inside the torrent) from one folder to another, then remove the
-/// folders left empty. Rename where possible, else copy and delete (another drive).
-/// On failure, files already moved are put back.
-fn move_files(
-    from: &std::path::Path,
-    to: &std::path::Path,
-    files: &[PathBuf],
-) -> anyhow::Result<()> {
-    let mut done: Vec<&PathBuf> = Vec::new();
-    let one = |src: &std::path::Path, dst: &std::path::Path| -> std::io::Result<()> {
-        if let Some(dir) = dst.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        match std::fs::rename(src, dst) {
-            Ok(()) => Ok(()),
-            Err(_) if src.exists() => {
-                std::fs::copy(src, dst)?;
-                std::fs::remove_file(src)
-            }
-            Err(e) => Err(e),
-        }
-    };
-    for f in files {
-        let src = from.join(f);
-        if !src.exists() {
-            continue; // skipped file never written
-        }
-        if let Err(e) = one(&src, &to.join(f)) {
-            for g in done {
-                let _ = one(&to.join(g), &from.join(g));
-            }
-            return Err(e).with_context(|| format!("moving {}", src.display()));
-        }
-        done.push(f);
-    }
-    // Empty folders the torrent made, deepest first; the folder itself last.
-    let mut dirs: Vec<PathBuf> = files
-        .iter()
-        .flat_map(|f| {
-            f.ancestors()
-                .skip(1)
-                .map(|a| from.join(a))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-    dirs.dedup();
-    for d in dirs {
-        let _ = std::fs::remove_dir(d);
-    }
-    Ok(())
 }
 
 fn row(id: usize, t: &Torrent) -> TorrentRow {
@@ -1721,6 +1713,9 @@ pub fn friendly_error(e: &str) -> String {
     if lower.contains("files missing") {
         return "Files missing".into();
     }
+    if lower.contains("files in the way") {
+        return "A different file with its name is already there".into();
+    }
     if lower.contains("files changed") {
         return "Files changed by another program".into();
     }
@@ -1747,26 +1742,6 @@ mod tests {
     use super::friendly_error;
 
     #[test]
-    fn moves_files_and_cleans_up() {
-        let base = std::env::temp_dir().join(format!("membrane-move-{}", std::process::id()));
-        let from = base.join("Unfinished").join("Starfall");
-        let to = base.join("Done").join("Starfall");
-        std::fs::create_dir_all(from.join("disc 1")).unwrap();
-        std::fs::write(from.join("disc 1/a.flac"), b"aaa").unwrap();
-        std::fs::write(from.join("notes.txt"), b"n").unwrap();
-        let files = vec![
-            "disc 1/a.flac".into(),
-            "notes.txt".into(),
-            "skipped.bin".into(),
-        ];
-        super::move_files(&from, &to, &files).unwrap();
-        assert_eq!(std::fs::read(to.join("disc 1/a.flac")).unwrap(), b"aaa");
-        assert!(to.join("notes.txt").exists());
-        assert!(!from.exists(), "the emptied folder is removed");
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[test]
     fn errors_read_well() {
         assert_eq!(
             friendly_error("error writing piece: No space left on device (os error 28)"),
@@ -1787,6 +1762,10 @@ mod tests {
                 "error opening \"/mnt/usb/Moonforge.iso\": No such file or directory (os error 2)"
             ),
             "Save folder missing"
+        );
+        assert_eq!(
+            friendly_error("files in the way: \"/x/Starfall.iso\" is a different file"),
+            "A different file with its name is already there"
         );
         assert_eq!(
             friendly_error("tracker said: unregistered torrent"),

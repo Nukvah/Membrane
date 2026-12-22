@@ -226,6 +226,12 @@ impl TorrentFile {
         }
     }
 
+    /// Whether there is a file to open: not for padding, nor once [`TorrentFile::take`] moved
+    /// it out.
+    pub fn is_usable(&self) -> bool {
+        self.handle.read().usable
+    }
+
     /// Whether the handle is open (only then is there anything to release).
     pub fn is_open(&self) -> bool {
         self.handle.read().fd.is_some()

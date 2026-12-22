@@ -16,7 +16,7 @@ use membrane_engine::meta::CreateTorrentOptions;
 use membrane_engine::net::{ListenerMode, ListenerOptions};
 use membrane_engine::session::{AddFrom, AddOptions, Parts, Session, SessionOptions};
 use membrane_engine::storage::{
-    BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage,
+    BoxStorageFactory, FileClaim, StorageFactory, StorageFactoryExt, TorrentStorage,
 };
 use membrane_engine::torrent::Torrent;
 use membrane_engine::torrent::TorrentMetadata;
@@ -182,8 +182,13 @@ impl TorrentStorage for Flaky {
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {
         self.inner.remove_directory_if_empty(path)
     }
-    fn prepare_file(&self, file_id: usize, length: Option<u64>) -> anyhow::Result<()> {
-        self.inner.prepare_file(file_id, length)
+    fn prepare_file(
+        &self,
+        file_id: usize,
+        length: Option<u64>,
+        claim: FileClaim,
+    ) -> anyhow::Result<()> {
+        self.inner.prepare_file(file_id, length, claim)
     }
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         Ok(Box::new(Flaky {

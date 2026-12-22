@@ -15,6 +15,7 @@
 mod add;
 mod incoming;
 mod options;
+mod owned;
 mod peers;
 mod remove;
 mod reuse;
@@ -24,6 +25,7 @@ mod torrents;
 
 pub use add::{AddFrom, AddOptions, Added, MAX_TORRENT_FILE, Preview, Restored};
 pub use options::{DhtOptions, Parts, SessionOptions};
+pub use remove::Removed;
 pub use reuse::ReuseFile;
 pub(crate) use reuse::place as reuse_place;
 
