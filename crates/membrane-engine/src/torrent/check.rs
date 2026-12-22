@@ -5,7 +5,7 @@
 
 use crate::torrent::FileStorage;
 use crate::torrent::PeerStream;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -39,7 +39,8 @@ pub struct CheckingTorrent {
     pub(crate) files: FileStorage,
     pub(crate) shared: Arc<TorrentShared>,
     pub(crate) metadata: Arc<TorrentMetadata>,
-    pub(crate) only_files: Option<Vec<usize>>,
+    /// Whether each file is to be downloaded, `None` for all of them.
+    wanted: Option<Vec<bool>>,
     /// Bytes hashed so far, the progress shown while checking.
     pub(crate) checked_bytes: AtomicU64,
     pause_requested: AtomicBool,
@@ -59,11 +60,20 @@ impl CheckingTorrent {
         files: FileStorage,
         kind: CheckKind,
     ) -> Self {
+        let wanted = only_files.map(|only| {
+            let mut wanted = vec![false; metadata.file_infos.len()];
+            for i in only {
+                if let Some(w) = wanted.get_mut(i) {
+                    *w = true;
+                }
+            }
+            wanted
+        });
         Self {
             files,
             shared,
             metadata,
-            only_files,
+            wanted,
             checked_bytes: AtomicU64::new(0),
             pause_requested: AtomicBool::new(false),
             running: AtomicBool::new(false),
@@ -105,7 +115,7 @@ impl CheckingTorrent {
     }
 
     fn wanted(&self, file: usize) -> bool {
-        self.only_files.as_ref().is_none_or(|o| o.contains(&file))
+        (self.wanted.as_ref()).is_none_or(|w| w.get(file).copied().unwrap_or(false))
     }
 
     fn context<'a>(
@@ -171,7 +181,7 @@ impl CheckingTorrent {
         let renamed = self.shared.renamed_files();
         let folder = self.shared.output_folder();
         let reuse = std::mem::take(&mut *self.reuse.lock());
-        let mut placed = Vec::new();
+        let mut placed = HashSet::new();
         if !reuse.is_empty() {
             let files = &self.metadata.file_infos;
             placed = self

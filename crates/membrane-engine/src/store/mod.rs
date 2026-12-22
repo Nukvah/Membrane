@@ -263,7 +263,8 @@ impl TorrentStore {
         Ok(())
     }
 
-    /// The `.torrent` file of a saved torrent, if it is there and reads as one.
+    /// The `.torrent` file of a saved torrent, if it is there. Not looked into here:
+    /// [`SavedTorrent::into_add`] does, once.
     async fn read_torrent_file(&self, info_hash: &Id20) -> bytes::Bytes {
         let file = self.torrent_file(info_hash);
         let read = {
@@ -272,22 +273,11 @@ impl TorrentStore {
                 .await
                 .unwrap_or_else(|e| Err(std::io::Error::other(e)))
         };
-        match read {
-            Ok(bytes) => {
-                match crate::meta::torrent_from_bytes(&bytes) {
-                    Ok(_) => bytes,
-                    Err(e) => {
-                        // Without it the torrent comes back from its info hash, like a magnet.
-                        warn!(error = ?e, ?file, "the torrent file is damaged");
-                        Default::default()
-                    }
-                }
-            }
-            Err(e) => {
-                warn!(error = ?e, ?file, "error reading the torrent file");
-                Default::default()
-            }
-        }
+        read.unwrap_or_else(|e| {
+            // Without it the torrent comes back from its info hash, like a magnet.
+            warn!(error = ?e, ?file, "error reading the torrent file");
+            Default::default()
+        })
     }
 }
 

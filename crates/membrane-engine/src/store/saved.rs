@@ -7,6 +7,7 @@ use crate::meta::Id20;
 use crate::meta::Magnet;
 use async_trait::async_trait;
 use bytes::Bytes;
+use tracing::warn;
 
 use crate::{
     session::{AddFrom, AddOptions, Restored, TorrentId},
@@ -20,8 +21,8 @@ pub struct SavedTorrent {
     /// Its place in the list.
     pub id: TorrentId,
     pub info_hash: Id20,
-    /// The `.torrent` file; empty when it's missing or damaged, and then the torrent
-    /// comes back from its info hash, like a magnet link.
+    /// The `.torrent` file; when it's missing (empty) or damaged, the torrent comes back from
+    /// its info hash, like a magnet link.
     pub torrent_bytes: Bytes,
     pub trackers: Vec<String>,
     /// Its web seeds as the user left them; `None` in lists saved before they could be
@@ -92,12 +93,23 @@ impl SavedTorrent {
         // A .torrent file names its own trackers; the saved list has the user's changes.
         // An empty saved list (older lists left them out) keeps the file's. Without the
         // file, the torrent comes back as a magnet link with the saved trackers in it.
-        let (from, trackers) = if self.torrent_bytes.is_empty() {
-            let magnet = Magnet::from_id20(self.info_hash, self.trackers, self.only_files.clone());
-            (AddFrom::Link(magnet.to_string()), None)
-        } else {
-            let trackers = (!self.trackers.is_empty()).then_some(self.trackers);
-            (AddFrom::File(self.torrent_bytes), trackers)
+        let bytes = self.torrent_bytes;
+        let read = match bytes.is_empty() {
+            true => None,
+            false => crate::meta::torrent_from_bytes(&bytes)
+                .inspect_err(|e| warn!(info_hash = ?self.info_hash, "damaged .torrent file: {e:#}"))
+                .ok(),
+        };
+        let (from, trackers) = match read {
+            Some(file) => {
+                let trackers = (!self.trackers.is_empty()).then_some(self.trackers);
+                (AddFrom::Read(Box::new(file), bytes), trackers)
+            }
+            None => {
+                let only = self.only_files.clone();
+                let magnet = Magnet::from_id20(self.info_hash, self.trackers, only);
+                (AddFrom::Link(magnet.to_string()), None)
+            }
         };
         let opts = AddOptions {
             paused: self.paused,

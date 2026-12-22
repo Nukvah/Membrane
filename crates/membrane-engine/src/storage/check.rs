@@ -239,6 +239,10 @@ impl XorShift {
 struct PieceReader<'a> {
     cx: &'a CheckContext<'a>,
     broken: Vec<bool>,
+    /// Files read so far that are still open. Those before the piece being read are closed as
+    /// it goes: a check of tens of thousands of files would otherwise hold them all open, and
+    /// past the open file limit the rest would count as missing.
+    open: Vec<usize>,
     buf: Vec<u8>,
 }
 
@@ -247,8 +251,21 @@ impl<'a> PieceReader<'a> {
         Self {
             cx,
             broken: vec![false; cx.metadata.file_infos.len()],
+            open: Vec::new(),
             buf: vec![0; READ_SIZE],
         }
+    }
+
+    /// Closes the files read so far, but for those from `first` on.
+    fn close_before(&mut self, first: usize) {
+        let files = self.cx.files;
+        self.open.retain(|&f| {
+            let keep = f >= first;
+            if !keep {
+                files.release_file_handles(Some(f));
+            }
+            keep
+        });
     }
 
     fn piece_len(&self, piece: usize) -> u32 {
@@ -270,6 +287,7 @@ impl<'a> PieceReader<'a> {
         let files = &self.cx.metadata.file_infos;
         // Files are in torrent order: start at the first one that ends after the piece starts.
         let first = files.partition_point(|fi| fi.offset_in_torrent + fi.len <= start);
+        self.close_before(first);
         for (idx, fi) in files.iter().enumerate().skip(first) {
             let (f_start, f_end) = (fi.offset_in_torrent, fi.offset_in_torrent + fi.len);
             if f_start >= end {
@@ -280,6 +298,9 @@ impl<'a> PieceReader<'a> {
             }
             if self.broken[idx] {
                 return false;
+            }
+            if !fi.attrs.padding && self.open.last() != Some(&idx) {
+                self.open.push(idx);
             }
             let mut pos = start.max(f_start) - f_start;
             let stop = end.min(f_end) - f_start;
@@ -305,12 +326,26 @@ impl<'a> PieceReader<'a> {
     }
 }
 
+impl Drop for PieceReader<'_> {
+    fn drop(&mut self) {
+        self.close_before(usize::MAX);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::meta::FileInfo;
     use bitvec::{bitvec, order::Msb0};
+    use parking_lot::Mutex;
+    use std::collections::HashSet;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{SPOT_CHECKS, SPOT_FILES, spot_check_pieces};
+    use super::{
+        CheckContext, Checker, SPOT_CHECKS, SPOT_FILES, TorrentChecker, spot_check_pieces,
+    };
+    use crate::storage::{FileClaim, TorrentStorage};
+    use crate::torrent::{TorrentMetadata, TorrentShared};
 
     fn file(name: &str, pieces: std::ops::Range<u32>) -> FileInfo {
         FileInfo {
@@ -362,5 +397,79 @@ mod tests {
     fn spot_check_of_nothing_is_nothing() {
         let files = vec![file("Mirelle.bin", 0..8)];
         assert!(spot_check_pieces(&files, &bitvec![u8, Msb0; 0; 8], &[0], 7).is_empty());
+    }
+
+    /// Files that open when read and stay open until released.
+    #[derive(Default)]
+    struct Handles {
+        open: Mutex<HashSet<usize>>,
+        most: AtomicUsize,
+    }
+
+    impl TorrentStorage for Handles {
+        fn init(&mut self, _: &TorrentShared, _: &TorrentMetadata) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn pread_exact(&self, file: usize, _: u64, _: &mut [u8]) -> anyhow::Result<()> {
+            let mut open = self.open.lock();
+            open.insert(file);
+            self.most.fetch_max(open.len(), Ordering::Relaxed);
+            Ok(())
+        }
+        fn pwrite_all(&self, _: usize, _: u64, _: &[u8]) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn remove_file(&self, _: usize, _: &Path) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn remove_directory_if_empty(&self, _: &Path) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn prepare_file(&self, _: usize, _: Option<u64>, _: FileClaim) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
+            anyhow::bail!("not used")
+        }
+        fn release_file_handles(&self, file: Option<usize>) {
+            self.open.lock().remove(&file.unwrap());
+        }
+    }
+
+    #[test]
+    fn a_full_check_holds_only_the_files_of_one_piece_open() {
+        // 500 files of 10,000 bytes, so one or two to a piece of 16 KiB, or parts of three.
+        let mut t = b"d4:infod5:filesl".to_vec();
+        for i in 0..500 {
+            t.extend(format!("d6:lengthi10000e4:pathl8:page {i:03}ee").bytes());
+        }
+        let pieces = 5_000_000usize.div_ceil(16384);
+        t.extend(
+            format!(
+                "e4:name9:Moonforge12:piece lengthi16384e6:pieces{}:",
+                pieces * 20
+            )
+            .bytes(),
+        );
+        t.extend(vec![0; pieces * 20]);
+        t.extend(b"ee");
+        let t = bytes::Bytes::from(t);
+        let info = crate::meta::torrent_from_bytes(&t).unwrap().info;
+        let metadata = TorrentMetadata::new(info, t).unwrap();
+        let files = Handles::default();
+        let cx = CheckContext {
+            metadata: &metadata,
+            files: &files,
+            output_folder: Path::new(""),
+            renamed: &Default::default(),
+            checked_bytes: &Default::default(),
+            pause_requested: &Default::default(),
+        };
+        assert!(
+            Checker.full_check(&cx).unwrap().not_any(),
+            "every hash is wrong"
+        );
+        assert!(files.most.load(Ordering::Relaxed) <= 3);
+        assert!(files.open.lock().is_empty(), "left open");
     }
 }

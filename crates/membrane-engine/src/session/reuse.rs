@@ -12,7 +12,7 @@
 //! wrong guess costs a download and never touches the other torrent's file.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -20,7 +20,7 @@ use std::{
 use bytes::Bytes;
 
 use super::{Session, TorrentId};
-use crate::meta::{FileInfo, Id20, TorrentInfo};
+use crate::meta::{AroundInfo, FileInfo, Id20, TorrentInfo};
 
 /// Files under this size are only reused when their pieces match: a guess on a small
 /// file saves little and risks many false matches (same-size text files).
@@ -44,6 +44,7 @@ pub struct ReuseFile {
 /// One torrent already in the list, as the matching sees it.
 pub(crate) struct Have<'a> {
     pub id: TorrentId,
+    pub info_hash: Id20,
     pub name: String,
     pub info: &'a TorrentInfo,
     pub files: &'a [FileInfo],
@@ -73,6 +74,17 @@ fn same_pieces(ai: &TorrentInfo, a: &FileInfo, bi: &TorrentInfo, b: &FileInfo) -
         .all(|(x, y)| matches!((ai.get_hash(x), bi.get_hash(y)), (Some(p), Some(q)) if p == q))
 }
 
+/// What finds the files with the same bytes as file `i` of a torrent: its v2 root, and the
+/// hash of its first piece if it starts with one.
+fn sure_signs<'a>(info: &'a TorrentInfo, i: usize, f: &FileInfo) -> [Option<&'a [u8]>; 2] {
+    let starts = (f.offset_in_torrent).is_multiple_of(info.lengths().default_piece_length().into());
+    let first = (starts && !f.piece_range.is_empty()).then_some(f.piece_range.start);
+    [
+        info.pieces_root_ref(i).map(|r| &r[..]),
+        first.and_then(|p| info.get_hash(p)),
+    ]
+}
+
 fn last_name(f: &FileInfo) -> Option<&std::ffi::OsStr> {
     f.relative_filename.file_name()
 }
@@ -93,8 +105,7 @@ pub(crate) fn find(
     let related: Vec<bool> = have
         .iter()
         .map(|h| {
-            let other = h.info.info_hash();
-            info.similar().contains(&other)
+            info.similar().contains(&h.info_hash)
                 || h.info.similar().contains(&hash)
                 || h.info
                     .collections()
@@ -102,15 +113,29 @@ pub(crate) fn find(
                     .any(|c| mine.contains(&c))
         })
         .collect();
-    // Finished files by length: (torrent, file).
+    // Finished files (torrent, file) of the lengths asked for: big ones by length, and all by
+    // what makes them surely the same. Tens of thousands of small files of one length would
+    // otherwise each be compared with all the others.
+    let lens: HashSet<u64> = files.iter().map(|f| f.len).collect();
     let mut by_len: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
+    let mut by_bytes: HashMap<&[u8], Vec<(usize, usize)>> = HashMap::new();
     for (t, h) in have.iter().enumerate() {
-        if h.info.info_hash() == hash {
+        if h.info_hash == hash {
             continue;
         }
         for (i, f) in h.files.iter().enumerate() {
-            if f.len > 0 && !f.attrs.padding && h.progress.get(i) == Some(&f.len) {
+            if f.len == 0
+                || f.attrs.padding
+                || h.progress.get(i) != Some(&f.len)
+                || !lens.contains(&f.len)
+            {
+                continue;
+            }
+            if f.len >= MIN_GUESS_LEN {
                 by_len.entry(f.len).or_default().push((t, i));
+            }
+            for key in sure_signs(h.info, i, f).into_iter().flatten() {
+                by_bytes.entry(key).or_default().push((t, i));
             }
         }
     }
@@ -119,24 +144,23 @@ pub(crate) fn find(
         if f.len == 0 || f.attrs.padding {
             continue;
         }
-        let Some(cands) = by_len.get(&f.len) else {
-            continue;
-        };
-        // Exact (same root or same pieces) first, then a related torrent's file of the same name, then a related
-        // torrent's, then any file of the same name.
-        let root = info.pieces_root_of(i);
-        let score = |&(t, j): &(usize, usize)| -> Option<u8> {
+        // The same root or the same pieces first, then a related torrent's file of the same
+        // name, then a related torrent's, then any file of the same name.
+        let signs = sure_signs(info, i, f);
+        let sure = |&&(t, j): &&(usize, usize)| {
             let g = &have[t].files[j];
-            if root.is_some() && root == have[t].info.pieces_root_of(j) {
-                return Some(0);
-            }
-            if same_pieces(info, f, have[t].info, g) {
-                return Some(0);
-            }
-            if f.len < MIN_GUESS_LEN {
-                return None;
-            }
-            let named = last_name(f).is_some() && last_name(f) == last_name(g);
+            let root = info.pieces_root_of(i);
+            g.len == f.len
+                && (root.is_some() && root == have[t].info.pieces_root_of(j)
+                    || same_pieces(info, f, have[t].info, g))
+        };
+        let exact = signs
+            .into_iter()
+            .flatten()
+            .filter_map(|key| by_bytes.get(key)?.iter().find(sure))
+            .min();
+        let guess = |&(t, j): &(usize, usize)| -> Option<u8> {
+            let named = last_name(f).is_some() && last_name(f) == last_name(&have[t].files[j]);
             match (related[t], named) {
                 (true, true) => Some(1),
                 (true, false) => Some(2),
@@ -144,10 +168,12 @@ pub(crate) fn find(
                 (false, false) => None,
             }
         };
-        let best = cands
-            .iter()
-            .filter_map(|c| score(c).map(|s| (s, *c)))
-            .min_by_key(|(s, _)| *s);
+        let best = match exact {
+            Some(&c) => Some((0, c)),
+            None => (by_len.get(&f.len).into_iter().flatten())
+                .filter_map(|c| guess(c).map(|s| (s, *c)))
+                .min_by_key(|(s, _)| *s),
+        };
         if let Some((s, (t, j))) = best {
             let h = &have[t];
             let rel = h.renamed.get(&j).unwrap_or(&h.files[j].relative_filename);
@@ -173,8 +199,8 @@ pub(crate) fn place(
     files: &[FileInfo],
     wanted: impl Fn(usize) -> bool,
     reuse: &[ReuseFile],
-) -> Vec<usize> {
-    let mut placed = Vec::new();
+) -> HashSet<usize> {
+    let mut placed = HashSet::new();
     for r in reuse {
         let Some(fi) = files.get(r.file) else {
             continue;
@@ -208,13 +234,13 @@ pub(crate) fn place(
         let linked = r.exact && std::fs::hard_link(&r.source, &target).is_ok();
         if linked {
             tracing::info!(?target, from = r.from, "reused file: linked");
-            placed.push(r.file);
+            placed.insert(r.file);
             continue;
         }
         match std::fs::copy(&r.source, &target) {
             Ok(_) => {
                 tracing::info!(?target, from = r.from, "reused file: copied");
-                placed.push(r.file);
+                placed.insert(r.file);
             }
             Err(e) => {
                 tracing::warn!(?target, "can't copy a reused file: {e:#}");
@@ -251,15 +277,16 @@ impl Session {
             .iter()
             .map(|(t, m)| Have {
                 id: t.id(),
+                info_hash: t.info_hash(),
                 name: t.name().unwrap_or_default(),
                 info: &m.info,
                 files: &m.file_infos,
-                collections: crate::meta::torrent_from_bytes(&m.torrent_bytes)
+                collections: AroundInfo::from_bytes(&m.torrent_bytes)
                     .map(|f| f.collections)
                     .unwrap_or_default(),
                 folder: t.output_folder(),
                 renamed: t.shared().renamed_files(),
-                progress: t.stats().file_progress,
+                progress: t.file_progress(),
             })
             .collect();
         find(info, &files, collections, &have)

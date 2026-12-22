@@ -77,6 +77,7 @@ fn file_infos(info: &TorrentInfo) -> Vec<FileInfo> {
 fn have<'a>(id: usize, info: &'a TorrentInfo, files: &'a [FileInfo], done: bool) -> Have<'a> {
     Have {
         id,
+        info_hash: info.info_hash(),
         name: format!("Moonforge {id}"),
         info,
         files,
@@ -122,6 +123,42 @@ fn same_pieces_is_exact() {
             len: 32 * KIB,
             exact: true,
         }]
+    );
+}
+
+#[test]
+fn each_of_many_files_of_one_length_finds_its_own() {
+    // The same pages in another order, among one that starts the same and ends otherwise.
+    let pages = |order: &[u32]| -> TorrentInfo {
+        let names: Vec<String> = order.iter().map(|n| format!("page {n}.png")).collect();
+        let files: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 32 * KIB)).collect();
+        let hash = |i: u32| match (order[i as usize / 2], i % 2) {
+            // Page 9 has the first piece of page 0.
+            (9, 0) => 0,
+            (n, half) => (n * 2 + half) as u8,
+        };
+        info("Pages", &files, 16 * 1024, hash, &[], &[])
+    };
+    let (old, new) = (pages(&[9, 0, 1, 2, 3]), pages(&[3, 2, 1, 0]));
+    let (of, nf) = (file_infos(&old), file_infos(&new));
+    let found = find(&new, &nf, &[], &[have(4, &old, &of, true)]);
+    let pairs: Vec<_> = (found.iter())
+        .map(|r| {
+            (
+                r.file,
+                r.exact,
+                r.source.file_name().unwrap().to_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            (0, true, "page 3.png"),
+            (1, true, "page 2.png"),
+            (2, true, "page 1.png"),
+            (3, true, "page 0.png")
+        ]
     );
 }
 
@@ -263,7 +300,7 @@ fn place_links_exact_and_copies_guesses() {
         r(2, "c.bin", 8, false),
     ];
     let placed = place(&new, &HashMap::new(), &files, |_| true, &reuse);
-    assert_eq!(placed, vec![0, 1]);
+    assert_eq!(placed, HashSet::from([0, 1]));
     assert_eq!(std::fs::read(new.join("a.bin")).unwrap(), b"starfall");
     assert_eq!(std::fs::read(new.join("b.bin")).unwrap(), b"moonforge");
     assert_eq!(

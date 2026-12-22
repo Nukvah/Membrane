@@ -530,9 +530,9 @@ fn offline_cells(t: &Torrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
     }
     // Without the live bitfield, spread each file's progress over its pieces.
     let mut have = vec![false; total];
-    let stats = t.stats();
+    let file_progress = t.file_progress();
     let _ = t.with_metadata(|m| {
-        for (fi, done) in m.file_infos.iter().zip(stats.file_progress.iter()) {
+        for (fi, done) in m.file_infos.iter().zip(file_progress.iter()) {
             if fi.len == 0 {
                 continue;
             }
@@ -584,7 +584,7 @@ fn offline_cells(t: &Torrent, cells: usize, d: &mut Detail) -> Vec<Cell> {
 }
 
 /// The files being downloaded, by index; `None` when all are.
-fn picked_files(t: &Torrent) -> Option<Vec<bool>> {
+pub(crate) fn picked_files(t: &Torrent) -> Option<Vec<bool>> {
     let only = t.only_files()?;
     let mut v = vec![false; only.iter().max().map_or(0, |m| m + 1)];
     for i in only {
@@ -597,18 +597,13 @@ fn picked_files(t: &Torrent) -> Option<Vec<bool>> {
 fn offline_have(t: &Torrent) -> (Vec<bool>, Vec<bool>) {
     let mut have = Vec::new();
     let mut wanted = Vec::new();
-    let stats = t.stats();
+    let file_progress = t.file_progress();
     let only = picked_files(t);
     let _ = t.with_metadata(|m| {
         let total = m.info.lengths().total_pieces() as usize;
         have = vec![false; total];
         wanted = vec![only.is_none(); total];
-        for (i, (fi, done)) in m
-            .file_infos
-            .iter()
-            .zip(stats.file_progress.iter())
-            .enumerate()
-        {
+        for (i, (fi, done)) in m.file_infos.iter().zip(file_progress.iter()).enumerate() {
             let range = fi.piece_range_usize();
             if only
                 .as_ref()
@@ -653,24 +648,21 @@ fn offline_pieces(t: &Torrent) -> Vec<Piece> {
 fn piece_files(t: &Torrent) -> Vec<PieceFile> {
     let only = picked_files(t);
     t.with_metadata(|m| {
-        m.info
-            .iter_file_details()
-            .zip(m.file_infos.iter())
-            .enumerate()
-            .filter(|(_, (fd, _))| !fd.attrs().padding)
-            .map(|(i, (_, fi))| {
-                let r = &fi.piece_range;
-                PieceFile {
-                    index: i as u32,
-                    len: fi.len,
-                    first_piece: r.start,
-                    pieces: (r.end - r.start).max(1),
-                    skipped: only
-                        .as_ref()
-                        .is_some_and(|o| !o.get(i).copied().unwrap_or(false)),
-                }
-            })
-            .collect()
+        let files = m.file_infos.iter().enumerate();
+        let mut out = Vec::with_capacity(m.file_infos.len());
+        out.extend(files.filter(|(_, fi)| !fi.attrs.padding).map(|(i, fi)| {
+            let r = &fi.piece_range;
+            PieceFile {
+                index: i as u32,
+                len: fi.len,
+                first_piece: r.start,
+                pieces: (r.end - r.start).max(1),
+                skipped: only
+                    .as_ref()
+                    .is_some_and(|o| !o.get(i).copied().unwrap_or(false)),
+            }
+        }));
+        out
     })
     .unwrap_or_default()
 }
@@ -830,7 +822,7 @@ pub(crate) fn some_paths(t: &Torrent, files: &[u32]) -> Vec<String> {
 }
 
 fn files(t: &Torrent, (max, high): (&[usize], &[usize])) -> Vec<File> {
-    let stats = t.stats();
+    let file_progress = t.file_progress();
     // Look-up tables: `contains` on the lists would be quadratic for big torrents.
     let mark = |list: &[usize]| {
         let mut v = vec![false; list.iter().max().map_or(0, |m| m + 1)];
@@ -846,31 +838,34 @@ fn files(t: &Torrent, (max, high): (&[usize], &[usize])) -> Vec<File> {
     let max = mark(max);
     let reused = t.shared().kept.reused_files();
     t.with_metadata(|m| {
-        m.info
-            .iter_file_details()
-            .enumerate()
-            .filter(|(_, fd)| !fd.attrs().padding)
-            .map(|(index, fd)| {
-                let skipped = only
-                    .as_ref()
-                    .is_some_and(|o| !o.get(index).copied().unwrap_or(false));
-                File {
-                    index,
-                    len: fd.len,
-                    done: stats.file_progress.get(index).copied().unwrap_or(0),
-                    priority: if skipped {
-                        Priority::Skip
-                    } else if max.get(index).copied().unwrap_or(false) {
-                        Priority::Max
-                    } else if high.get(index).copied().unwrap_or(false) {
-                        Priority::High
-                    } else {
-                        Priority::Normal
-                    },
-                    from: reused.get(&index).cloned(),
-                }
-            })
-            .collect()
+        // Room for all at once: a list that grows is copied over and over, each second.
+        let mut out = Vec::with_capacity(m.file_infos.len());
+        let files = m.file_infos.iter().enumerate();
+        out.extend(
+            files
+                .filter(|(_, fd)| !fd.attrs.padding)
+                .map(|(index, fd)| {
+                    let skipped = only
+                        .as_ref()
+                        .is_some_and(|o| !o.get(index).copied().unwrap_or(false));
+                    File {
+                        index,
+                        len: fd.len,
+                        done: file_progress.get(index).copied().unwrap_or(0),
+                        priority: if skipped {
+                            Priority::Skip
+                        } else if max.get(index).copied().unwrap_or(false) {
+                            Priority::Max
+                        } else if high.get(index).copied().unwrap_or(false) {
+                            Priority::High
+                        } else {
+                            Priority::Normal
+                        },
+                        from: reused.get(&index).cloned(),
+                    }
+                }),
+        );
+        out
     })
     .unwrap_or_default()
 }

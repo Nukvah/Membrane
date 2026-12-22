@@ -25,8 +25,8 @@ pub use lengths::{CHUNK_SIZE, ChunkInfo, Lengths, PieceInfo, ValidPieceIndex};
 pub use magnet::Magnet;
 pub use piece_hash::{PieceHasher, PieceVerdict};
 pub use torrent::{
-    FileDetails, FileDetailsAttrs, FileDetailsExt, FileName, PieceLayers, TorrentFile, TorrentInfo,
-    torrent_from_bytes,
+    AroundInfo, FileDetails, FileDetailsAttrs, FileDetailsExt, FileName, PieceLayers, TorrentFile,
+    TorrentInfo, torrent_from_bytes,
 };
 
 #[derive(Debug, thiserror::Error)]

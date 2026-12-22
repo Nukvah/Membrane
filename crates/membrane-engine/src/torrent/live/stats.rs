@@ -110,8 +110,6 @@ pub enum TorrentStatsState {
 #[derive(Debug)]
 pub struct TorrentStats {
     pub state: TorrentStatsState,
-    /// Verified bytes per file.
-    pub file_progress: Vec<u64>,
     pub error: Option<String>,
     /// Verified bytes of the files picked (while checking: bytes checked).
     pub progress_bytes: u64,
