@@ -104,15 +104,14 @@ fn v2_torrent_with(name: &str, files: &[(&str, Vec<u8>)], with_layers: bool) -> 
     encode(&Value::Dict(top))
 }
 
-/// A port the system has free right now. A port worked out from the process id can land in
-/// a range Windows reserves (Hyper-V), where binding fails with "access forbidden".
-/// A port to listen on that nothing else takes meanwhile: from below the range the system
-/// gives outgoing connections (32768 and up on Linux, 49152 on Windows), where another
-/// test's connection could get it first, and never the same one twice.
+/// A port to listen on that nothing else takes before we do: from below the range the
+/// system gives outgoing connections (32768 and up on Linux, 49152 on Windows), where
+/// another test's connection could get it first. Each process has 16 of its own, each
+/// given once; one that can't be listened on (Windows reserves some for Hyper-V) is skipped.
 fn free_port() -> u16 {
     use std::sync::atomic::{AtomicU16, Ordering};
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let first = 20_000 + (std::process::id() % 10_000) as u16;
+    let first = 20_000 + (std::process::id() % 750) as u16 * 16;
     loop {
         let port = first + NEXT.fetch_add(1, Ordering::Relaxed);
         assert!(port < 32_768, "no free port");
