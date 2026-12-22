@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use url::Url;
 
 use super::ScrapeCounts;
-use super::announce::{Answer, Event, Request};
+use super::announce::{Answer, Event, MAX_PEERS, Request};
 use crate::bencode::{self, Value};
 use crate::meta::Id20;
 
@@ -69,7 +69,7 @@ pub fn parse_answer(b: &[u8]) -> anyhow::Result<Answer> {
             _ => None,
         };
         return Err(Refused {
-            reason: String::from_utf8_lossy(reason).into_owned(),
+            reason: refusal(reason),
             retry_in,
         }
         .into());
@@ -88,6 +88,7 @@ pub fn parse_answer(b: &[u8]) -> anyhow::Result<Answer> {
             _ => {}
         }
     }
+    peers.truncate(MAX_PEERS);
     Ok(Answer {
         interval,
         seeders: count("complete"),
@@ -95,6 +96,12 @@ pub fn parse_answer(b: &[u8]) -> anyhow::Result<Answer> {
         peers,
         external_ip: v.bytes_of("external ip").and_then(ip_from_bytes),
     })
+}
+
+/// Why a tracker refused us, as it is shown on the Trackers page: at most 300 characters.
+pub(super) fn refusal(reason: &[u8]) -> String {
+    let start = &reason[..reason.len().min(4 * 300)];
+    String::from_utf8_lossy(start).chars().take(300).collect()
 }
 
 fn saturate(n: u64) -> u32 {
@@ -158,7 +165,7 @@ pub fn scrape_request(scrape: &Url, hashes: &[Id20]) -> Url {
 pub fn parse_scrape(b: &[u8]) -> anyhow::Result<Vec<(Id20, ScrapeCounts)>> {
     let (v, _) = bencode::decode_prefix(b)?;
     if let Some(reason) = v.bytes_of("failure reason") {
-        anyhow::bail!("tracker refused: {}", String::from_utf8_lossy(reason));
+        anyhow::bail!("tracker refused: {}", refusal(reason));
     }
     let Some(Value::Dict(files)) = v.get("files") else {
         anyhow::bail!("scrape answer without files");

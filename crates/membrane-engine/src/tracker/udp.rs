@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace};
 
 use super::ScrapeCounts;
-use super::announce::{Answer, Event, Request};
-use super::http::compact_peers;
+use super::announce::{Answer, Event, MAX_PEERS, Request};
+use super::http::{compact_peers, refusal};
 use crate::meta::Id20;
 use crate::net::socket::UdpSocket;
 use crate::tasks::spawn_until;
@@ -148,7 +148,7 @@ fn parse_reply(b: &[u8], ipv6: bool) -> anyhow::Result<Reply> {
                 interval: interval.into(),
                 seeders,
                 leechers,
-                peers: compact_peers(&body[12..], ip_len).collect(),
+                peers: compact_peers(&body[12..], ip_len).take(MAX_PEERS).collect(),
                 external_ip: None,
             }))
         }
@@ -163,7 +163,7 @@ fn parse_reply(b: &[u8], ipv6: bool) -> anyhow::Result<Reply> {
         )),
         ERROR => {
             let msg = body.split(|&c| c == 0).next().unwrap_or_default();
-            bail!("tracker refused: {}", String::from_utf8_lossy(msg))
+            bail!("tracker refused: {}", refusal(msg))
         }
         other => bail!("tracker replied with unknown action {other}"),
     }

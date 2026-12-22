@@ -84,6 +84,13 @@ pub struct Response {
 /// A BEP 33 bloom filter: 2048 bits.
 pub const BLOOM_BYTES: usize = 256;
 
+/// Nodes and peers read from one answer, and the longest token kept (it is sent back when we
+/// announce). An answer that fits one packet on the wire has fewer than 200 peers; one in
+/// pieces can be 64 KiB, thousands of made-up addresses.
+const MAX_NODES: usize = 64;
+const MAX_VALUES: usize = 256;
+const MAX_TOKEN: usize = 256;
+
 /// A query another node sent us.
 pub struct Incoming<'a> {
     pub tid: &'a [u8],
@@ -167,6 +174,7 @@ pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
                     nodes(r.bytes_of("nodes6").unwrap_or_default(), 38)
                         .filter(|(_, a)| a.is_ipv6()),
                 )
+                .take(MAX_NODES)
                 .collect();
             let values = r
                 .get("values")
@@ -174,8 +182,12 @@ pub fn parse(pkt: &[u8]) -> Option<Message<'_>> {
                 .unwrap_or_default()
                 .iter()
                 .filter_map(|p| compact(p.bytes()?))
+                .take(MAX_VALUES)
                 .collect();
-            let token = r.bytes_of("token").map(<[u8]>::to_vec);
+            let token = r
+                .bytes_of("token")
+                .filter(|t| t.len() <= MAX_TOKEN)
+                .map(<[u8]>::to_vec);
             let ip = v.bytes_of("ip").and_then(compact);
             let bloom = |k| {
                 r.bytes_of(k)
@@ -317,5 +329,36 @@ mod tests {
             panic!("not a response")
         };
         assert_eq!(r.values, vec!["127.0.0.1:6881".parse().unwrap()]);
+    }
+
+    #[test]
+    fn an_answer_full_of_made_up_addresses_is_cut() {
+        let nodes: Vec<u8> = (0..2000u32)
+            .flat_map(|i| {
+                let mut n = vec![3u8; 20];
+                n.extend_from_slice(&(0x0a00_0001 + i).to_be_bytes());
+                n.extend_from_slice(&[0x1a, 0xe1]);
+                n
+            })
+            .collect();
+        let value = [10, 0, 0, 1, 0x1a, 0xe1];
+        let pkt = bencode::encode(&Value::Dict(vec![
+            (b"t", Value::Bytes(&[0, 1])),
+            (b"y", Value::Bytes(b"r")),
+            (
+                b"r",
+                Value::Dict(vec![
+                    (b"id", Value::Bytes(&[9; 20])),
+                    (b"nodes", Value::Bytes(&nodes)),
+                    (b"token", Value::Bytes(&[0; 5000])),
+                    (b"values", Value::List(vec![Value::Bytes(&value); 5000])),
+                ]),
+            ),
+        ]));
+        let Some(Message::Response(1, r)) = parse(&pkt) else {
+            panic!("not read");
+        };
+        assert_eq!((r.nodes.len(), r.values.len()), (MAX_NODES, MAX_VALUES));
+        assert_eq!(r.token, None);
     }
 }
