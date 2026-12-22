@@ -7,13 +7,14 @@
 //! to [`Published`] as it changes, so readers take no lock and never wait on the loop.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     net::SocketAddr,
     sync::atomic::{AtomicU8, AtomicU64, Ordering},
 };
 
 use anyhow::bail;
-use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice};
+use bitvec::{boxed::BitBox, domain::Domain, field::BitField, order::Msb0, slice::BitSlice};
 use parking_lot::Mutex;
 
 use crate::meta::{ChunkInfo, FileInfo, Lengths, ValidPieceIndex};
@@ -26,6 +27,71 @@ pub type BF = BitBox<u8, Msb0>;
 
 /// Pieces or blocks, one bit each, in the wire's bit order.
 pub type Bits = BitBox<u8, Msb0>;
+
+/// A bitfield read 64 pieces at a time, so looking through a torrent of a hundred thousand
+/// pieces for one costs a microsecond or two rather than a visit to each.
+pub(crate) struct Words<'a> {
+    /// The whole bytes.
+    bytes: Cow<'a, [u8]>,
+    /// The last, partly used byte, its spare bits clear.
+    last: u8,
+}
+
+impl<'a> Words<'a> {
+    pub(crate) fn of(bits: &'a BS) -> Self {
+        match bits.domain() {
+            Domain::Region {
+                head: None,
+                body,
+                tail,
+            } => Self {
+                bytes: body.into(),
+                last: tail.map_or(0, |t| t.load_value()),
+            },
+            // Shorter than a byte, or not starting at one: ours never do past the first piece.
+            _ => Self {
+                bytes: (bits.chunks(8))
+                    .map(|c| c.load_be::<u8>() << (8 - c.len()))
+                    .collect(),
+                last: 0,
+            },
+        }
+    }
+
+    /// Pieces `at * 64` and the 63 after it, the first in the high bit; clear past the end.
+    #[inline]
+    pub(crate) fn get(&self, at: usize) -> u64 {
+        let from = at * 8;
+        if let Some(b) = (self.bytes.get(from..from + 8)).and_then(|b| b.try_into().ok()) {
+            return u64::from_be_bytes(b);
+        }
+        let byte = |i: usize| match i.cmp(&self.bytes.len()) {
+            std::cmp::Ordering::Less => self.bytes[i],
+            std::cmp::Ordering::Equal => self.last,
+            std::cmp::Ordering::Greater => 0,
+        };
+        u64::from_be_bytes(std::array::from_fn(|i| byte(from + i)))
+    }
+}
+
+/// The pieces set in the words `word(first..)` gives, for a torrent of `pieces`, going up.
+#[inline]
+pub(crate) fn ones(
+    pieces: usize,
+    word: impl Fn(usize) -> u64,
+    first: usize,
+) -> impl Iterator<Item = usize> {
+    (first..pieces.div_ceil(64)).flat_map(move |at| {
+        let mut left = word(at);
+        std::iter::from_fn(move || {
+            let bit = left.leading_zeros();
+            (bit < 64).then(|| {
+                left &= !(1 << (63 - bit));
+                at * 64 + bit as usize
+            })
+        })
+    })
+}
 
 fn zeros(len: usize) -> Bits {
     Bits::from_bitslice(
@@ -175,7 +241,10 @@ impl PieceMap {
         map.published.set_bits(&map.published.have, map.have.bits());
         map.published
             .set_bits(&map.published.selected, &map.selected);
-        map.publish_counts();
+        for (slot, n) in map.published.per_file.iter().zip(&map.per_file) {
+            slot.store(*n, Ordering::Relaxed);
+        }
+        map.publish_totals();
         Ok(map)
     }
 
@@ -213,19 +282,20 @@ impl PieceMap {
 
     /// Whether `peer_has` has a piece we want and don't have.
     pub(crate) fn wants_any_of(&self, peer_has: &BitSlice<u8, Msb0>) -> bool {
-        let have = self.have.bits();
-        self.selected
-            .iter_ones()
-            .any(|i| !have[i] && peer_has.get(i).is_some_and(|b| *b))
+        self.first_wanted_of(peer_has).is_some()
     }
 
     /// The first piece `peer_has` has that we want and don't have.
     pub(crate) fn first_wanted_of(&self, peer_has: &BitSlice<u8, Msb0>) -> Option<u32> {
-        let have = self.have.bits();
-        self.selected
-            .iter_ones()
-            .find(|&i| !have[i] && peer_has.get(i).is_some_and(|b| *b))
-            .and_then(|i| u32::try_from(i).ok())
+        let [selected, have, theirs] =
+            [&self.selected[..], self.have.bits(), peer_has].map(Words::of);
+        ones(
+            self.selected.len(),
+            |at| selected.get(at) & !have.get(at) & theirs.get(at),
+            0,
+        )
+        .next()
+        .and_then(|i| u32::try_from(i).ok())
     }
 
     /// A peer starts on `piece`: off the queue.
@@ -319,12 +389,12 @@ impl PieceMap {
                 self.totals.needed_bytes -= len;
             }
             self.unsaved += len;
-            // The files this piece is in: a run of files whose ranges hold it.
-            for (f, info) in files
-                .iter()
-                .enumerate()
-                .skip_while(|(_, f)| !f.piece_range.contains(&i))
-                .take_while(|(_, f)| f.piece_range.contains(&i))
+            // The files this piece is in: they follow each other, with empty ones between.
+            let at = self.lengths.piece_offset(piece);
+            let first = files.partition_point(|f| f.offset_in_torrent + f.len <= at);
+            for (f, info) in (files.iter().enumerate().skip(first))
+                .take_while(|(_, f)| f.piece_range.start <= i)
+                .filter(|(_, f)| f.piece_range.contains(&i))
             {
                 self.per_file[f] +=
                     self.lengths
@@ -332,8 +402,11 @@ impl PieceMap {
                 if self.per_file[f] >= info.len {
                     files_done.push(f);
                 }
+                if let Some(slot) = self.published.per_file.get(f) {
+                    slot.store(self.per_file[f], Ordering::Relaxed);
+                }
             }
-            self.publish_counts();
+            self.publish_totals();
         }
         Verified {
             files_done,
@@ -353,7 +426,7 @@ impl PieceMap {
         self.recount();
         self.published
             .set_bits(&self.published.selected, &self.selected);
-        self.publish_counts();
+        self.publish_totals();
         self.totals
     }
 
@@ -392,7 +465,7 @@ impl PieceMap {
         self.totals = t;
     }
 
-    fn publish_counts(&self) {
+    fn publish_totals(&self) {
         let p = &self.published;
         p.have_bytes
             .store(self.totals.have_bytes, Ordering::Relaxed);
@@ -400,9 +473,6 @@ impl PieceMap {
             .store(self.totals.needed_bytes, Ordering::Relaxed);
         p.selected_bytes
             .store(self.totals.selected_bytes, Ordering::Relaxed);
-        for (slot, n) in p.per_file.iter().zip(&self.per_file) {
-            slot.store(*n, Ordering::Relaxed);
-        }
     }
 }
 
@@ -582,6 +652,44 @@ mod tests {
         }
         assert!(m.published().totals().finished());
         assert!(m.queued().not_any());
+    }
+
+    #[test]
+    fn a_piece_of_many_small_files_counts_for_each_past_an_empty_one() {
+        // Piece 0: "a", an empty file and the start of "b"; piece 1: the rest of "b", and "c".
+        let len = u64::from(CHUNK_SIZE);
+        let l = Lengths::new(2 * len, CHUNK_SIZE).unwrap();
+        let files = vec![
+            file("a", 0, 0..1, 100),
+            file("empty", 100, 0..0, 0),
+            file("b", 100, 0..2, len),
+            file("c", len + 100, 1..2, len - 100),
+        ];
+        let all = selected_pieces(&l, &files, |_| true);
+        let mut m = PieceMap::new(Box::new(zeros(2)), all, l, &files).unwrap();
+        assert_eq!(m.piece_verified(piece(&l, 0), &files).files_done, [0]);
+        assert_eq!(m.published().per_file(), [100, 0, len - 100, 0]);
+        assert_eq!(m.piece_verified(piece(&l, 1), &files).files_done, [2, 3]);
+        assert_eq!(m.published().per_file(), [100, 0, len, len - 100]);
+    }
+
+    #[test]
+    fn words_read_as_the_bits_they_come_from() {
+        for len in [0, 1, 7, 8, 9, 63, 64, 65, 72, 200] {
+            let mut bits = zeros(len);
+            for i in (0..len).filter(|i| i % 3 == 0 || i % 7 == 1) {
+                bits.set(i, true);
+            }
+            let from_words = |b: &super::BS| {
+                let w = super::Words::of(b);
+                super::ones(len + 70, |at| w.get(at), 0).collect::<Vec<_>>()
+            };
+            assert_eq!(from_words(&bits), bits.iter_ones().collect::<Vec<_>>());
+            if len > 3 {
+                let part = &bits[3..];
+                assert_eq!(from_words(part), part.iter_ones().collect::<Vec<_>>());
+            }
+        }
     }
 
     #[test]

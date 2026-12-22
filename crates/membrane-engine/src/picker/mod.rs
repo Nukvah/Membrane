@@ -31,6 +31,9 @@ use std::time::{Duration, Instant};
 
 use bitvec::{order::Msb0, slice::BitSlice};
 
+use crate::meta::FileInfo;
+use crate::pieces::{Words, ones};
+
 /// In order mode, the earliest piece in flight is taken over from a peer that has had it at
 /// least this long (and 3x the asking peer's time per piece).
 const IN_ORDER_TAKE_OVER_MIN: Duration = Duration::from_secs(2);
@@ -126,7 +129,7 @@ impl Picker {
             .inflight
             .iter()
             .filter(|(p, i)| {
-                i.peer != req.peer && !self.single.contains(p) && (req.peer_has)(**p) && slower(i)
+                i.peer != req.peer && !self.single.contains(p) && req.has(**p) && slower(i)
             })
             .map(|(p, i)| {
                 let held = i.started.elapsed();
@@ -185,7 +188,7 @@ impl Picker {
         let (piece, _) = self
             .inflight
             .iter()
-            .filter(|(p, i)| i.peer != req.peer && (req.peer_has)(**p))
+            .filter(|(p, i)| i.peer != req.peer && req.has(**p))
             .filter_map(|(p, i)| {
                 let held = i.started.elapsed();
                 let theirs = self.piece_times.get(&i.peer).copied();
@@ -207,7 +210,7 @@ impl Picker {
         let (&piece, info) = self.inflight.iter().min_by_key(|(p, _)| **p)?;
         if info.peer == req.peer
             || info.started.elapsed() < least
-            || !(req.peer_has)(piece)
+            || !req.has(piece)
             || !(req.can_steal)(piece)
         {
             return None;
@@ -218,11 +221,14 @@ impl Picker {
     /// The queued piece the peer should take: by file group, then rarest, then file order.
     /// While a file on Max is unfinished, only Max files' pieces are taken.
     fn best_queued(&self, req: &PickRequest<'_>) -> Option<u32> {
-        let queued = |p: usize| req.queued.get(p).is_some_and(|b| *b);
-        // (group, rarity) of the best so far; the first found wins a tie (file order).
-        let mut best: Option<((usize, u16), u32)> = None;
+        let [queued, theirs] = [req.queued, req.peer_has].map(Words::of);
+        // Most peers asked again and again have nothing we still want.
+        let free = |at: usize| queued.get(at) & theirs.get(at);
+        ones(req.queued.len(), free, 0).next()?;
+
+        // Each file to fetch first is a group of its own.
         let mut max_unfinished = false;
-        for (pos, &id) in req.file_priorities.iter().enumerate() {
+        for (pos, &id) in req.first_files.iter().enumerate() {
             if pos >= req.max_files && max_unfinished {
                 break;
             }
@@ -235,34 +241,74 @@ impl Picker {
             if pos < req.max_files {
                 max_unfinished = true;
             }
-            // Each file to fetch first is a group of its own; the rest are one.
-            let group = pos.min(req.first_files);
-            if best.is_some_and(|((g, _), _)| g < group) {
-                break;
-            }
-            for p in f.piece_range_usize() {
-                if !queued(p) {
-                    continue;
-                }
-                let Ok(piece) = u32::try_from(p) else { break };
-                if !(req.peer_has)(piece) {
-                    continue;
-                }
-                if req.sequential {
-                    return Some(piece);
-                }
-                // The asking peer has it, so at least 1; it may not be counted yet.
-                let key = (group, self.available.get(p).clamp(1, PLENTY));
-                if best.is_none_or(|(k, _)| key < k) {
-                    best = Some((key, piece));
-                    if key.1 == 1 {
-                        return Some(piece);
-                    }
-                }
+            let mine = f
+                .piece_range
+                .clone()
+                .filter(|&p| req.queued.get(p as usize).is_some_and(|b| *b) && req.has(p));
+            if let Some(p) = self.rarest(mine, req.sequential, None) {
+                return Some(p);
             }
         }
-        best.map(|(_, p)| p)
+        if max_unfinished {
+            return None;
+        }
+        let rest = ones(req.queued.len(), free, 0).filter_map(|p| u32::try_from(p).ok());
+        self.rarest(rest, req.sequential, req.ranks)
     }
+
+    /// The rarest of `pieces` (going up), which the asking peer has; of equals the one that
+    /// comes first by `ranks`. In order mode simply the first.
+    fn rarest(
+        &self,
+        pieces: impl Iterator<Item = u32>,
+        sequential: bool,
+        ranks: Option<&[u32]>,
+    ) -> Option<u32> {
+        let rank = |p: u32| ranks.map_or(p, |r| r.get(p as usize).copied().unwrap_or(u32::MAX));
+        // The asking peer has it, so at least 1; it may not be counted yet.
+        let copies = |p: u32| match sequential {
+            true => 1,
+            false => self.available.get(p as usize).clamp(1, PLENTY),
+        };
+        let mut best: Option<(u16, u32, u32)> = None;
+        for p in pieces {
+            let n = copies(p);
+            // Nothing after it can go before it.
+            if n == 1 && ranks.is_none() {
+                return Some(p);
+            }
+            if best.is_none_or(|(least, first, _)| n < least || (n == least && rank(p) < first)) {
+                best = Some((n, rank(p), p));
+            }
+        }
+        best.map(|(.., p)| p)
+    }
+}
+
+/// The place of each piece when the files are downloaded by name (many torrents list theirs
+/// in random order): a piece goes with the first file it is in. `None` when that is the order
+/// they are in already.
+pub fn piece_ranks(files: &[FileInfo], pieces: u32) -> Option<Box<[u32]>> {
+    let name = |i: &u32| files[*i as usize].relative_filename.as_path();
+    let mut order: Vec<u32> = (0..files.len() as u32).collect();
+    if order.is_sorted_by_key(name) {
+        return None;
+    }
+    order.sort_unstable_by_key(name);
+    let mut ranks = vec![u32::MAX; pieces as usize].into_boxed_slice();
+    let mut next = 0;
+    for i in order {
+        for rank in ranks
+            .get_mut(files[i as usize].piece_range_usize())
+            .unwrap_or_default()
+        {
+            if *rank == u32::MAX {
+                *rank = next;
+                next += 1;
+            }
+        }
+    }
+    Some(ranks)
 }
 
 impl PiecePicker for Picker {
@@ -394,7 +440,6 @@ impl PiecePickerFactory for PickerFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meta::FileInfo;
     use crate::meta::FileInfos;
     use bitvec::{boxed::BitBox, order::Msb0};
     use std::net::{IpAddr, Ipv4Addr};
@@ -408,9 +453,9 @@ mod tests {
     /// A torrent as the torrent loop keeps it: files, queued and had pieces.
     struct Torrent {
         files: FileInfos,
-        order: Vec<usize>,
-        first_files: usize,
+        first_files: Vec<usize>,
         max_files: usize,
+        ranks: Option<Box<[u32]>>,
         queued: BitBox<u8, Msb0>,
         have: BitBox<u8, Msb0>,
         file_have: Vec<u64>,
@@ -438,9 +483,9 @@ mod tests {
                 .collect();
             let total = start as usize;
             Self {
-                order: (0..files.len()).collect(),
-                first_files: 0,
+                first_files: Vec::new(),
                 max_files: 0,
+                ranks: None,
                 file_have: vec![0; files.len()],
                 files,
                 queued: BitBox::from_bitslice(&bitvec::bitvec![u8, Msb0; 1; total]),
@@ -456,17 +501,18 @@ mod tests {
             sequential: bool,
             has: &dyn Fn(u32) -> bool,
         ) -> Pick {
+            let has: BitBox<u8, Msb0> = (0..self.queued.len() as u32).map(has).collect();
             let p = self.picker.pick(PickRequest {
                 peer: who,
                 peer_avg_time: avg,
                 queued: &self.queued,
                 have: &self.have,
-                file_priorities: &self.order,
-                first_files: self.first_files,
+                first_files: &self.first_files,
                 max_files: self.max_files,
+                ranks: self.ranks.as_deref(),
                 file_infos: &self.files,
                 file_have_bytes: &self.file_have,
-                peer_has: has,
+                peer_has: &has,
                 can_steal: &|_| true,
                 sequential,
             });
@@ -542,8 +588,7 @@ mod tests {
     fn files_to_fetch_first_go_before_rarer_pieces() {
         let mut t = Torrent::new(&[2, 2, 2]);
         // Fetch file 2 first, then file 1; the rest after them, rarest first.
-        t.order = vec![2, 1, 0];
-        t.first_files = 2;
+        t.first_files = vec![2, 1];
         t.peers_have(&[&[0, 1, 2, 3, 4, 5], &[1, 2, 3, 4, 5], &[2, 3, 4]]);
         let got: Vec<u32> = (0..6).map(|_| t.reserved(peer(1), false)).collect();
         // File 2 (5 rarer than 4), file 1 (2, 3 equally common), then file 0 (0 rarer).
@@ -554,8 +599,7 @@ mod tests {
     fn max_files_hold_back_every_other_file() {
         let mut t = Torrent::new(&[2, 2, 2]);
         // File 1 on Max, file 2 High, file 0 the rest.
-        t.order = vec![1, 2, 0];
-        t.first_files = 2;
+        t.first_files = vec![1, 2];
         t.max_files = 1;
         t.peers_have(&[&[0, 1, 2, 3, 4, 5]]);
         // A peer without the Max file's pieces gets nothing, though it has the others.
@@ -600,12 +644,107 @@ mod tests {
     }
 
     #[test]
-    fn file_priorities_come_first_and_finished_files_are_skipped() {
-        let mut t = Torrent::new(&[2, 2, 2]);
-        t.order = vec![2, 0, 1];
-        t.file_have[0] = 2 * PIECE;
-        let got: Vec<u32> = (0..4).map(|_| t.reserved(peer(1), false)).collect();
-        assert_eq!(got, [4, 5, 2, 3]);
+    fn files_go_by_name_whatever_their_order_in_the_torrent() {
+        // Two pieces each, but for "b" and "c", which share piece 3 with an empty file between.
+        let file = |name: &str, pieces: std::ops::Range<u32>, len: u64| FileInfo {
+            relative_filename: name.into(),
+            offset_in_torrent: 0,
+            piece_range: pieces,
+            attrs: Default::default(),
+            len,
+        };
+        let files = [
+            file("d", 0..2, 2 * PIECE),
+            file("c", 2..4, PIECE + 9),
+            file("a", 3..3, 0),
+            file("b", 3..5, PIECE + 9),
+        ];
+        let ranks = piece_ranks(&files, 5);
+        assert_eq!(ranks.as_deref(), Some(&[3, 4, 2, 0, 1][..]));
+        for sequential in [false, true] {
+            let mut t = Torrent::new(&[5]);
+            t.ranks = ranks.clone();
+            let got: Vec<u32> = (0..5).map(|_| t.reserved(peer(1), sequential)).collect();
+            assert_eq!(got, [3, 4, 2, 0, 1]);
+        }
+        // Rarity still goes before the order.
+        let mut t = Torrent::new(&[5]);
+        t.ranks = ranks;
+        t.peers_have(&[&[0, 1, 2, 3, 4], &[1, 2, 3, 4]]);
+        assert_eq!(t.reserved(peer(1), false), 0);
+        assert_eq!(t.reserved(peer(1), false), 3);
+
+        let sorted = [file("a", 0..2, 2 * PIECE), file("b", 2..3, PIECE)];
+        assert_eq!(piece_ranks(&sorted, 3), None, "the torrent's own order");
+    }
+
+    #[test]
+    fn a_word_at_a_time_finds_what_a_look_at_every_piece_does() {
+        let mut seed = 7u64;
+        let mut roll = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for round in 0..300 {
+            let sizes: Vec<u32> = (0..1 + roll(12)).map(|_| roll(30) as u32).collect();
+            let mut t = Torrent::new(&sizes);
+            let total = t.queued.len();
+            for p in 0..total {
+                t.queued.set(p, roll(3) > 0);
+            }
+            for _ in 0..roll(4) {
+                let bf: BitBox<u8, Msb0> = (0..total).map(|_| roll(3) > 0).collect();
+                t.picker.available.add(&bf);
+            }
+            // Files by a made-up name order, the first few of them on Max or High.
+            let mut order: Vec<usize> = (0..sizes.len()).collect();
+            for i in (1..order.len()).rev() {
+                order.swap(i, roll(i as u64 + 1) as usize);
+            }
+            let mut files = t.files.to_vec();
+            for (place, &i) in order.iter().enumerate() {
+                files[i].relative_filename = format!("{place:02}").into();
+            }
+            t.ranks = piece_ranks(&files, total as u32);
+            t.first_files = (0..roll(3))
+                .map(|_| roll(sizes.len() as u64) as usize)
+                .collect();
+            t.first_files.dedup();
+            t.max_files = roll(t.first_files.len() as u64 + 1) as usize;
+            let sequential = roll(3) == 0;
+            let has: Vec<bool> = (0..total).map(|_| roll(4) > 0).collect();
+
+            // As described at the top, one piece at a time.
+            let max = &t.first_files[..t.max_files];
+            let held_back = max.iter().any(|&f| t.files[f].len > 0);
+            let group = |p: u32| {
+                let first = t.first_files.iter();
+                (first
+                    .clone()
+                    .position(|&f| t.files[f].piece_range.contains(&p)))
+                .unwrap_or(first.len())
+            };
+            let copies = |p: u32| match sequential {
+                true => 0,
+                false => t.picker.available.get(p as usize).clamp(1, PLENTY),
+            };
+            let place = |p: u32| match &t.ranks {
+                Some(r) if group(p) == t.first_files.len() => r[p as usize],
+                _ => p,
+            };
+            let want = (0..total as u32)
+                .filter(|&p| t.queued[p as usize] && has[p as usize])
+                .filter(|&p| !held_back || group(p) < t.max_files)
+                .min_by_key(|&p| (group(p), copies(p), place(p)));
+            let got = t.pick_with(peer(1), None, sequential, &|p| has[p as usize]);
+            assert_eq!(
+                got,
+                want.map_or(Pick::None, Pick::Reserved),
+                "round {round}"
+            );
+        }
     }
 
     #[test]

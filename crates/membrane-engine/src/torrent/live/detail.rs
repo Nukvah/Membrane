@@ -154,7 +154,7 @@ impl LiveTorrent {
 
     /// Download the given files before all others.
     pub(crate) fn set_file_order(&self, max: &[usize], high: &[usize]) {
-        let order = super::file_order(&self.metadata.file_infos, max, high);
+        let order = super::file_order(self.metadata.file_infos.len(), max, high);
         let _ = self.dl_tx.send(super::download::DlEvent::FileOrder(order));
     }
 }

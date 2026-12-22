@@ -23,7 +23,6 @@ pub mod stats;
 mod superseed;
 mod upload;
 
-use crate::meta::FileInfos;
 use crate::pieces::BF;
 use crate::torrent::FileStorage;
 use std::{
@@ -56,38 +55,33 @@ use self::{
 };
 use super::{TorrentMetadata, TorrentShared, paused::PausedTorrent};
 
-/// The order files are downloaded in (see [`file_order`]).
+/// The files to download before the others (see [`file_order`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FileOrder {
-    /// Every file index: the Max files, the High files, then the rest.
-    pub order: Vec<usize>,
-    /// How many of `order` go first, each before the next (Max and High).
-    pub first: usize,
+    /// The Max files, then the High files, each before the next.
+    pub first: Vec<usize>,
     /// How many of those are Max: while one is unfinished, nothing else is fetched.
     pub max: usize,
 }
 
-/// The order files are downloaded in: the files on Max first, then those marked high
-/// priority (each in the order given), then the rest by name, since many torrents list
-/// their files in random order.
-pub(crate) fn file_order(files: &FileInfos, max: &[usize], high: &[usize]) -> FileOrder {
-    let mut order: Vec<usize> = Vec::new();
-    for &i in max {
-        if i < files.len() && !order.contains(&i) {
-            order.push(i);
+/// The files on Max, then those marked high priority (each in the order given). The rest come
+/// after them, by name ([`crate::picker::piece_ranks`]).
+pub(crate) fn file_order(files: usize, max: &[usize], high: &[usize]) -> FileOrder {
+    let mut listed = vec![false; files];
+    let mut first = Vec::new();
+    let mut add = |list: &[usize]| {
+        for &i in list {
+            if let Some(seen) = listed.get_mut(i)
+                && !std::mem::replace(seen, true)
+            {
+                first.push(i);
+            }
         }
-    }
-    let max = order.len();
-    for &i in high {
-        if i < files.len() && !order.contains(&i) {
-            order.push(i);
-        }
-    }
-    let first = order.len();
-    let mut rest: Vec<usize> = (0..files.len()).filter(|i| !order.contains(i)).collect();
-    rest.sort_unstable_by_key(|&i| files[i].relative_filename.as_path());
-    order.extend(rest);
-    FileOrder { order, first, max }
+        first.len()
+    };
+    let max = add(max);
+    add(high);
+    FileOrder { first, max }
 }
 
 /// An empty bitfield the size of the torrent's.
@@ -205,7 +199,7 @@ impl LiveTorrent {
         let lengths = *paused.pieces.lengths();
         let all_had = paused.pieces.published().totals().have_bytes == lengths.total_length();
         let order = file_order(
-            &paused.metadata.file_infos,
+            paused.metadata.file_infos.len(),
             &paused.shared.kept.max_priority_files(),
             &paused.shared.kept.high_priority_files(),
         );

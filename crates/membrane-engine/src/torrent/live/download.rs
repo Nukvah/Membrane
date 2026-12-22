@@ -455,8 +455,11 @@ pub(crate) struct DownloadLoop {
     reconnects: BinaryHeap<Reverse<(Instant, SocketAddr)>>,
     /// Which piece each peer fetches next, and who fetches what now.
     picker: Box<dyn PiecePicker>,
-    /// Files in download order, how many of them go first and how many are on Max.
+    /// The files that go first, and how many of them are on Max.
     order: super::FileOrder,
+    /// The place of each piece in the order of the other files (`picker::piece_ranks`), worked
+    /// out with the first piece asked for: a torrent that only seeds never needs it.
+    ranks: Option<Option<Box<[u32]>>>,
     /// Pieces in flight changed since they were last published.
     inflight_changed: bool,
     inflight_published: Instant,
@@ -487,6 +490,7 @@ impl DownloadLoop {
             reconnects: BinaryHeap::new(),
             picker,
             order,
+            ranks: None,
             inflight_changed: false,
             inflight_published: Instant::now(),
             rec: None,
@@ -1959,12 +1963,18 @@ impl DownloadLoop {
                 peer_avg_time,
                 queued: map.queued(),
                 have: map.have(),
-                file_priorities: &self.order.order,
-                first_files: self.order.first,
+                first_files: &self.order.first,
                 max_files: self.order.max,
+                ranks: self
+                    .ranks
+                    .get_or_insert_with(|| {
+                        let files = &self.state.metadata.file_infos;
+                        crate::picker::piece_ranks(files, lengths.total_pieces())
+                    })
+                    .as_deref(),
                 file_infos: &self.state.metadata.file_infos,
                 file_have_bytes: map.per_file(),
-                peer_has: &|piece| p.has(piece),
+                peer_has: &p.bitfield,
                 // A block of it being written would land after the takeover.
                 can_steal: &|piece| !writing.keys().any(|c| c.piece_index.get() == piece),
                 sequential: self.state.shared.kept.sequential(),

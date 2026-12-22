@@ -47,21 +47,29 @@ pub struct PickRequest<'a> {
     pub queued: &'a BS,
     /// Pieces had and verified.
     pub have: &'a BS,
-    /// File indices in download order: the files to fetch first, then the rest.
-    pub file_priorities: &'a [usize],
-    /// How many of `file_priorities` are files to fetch first, each before the next.
-    pub first_files: usize,
+    /// The files to fetch first (Max, then High), each before the next.
+    pub first_files: &'a [usize],
     /// How many of those first files are on Max: while one of them is unfinished, no
     /// piece of any other file is picked.
     pub max_files: usize,
+    /// The place of each piece in the order the files are downloaded in; `None` when that is
+    /// the torrent's own order.
+    pub ranks: Option<&'a [u32]>,
     pub file_infos: &'a FileInfos,
     /// Verified bytes per file.
     pub file_have_bytes: &'a [u64],
-    pub peer_has: &'a dyn Fn(u32) -> bool,
+    /// The pieces the peer has (empty: not known yet).
+    pub peer_has: &'a BS,
     /// Whether a piece in flight may be taken over now (no block of it being written).
     pub can_steal: &'a dyn Fn(u32) -> bool,
     /// Download each file's pieces in order (for watching a video while it downloads).
     pub sequential: bool,
+}
+
+impl PickRequest<'_> {
+    pub(super) fn has(&self, piece: u32) -> bool {
+        self.peer_has.get(piece as usize).is_some_and(|b| *b)
+    }
 }
 
 /// How many live peers have each piece. The torrent reports every peer's pieces here as they
