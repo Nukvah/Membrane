@@ -187,6 +187,11 @@ impl Session {
                 debug!(id = torrent.id(), "error pausing torrent: {e:#}");
             }
         }
+        if let Some(store) = &self.store
+            && let Err(e) = store.finish().await
+        {
+            tracing::error!("error saving the torrent list: {e:#}");
+        }
         self.cancel.cancel();
         // The "stopped" announces and closing connections get a moment.
         tokio::time::sleep(Duration::from_secs(1)).await;

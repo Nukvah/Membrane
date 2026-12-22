@@ -270,3 +270,52 @@ fn a_paused_torrent_is_checked_when_resumed() {
     drop(engine);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A power cut while downloading: the saved progress names the last pieces, but they never
+/// reached the disk. Only those are looked at and fetched again.
+#[test]
+fn pieces_lost_in_a_power_cut_are_found() {
+    let base: PathBuf =
+        std::env::temp_dir().join(format!("membrane-start-power-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let folder = base.join("Moonforge pages");
+    many_files(&folder);
+    let total = u64::from(FILES * PIECE);
+    let engine = start(&base);
+    let row = seed_folder(&engine, &folder, base.join("Moonforge.torrent"));
+    drop(engine);
+
+    // Three of the last ten pieces hold zeros, in files that look as they were saved.
+    for i in [291, 294, 297] {
+        let file = folder.join(format!("page {i:03}.bin"));
+        let at = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::fs::write(&file, vec![0; PIECE as usize]).unwrap();
+        let f = std::fs::File::options().write(true).open(&file).unwrap();
+        f.set_modified(at).unwrap();
+    }
+    let saved = std::fs::read_dir(base.join("state"))
+        .unwrap()
+        .flatten()
+        .chain(
+            std::fs::read_dir(base.join("state/session"))
+                .into_iter()
+                .flatten()
+                .flatten(),
+        )
+        .map(|e| e.path())
+        .find(|p| p.ends_with(format!("{}.bitv", row.info_hash)))
+        .expect("saved pieces");
+    let mut older = std::fs::read(&saved).unwrap();
+    for i in 290..300 {
+        older[i / 8] &= !(0x80 >> (i % 8));
+    }
+    std::fs::write(saved.with_extension("older"), older).unwrap();
+
+    let engine = start(&base);
+    let row = wait_for(&engine, "checked", 60, |r| {
+        r.status != Status::Checking && r.status != Status::Queued && r.total_bytes > 0
+    });
+    assert_eq!(row.done_bytes, total - 3 * u64::from(PIECE), "{row:?}");
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&base);
+}
