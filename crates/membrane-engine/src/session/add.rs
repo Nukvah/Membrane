@@ -256,7 +256,10 @@ fn torrent_file(
 
 /// The folder a torrent of several files gets inside the session's folder: its name, else
 /// the magnet link's, else the name of its biggest file. `None` for a single file.
-fn own_folder(info: &TorrentInfo, magnet_name: Option<&str>) -> anyhow::Result<Option<PathBuf>> {
+pub(super) fn own_folder(
+    info: &TorrentInfo,
+    magnet_name: Option<&str>,
+) -> anyhow::Result<Option<PathBuf>> {
     // Padding doesn't count: a one-file v2 torrent has padding after its file, and still
     // goes straight into the download folder, as other clients put it.
     let files: Vec<(PathBuf, u64)> = info

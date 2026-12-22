@@ -17,6 +17,7 @@ use tracing::{info, warn};
 
 use crate::pieces::{PieceMap, selected_pieces};
 use crate::storage::check::{CheckContext, TorrentChecker};
+use crate::storage::{FileClaim, OutsideChange};
 use crate::store::have::{BoxHaveBits, HaveStore};
 
 use super::{PausedTorrent, TorrentMetadata, TorrentShared};
@@ -196,16 +197,17 @@ impl CheckingTorrent {
         }
         let cx = self.context(&folder, &renamed);
 
-        let mut have = match self.kind {
-            CheckKind::Full => {
-                forget(&*saved, self, "full check").await;
-                None
-            }
-            _ => saved
-                .load(hash)
-                .await
-                .context("error loading the finished pieces")?,
+        let mut have = match saved.load(hash).await {
+            // Not needed for a full check.
+            Err(_) if self.kind == CheckKind::Full => None,
+            loaded => loaded.context("error loading the finished pieces")?,
         };
+        // Never checked before, or only to find another file in the way.
+        let first = have.is_none() && placed.is_empty();
+        if self.kind == CheckKind::Full {
+            forget(&*saved, self, "full check").await;
+            have = None;
+        }
 
         // The saved progress has pieces of a file that is gone (folder moved, drive
         // unplugged): stop with an error rather than quietly download it all again.
@@ -264,7 +266,15 @@ impl CheckingTorrent {
             SF::new(t.selected_bytes)
         );
 
-        self.prepare_files().await?;
+        if let Err(e) = self.prepare_files(pieces.per_file(), first).await {
+            // Looked at from the start again next time: with saved pieces, however few, the
+            // file would count as the torrent's.
+            if first {
+                drop(pieces);
+                forget(&*saved, self, "another file is in the way").await;
+            }
+            return Err(e);
+        }
         self.paused_with(pieces, false)
     }
 
@@ -307,7 +317,14 @@ impl CheckingTorrent {
 
     /// Makes sure every file is there, the wanted ones at their full length. (One not
     /// wanted can still get the end of a piece it shares with its neighbour.)
-    async fn prepare_files(&self) -> anyhow::Result<()> {
+    ///
+    /// Stops at a file that isn't the torrent's instead of writing over it. `good`: bytes of
+    /// good pieces per file; `first`: the torrent was never checked before.
+    async fn prepare_files(&self, good: &[u64], first: bool) -> anyhow::Result<()> {
+        // In a torrent of several files, a good file can have no good piece (one shared with
+        // a neighbour that isn't there yet), and they have a folder of their own.
+        let mut real = (self.metadata.file_infos.iter()).filter(|f| !f.attrs.padding);
+        let alone = real.next().is_some() && real.next().is_none();
         self.shared
             .blocking
             .run(|| {
@@ -316,7 +333,15 @@ impl CheckingTorrent {
                         continue;
                     }
                     let length = self.wanted(i).then_some(fi.len);
-                    if let Err(e) = self.files.prepare_file(i, length) {
+                    let claim = match good.get(i).copied() {
+                        Some(1..) => FileClaim::Ours,
+                        _ if first && alone => FileClaim::New,
+                        _ => FileClaim::Unproven,
+                    };
+                    if let Err(e) = self.files.prepare_file(i, length, claim) {
+                        if e.is::<OutsideChange>() {
+                            return Err(e);
+                        }
                         warn!(id = ?self.shared.id, "can't prepare {:?} ({} bytes): {e:#}", fi.relative_filename, fi.len);
                     }
                 }

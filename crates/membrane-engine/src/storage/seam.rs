@@ -21,6 +21,21 @@ pub enum OutsideChange {
     Gone(std::path::PathBuf),
     #[error("files changed: {0:?} was changed by another program")]
     Changed(std::path::PathBuf),
+    #[error("files in the way: {0:?} is a different file")]
+    InTheWay(std::path::PathBuf),
+}
+
+/// What the check that just ran says about a file, for [`TorrentStorage::prepare_file`]: a
+/// file by the torrent's name isn't always the torrent's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileClaim {
+    /// Some of its pieces are good.
+    Ours,
+    /// None is good (yet). A file longer than the torrent's is somebody else's.
+    Unproven,
+    /// None is good, and nothing was downloaded to it before: whatever it holds is
+    /// somebody else's.
+    New,
 }
 
 /// One torrent's files. Files are numbered as in the torrent's metadata.
@@ -57,8 +72,14 @@ pub trait TorrentStorage: Send + Sync {
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()>;
 
     /// Makes file `file_id` ready for use at the end of a check: there (empty if it wasn't)
-    /// and, with `length`, exactly that long. Leaves it closed if it was.
-    fn prepare_file(&self, file_id: usize, length: Option<u64>) -> anyhow::Result<()>;
+    /// and, with `length`, exactly that long. Leaves it closed if it was. Fails with
+    /// [`OutsideChange::InTheWay`] for a file that isn't the torrent's, by its `claim`.
+    fn prepare_file(
+        &self,
+        file_id: usize,
+        length: Option<u64>,
+        claim: FileClaim,
+    ) -> anyhow::Result<()>;
 
     /// [`TorrentStorage::init`] for a torrent that comes back as the session starts: may
     /// leave the files alone, for the torrent's check to prepare them.
@@ -122,8 +143,13 @@ impl<S: TorrentStorage + ?Sized> TorrentStorage for Box<S> {
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {
         (**self).remove_directory_if_empty(path)
     }
-    fn prepare_file(&self, file_id: usize, length: Option<u64>) -> anyhow::Result<()> {
-        (**self).prepare_file(file_id, length)
+    fn prepare_file(
+        &self,
+        file_id: usize,
+        length: Option<u64>,
+        claim: FileClaim,
+    ) -> anyhow::Result<()> {
+        (**self).prepare_file(file_id, length, claim)
     }
     fn init_later(
         &mut self,
@@ -245,7 +271,12 @@ mod tests {
         fn remove_directory_if_empty(&self, _: &Path) -> anyhow::Result<()> {
             Ok(())
         }
-        fn prepare_file(&self, _: usize, _: Option<u64>) -> anyhow::Result<()> {
+        fn prepare_file(
+            &self,
+            _: usize,
+            _: Option<u64>,
+            _: super::FileClaim,
+        ) -> anyhow::Result<()> {
             Ok(())
         }
         fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {

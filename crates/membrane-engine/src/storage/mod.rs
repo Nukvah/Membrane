@@ -15,7 +15,7 @@ mod io;
 mod seam;
 
 pub use seam::{
-    BoxStorageFactory, OutsideChange, StorageFactory, StorageFactoryExt, TorrentStorage,
+    BoxStorageFactory, FileClaim, OutsideChange, StorageFactory, StorageFactoryExt, TorrentStorage,
 };
 
 use std::{
@@ -107,6 +107,21 @@ impl FileStorage {
         }
         f.for_writing(&path)
     }
+}
+
+/// Whether a file has anything but zeros at its start: one that was only given its size (by
+/// us or another client, before the first piece came) holds nothing yet.
+fn holds_something(path: &Path, len: u64) -> anyhow::Result<bool> {
+    if len == 0 {
+        return Ok(false);
+    }
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| {
+            std::io::Read::read_to_end(&mut std::io::Read::take(f, 64 * 1024), &mut start)
+        })
+        .with_context(|| format!("error reading {path:?}"))?;
+    Ok(start.iter().any(|b| *b != 0))
 }
 
 impl TorrentStorage for FileStorage {
@@ -217,8 +232,15 @@ impl TorrentStorage for FileStorage {
         }
     }
 
-    fn prepare_file(&self, file_id: usize, length: Option<u64>) -> anyhow::Result<()> {
+    fn prepare_file(
+        &self,
+        file_id: usize,
+        length: Option<u64>,
+        claim: FileClaim,
+    ) -> anyhow::Result<()> {
         let (f, path) = self.file(file_id)?;
+        // Taken away (the torrent was removed): not made again.
+        anyhow::ensure!(f.is_usable(), "file not available");
         let found = match std::fs::metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -233,6 +255,15 @@ impl TorrentStorage for FileStorage {
             }
             Err(e) => return Err(e).with_context(|| format!("error looking at {path:?}")),
         };
+        let own_len = self.infos.get(file_id).map_or(u64::MAX, |i| i.len);
+        let in_the_way = match claim {
+            FileClaim::Ours => false,
+            FileClaim::Unproven => found.len() > own_len,
+            FileClaim::New => found.len() > own_len || holds_something(&path, found.len())?,
+        };
+        if in_the_way {
+            return Err(OutsideChange::InTheWay(path).into());
+        }
         // At every start but the first it already is this long: opening each file of a big
         // torrent takes a while, and setting the same length again would mark it as changed.
         let Some(len) = length.filter(|&len| len != found.len()) else {
