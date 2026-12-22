@@ -67,8 +67,7 @@ impl Meta {
         let file = state_dir.map(|d| d.join("torrents.toml"));
         let saved = file
             .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|t| toml::from_str::<MetaFile>(&t).ok())
+            .and_then(|f| crate::saved::read(f, |t| toml::from_str::<MetaFile>(t)))
             .unwrap_or_default();
         Self {
             file,
@@ -224,13 +223,7 @@ impl Meta {
         }) else {
             return;
         };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = file.with_extension("toml.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)) {
-            tracing::warn!("saving {}: {e}", file.display());
-        }
+        crate::saved::write(file, text);
     }
 }
 

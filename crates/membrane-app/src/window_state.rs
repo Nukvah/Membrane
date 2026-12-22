@@ -28,8 +28,7 @@ impl WindowState {
         let file = state_dir.map(|d| d.join("window.toml"));
         let saved = file
             .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|t| toml::from_str(&t).ok())
+            .and_then(|f| crate::saved::read(f, |t| toml::from_str(t)))
             .unwrap_or_default();
         Self { file, saved }
     }
@@ -66,15 +65,8 @@ impl WindowState {
         }
         self.saved = new;
         let Some(file) = &self.file else { return };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         match toml::to_string(&self.saved) {
-            Ok(text) => {
-                if let Err(e) = std::fs::write(file, text) {
-                    tracing::warn!("saving {}: {e}", file.display());
-                }
-            }
+            Ok(text) => crate::saved::write(file, text),
             Err(e) => tracing::warn!("window state: {e}"),
         }
     }

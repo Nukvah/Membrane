@@ -300,11 +300,15 @@ mod imp {
             write_entry(&data, exe)?;
         }
         let list = config_home().ok_or("no home folder")?.join("mimeapps.list");
-        let old = std::fs::read_to_string(&list).unwrap_or_default();
-        if let Some(dir) = list.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&list, set_defaults(&old)).map_err(|e| e.to_string())?;
+        // The user's choices for every app are in it: one that can't be read stays as it is.
+        let old = match std::fs::read_to_string(&list) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("reading {}: {e}", list.display()));
+            }
+            old => old.unwrap_or_default(),
+        };
+        crate::saved::replace(&list, set_defaults(&old).as_bytes(), false)
+            .map_err(|e| e.to_string())?;
         Ok(true)
     }
 

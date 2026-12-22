@@ -71,12 +71,7 @@ impl LastFolder {
     pub fn save(&self, folder: &Path) {
         let Some(file) = &self.0 else { return };
         let Some(text) = folder.to_str() else { return };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(file, format!("{text}\n")) {
-            tracing::warn!("saving {}: {e}", file.display());
-        }
+        crate::saved::write(file, format!("{text}\n"));
     }
 }
 
@@ -134,12 +129,7 @@ impl FavoriteFolders {
             .filter_map(|p| p.to_str())
             .map(|p| format!("{p}\n"))
             .collect();
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(file, text) {
-            tracing::warn!("saving {}: {e}", file.display());
-        }
+        crate::saved::write(file, text);
     }
 }
 

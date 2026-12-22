@@ -46,6 +46,7 @@ mod paths;
 mod remote;
 mod rules;
 mod save_folders;
+mod saved;
 mod scale;
 mod settings;
 mod settings_view;
@@ -417,6 +418,7 @@ fn main() -> anyhow::Result<()> {
         }
         a.borrow_mut().take()
     });
+    saved::flush();
     drop(instance);
     // An update: once everything is saved and this Membrane has let go of its folder.
     let started = match on_exit {
