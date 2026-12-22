@@ -411,6 +411,10 @@ fn check_mac(
 
 // ---- Talking to another Membrane ----
 
+/// The largest answer read: a list of 100,000 torrents. When pairing, it isn't known yet
+/// who answers.
+const MAX_REPLY: usize = 64 << 20;
+
 /// One answer from another Membrane.
 #[derive(Debug)]
 pub struct Reply {
@@ -501,8 +505,10 @@ async fn send(
         .body(http_body_util::Full::new(body))?;
     let res = tokio::time::timeout(Duration::from_secs(15), sender.send_request(req)).await??;
     let status = res.status().as_u16();
-    let body = tokio::time::timeout(Duration::from_secs(30), res.into_body().collect())
-        .await??
+    let body = http_body_util::Limited::new(res.into_body(), MAX_REPLY).collect();
+    let body = tokio::time::timeout(Duration::from_secs(30), body)
+        .await?
+        .map_err(|e| anyhow::anyhow!(e))?
         .to_bytes();
     Ok(Reply { status, body, peer })
 }

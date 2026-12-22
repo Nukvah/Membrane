@@ -148,14 +148,22 @@ pub struct Guesses {
 }
 
 impl Guesses {
-    /// How long until another sign-in is allowed, if one isn't now.
-    pub fn wait(&mut self, now: Instant) -> Option<Duration> {
+    /// Counts a try as wrong before it is looked at, so many sent at once are limited too;
+    /// [`right`](Self::right) takes it back. `Err`: no more tries for this long.
+    pub fn start(&mut self, now: Instant) -> Result<(), Duration> {
         self.wrong.retain(|t| now.duration_since(*t) < GUESS_WINDOW);
-        (self.wrong.len() >= MAX_GUESSES).then(|| GUESS_WINDOW - now.duration_since(self.wrong[0]))
+        if self.wrong.len() >= MAX_GUESSES {
+            return Err(GUESS_WINDOW - now.duration_since(self.wrong[0]));
+        }
+        self.wrong.push(now);
+        Ok(())
     }
 
-    pub fn wrong(&mut self, now: Instant) {
-        self.wrong.push(now);
+    /// The try started at `now` had the right password.
+    pub fn right(&mut self, now: Instant) {
+        if let Some(i) = self.wrong.iter().position(|t| *t == now) {
+            self.wrong.remove(i);
+        }
     }
 }
 
@@ -210,11 +218,16 @@ mod tests {
         let mut g = Guesses::default();
         let t0 = Instant::now();
         for _ in 0..MAX_GUESSES {
-            assert!(g.wait(t0).is_none());
-            g.wrong(t0);
+            assert!(g.start(t0).is_ok());
         }
-        assert!(g.wait(t0 + Duration::from_secs(1)).is_some());
-        assert!(g.wait(t0 + GUESS_WINDOW).is_none());
+        assert!(g.start(t0 + Duration::from_secs(1)).is_err());
+        assert!(g.start(t0 + GUESS_WINDOW).is_ok());
+        // The right password doesn't count.
+        let mut g = Guesses::default();
+        for _ in 0..MAX_GUESSES * 2 {
+            assert!(g.start(t0).is_ok());
+            g.right(t0);
+        }
     }
 
     #[test]
