@@ -36,7 +36,8 @@
 ## Licences
 
 Membrane is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
-option. The packages ship `THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` with cargo-about.
+option. [NOTICE](NOTICE) credits the work by others that Membrane includes. The packages ship it
+with `THIRD-PARTY-LICENSES.txt`, the full licence texts, made from `Cargo.lock` with cargo-about.
 
 - Tauri and Svelte are MIT (Tauri also Apache-2.0).
 - The Funnel Sans and Roboto Mono fonts are under the SIL Open Font License, see
