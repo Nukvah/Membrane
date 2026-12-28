@@ -1,0 +1,29 @@
+Membrane
+Copyright (c) 2026 xzpy
+
+A BitTorrent client for Windows and Linux: https://github.com/Nukvah/membrane
+Licensed under either of the MIT License (LICENSE-MIT) or the Apache License, Version 2.0
+(LICENSE-APACHE), at your option.
+
+Membrane includes work by others, under their own licences:
+
+- Tauri, and the other Rust libraries in Cargo.lock.
+  The packages list each one with its licence in THIRD-PARTY-LICENSES.txt.
+- Svelte, Copyright (c) 2016-2026 Svelte Contributors. MIT.
+  https://github.com/sveltejs/svelte
+- clsx, Copyright (c) Luke Edwards. MIT.
+  https://github.com/lukeed/clsx
+- Funnel Sans, Copyright 2023 The Funnel Project Authors. SIL Open Font License 1.1.
+  https://github.com/Dicotype/Funnel
+- Roboto Mono, Copyright 2015 The Roboto Mono Project Authors. SIL Open Font License 1.1.
+  https://github.com/googlefonts/robotomono
+- Country flags drawn from flag-icons, Copyright (c) 2013 Panayiotis Lipiridis. MIT.
+  https://github.com/lipis/flag-icons
+- IP address to country data built from the user-country tables of ip-location-db.
+  Public Domain Dedication and License 1.0.
+  https://github.com/sapics/ip-location-db
+
+On the landing page only, not in the packages:
+
+- Jost, Copyright 2020 The Jost Project Authors. SIL Open Font License 1.1.
+  https://github.com/indestructible-type/Jost

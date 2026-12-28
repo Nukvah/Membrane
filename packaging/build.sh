@@ -21,6 +21,10 @@ licenses() {
     app="$root/crates/membrane-app"
     {
         printf '\n%s\n' "------------------------------------------------------------------------------------------"
+        printf '%s\n' "The window: Svelte and clsx (MIT)"
+        printf '%s\n\n' "------------------------------------------------------------------------------------------"
+        cat "$root/packaging/window-licenses.txt"
+        printf '\n%s\n' "------------------------------------------------------------------------------------------"
         printf '%s\n' "Fonts: Funnel Sans and Roboto Mono (SIL Open Font License 1.1)"
         printf '%s\n\n' "------------------------------------------------------------------------------------------"
         cat "$app/ui/public/fonts/OFL-FunnelSans.txt"
