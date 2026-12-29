@@ -3,7 +3,7 @@
      its Files, Peers, Trackers and Info pages. Picked filters show as chips at the top of the
      list; the sort decides the quiet labels between rows and the value each row ends with. -->
 <script lang="ts">
-  import { view, call } from "../view.svelte";
+  import { view, call, set } from "../view.svelte";
   import { CaptionButtons, Icon, PillButton, dragWindow } from "../lib/controls";
   import TorrentRow, { type Torrent } from "./TorrentRow.svelte";
   import SortPopover, { SORTS } from "./SortPopover.svelte";
@@ -34,7 +34,8 @@
   let input: HTMLInputElement | undefined = $state();
   let sortOpen = $state(false);
   let filterOpen = $state(false);
-  let search = $state(view["search"] ?? "");
+  // The app keeps the text: a window opened again from the tray still shows what narrows its list.
+  const search = $derived((view["search"] ?? "") as string);
   let kb = $state(0);
 
   const q = $derived(search.trim());
@@ -123,10 +124,14 @@
     else if (view["can-resume"]) call("resume-selected");
   }
   function setSearch(text: string) {
-    search = text;
-    view["search"] = text;
+    set("search", text);
     kb = 0;
     call("search-edited", text);
+  }
+  /** Takes away the chips and the typed text. */
+  function clearFilters() {
+    setSearch("");
+    call("list-filter", "clear", "");
   }
   function pick(it: FilterItem) {
     call("list-filter", "chip", `${it.kind}:${it.value}`);
@@ -215,7 +220,7 @@
           </span>
         {/each}
         {#if filters.chips.length}
-          <button class="lnk" onclick={() => call("list-filter", "clear", "")}><Icon name="close" size={14} />Clear all</button>
+          <button class="lnk" onclick={clearFilters}><Icon name="close" size={14} />Clear all</button>
           <span class="hint"><Icon name="info" size={14} />Filters stay as you switch views, until you clear them</span>
         {/if}
       </div>
@@ -237,7 +242,7 @@
             {#if view["filter"] !== 0}
               <PillButton icon="list" label="Show in All torrents" onclick={() => { view["filter"] = 0; call("filter-changed", 0); }} />
             {/if}
-            <PillButton icon="close" label="Clear filters" onclick={() => { setSearch(""); call("list-filter", "clear", ""); }} />
+            <PillButton icon="close" label="Clear filters" onclick={clearFilters} />
           </div>
         </div>
       {:else if !view["list-note"] && view["filter"] === 0}

@@ -110,6 +110,7 @@ export class Demo {
     this.sent.set(key, JSON.stringify(value));
     if (key === "DetailData.chart-width") this.pages.chart.w = Number(value);
     if (key === "DetailData.chart-height") this.pages.chart.h = Number(value);
+    if (key === "search") this.list.search = String(value);
     if (key === "StatsData.top-by") this.topBy = Number(value);
     if (key === "WatchData.folder") this.watch = Number(value);
     if (key === "SettingsData.theme") this.own["Tokens.theme"] = value;
